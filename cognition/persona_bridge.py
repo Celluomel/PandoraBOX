@@ -284,7 +284,8 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "current_cognitive_focus_context",
         "conversation_continuity_context", "self_description_context",
         "abstract_reasoning_context",
-        "affect_advisory_context", "session_archive_retrieval",
+        "affect_advisory_context", "affect_self_integration_context",
+        "affect_self_report_context", "session_archive_retrieval",
         "turn_source_provenance_context", "body_observation_context",
     ):
         stage = stages.get(name)
@@ -3733,6 +3734,7 @@ class PersonaBridge:
             "global_workspace_state_route": False,
         }
         _affect_self_integration_query = False
+        _affect_self_evidence_query = False
         _social_affect_status_query = False
         _api_route_query = False
         _architecture_context_query = False
@@ -3777,6 +3779,11 @@ class PersonaBridge:
             _affect_self_integration_query = bool(
                 _prompt_source_provenance_intent.get("affect_self_integration_route") is True
                 and not peer_name
+            )
+            _affect_self_evidence_query = bool(
+                _prompt_source_provenance_intent.get("affect_self_evidence_route") is True
+                and not peer_name
+                and not _affect_self_integration_query
             )
             _social_affect_status_query = bool(
                 _prompt_source_provenance_intent.get("social_affect_status_route") is True
@@ -3834,6 +3841,7 @@ class PersonaBridge:
                 or _software_architecture_query
                 or _global_workspace_state_query
                 or _affect_self_integration_query
+                or _affect_self_evidence_query
                 or _current_cognitive_focus_query
             )
             self._record_turn_stage(
@@ -3906,6 +3914,19 @@ class PersonaBridge:
                     ),
                     "affect_self_integration_reason": str(
                         _prompt_source_provenance_intent.get("affect_self_integration_reason_code") or "unavailable"
+                    ),
+                    "affect_self_evidence_query": _affect_self_evidence_query,
+                    "affect_self_evidence_status": str(
+                        _prompt_source_provenance_intent.get("affect_self_evidence_status") or "unavailable"
+                    ),
+                    "affect_self_evidence_positive_similarity": _prompt_source_provenance_intent.get(
+                        "affect_self_evidence_positive_similarity"
+                    ),
+                    "affect_self_evidence_negative_similarity": _prompt_source_provenance_intent.get(
+                        "affect_self_evidence_negative_similarity"
+                    ),
+                    "affect_self_evidence_margin": _prompt_source_provenance_intent.get(
+                        "affect_self_evidence_margin"
                     ),
                     "social_affect_status_query": _social_affect_status_query,
                     "social_affect_status_intent": str(
@@ -4498,6 +4519,7 @@ class PersonaBridge:
             peer_dialogue=bool(peer_name),
             self_integration_query=_affect_self_integration_query,
             social_status_query=_social_affect_status_query,
+            semantic_evidence_query=_affect_self_evidence_query,
         )
         _structured_affect_status = _affect_report_mode == "detailed"
         _affect_self_report_query = _affect_report_mode != "none"
@@ -4546,6 +4568,7 @@ class PersonaBridge:
             api_route_query=_api_route_query,
             architecture_context_query=_architecture_context_query,
             affect_self_integration_query=_affect_self_integration_query,
+            affect_self_evidence_query=_affect_self_evidence_query,
             affect_self_report_query=_affect_self_report_query,
         )
         if _explicit_memory_recall and not peer_name:
@@ -4760,7 +4783,7 @@ class PersonaBridge:
             )
         _deterministic_affect_report = False
         _affect_direct_response = ""
-        if _affect_self_report_query:
+        if _affect_self_report_query and _affect_report_mode != "grounded":
             try:
                 from cognition.self_description import (
                     render_affect_self_report,
@@ -4802,6 +4825,18 @@ class PersonaBridge:
             except Exception as _affect_render_error:
                 logger.warning("Could not render deterministic affect greeting: %s", _affect_render_error)
                 _deterministic_affect_report = False
+        elif _affect_self_report_query:
+            self._record_turn_stage(
+                "affect_status_report", "grounded_generation",
+                "Semantic affect-evidence route supplied structured sources to primary generation; this is not a deterministic projection.",
+                output={
+                    "source": "AFFECT SELF-REPORT EVIDENCE in assembled prompt",
+                    "projection": _affect_report_mode,
+                    "deterministic_response": False,
+                },
+                consumes=("affective_state", "affect_self_report_context", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
         if peer_name:
             system_prompt += (
                 f"\n\nINTERLOCUTOR: You are speaking in a private cognitive dialogue with "
@@ -6124,7 +6159,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "FINAL ARCHITECTURE EVIDENCE CONTRACT: distinguish implemented facts "
                             "from inference; do not claim universal module access or collapse sources."
                         )
-                if _affect_self_integration_query:
+                if _affect_self_integration_query or _affect_self_evidence_query:
                     _affect_match = re.search(
                         r"━━ AFFECT SELF-REPORT EVIDENCE ━━.*?(?=\n━━ |\Z)",
                         system_prompt,
@@ -6168,7 +6203,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     turn_id=_audit_turn_id,
                 )
-                if _affect_self_integration_query:
+                if _affect_self_integration_query or _affect_self_evidence_query:
                     _affect_prompt_retained = bool(
                         _protected_affect_prompt
                         and _protected_affect_prompt in system_prompt
@@ -6180,7 +6215,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _prompt_budget_receipt,
                     )
                     self._record_turn_stage(
-                        "affect_self_integration_prompt_delivery",
+                        (
+                            "affect_self_integration_prompt_delivery"
+                            if _affect_self_integration_query
+                            else "affect_self_report_prompt_delivery"
+                        ),
                         _affect_delivery_status,
                         "Checks whether affect/self evidence was created, protected, and retained in the final prompt sent to inference.",
                         output={
@@ -6192,7 +6231,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             ),
                             "final_prompt_chars": len(system_prompt),
                         },
-                        consumes=("affect_self_integration_context", "prompt_context_budget", "prompt_assembly"),
+                        consumes=(
+                            "affect_self_integration_context"
+                            if _affect_self_integration_query
+                            else "affect_self_report_context",
+                            "prompt_context_budget", "prompt_assembly",
+                        ),
                         turn_id=_audit_turn_id,
                     )
                 if _response_revision_contract:
@@ -7504,6 +7548,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         api_route_query: bool = False,
         architecture_context_query: bool = False,
         affect_self_integration_query: bool = False,
+        affect_self_evidence_query: bool = False,
         affect_self_report_query: bool = False,
     ) -> tuple[str, dict, dict, float | None, dict | None]:
         """
@@ -7523,6 +7568,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _api_route_query = bool(api_route_query)
         _architecture_context_query = bool(architecture_context_query)
         _affect_self_integration_query = bool(affect_self_integration_query)
+        _affect_self_evidence_query = bool(affect_self_evidence_query)
         _affect_self_report_query = bool(affect_self_report_query)
         # Set the fail-closed default before any prompt assembly can raise.
         # The recovery block below also inspects this local.
@@ -8237,6 +8283,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 not peer_name and (
                     debug_introspection
                     or _affect_self_integration_query
+                    or _affect_self_evidence_query
                     or _affect_self_report_query
                 )
             )
@@ -8247,7 +8294,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             if _affect_self_report:
                 try:
                     from cognition.self_description import sanitize_affect_event_receipts
-                    if _affect_self_integration_query:
+                    if _affect_self_integration_query or _affect_self_evidence_query:
                         _historical_reader = getattr(
                             getattr(s, "emotional_memory", None),
                             "recent_self_affect_traces", None,
@@ -8260,7 +8307,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         else s.emotional_state.get_recent_affect_events(5)
                     )
                     _safe_affect_events = sanitize_affect_event_receipts(_recent_affect_events)
-                    if _affect_self_integration_query:
+                    if _affect_self_integration_query or _affect_self_evidence_query:
                         _safe_affect_events = [
                             event for event in _safe_affect_events
                             if event.get("event_type") not in {
@@ -8274,7 +8321,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             )
                         ]
                     _affect_report_latest_event = _latest_affect
-                    if _affect_self_integration_query:
+                    if _affect_self_integration_query or _affect_self_evidence_query:
                         _affect_report_latest_event = (
                             _safe_affect_events[-1] if _safe_affect_events else None
                         )
@@ -8337,10 +8384,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("turn_input",),
                         turn_id=audit_turn_id,
                     )
-                    if _affect_self_integration_query:
+                    if _affect_self_integration_query or _affect_self_evidence_query:
                         self._record_turn_stage(
-                            "affect_self_integration_profile", "captured",
-                            "Current affect channels and turn-linked appraisal receipts captured for self-integration reasoning.",
+                            (
+                                "affect_self_integration_profile"
+                                if _affect_self_integration_query
+                                else "affect_self_report_profile"
+                            ), "captured",
+                            "Current affect channels and turn-linked appraisal receipts captured for evidence-grounded self-reporting.",
                             output={
                                 "source": "EmotionalStateManager plus persistent SelfModelMoment in cognitive prompt",
                                 "channel_count": len(_affect_profile) if isinstance(_affect_profile, dict) else 0,
@@ -9298,7 +9349,9 @@ Memory honesty — two distinct cases:
                 "A Body camera source such as `remote:body:body_camera_yolox_midas` is exclusively Body evidence. "
                 "It cannot establish what the Brain-PC camera sees. If the Brain-PC status above is disabled, inactive, or stale, answer that its current view is unavailable; do not substitute the Body feed."
             )
-            if not peer_name and not _affect_self_integration_query:
+            if not peer_name and not (
+                _affect_self_integration_query or _affect_self_evidence_query
+            ):
                 _description = str(mods.get("state_description", "") or "").strip()
                 try:
                     from cognition.self_description import affect_advisory_context
@@ -9331,9 +9384,9 @@ Memory honesty — two distinct cases:
                         error_type=type(_affect_advisory_error).__name__,
                         turn_id=audit_turn_id,
                     )
-            elif not peer_name and _affect_self_integration_query:
+            elif not peer_name and (_affect_self_integration_query or _affect_self_evidence_query):
                 # The qualitative advisory is a lossy, label-based summary of
-                # the affect manager. An integration turn already receives
+                # the affect manager. Evidence-backed affect turns receive
                 # the structured profile, baselines, mood, event receipts and
                 # self history below; injecting both summaries primes the LLM
                 # with unsupported narrative and conflates evidence sources.
@@ -9355,15 +9408,22 @@ Memory honesty — two distinct cases:
                     mods.get("state_description", ""),
                     _affect_report_latest_event,
                     _recent_affect_events,
-                    integration_mode=_affect_self_integration_query,
+                    integration_mode=(
+                        _affect_self_integration_query or _affect_self_evidence_query
+                    ),
                     self_model_snapshot=_affect_self_model_snapshot,
                     historical_traces=_historical_self_affect_traces,
                 )
                 system_prompt += "\n\n" + _affect_prompt_context
-                if _affect_self_integration_query:
+                if _affect_self_integration_query or _affect_self_evidence_query:
+                    _affect_context_stage = (
+                        "affect_self_integration_context"
+                        if _affect_self_integration_query
+                        else "affect_self_report_context"
+                    )
                     self._record_turn_stage(
-                        "affect_self_integration_context", "injected",
-                        "Affect profile and event provenance appended to the prompt for a multidimensional self-model synthesis.",
+                        _affect_context_stage, "injected",
+                        "Current affect profile and timestamped source receipts appended for evidence-grounded self-reporting.",
                         output={
                             "source": "affective_state plus cognitive_prompt_context",
                             "channel_count": len(_affect_profile) if isinstance(_affect_profile, dict) else 0,

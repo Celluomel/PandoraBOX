@@ -576,6 +576,18 @@ def test_current_focus_contract_is_a_prompt_assembly_dependency():
     assert dependencies == ("turn_input", "current_cognitive_focus_context")
 
 
+def test_grounded_affect_self_report_is_a_prompt_assembly_dependency():
+    dependencies = _prompt_assembly_dependencies({
+        "affect_self_report_context": {
+            "status": "injected",
+            "output_fingerprint": "9" * 64,
+            "output_quality": "present",
+        },
+    })
+
+    assert dependencies == ("turn_input", "affect_self_report_context")
+
+
 def test_abstract_reasoning_context_is_a_prompt_assembly_dependency():
     dependencies = _prompt_assembly_dependencies({
         "abstract_reasoning_context": {
@@ -1208,6 +1220,33 @@ def test_affect_self_integration_route_is_preserved_as_safe_turn_receipt():
     assert "private_query" not in repr(receipt)
 
 
+def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
+    receipt = audit_safe_turn_summary({
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": False,
+        "closed_world_report": False,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": False,
+        "affect_self_evidence_query": True,
+        "affect_self_evidence_status": "affect_self_evidence_intent",
+        "affect_self_evidence_positive_similarity": 0.8753,
+        "affect_self_evidence_negative_similarity": 0.6956,
+        "affect_self_evidence_margin": 0.1797,
+        "affect_self_evidence_reason": "cross_lingual_semantic_prototype_margin",
+        "private_query": "must not be copied",
+    })
+
+    assert receipt["affect_self_evidence_query"] is True
+    assert receipt["affect_self_evidence_status"] == "affect_self_evidence_intent"
+    assert receipt["affect_self_evidence_positive_similarity"] == 0.8753
+    assert receipt["affect_self_evidence_negative_similarity"] == 0.6956
+    assert receipt["affect_self_evidence_margin"] == 0.1797
+    assert receipt["affect_self_evidence_reason"] == "cross_lingual_semantic_prototype_margin"
+    assert "private_query" not in repr(receipt)
+
+
 def test_post_response_affect_review_receipt_is_redacted_but_auditable():
     receipt = audit_safe_turn_summary({
         "type": "semantic_response_review_receipt",
@@ -1822,6 +1861,7 @@ def test_affect_integration_route_crosses_prompt_worker_boundary():
     )
     builder_params = {arg.arg for arg in prompt_builder.args.args}
     assert "affect_self_integration_query" in builder_params
+    assert "affect_self_evidence_query" in builder_params
     assert "affect_self_report_query" in builder_params
     assert "audit_turn_id" in builder_params
     assert not any(
@@ -1840,6 +1880,22 @@ def test_affect_integration_route_crosses_prompt_worker_boundary():
         and node.value.func.id == "bool"
         and any(
             isinstance(arg, ast.Name) and arg.id == "affect_self_integration_query"
+            for arg in node.value.args
+        )
+        for node in ast.walk(prompt_builder)
+    )
+    assert any(
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_affect_self_evidence_query"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "bool"
+        and any(
+            isinstance(arg, ast.Name) and arg.id == "affect_self_evidence_query"
             for arg in node.value.args
         )
         for node in ast.walk(prompt_builder)
@@ -1871,6 +1927,12 @@ def test_affect_integration_route_crosses_prompt_worker_boundary():
     )
     assert isinstance(affect_report_arg, ast.Name)
     assert affect_report_arg.id == "_affect_self_report_query"
+    affect_evidence_arg = next(
+        keyword.value for keyword in builder_call.keywords
+        if keyword.arg == "affect_self_evidence_query"
+    )
+    assert isinstance(affect_evidence_arg, ast.Name)
+    assert affect_evidence_arg.id == "_affect_self_evidence_query"
     assert isinstance(builder_call.args[8], ast.Name)
     assert builder_call.args[8].id == "debug_introspection"
 

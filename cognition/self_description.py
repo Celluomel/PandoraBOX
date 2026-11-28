@@ -251,6 +251,30 @@ _SOCIAL_AFFECT_STATUS_NEGATIVE = (
     "How do I feel today?",
     "Explain the current affective state and its recorded causes in detail.",
 )
+_AFFECT_SELF_EVIDENCE_POSITIVE = (
+    "Tell me more about the emotions and feelings modeled in you, using the state and source records currently available.",
+    "Describe what your own affective signals are doing now, which records support that account, and what remains interpretation.",
+    "Tell me more about your current feelings and what internal signals support that description.",
+    "What is going on emotionally for you right now, according to your current modeled state?",
+    "How do you describe your current emotional state from its recorded signals, separating data from interpretation?",
+    "Welche eigenen Gefühls- und Affektsignale sind bei dir aktuell aktiv, und welche Aufzeichnungen belegen ihre Herkunft?",
+    "Erzähl mir mehr darüber, welche Gefühle dein inneres Modell gerade abbildet und worauf das gestützt ist.",
+    "Welche Gefühle bildet dein aktuelles inneres Modell ab, und welche Daten stützen diese Beschreibung?",
+    "Décris les émotions et sentiments que ton modèle représente actuellement, les données qui les étayent et ce qui reste une interprétation.",
+    "Parle-moi de ce que tu ressens actuellement et des indices qui le soutiennent.",
+    "Describe tus propias señales afectivas actuales, qué registros respaldan esa descripción y qué parte sería una interpretación.",
+    "Cuéntame más sobre tus emociones actuales y qué datos las respaldan.",
+    "Descreva os sinais afetivos modelados em você agora, quais registros sustentam essa descrição e o que é apenas interpretação.",
+    "Conte-me mais sobre seus sentimentos atuais e quais dados sustentam essa descrição.",
+)
+_AFFECT_SELF_EVIDENCE_NEGATIVE = (
+    "What emotions do people commonly experience, and how are they defined in psychology?",
+    "How are emotions represented in the software architecture and source code?",
+    "How are you using the camera right now?",
+    "How are you doing? Give a short social reply without reporting measurements.",
+    "How do your different feelings combine over time to shape your identity?",
+    "How do I feel right now?",
+)
 ARCHITECTURE_ANSWER_CONTRACT = (
     "Answer questions about this software's cognitive architecture directly and concisely. "
     "Separate implemented facts from inference. For the Global Workspace, distinguish "
@@ -772,6 +796,7 @@ def classify_prompt_source_provenance_intent(
                 *_AFFECT_SELF_INTEGRATION_POSITIVE, *_AFFECT_SELF_INTEGRATION_NEGATIVE,
                 *_SOCIAL_AFFECT_STATUS_POSITIVE, *_SOCIAL_AFFECT_STATUS_NEGATIVE,
                 *_CURRENT_COGNITIVE_FOCUS_POSITIVE, *_CURRENT_COGNITIVE_FOCUS_NEGATIVE,
+                *_AFFECT_SELF_EVIDENCE_POSITIVE, *_AFFECT_SELF_EVIDENCE_NEGATIVE,
                 value,
             ])
             import numpy as np
@@ -785,9 +810,13 @@ def classify_prompt_source_provenance_intent(
                 len(_CURRENT_COGNITIVE_FOCUS_POSITIVE)
                 + len(_CURRENT_COGNITIVE_FOCUS_NEGATIVE)
             )
+            affect_evidence_rows = (
+                len(_AFFECT_SELF_EVIDENCE_POSITIVE)
+                + len(_AFFECT_SELF_EVIDENCE_NEGATIVE)
+            )
             expected_rows = (
                 provenance_rows + architecture_rows + workspace_rows + affect_rows
-                + social_affect_rows + current_focus_rows + 1
+                + social_affect_rows + current_focus_rows + affect_evidence_rows + 1
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
                 raise ValueError("prompt provenance router received invalid embeddings")
@@ -807,6 +836,12 @@ def classify_prompt_source_provenance_intent(
             )
             current_focus_negative_end = current_focus_positive_end + len(
                 _CURRENT_COGNITIVE_FOCUS_NEGATIVE
+            )
+            affect_evidence_positive_end = (
+                current_focus_negative_end + len(_AFFECT_SELF_EVIDENCE_POSITIVE)
+            )
+            affect_evidence_negative_end = (
+                affect_evidence_positive_end + len(_AFFECT_SELF_EVIDENCE_NEGATIVE)
             )
             positive = normalized[:provenance_positive_end].mean(axis=0)
             negative = normalized[provenance_positive_end:provenance_negative_end].mean(axis=0)
@@ -837,6 +872,15 @@ def classify_prompt_source_provenance_intent(
             current_focus_negative = normalized[
                 current_focus_positive_end:current_focus_negative_end
             ]
+            # Retain the individual multilingual examples. A centroid blends
+            # languages and adjacent self-report intents together; nearest
+            # positive/negative examples preserve this intent boundary.
+            affect_evidence_positive = normalized[
+                current_focus_negative_end:affect_evidence_positive_end
+            ]
+            affect_evidence_negative = normalized[
+                affect_evidence_positive_end:affect_evidence_negative_end
+            ]
             actual_space = str(actual_space)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("prompt provenance routing requires Nomic v1.5")
@@ -846,6 +890,7 @@ def classify_prompt_source_provenance_intent(
                     workspace_positive, workspace_negative, affect_positive, affect_negative,
                     social_affect_positive, social_affect_negative,
                     current_focus_positive, current_focus_negative,
+                    affect_evidence_positive, affect_evidence_negative,
                 )
             query = normalized[-1]
         else:
@@ -854,6 +899,7 @@ def classify_prompt_source_provenance_intent(
                 workspace_positive, workspace_negative, affect_positive, affect_negative,
                 social_affect_positive, social_affect_negative,
                 current_focus_positive, current_focus_negative,
+                affect_evidence_positive, affect_evidence_negative,
             ) = cached
             vectors, actual_space = encoder(value)
             import numpy as np
@@ -927,6 +973,19 @@ def classify_prompt_source_provenance_intent(
             current_focus_status, current_focus_route = "not_current_cognitive_focus_intent", False
         else:
             current_focus_status, current_focus_route = "current_cognitive_focus_intent_uncertain", False
+        affect_evidence_positive_score = max(
+            float(query @ example) for example in affect_evidence_positive
+        )
+        affect_evidence_negative_score = max(
+            float(query @ example) for example in affect_evidence_negative
+        )
+        affect_evidence_margin = affect_evidence_positive_score - affect_evidence_negative_score
+        if affect_evidence_positive_score >= 0.69 and affect_evidence_margin >= 0.06:
+            affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent", True
+        elif affect_evidence_positive_score < 0.62 or affect_evidence_margin < 0.0:
+            affect_evidence_status, affect_evidence_route = "not_affect_self_evidence_intent", False
+        else:
+            affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent_uncertain", False
         return {
             "status": status,
             "route": route,
@@ -966,6 +1025,12 @@ def classify_prompt_source_provenance_intent(
             "current_cognitive_focus_negative_similarity": round(current_focus_negative_score, 4),
             "current_cognitive_focus_margin": round(current_focus_margin, 4),
             "current_cognitive_focus_reason_code": "nearest_semantic_prototype_margin",
+            "affect_self_evidence_status": affect_evidence_status,
+            "affect_self_evidence_route": affect_evidence_route,
+            "affect_self_evidence_positive_similarity": round(affect_evidence_positive_score, 4),
+            "affect_self_evidence_negative_similarity": round(affect_evidence_negative_score, 4),
+            "affect_self_evidence_margin": round(affect_evidence_margin, 4),
+            "affect_self_evidence_reason_code": "cross_lingual_semantic_prototype_margin",
         }
     except Exception as exc:
         return {
@@ -1163,12 +1228,15 @@ def is_self_affect_query(user_input: str) -> bool:
 def affect_report_mode(
     user_input: str, *, debug_introspection: bool = False, peer_dialogue: bool = False,
     self_integration_query: bool = False, social_status_query: bool = False,
+    semantic_evidence_query: bool = False,
 ) -> str:
     """Choose the affect evidence projection for this conversational turn."""
     if peer_dialogue or self_integration_query:
         return "none"
     if debug_introspection or is_structured_affect_status_query(user_input):
         return "detailed"
+    if semantic_evidence_query:
+        return "grounded"
     # Broad affect/self questions should reach semantic routing and normal
     # synthesis. A lexical self-affect match alone must not replace them with
     # a two-channel canned report.

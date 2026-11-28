@@ -829,6 +829,8 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
             receipt["global_workspace_state_query"] = value["global_workspace_state_query"]
         if isinstance(value.get("affect_self_integration_query"), bool):
             receipt["affect_self_integration_query"] = value["affect_self_integration_query"]
+        if isinstance(value.get("affect_self_evidence_query"), bool):
+            receipt["affect_self_evidence_query"] = value["affect_self_evidence_query"]
         if isinstance(value.get("social_affect_status_query"), bool):
             receipt["social_affect_status_query"] = value["social_affect_status_query"]
         if isinstance(value.get("current_cognitive_focus_query"), bool):
@@ -921,6 +923,29 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
             "cross_lingual_semantic_centroid_margin", "router_unavailable", "empty_input",
         }:
             receipt["affect_self_integration_reason"] = affect_reason
+        affect_evidence_status = str(value.get("affect_self_evidence_status") or "")
+        if affect_evidence_status in {
+            "affect_self_evidence_intent", "not_affect_self_evidence_intent",
+            "affect_self_evidence_intent_uncertain", "router_unavailable",
+            "empty_input", "not_checked",
+        }:
+            receipt["affect_self_evidence_status"] = affect_evidence_status
+        for key in (
+            "affect_self_evidence_positive_similarity",
+            "affect_self_evidence_negative_similarity",
+            "affect_self_evidence_margin",
+        ):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+        affect_evidence_reason = str(value.get("affect_self_evidence_reason") or "")
+        if affect_evidence_reason in {
+            "cross_lingual_semantic_prototype_margin", "router_unavailable",
+            "empty_input",
+        }:
+            receipt["affect_self_evidence_reason"] = affect_evidence_reason
         provenance_status = str(
             value.get("prompt_source_provenance_intent_status") or ""
         )

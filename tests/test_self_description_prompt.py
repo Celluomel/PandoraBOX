@@ -338,9 +338,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _AFFECT_SELF_INTEGRATION_POSITIVE, _AFFECT_SELF_INTEGRATION_NEGATIVE,
                     _SOCIAL_AFFECT_STATUS_POSITIVE, _SOCIAL_AFFECT_STATUS_NEGATIVE,
                     _CURRENT_COGNITIVE_FOCUS_POSITIVE, _CURRENT_COGNITIVE_FOCUS_NEGATIVE,
+                    _AFFECT_SELF_EVIDENCE_POSITIVE, _AFFECT_SELF_EVIDENCE_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 12 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 14 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -368,11 +369,15 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
                     elif value in _CURRENT_COGNITIVE_FOCUS_NEGATIVE:
                         vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+                    elif value in _AFFECT_SELF_EVIDENCE_POSITIVE:
+                        vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+                    elif value in _AFFECT_SELF_EVIDENCE_NEGATIVE:
+                        vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
                     else:
-                        vectors.append([0.0] * 12)
+                        vectors.append([0.0] * 14)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 12 - len(vector))
+                    list(vector) + [0.0] * max(0, 14 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -457,6 +462,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Was fühlst du gerade?",
             embedder=FakeEmbedder([0.0] * 10 + [0.02, 0.98]),
         )
+        affect_self_evidence = classify_prompt_source_provenance_intent(
+            "Tell me more about the emotions and feelings modeled in you, using the state and source records currently available.",
+            embedder=FakeEmbedder([0.0] * 12 + [0.98, 0.02]),
+        )
+        affect_evidence_general_psychology = classify_prompt_source_provenance_intent(
+            "What emotions do people commonly experience, and how are they defined in psychology?",
+            embedder=FakeEmbedder([0.0] * 12 + [0.02, 0.98]),
+        )
 
         self.assertTrue(prompt_delivery["route"])
         self.assertEqual(prompt_delivery["status"], "prompt_provenance_intent")
@@ -508,6 +521,12 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertTrue(german_focus["current_cognitive_focus_route"])
         self.assertTrue(internal_landscape_followup["current_cognitive_focus_route"])
         self.assertFalse(german_affect_not_focus["current_cognitive_focus_route"])
+        self.assertTrue(affect_self_evidence["affect_self_evidence_route"])
+        self.assertEqual(
+            affect_self_evidence["affect_self_evidence_status"],
+            "affect_self_evidence_intent",
+        )
+        self.assertFalse(affect_evidence_general_psychology["affect_self_evidence_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],
             "nearest_semantic_prototype_margin",
@@ -723,6 +742,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(affect_report_mode("How are you doing today?", social_status_query=True), "brief")
         self.assertEqual(affect_report_mode(
             "What emotions are active in you now?"
+        ), "detailed")
+        self.assertEqual(affect_report_mode(
+            "Describe your affective signals and their sources.",
+            semantic_evidence_query=True,
+        ), "grounded")
+        self.assertEqual(affect_report_mode(
+            "What emotions are active in you now?",
+            semantic_evidence_query=True,
         ), "detailed")
         self.assertEqual(affect_report_mode(
             "Describe your current affective state and explain how several feelings combine into your self."
