@@ -226,6 +226,22 @@ def _body_observation_gate_applies(availability: str, intent: dict[str, Any]) ->
     )
 
 
+def _select_affect_self_evidence_route(
+    semantic_candidate: bool,
+    *,
+    peer_name: str | None,
+    affect_integration_selected: bool,
+    explicit_memory_recall: bool,
+) -> bool:
+    """Keep current-state affect reporting distinct from peer/history routes."""
+    return bool(
+        semantic_candidate
+        and not peer_name
+        and not affect_integration_selected
+        and not explicit_memory_recall
+    )
+
+
 def _turn_output_evidence(value: Any) -> tuple[str, dict[str, Any]]:
     """Return a stable fingerprint and redacted shape summary for turn data."""
     try:
@@ -3807,10 +3823,11 @@ class PersonaBridge:
                 _prompt_source_provenance_intent.get("affect_self_integration_route") is True
                 and not peer_name
             )
-            _affect_self_evidence_query = bool(
-                _prompt_source_provenance_intent.get("affect_self_evidence_route") is True
-                and not peer_name
-                and not _affect_self_integration_query
+            _affect_self_evidence_query = _select_affect_self_evidence_route(
+                _prompt_source_provenance_intent.get("affect_self_evidence_route") is True,
+                peer_name=peer_name,
+                affect_integration_selected=_affect_self_integration_query,
+                explicit_memory_recall=_explicit_memory_recall,
             )
             _social_affect_status_query = bool(
                 _prompt_source_provenance_intent.get("social_affect_status_route") is True

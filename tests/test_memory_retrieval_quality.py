@@ -515,7 +515,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertFalse(acknowledgment["response_format_revision"])
         self.assertFalse(future_style["response_format_revision"])
 
-    def test_history_router_uses_relative_semantic_winner_near_margin(self):
+    def test_history_router_abstains_when_general_intent_is_nearly_tied(self):
         embedder = _MemoryProfileRouterEmbedder()
         embedder.embedding_space_id = (
             "test-memory-profile-router:near-margin:text-embedding-nomic-embed-text-v1.5"
@@ -525,9 +525,12 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             "near-general-centroid",
         ], embedder=embedder)
 
-        self.assertEqual(history["intent"], "history_recall")
+        self.assertEqual(history["intent"], "uncertain")
         self.assertGreaterEqual(
             history["history_similarity"] - history["general_similarity"], 0.005,
+        )
+        self.assertLess(
+            history["history_similarity"] - history["general_similarity"], 0.05,
         )
         self.assertEqual(general["intent"], "uncertain")
 

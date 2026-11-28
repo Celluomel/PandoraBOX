@@ -980,7 +980,11 @@ def classify_prompt_source_provenance_intent(
             float(query @ example) for example in affect_evidence_negative
         )
         affect_evidence_margin = affect_evidence_positive_score - affect_evidence_negative_score
-        if affect_evidence_positive_score >= 0.69 and affect_evidence_margin >= 0.06:
+        # The configured Nomic model scored the live, evidence-seeking affect
+        # question at 0.8643 vs 0.8317 (+0.0325). General psychology and casual
+        # social-status controls remained negative. A 0.03 boundary admits that
+        # strong positive match while leaving those adjacent intents separated.
+        if affect_evidence_positive_score >= 0.69 and affect_evidence_margin >= 0.03:
             affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent", True
         elif affect_evidence_positive_score < 0.62 or affect_evidence_margin < 0.0:
             affect_evidence_status, affect_evidence_route = "not_affect_self_evidence_intent", False

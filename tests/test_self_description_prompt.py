@@ -466,6 +466,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Tell me more about the emotions and feelings modeled in you, using the state and source records currently available.",
             embedder=FakeEmbedder([0.0] * 12 + [0.98, 0.02]),
         )
+        affect_self_evidence_borderline = classify_prompt_source_provenance_intent(
+            "Describe your modeled affect state and its recorded evidence.",
+            embedder=FakeEmbedder([0.0] * 12 + [0.74, 0.69]),
+        )
         affect_evidence_general_psychology = classify_prompt_source_provenance_intent(
             "What emotions do people commonly experience, and how are they defined in psychology?",
             embedder=FakeEmbedder([0.0] * 12 + [0.02, 0.98]),
@@ -526,6 +530,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             affect_self_evidence["affect_self_evidence_status"],
             "affect_self_evidence_intent",
         )
+        self.assertGreaterEqual(
+            affect_self_evidence_borderline["affect_self_evidence_margin"], 0.03,
+        )
+        self.assertLess(
+            affect_self_evidence_borderline["affect_self_evidence_margin"], 0.06,
+        )
+        self.assertTrue(affect_self_evidence_borderline["affect_self_evidence_route"])
         self.assertFalse(affect_evidence_general_psychology["affect_self_evidence_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],

@@ -25,6 +25,7 @@ from cognition.persona_bridge import (
     _turn_output_evidence,
     _workspace_focus_state_provenance,
     _body_observation_gate_applies,
+    _select_affect_self_evidence_route,
     _body_observation_unavailable_response,
 )
 from core.module_tick_log import summarize_output
@@ -97,6 +98,25 @@ def test_body_source_gate_blocks_only_clear_data_dependent_turns_without_fresh_s
     )
     assert not _body_observation_gate_applies(
         "no_current_evidence", {"route": False, "status": "router_unavailable"},
+    )
+
+
+def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
+    assert _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+    )
+    assert not _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=True,
+    )
+    assert not _select_affect_self_evidence_route(
+        True, peer_name="Flux", affect_integration_selected=False,
+        explicit_memory_recall=False,
+    )
+    assert not _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=True,
+        explicit_memory_recall=False,
     )
 
     response = _body_observation_unavailable_response(

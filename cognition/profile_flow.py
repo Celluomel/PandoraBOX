@@ -170,7 +170,12 @@ _NO_CONTINUING_COMMITMENT_EXAMPLES = (
 # dropped as durable intent.
 _COMMITMENT_MIN_SIMILARITY = 0.66
 _COMMITMENT_MIN_MARGIN = 0.02
-_HISTORY_RECALL_MIN_GENERAL_MARGIN = 0.005
+# Historical recall must beat general conversation intent by a material
+# semantic margin. A live affect self-report query was incorrectly intercepted
+# at only +0.0393 over the general centroid; an explicit audit-history query
+# scored +0.0573 with the same Nomic space. These are uncalibrated similarities,
+# so keep ambiguous cases on the normal answer path instead of forcing recall.
+_HISTORY_RECALL_MIN_GENERAL_MARGIN = 0.05
 _COMMUNICATIVE_POSTURE_EXAMPLES = {
     "exploring": (
         "I am thinking aloud and exploring several possibilities without asking for a final answer yet.",
