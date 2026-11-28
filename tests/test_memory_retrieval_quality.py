@@ -19,6 +19,7 @@ from cognition.memory_retrieval import (
     is_explicit_memory_recall_query,
     rank_documents,
     recent_dialogue_last_question_source_result,
+    prior_user_dialogue_messages,
     semantic_user_recall_candidates,
     tokenize,
 )
@@ -105,6 +106,10 @@ class _MemoryProfileRouterEmbedder:
                     vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [0.0, 1.0, 0.0])
                 elif "future-response-style-query" in text.casefold():
                     vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [0.0, 0.0, 1.0])
+                elif any(marker in text.casefold() for marker in (
+                    "avoid assuming", "not assume", "assumptions to avoid",
+                )):
+                    vectors.append([0.0, 0.707, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.707] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
                 elif any(marker in text.casefold() for marker in (
                     "last question", "most recent question", "dernière question",
                     "última pregunta", "letzte frage",
@@ -435,6 +440,18 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertFalse(results[1]["last_user_question_recall"])
         self.assertEqual(results[2]["communicative_posture"]["stance"], "seeking_answer")
 
+    def test_semantic_target_distinguishes_prior_instruction_from_last_question(self):
+        results = classify_memory_profile_intents([
+            "What did I ask you to avoid assuming?",
+            "What was the last question I asked you?",
+            "What instruction did I give you about assumptions to avoid?",
+        ], embedder=_MemoryProfileRouterEmbedder())
+
+        self.assertTrue(all(result["intent"] == "history_recall" for result in results))
+        self.assertFalse(results[0]["last_user_question_recall"])
+        self.assertTrue(results[1]["last_user_question_recall"])
+        self.assertFalse(results[2]["last_user_question_recall"])
+
     def test_long_transcript_routes_unpunctuated_question_to_exact_last_question_source(self):
         history = [
             {"role": "user", "content": "How are you doing today Lumina?"},
@@ -562,6 +579,25 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(result["status"], "abstained_no_relevant_source")
         self.assertIsNone(result["source_ref"])
         self.assertIn("couldn't find", result["answer"])
+
+    def test_dialogue_recall_fallback_keeps_prior_user_sources_and_excludes_current_turn(self):
+        history = [
+            {"role": "user", "content": "Preserve cultural differences; do not assume one universal emotion vocabulary."},
+            {"role": "assistant", "content": "I will keep that distinction in mind."},
+            {"role": "user", "content": "How should that shape your self-description?"},
+            {"role": "assistant", "content": "I can distinguish modeled state from human experience."},
+            {"role": "user", "content": "What did I ask you to avoid assuming?"},
+        ]
+
+        sources = prior_user_dialogue_messages(
+            history, "What did I ask you to avoid assuming?",
+        )
+
+        self.assertEqual(len(sources), 2)
+        self.assertTrue(all(item["role"] == "user" for item in sources))
+        self.assertIn("Preserve cultural differences", sources[0]["content"])
+        self.assertNotIn("What did I ask", " ".join(item["content"] for item in sources))
+        self.assertEqual(prior_user_dialogue_messages(history, "", max_messages=0), [])
 
     def test_exact_filename_recall_extracts_user_authored_source_not_answer_guess(self):
         result = exact_filename_recall_result(

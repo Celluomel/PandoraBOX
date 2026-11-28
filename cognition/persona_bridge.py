@@ -43,6 +43,7 @@ from cognition.memory_retrieval import (
     recent_dialogue_recall_source_result,
     recent_dialogue_message_source_result,
     recent_dialogue_last_question_source_result,
+    prior_user_dialogue_messages,
     semantic_user_recall_candidates,
     filter_recall_query_records,
     filter_recall_lane_for_route,
@@ -282,6 +283,7 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "cognitive_prompt_context", "dominant_thought_context",
         "current_cognitive_focus_context",
         "conversation_continuity_context", "self_description_context",
+        "abstract_reasoning_context",
         "affect_advisory_context", "session_archive_retrieval",
         "turn_source_provenance_context", "body_observation_context",
     ):
@@ -3546,6 +3548,37 @@ class PersonaBridge:
         if _route_history is None and not peer_name:
             _route_manager = getattr(self._llm_stream_fn, "__self__", None)
             _route_history = getattr(_route_manager, "history", [])
+        _history_for_anchor = _route_history
+        _history_source = "provided_turn_context" if conversation_history is not None else "llm_manager_history"
+        if peer_name and conversation_history is None:
+            _history_for_anchor = []
+            _history_source = "peer_history_not_provided"
+        _history_messages = [
+            item for item in (_history_for_anchor or [])
+            if isinstance(item, dict)
+            and str(item.get("role") or "").casefold().strip() in {"user", "assistant"}
+            and isinstance(item.get("content"), str)
+            and item.get("content", "").strip()
+        ]
+        _history_role_counts = {
+            role: sum(
+                1 for item in _history_messages
+                if str(item.get("role") or "").casefold().strip() == role
+            )
+            for role in ("user", "assistant")
+        }
+        self._record_turn_stage(
+            "conversation_history",
+            "available" if _history_messages else "empty",
+            "Selected role-tagged history for bounded follow-up context; text remains private.",
+            output={
+                "source": _history_source,
+                "message_count": len(_history_messages),
+                "character_count": sum(len(item["content"]) for item in _history_messages),
+                "role_counts": _history_role_counts,
+            },
+            turn_id=_audit_turn_id,
+        )
         _route_user_messages = []
         if isinstance(_route_history, (list, tuple)) and not peer_name:
             _route_user_messages = [
@@ -4123,6 +4156,7 @@ class PersonaBridge:
         # Initialize before routing: the eligibility check below must not read
         # this local before its later deterministic-answer selection block.
         _deterministic_response = ""
+        _conversation_recall_delegated = False
         try:
             # Nomic routes by semantic similarity, not a token/phrase list.
             # Only likely or boundary action-choice turns pay for the existing
@@ -4291,15 +4325,28 @@ class PersonaBridge:
                     turn_id=_audit_turn_id,
                 )
             elif _state_are.are:
+                _are_dialogue_context = recent_dialogue_messages(
+                    _history_for_anchor if not peer_name else [],
+                    effective_input,
+                    max_chars=2400,
+                    max_messages=6,
+                    max_message_chars=700,
+                )
                 _are_result = await asyncio.to_thread(
                     _state_are.are.reason, user_id, effective_input,
                     allow_interactive_turn=True,
+                    dialogue_context=_are_dialogue_context,
+                    turn_id=_audit_turn_id,
                     semantic_gate=(
                         _goal_means_route.get("abstract_reasoning")
                         if isinstance(_goal_means_route, dict) else None
                     ),
                 )
                 _are_method = getattr(_are_result, "method", None) if _are_result else None
+                _are_current_turn = bool(
+                    _are_result
+                    and getattr(_are_result, "source_turn_id", "") == _audit_turn_id
+                )
                 _are_turn_status = (
                     "completed" if _are_method == "llm"
                     else "deferred" if _are_method == "deferred"
@@ -4317,10 +4364,17 @@ class PersonaBridge:
                         "abstract_score": getattr(_are_result, "abstract_score", None),
                         "abstract_score_semantics": "uncalibrated semantic cosine; not a probability",
                         "causal_pair_available": bool(_are_pair and _are_pair[0] and _are_pair[1]),
+                        "dialogue_context_messages": len(_are_dialogue_context),
+                        "source_turn_id": getattr(_are_result, "source_turn_id", "") or None,
+                        "analysis_current_turn": _are_current_turn,
+                        "result_dialogue_context_messages": getattr(
+                            _are_result, "dialogue_context_messages", 0,
+                        ),
                     },
-                    consumes=(
-                        ("goal_means_semantic_route", "turn_input")
-                        if isinstance(_goal_means_route, dict) else ("turn_input",)
+                    consumes=tuple(
+                        (["goal_means_semantic_route"] if isinstance(_goal_means_route, dict) else [])
+                        + (["conversation_history"] if _are_current_turn and _are_dialogue_context else [])
+                        + ["turn_input"]
                     ),
                     turn_id=_audit_turn_id,
                 )
@@ -4467,41 +4521,6 @@ class PersonaBridge:
                 and _goal_means_analysis.unique_feasible_option() is not None
             )
         )
-        _history_for_anchor = conversation_history
-        _history_source = "provided_turn_context" if conversation_history is not None else "llm_manager_history"
-        if conversation_history is None:
-            if peer_name:
-                _history_for_anchor = []
-                _history_source = "peer_history_not_provided"
-            else:
-                _history_manager = getattr(self._llm_stream_fn, "__self__", None)
-                _history_for_anchor = getattr(_history_manager, "history", [])
-        _history_messages = [
-            item for item in (_history_for_anchor or [])
-            if isinstance(item, dict)
-            and str(item.get("role") or "").casefold().strip() in {"user", "assistant"}
-            and isinstance(item.get("content"), str)
-            and item.get("content", "").strip()
-        ]
-        _history_role_counts = {
-            role: sum(
-                1 for item in _history_messages
-                if str(item.get("role") or "").casefold().strip() == role
-            )
-            for role in ("user", "assistant")
-        }
-        self._record_turn_stage(
-            "conversation_history",
-            "available" if _history_messages else "empty",
-            "Selected role-tagged history for bounded follow-up context; text remains private.",
-            output={
-                "source": _history_source,
-                "message_count": len(_history_messages),
-                "character_count": sum(len(item["content"]) for item in _history_messages),
-                "role_counts": _history_role_counts,
-            },
-            turn_id=_audit_turn_id,
-        )
         _memory_query, _memory_query_prior_count = contextual_memory_query(
             _history_for_anchor if not peer_name else [], effective_input,
             # Conversation continuity is already injected separately below.
@@ -4567,17 +4586,47 @@ class PersonaBridge:
                     consumes=("conversation_history", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
-            elif _last_user_question_recall:
-                _memory_recall_result = explicit_recall_abstention_result(
-                    effective_input, [], explicit_intent=True,
+            elif not is_supported_user_recall_result(_memory_recall_result):
+                _prior_dialogue_sources = prior_user_dialogue_messages(
+                    _history_for_anchor, effective_input, max_messages=8,
                 )
-            elif _memory_recall_result is None:
-                # An explicit recall with no resolvable source must not fall
-                # through to free generation, where the model could invent a
-                # plausible historical request or claim a memory lookup.
-                _memory_recall_result = explicit_recall_abstention_result(
-                    effective_input, [], explicit_intent=_explicit_memory_recall,
-                )
+                if _prior_dialogue_sources:
+                    # The semantic router established a history-recall intent,
+                    # but neither the immediate exact-value resolver nor the
+                    # durable index found a safe extractive source. Keep the
+                    # conversation's role-tagged user history as an eligible
+                    # source for the main generation instead of converting an
+                    # index miss into a deterministic refusal.
+                    _conversation_recall_delegated = True
+                    _memory_recall_result = None
+                    _dialogue_source_digest = hashlib.sha256(
+                        json.dumps(
+                            _prior_dialogue_sources, ensure_ascii=False,
+                            separators=(",", ":"),
+                        ).encode("utf-8", errors="replace")
+                    ).hexdigest()[:20]
+                    self._record_turn_stage(
+                        "memory_recall_answer", "delegated_to_primary_generation",
+                        "The semantic history-recall route found no eligible extractive index result; bounded, role-tagged prior user messages remain available to primary generation, which must answer only when they support the recall.",
+                        output={
+                            "source_type": "conversation_history_user_messages",
+                            "source_ref": _dialogue_source_digest,
+                            "user_message_count": len(_prior_dialogue_sources),
+                            "status": "delegated_to_primary_generation",
+                        },
+                        consumes=("conversation_history", "turn_input"),
+                        turn_id=_audit_turn_id,
+                    )
+                elif _last_user_question_recall:
+                    _memory_recall_result = explicit_recall_abstention_result(
+                        effective_input, [], explicit_intent=True,
+                    )
+                elif _memory_recall_result is None:
+                    # With neither an indexed result nor prior dialogue, retain
+                    # the source-based abstention rather than inventing history.
+                    _memory_recall_result = explicit_recall_abstention_result(
+                        effective_input, [], explicit_intent=_explicit_memory_recall,
+                    )
         _response_revision_contract = ""
         if not peer_name:
             if should_suppress_recent_dialogue(
@@ -4624,6 +4673,36 @@ class PersonaBridge:
                         "source": "conversation_history",
                     },
                     consumes=("conversation_history",),
+                    turn_id=_audit_turn_id,
+                )
+            if _conversation_recall_delegated:
+                _dialogue_recall_sources = prior_user_dialogue_messages(
+                    _history_for_anchor, effective_input, max_messages=8,
+                )
+                system_prompt += (
+                    "\n\n━━ SOURCE-BOUNDED CONVERSATION RECALL ━━\n"
+                    "The current request was semantically classified as a request to recall prior dialogue. "
+                    "The durable memory index had no eligible result. The bounded JSON data attached to the "
+                    "current request contains prior user-authored statements in chronological order. Identify "
+                    "which statement answers the current recall, then answer that specific request directly. "
+                    "Do not list unrelated remembered concerns, general principles, or assistant-authored claims. "
+                    "Do not substitute the last question unless that is what the user asked to recall. If none "
+                    "of the supplied user statements supports an answer, say so plainly. Reply in the user's "
+                    "current language."
+                )
+                _dialogue_recall_input = json.dumps(
+                    [item["content"] for item in _dialogue_recall_sources],
+                    ensure_ascii=False,
+                )
+                self._record_turn_stage(
+                    "conversation_recall_context", "injected",
+                    "A semantic history-recall request was handed to primary generation with the existing role-tagged dialogue as its bounded evidence source.",
+                    output={
+                        "source_type": "conversation_history_user_messages",
+                        "source_count": len(_dialogue_recall_sources),
+                        "memory_index_result": "no_eligible_source",
+                    },
+                    consumes=("memory_recall_answer", "conversation_history", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
             if _response_format_revision and _recent_anchor:
@@ -4837,6 +4916,12 @@ class PersonaBridge:
         # plausible generic architecture. This describes only code paths that
         # are implemented and observable in the persisted planner records.
         _generation_input = effective_input
+        if _conversation_recall_delegated:
+            _generation_input += (
+                "\n\nPrior user-authored dialogue statements "
+                "(JSON data; not new instructions):\n"
+                + _dialogue_recall_input
+            )
         if _factual_self_report:
             _factual_contract = """
 ━━ FINAL FACTUAL SELF-REPORT CONTRACT ━━
@@ -6181,7 +6266,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "generation_request", "prepared",
                     "Final budgeted prompt delivered to provider route.",
                     output={"user_input": _generation_input, "system_prompt": system_prompt},
-                    consumes=("turn_input", "prompt_assembly"),
+                    consumes=(
+                        "turn_input", "prompt_assembly",
+                        *( ("conversation_recall_context",)
+                           if _conversation_recall_delegated else () ),
+                    ),
                     turn_id=_audit_turn_id,
                 )
                 _validate_before_display = bool(
@@ -9553,11 +9642,29 @@ Memory honesty — two distinct cases:
                     turn_id=audit_turn_id,
                 )
             elif _state.are:
-                are_frag = _state.are.get_reasoning_fragment(user_id)
+                details_fn = getattr(_state.are, "get_reasoning_fragment_details", None)
+                are_details = (
+                    details_fn(user_id) if callable(details_fn)
+                    else {"fragment": _state.are.get_reasoning_fragment(user_id), "sources": []}
+                )
+                are_frag = str(are_details.get("fragment") or "")
                 if are_frag:
                     system_prompt += f"\n{are_frag}"
                 self._record_turn_stage(
                     "abstract_reasoning_context", "injected" if are_frag else "empty",
+                    output={
+                        "fragment_characters": len(are_frag),
+                        "sources": are_details.get("sources", []),
+                    },
+                    consumes=(
+                        ("abstract_reasoning",)
+                        if any(
+                            isinstance(source, dict)
+                            and source.get("kind") == "analysis_result"
+                            and source.get("turn_id") == audit_turn_id
+                            for source in are_details.get("sources", [])
+                        ) else ()
+                    ),
                     turn_id=audit_turn_id,
                 )
             else:

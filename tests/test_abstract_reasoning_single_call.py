@@ -74,6 +74,53 @@ def test_abstract_reasoning_gets_all_three_outputs_from_one_llm_call():
     assert result.causal_pair == ("", "")
 
 
+def test_abstract_reasoning_receives_bounded_role_tagged_dialogue_and_turn_provenance():
+    response = {
+        "core_concept": "cultural interpretation",
+        "components": ["language", "context"],
+        "best_analogy_domain": "language",
+        "structural_mapping": "Meaning depends on relations in context.",
+        "confidence": 0.61,
+        "derived_insight": "Do not assume emotional terms map identically across cultures.",
+        "open_question": "Which distinctions does the speaker intend?",
+        "causal_antecedent": "",
+        "causal_consequent": "",
+        "prompt_note": "Preserve the user's cultural framing.",
+    }
+    llm = _LLM(json.dumps(response))
+    engine = AbstractReasoningEngine(_Organism(), llm)
+    history = [
+        {"role": "user", "content": "People from different language cultures interpret feelings differently."},
+        {"role": "assistant", "content": "We should preserve each speaker's distinctions."},
+    ]
+
+    with patch("core.llm_scheduler.llm_scheduler.is_busy", return_value=False), \
+         patch.object(engine, "_score_abstractness", return_value=0.8):
+        result = engine.reason(
+            "user-1", "How does that affect your account of emotions?",
+            allow_interactive_turn=True, semantic_gate={"route": "analyze"},
+            dialogue_context=history, turn_id="turn-followup-1",
+        )
+
+    assert result is not None and result.method == "llm"
+    assert len(llm.calls) == 1
+    prompt, _kwargs = llm.calls[0]
+    assert "User: People from different language cultures" in prompt
+    assert "Lumina: We should preserve each speaker's distinctions." in prompt
+    assert "current message has priority" in prompt
+    assert "Prior Lumina statements are conversational context, not verified facts" in prompt
+    assert result.source_turn_id == "turn-followup-1"
+    assert result.dialogue_context_messages == 2
+
+    details = engine.get_reasoning_fragment_details("user-1")
+    assert details["sources"] == [{
+        "kind": "analysis_result",
+        "turn_id": "turn-followup-1",
+        "dialogue_context_messages": 2,
+        "age_seconds": details["sources"][0]["age_seconds"],
+    }]
+
+
 def test_abstract_reasoning_clamps_bad_confidence_and_bounds_fields():
     response = {
         "core_concept": "x" * 200,
@@ -180,6 +227,45 @@ def test_cooldown_defers_new_topic_instead_of_using_default_analogy():
     assert result.prompt_fragment == ""
     assert llm.calls == []
     apply_effects.assert_not_called()
+
+
+def test_interactive_same_message_with_changed_dialogue_reanalyzes_context():
+    response = {
+        "core_concept": "contextual meaning",
+        "components": [],
+        "best_analogy_domain": "language",
+        "structural_mapping": "",
+        "confidence": 0.5,
+        "derived_insight": "Context changes interpretation.",
+        "open_question": "",
+        "causal_antecedent": "",
+        "causal_consequent": "",
+        "prompt_note": "",
+    }
+    llm = _LLM(json.dumps(response))
+    engine = AbstractReasoningEngine(_Organism(), llm)
+    prompt_text = "How does that relate to emotion?"
+
+    with patch("core.llm_scheduler.llm_scheduler.is_busy", return_value=False), \
+         patch.object(engine, "_score_abstractness", return_value=0.8):
+        first = engine.reason(
+            "user-1", prompt_text, allow_interactive_turn=True,
+            dialogue_context=[{"role": "user", "content": "Feelings differ by culture."}],
+            turn_id="turn-1",
+        )
+        second = engine.reason(
+            "user-1", prompt_text, allow_interactive_turn=True,
+            dialogue_context=[{"role": "user", "content": "Now we discuss memory."}],
+            turn_id="turn-2",
+        )
+
+    assert first is not None and first.source_turn_id == "turn-1"
+    assert second is not None and second.method == "llm"
+    assert second.source_turn_id == "turn-2"
+    assert second.dialogue_context_messages == 1
+    assert len(llm.calls) == 2
+    assert "Feelings differ by culture." in llm.calls[0][0]
+    assert "Now we discuss memory." in llm.calls[1][0]
 
 
 def test_short_social_question_does_not_start_an_abstract_reasoning_call():

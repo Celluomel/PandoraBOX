@@ -576,6 +576,18 @@ def test_current_focus_contract_is_a_prompt_assembly_dependency():
     assert dependencies == ("turn_input", "current_cognitive_focus_context")
 
 
+def test_abstract_reasoning_context_is_a_prompt_assembly_dependency():
+    dependencies = _prompt_assembly_dependencies({
+        "abstract_reasoning_context": {
+            "status": "injected",
+            "output_fingerprint": "1" * 64,
+            "output_quality": "present",
+        },
+    })
+
+    assert dependencies == ("turn_input", "abstract_reasoning_context")
+
+
 def test_prompt_fallback_does_not_claim_to_consume_partial_context():
     dependencies = _prompt_assembly_dependencies({
         "prompt_context_build": {"status": "failed"},

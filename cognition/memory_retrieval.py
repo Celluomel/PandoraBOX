@@ -1051,6 +1051,39 @@ def recent_dialogue_message_source_result(
     return None
 
 
+def prior_user_dialogue_messages(
+    history: Sequence[dict], current_input: str = "", *, max_messages: int = 24,
+) -> list[dict[str, str]]:
+    """Return bounded prior user-authored messages from role-tagged dialogue.
+
+    This is a provenance-preserving fallback source for a semantically routed
+    history-recall turn when the durable index has no eligible record. It does
+    not decide which message answers the query; generation must resolve that
+    from the supplied dialogue and abstain if the source is insufficient.
+    """
+    if not isinstance(history, (list, tuple)):
+        return []
+    limit = max(0, int(max_messages))
+    if limit == 0:
+        return []
+    recent = list(history)[-limit:]
+    normalized_current = " ".join(str(current_input or "").casefold().split())
+    if recent and isinstance(recent[-1], dict):
+        last = recent[-1]
+        if (
+            str(last.get("role") or "").casefold().strip() == "user"
+            and " ".join(str(last.get("content") or "").casefold().split()) == normalized_current
+        ):
+            recent.pop()
+    return [
+        {"role": "user", "content": str(item.get("content") or "").strip()[:800]}
+        for item in recent
+        if isinstance(item, dict)
+        and str(item.get("role") or "").casefold().strip() == "user"
+        and str(item.get("content") or "").strip()
+    ][-limit:]
+
+
 def recent_dialogue_last_question_source_result(
     history: Sequence[dict], current_input: str = "", *, max_messages: int = 24,
     semantically_question_candidates: set[str] | None = None,

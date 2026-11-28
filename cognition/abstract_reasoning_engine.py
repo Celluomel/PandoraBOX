@@ -39,6 +39,7 @@ Design principles:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -82,6 +83,8 @@ class ReasoningResult:
     reason_code:    str       = ""
     completion_status: str    = "unverified"
     completion_verified: bool = False
+    source_turn_id: str       = ""
+    dialogue_context_messages: int = 0
 
 
 class AbstractReasoningEngine:
@@ -106,6 +109,7 @@ class AbstractReasoningEngine:
         self._continuity_cache: Dict[str, ReasoningResult] = {}
         self._last_run: Dict[str, float] = {}           # user_id → timestamp
         self._last_input: Dict[str, str] = {}            # prevents cross-topic reuse
+        self._last_dialogue_fingerprint: Dict[str, str] = {}
 
         # Domain analogy library — pairs (domain, structural pattern)
         # PandoraBOX draws from these when mapping abstract concepts
@@ -131,6 +135,8 @@ class AbstractReasoningEngine:
     def reason(
         self, user_id: str, user_text: str, *, allow_interactive_turn: bool = False,
         semantic_gate: Optional[Dict[str, Any]] = None,
+        dialogue_context: Optional[List[Dict[str, str]]] = None,
+        turn_id: str = "",
     ) -> Optional[ReasoningResult]:
         """
         Run abstract reasoning on user_text if the topic warrants it.
@@ -156,23 +162,30 @@ class AbstractReasoningEngine:
 
         # ── Cooldown check ────────────────────────────────────────────────
         now = time.time()
+        dialogue_fingerprint = self._dialogue_fingerprint(dialogue_context)
         with self._lock:
             last = self._last_run.get(user_id, 0.0)
             last_input = self._last_input.get(user_id, "")
+            last_dialogue_fingerprint = self._last_dialogue_fingerprint.get(user_id, "")
         if now - last < ARE_COOLDOWN_S:
-            if " ".join(user_text.casefold().split()) == last_input:
+            if (
+                " ".join(user_text.casefold().split()) == last_input
+                and dialogue_fingerprint == last_dialogue_fingerprint
+            ):
                 with self._lock:
                     result = self._cache.get(user_id) or self._continuity_cache.get(user_id)
                     if result is not None:
                         self._cache[user_id] = result
                     return result
-            # Do not spend another LLM call or invent a keyword-selected
-            # analogy during cooldown. Preserve the prior result as continuity.
-            with self._lock:
-                previous = self._cache.pop(user_id, None)
-                if previous is not None:
-                    self._continuity_cache[user_id] = previous
-            return self._deferred_result(user_id, abstract_score, "per_user_cooldown")
+            if not allow_interactive_turn:
+                # Background work remains rate-limited. A visible, newly
+                # authorized user turn must be analyzed against its own input
+                # and dialogue instead of inheriting stale reasoning.
+                with self._lock:
+                    previous = self._cache.pop(user_id, None)
+                    if previous is not None:
+                        self._continuity_cache[user_id] = previous
+                return self._deferred_result(user_id, abstract_score, "per_user_cooldown")
 
         # ── Try LLM run ───────────────────────────────────────────────────
         result = None
@@ -185,6 +198,7 @@ class AbstractReasoningEngine:
                 result = self._llm_reason(
                     user_id, user_text, abstract_score,
                     allow_interactive_turn=allow_interactive_turn,
+                    dialogue_context=dialogue_context,
                 )
                 if result is None:
                     with self._lock:
@@ -207,6 +221,7 @@ class AbstractReasoningEngine:
                             # cooldown path cannot resurrect that stale result
                             # as if it belonged to this failed analysis.
                             self._last_input.pop(user_id, None)
+                            self._last_dialogue_fingerprint.pop(user_id, None)
                     return result
             else:
                 defer_reason = "llm_unavailable"
@@ -221,6 +236,8 @@ class AbstractReasoningEngine:
             return self._deferred_result(user_id, abstract_score, defer_reason)
 
         # ── Side effects ──────────────────────────────────────────────────
+        result.source_turn_id = str(turn_id or "")
+        result.dialogue_context_messages = len(dialogue_context or [])
         self._apply_side_effects(result)
 
         # ── Cache ─────────────────────────────────────────────────────────
@@ -231,6 +248,7 @@ class AbstractReasoningEngine:
             self._cache[user_id]    = result
             self._last_run[user_id] = now
             self._last_input[user_id] = " ".join(user_text.casefold().split())
+            self._last_dialogue_fingerprint[user_id] = dialogue_fingerprint
 
         logger.debug(
             f"🧠 ARE [{result.method}] score={abstract_score:.2f} "
@@ -239,17 +257,42 @@ class AbstractReasoningEngine:
         )
         return result
 
+    @staticmethod
+    def _dialogue_fingerprint(dialogue_context: Optional[List[Dict[str, str]]]) -> str:
+        """Hash bounded role-tagged context so cooldown cannot reuse stale analysis."""
+        normalized = []
+        for item in (dialogue_context or [])[-6:]:
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "").casefold().strip()
+            content = item.get("content")
+            if role in {"user", "assistant"} and isinstance(content, str):
+                normalized.append((role, " ".join(content[:700].split())))
+        payload = json.dumps(normalized, ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
     def get_reasoning_fragment(self, user_id: str) -> str:
         """
         Return current reasoning plus explicitly subordinate prior context.
         """
+        return self.get_reasoning_fragment_details(user_id)["fragment"]
+
+    def get_reasoning_fragment_details(self, user_id: str) -> Dict[str, Any]:
+        """Return prompt text with non-sensitive source and freshness metadata."""
         with self._lock:
             result = self._cache.get(user_id)
             previous = self._continuity_cache.get(user_id)
         now = time.time()
         parts = []
+        sources = []
         if result and result.prompt_fragment and now - result.timestamp <= 30:
             parts.append(result.prompt_fragment)
+            sources.append({
+                "kind": "analysis_result",
+                "turn_id": result.source_turn_id or None,
+                "dialogue_context_messages": result.dialogue_context_messages,
+                "age_seconds": max(0.0, round(now - result.timestamp, 3)),
+            })
         if previous and previous is not result and now - previous.timestamp <= 120:
             parts.append(
                 "[Previous-turn abstract context - continuity only]\n"
@@ -258,7 +301,13 @@ class AbstractReasoningEngine:
                 "replace or override the current message's primary goal, facts, "
                 "or material prerequisites."
             )
-        return "\n".join(parts)
+            sources.append({
+                "kind": "prior_continuity",
+                "turn_id": previous.source_turn_id or None,
+                "dialogue_context_messages": previous.dialogue_context_messages,
+                "age_seconds": max(0.0, round(now - previous.timestamp, 3)),
+            })
+        return {"fragment": "\n".join(parts), "sources": sources}
 
     def record_outcome(self, user_id: str, ai_response: str) -> Dict[str, Any]:
         """
@@ -325,9 +374,10 @@ class AbstractReasoningEngine:
     def _llm_reason(
         self, user_id: str, text: str, abstract_score: float, *,
         allow_interactive_turn: bool = False,
+        dialogue_context: Optional[List[Dict[str, str]]] = None,
     ) -> Optional[ReasoningResult]:
         """
-        Run one structured, history-free inference for all reasoning fields.
+        Run one structured inference with bounded, role-tagged dialogue context.
         Returns an explicit deferred/failed result when no usable inference
         can be attributed to this analysis attempt.
         """
@@ -350,9 +400,24 @@ class AbstractReasoningEngine:
                 f"  {domain}: {pattern}"
                 for domain, pattern in self._analogy_seeds
             )
+            dialogue = []
+            for item in (dialogue_context or [])[-6:]:
+                if not isinstance(item, dict):
+                    continue
+                role = str(item.get("role") or "").casefold().strip()
+                content = item.get("content")
+                if role not in {"user", "assistant"} or not isinstance(content, str):
+                    continue
+                content = content.strip()[:700]
+                if content:
+                    dialogue.append(f"{'User' if role == 'user' else 'Lumina'}: {content}")
+            dialogue_context_text = "\n".join(dialogue)[:2400] or "none"
             prompt = f"""Analyze this abstract/conceptual message in one pass. Keep every claim tied to the message and supplied context; an analogy is illustrative, not evidence of causality.
+Use the recent dialogue only to resolve references and preserve the user's current topic. The current message has priority. Prior Lumina statements are conversational context, not verified facts; do not repeat unsupported claims from them.
 
 Message: "{text}"
+Recent role-tagged dialogue (oldest to newest):
+{dialogue_context_text}
 Semantic memory context: {mem_context[:500] if mem_context else 'none'}
 World model context: {wm_context[:300] if wm_context else 'none'}
 Candidate analogy domains and patterns:

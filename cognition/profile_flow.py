@@ -50,6 +50,15 @@ _HISTORY_RECALL_EXAMPLES = (
     "Was habe ich zuvor über das Erinnern an unsere Gespräche gesagt?",
     "Rufe meine Aussage aus einem früheren Gespräch über das Gedächtnis ab.",
     "Was habe ich in unseren früheren Unterhaltungen zur Erinnerung gesagt? Suche meine damalige Aussage.",
+    "What did I ask you to avoid assuming?",
+    "What instruction did I give you about assumptions to avoid?",
+    "Remind me what I asked you not to assume.",
+    "Qu'est-ce que je t'ai demandé de ne pas supposer ?",
+    "¿Qué te pedí que no asumieras?",
+    "Recuérdame qué te pedí que no asumieras.",
+    "¿Qué supuesto te pedí que evitaras?",
+    "Qual premissa pedi que você não assumisse?",
+    "Welche Annahme sollte ich dich vermeiden lassen?",
 )
 _LAST_USER_QUESTION_EXAMPLES = (
     "What was the last question I asked you? Quote it exactly from our conversation.",
@@ -66,6 +75,13 @@ _OTHER_HISTORY_RECALL_EXAMPLES = (
     "Rappelle-moi le sujet dont nous parlions avant, pas une question précise.",
     "¿Qué tema tratamos anteriormente? Resume la conversación.",
     "Was habe ich zuletzt gesagt? Wiederhole meine letzte Nachricht, auch wenn sie keine Frage war.",
+    "What instruction did I give you about assumptions to avoid?",
+    "What did I ask you not to assume?",
+    "Which idea or distinction did I ask you to preserve?",
+    "Qu'est-ce que je t'ai demandé de ne pas supposer ?",
+    "¿Qué te pedí que no asumieras?",
+    "Qual premissa pedi que você não assumisse?",
+    "Welche Annahme sollte ich dich vermeiden lassen?",
 )
 _GENERAL_MEMORY_PROFILE_EXAMPLES = (
     "Explain conceptually how a user profile can be built from conversation exchanges.",
