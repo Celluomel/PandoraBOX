@@ -701,8 +701,9 @@ def _should_schedule_semantic_review_post_response(
     peer_name: str | None,
     state_signaled_depth_turn: bool,
     affect_self_integration_query: bool = False,
+    affect_self_evidence_query: bool = False,
 ) -> bool:
-    """Schedule advisory review for depth or affect-integration answers only."""
+    """Schedule non-blocking review for depth and evidence-grounded affect reports."""
     return bool(
         response_present
         and not generation_failed
@@ -710,7 +711,11 @@ def _should_schedule_semantic_review_post_response(
         and not deterministic_affect_report
         and not deterministic_planner_answer
         and not peer_name
-        and (state_signaled_depth_turn or affect_self_integration_query)
+        and (
+            state_signaled_depth_turn
+            or affect_self_integration_query
+            or affect_self_evidence_query
+        )
     )
 
 
@@ -3332,9 +3337,9 @@ class PersonaBridge:
         audit_token = _set_audit_turn_id(turn_id)
         try:
             from cognition.semantic_response_validation import review_response
-            affect_evidence_review = (
-                str(evidence_scope or "") == "affect_self_integration"
-            )
+            affect_evidence_review = str(evidence_scope or "") in {
+                "affect_self_integration", "affect_self_evidence",
+            }
             bounded_evidence = (
                 str(evidence_context or "")[:4000]
                 if affect_evidence_review else ""
@@ -3392,7 +3397,15 @@ class PersonaBridge:
                 "Post-response model review; not independent verification and never an answer gate.",
                 output=output,
                 consumes=(
-                    ("response_finalization", "turn_input", "affect_self_integration_context", "affective_state")
+                    (
+                        "response_finalization", "turn_input",
+                        (
+                            "affect_self_integration_context"
+                            if str(evidence_scope or "") == "affect_self_integration"
+                            else "affect_self_report_context"
+                        ),
+                        "affective_state",
+                    )
                     if affect_evidence_review else
                     ("response_finalization", "turn_input")
                 ),
@@ -3401,21 +3414,35 @@ class PersonaBridge:
             self._record_semantic_validation_summary(
                 turn_id, advisory_status, review,
             )
-            # Surface only a clear relevance/contract concern on the next
-            # prompt. A reviewer uncertainty or unsupported factual claim is
-            # not treated as proof that the delivered answer was wrong.
-            if status == "needs_revision" and (
-                review.get("relevant") is False
-                or review.get("contract_compliant") is False
-            ):
-                note = (
-                    "A post-response semantic review flagged a possible relevance or explicit-constraint issue "
-                    "in the prior answer. This is an unverified advisory; re-check the original request and "
-                    "available evidence before correcting it."
-                )
-                with self._reflection_lock:
-                    if self._reflection_epochs.get(user_id, reflection_epoch) == reflection_epoch:
-                        self._reflection_results[user_id] = (reflection_epoch, note)
+            # Surface a bounded advisory on the next turn. The reviewer never
+            # retracts or replaces delivery, and its evidence judgment remains
+            # unverified until checked against the originating source again.
+            if status == "needs_revision":
+                if affect_evidence_review and review.get("evidence_support") in {
+                    "unsupported", "partially_supported", "insufficient_evidence",
+                }:
+                    note = (
+                        "A post-response evidence review flagged the prior affect self-report as "
+                        "unsupported or only partly supported by that turn's structured snapshot. "
+                        "This is an unverified advisory, not proof the reviewer is correct. On a "
+                        "follow-up, re-check the recorded channel values and event receipts, and "
+                        "separate them from interpretation; the already delivered answer was not changed."
+                    )
+                elif (
+                    review.get("relevant") is False
+                    or review.get("contract_compliant") is False
+                ):
+                    note = (
+                        "A post-response semantic review flagged a possible relevance or explicit-constraint issue "
+                        "in the prior answer. This is an unverified advisory; re-check the original request and "
+                        "available evidence before correcting it."
+                    )
+                else:
+                    note = ""
+                if note:
+                    with self._reflection_lock:
+                        if self._reflection_epochs.get(user_id, reflection_epoch) == reflection_epoch:
+                            self._reflection_results[user_id] = (reflection_epoch, note)
             return {"status": "completed" if status in {"passed", "needs_revision"} else status}
         except Exception as exc:
             self._record_turn_stage(
@@ -6835,6 +6862,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     or displayed_cognitive_trace is not None
                 ),
                 affect_self_integration_query=_affect_self_integration_query,
+                affect_self_evidence_query=_affect_self_evidence_query,
             )
             _semantic_status = (
                 "scheduled_post_response" if _semantic_review_post_response
@@ -6847,7 +6875,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 consumes=(_response_source_stage, "turn_input"),
                 turn_id=_audit_turn_id,
             )
-            if _semantic_review_post_response and _affect_self_integration_query:
+            if _semantic_review_post_response and (
+                _affect_self_integration_query or _affect_self_evidence_query
+            ):
                 # Send only the structured affect evidence that grounded this
                 # answer to the asynchronous advisor. Do not forward the full
                 # private prompt or unrelated memory/profile context.
@@ -6862,7 +6892,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _semantic_validation_context = (
                         marker + "\n" + evidence_block
                     )[:4000]
-                    _semantic_validation_evidence_scope = "affect_self_integration"
+                    _semantic_validation_evidence_scope = (
+                        "affect_self_integration"
+                        if _affect_self_integration_query
+                        else "affect_self_evidence"
+                    )
         elif raw_response.strip() and not _generation_failed and _deterministic_affect_report:
             _semantic_status = "passed_deterministic_source_projection"
             self._record_turn_stage(

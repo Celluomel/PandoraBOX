@@ -1010,6 +1010,12 @@ def test_affect_integration_answer_gets_only_post_response_advisory_review():
         **common, affect_self_integration_query=False,
     ) is False
     assert _should_schedule_semantic_review_post_response(
+        **common, affect_self_evidence_query=True,
+    ) is True
+    assert _should_schedule_semantic_review_post_response(
+        **common, affect_self_evidence_query=False,
+    ) is False
+    assert _should_schedule_semantic_review_post_response(
         **{**common, "deterministic_affect_report": True},
         affect_self_integration_query=True,
     ) is False

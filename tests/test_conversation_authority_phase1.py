@@ -320,6 +320,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             "repair": "The modeled channels are elevated; no recorded event establishes their cause.",
         })
         bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-affect-evidence"
         original_answer = "I felt relief because the connection succeeded."
         evidence = (
             "AFFECT SELF-REPORT EVIDENCE\n"
@@ -335,7 +336,10 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
 
         self.assertEqual(result, {"status": "completed"})
         self.assertIn(evidence, manager.last_prompt)
-        self.assertTrue(manager.last_kwargs["require_evidence_support"])
+        self.assertIn(
+            "evidence support is mandatory even for social or subjective wording",
+            manager.last_prompt,
+        )
         self.assertIn("Do not infer an event or cause", manager.last_prompt)
         self.assertEqual(original_answer, "I felt relief because the connection succeeded.")
         receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
@@ -351,6 +355,54 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
                 {"stage": "response_finalization", "fingerprint": None},
                 {"stage": "turn_input", "fingerprint": None},
                 {"stage": "affect_self_integration_context", "fingerprint": None},
+                {"stage": "affective_state", "fingerprint": None},
+            ],
+        )
+
+    def test_affect_self_evidence_review_flags_unsupported_claim_for_next_turn_only(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "mixed",
+            "evidence_support": "unsupported",
+            "contract_compliant": True,
+            "material_issues": ["No event receipt supports the asserted cause."],
+            "repair": "The channel levels are recorded; no cause is recorded.",
+        })
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-affect-self-report"
+        original_answer = "I feel relief because a difficult task just succeeded."
+        evidence = (
+            "AFFECT SELF-REPORT EVIDENCE\n"
+            "Affect channels: relief=0.70, curiosity=0.80\n"
+            "Latest recorded affect-changing appraisal: none recorded."
+        )
+
+        result = bridge.run_deferred_semantic_validation(
+            "Tell me more about your emotions.", original_answer, "fred",
+            turn_id="turn-affect-self-report", reflection_epoch=3,
+            evidence_context=evidence, evidence_scope="affect_self_evidence",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertEqual(manager.calls, 1)
+        self.assertIn(evidence, manager.last_prompt)
+        self.assertIn(
+            "evidence support is mandatory even for social or subjective wording",
+            manager.last_prompt,
+        )
+        self.assertEqual(original_answer, "I feel relief because a difficult task just succeeded.")
+        note = bridge._reflection_results["fred"][1]
+        self.assertIn("unsupported or only partly supported", note)
+        self.assertIn("unverified advisory", note)
+        receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
+        self.assertEqual(receipt["status"], "flagged_advisory")
+        self.assertIs(receipt["output_summary"]["response_replaced"], False)
+        self.assertEqual(
+            receipt["consumes"],
+            [
+                {"stage": "response_finalization", "fingerprint": None},
+                {"stage": "turn_input", "fingerprint": None},
+                {"stage": "affect_self_report_context", "fingerprint": None},
                 {"stage": "affective_state", "fingerprint": None},
             ],
         )
