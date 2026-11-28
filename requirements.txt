@@ -100,6 +100,8 @@ pandas<2.0
 transformers>=4.43.0,<=4.46.2
 # Public ADE20K / COCO-Stuff dataset streaming for the optional segmentation training pipeline.
 datasets>=2.20.0,<5.0.0
+# NumPy remains <2 for the pinned Coqui stack; PyArrow 26 now requires NumPy 2.
+pyarrow>=21.0.0,<26.0.0
 coqui-tts==0.25.3
 # Installed together with torch by start.bat/setup.sh so versions stay matched.
 librosa>=0.10.0
