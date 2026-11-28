@@ -51,6 +51,41 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("stop_brain_api_server", calls)
         self.assertIn("parse_args([])", source)
 
+    def test_headless_chat_passes_advisory_review_metadata_to_deferred_scheduler(self):
+        tree = ast.parse((ROOT / "brain.py").read_text(encoding="utf-8"))
+        chat = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "chat"
+        )
+        scheduler_calls = [
+            node for node in ast.walk(chat)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "schedule_deferred_cognitive_stages"
+        ]
+        self.assertEqual(len(scheduler_calls), 2)
+        for call in scheduler_calls:
+            keyword_values = {keyword.arg: keyword.value for keyword in call.keywords}
+            self.assertEqual(
+                {"semantic_validation", "semantic_validation_context",
+                 "semantic_validation_evidence_scope"} - keyword_values.keys(),
+                set(),
+            )
+        captured_fields = {
+            node.args[0].value
+            for node in ast.walk(chat)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and node.args[0].value.startswith("semantic_validation_")
+        }
+        self.assertIn("semantic_validation_post_response", captured_fields)
+        self.assertIn("semantic_validation_context", captured_fields)
+        self.assertIn("semantic_validation_evidence_scope", captured_fields)
+
     def test_status_routes_tolerate_state_before_orchestrator_is_created(self):
         tree = ast.parse((ROOT / "brain.py").read_text(encoding="utf-8"))
         helper = next(

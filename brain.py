@@ -352,11 +352,26 @@ async def chat(req: ChatRequest):
             turn_completed = False
             completed_turn_id = ""
             cognitive_scope_id = resolved_user_id
+            semantic_validation = False
+            semantic_validation_context = ""
+            semantic_validation_evidence_scope = ""
             async for chunk in state.persona.get_response_stream(req.text, resolved_user_id):
                 if isinstance(chunk, dict) and chunk.get("__meta__"):
                     turn_completed = not bool(chunk.get("error"))
                     completed_turn_id = str(chunk.get("turn_id") or "")
                     cognitive_scope_id = str(chunk.get("cognitive_scope_id") or req.user_id)
+                    semantic_validation = bool(
+                        chunk.get("semantic_validation_post_response")
+                    )
+                    review_context = chunk.get("semantic_validation_context")
+                    semantic_validation_context = (
+                        review_context[:4000]
+                        if isinstance(review_context, str) else ""
+                    )
+                    review_scope = chunk.get("semantic_validation_evidence_scope")
+                    semantic_validation_evidence_scope = (
+                        review_scope[:48] if isinstance(review_scope, str) else ""
+                    )
                     yield f"data: [DONE] {chunk.get('emotion','neutral')}\n\n"
                 else:
                     if chunk is not None:
@@ -366,6 +381,9 @@ async def chat(req: ChatRequest):
                 state.schedule_deferred_cognitive_stages(
                     req.text, "".join(assistant_parts), resolved_user_id,
                     turn_id=completed_turn_id, cognitive_scope_id=cognitive_scope_id,
+                    semantic_validation=semantic_validation,
+                    semantic_validation_context=semantic_validation_context,
+                    semantic_validation_evidence_scope=semantic_validation_evidence_scope,
                 )
         return StreamingResponse(_sse(), media_type="text/event-stream")
 
@@ -377,6 +395,9 @@ async def chat(req: ChatRequest):
     turn_completed = False
     completed_turn_id = ""
     cognitive_scope_id = resolved_user_id
+    semantic_validation = False
+    semantic_validation_context = ""
+    semantic_validation_evidence_scope = ""
     async for chunk in state.persona.get_response_stream(req.text, resolved_user_id):
         if isinstance(chunk, dict):
             if chunk.get("__meta__"):
@@ -384,6 +405,18 @@ async def chat(req: ChatRequest):
                 turn_completed = not bool(chunk.get("error"))
                 completed_turn_id = str(chunk.get("turn_id") or "")
                 cognitive_scope_id = str(chunk.get("cognitive_scope_id") or req.user_id)
+                semantic_validation = bool(
+                    chunk.get("semantic_validation_post_response")
+                )
+                review_context = chunk.get("semantic_validation_context")
+                semantic_validation_context = (
+                    review_context[:4000]
+                    if isinstance(review_context, str) else ""
+                )
+                review_scope = chunk.get("semantic_validation_evidence_scope")
+                semantic_validation_evidence_scope = (
+                    review_scope[:48] if isinstance(review_scope, str) else ""
+                )
                 if chunk.get("body_plan") is not None:
                     body_plan = chunk.get("body_plan")
             elif chunk.get("type") == "web_sources":
@@ -398,6 +431,9 @@ async def chat(req: ChatRequest):
         state.schedule_deferred_cognitive_stages(
             req.text, full_text, resolved_user_id,
             turn_id=completed_turn_id, cognitive_scope_id=cognitive_scope_id,
+            semantic_validation=semantic_validation,
+            semantic_validation_context=semantic_validation_context,
+            semantic_validation_evidence_scope=semantic_validation_evidence_scope,
         )
 
     return {
