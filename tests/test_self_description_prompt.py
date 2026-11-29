@@ -65,6 +65,17 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(second)
         self.assertEqual(decisions[0]["retained_route"], "prompt_source_provenance")
 
+        provenance, affect_evidence, decisions = _arbitrate_semantic_route_pair(
+            "prompt_source_provenance", True, 0.0833,
+            "affect_self_evidence", True, 0.0988,
+            dominance_margin=0.01,
+            score_basis="route_margin",
+        )
+        self.assertFalse(provenance)
+        self.assertTrue(affect_evidence)
+        self.assertEqual(decisions[0]["retained_route"], "affect_self_evidence")
+        self.assertAlmostEqual(decisions[0]["score_difference"], 0.0155)
+
         evidence, social, decisions = _arbitrate_semantic_route_pair(
             "affect_self_evidence", True, 0.0712,
             "social_affect_status", True, 0.2173,
@@ -443,7 +454,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _AFFECT_SELF_EVIDENCE_POSITIVE, _AFFECT_SELF_EVIDENCE_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 14 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 15 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -479,7 +490,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0] * 14)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 14 - len(vector))
+                    list(vector) + [0.0] * max(0, 15 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -576,6 +587,16 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Describe your modeled affect state and its recorded evidence.",
             embedder=FakeEmbedder([0.0] * 12 + [0.74, 0.69]),
         )
+        affect_self_evidence_measured_floor = classify_prompt_source_provenance_intent(
+            "What is the current value of your modeled relief, and is a cause recorded?",
+            # Live Nomic: positive 0.6874, negative 0.5764, margin 0.1111.
+            # Keep the normalized test vector at those measured similarities.
+            embedder=FakeEmbedder([
+                *([0.0] * 12),
+                0.6874, 0.5764,
+                (1.0 - 0.6874**2 - 0.5764**2) ** 0.5,
+            ]),
+        )
         affect_evidence_general_psychology = classify_prompt_source_provenance_intent(
             "What emotions do people commonly experience, and how are they defined in psychology?",
             embedder=FakeEmbedder([0.0] * 12 + [0.02, 0.98]),
@@ -644,6 +665,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             affect_self_evidence_borderline["affect_self_evidence_margin"], 0.06,
         )
         self.assertTrue(affect_self_evidence_borderline["affect_self_evidence_route"])
+        self.assertTrue(affect_self_evidence_measured_floor["affect_self_evidence_route"])
+        self.assertEqual(
+            affect_self_evidence_measured_floor["affect_self_evidence_status"],
+            "affect_self_evidence_intent",
+        )
         self.assertFalse(affect_evidence_general_psychology["affect_self_evidence_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],
@@ -1420,6 +1446,35 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("ne prouve pas la cause", answer)
         self.assertNotIn("sensations humaines", answer)
         self.assertNotIn(".. Elle", answer)
+
+    def test_detailed_affect_renderer_consumes_the_typed_json_snapshot(self):
+        from cognition.self_description import affect_self_report_prompt_context
+
+        evidence = affect_self_report_prompt_context(
+            {"warmth": 0.997, "satisfaction": 0.959, "relief": 0.555},
+            {"valence": 0.2, "arousal": 0.4},
+            [],
+            None,
+            current_turn_id="affect-render-test",
+        )
+        answer = render_detailed_affect_status(evidence, language="en")
+
+        self.assertIn("warmth=1.00", answer)
+        self.assertIn("satisfaction=0.96", answer)
+        self.assertIn("relief=0.56", answer)
+        self.assertIn(
+            "No recent affect-changing appraisal or causal link is recorded.", answer,
+        )
+        self.assertNotIn("No usable affect-channel snapshot", answer)
+
+        incomplete_event = (
+            '{"channel_values":{"warmth":0.75},'
+            '"latest_recorded_event":{"age_seconds":17.8},'
+            '"causal_attribution":{"causal_edges":[]}}'
+        )
+        incomplete_answer = render_detailed_affect_status(incomplete_event, language="en")
+        self.assertIn("No recent affect-changing appraisal or causal link is recorded.", incomplete_answer)
+        self.assertNotIn("unspecified source", incomplete_answer)
 
     def test_affect_change_report_uses_recorded_deltas_and_refuses_unproven_attribution(self):
         from time import time

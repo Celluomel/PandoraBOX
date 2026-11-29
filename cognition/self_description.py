@@ -1082,11 +1082,11 @@ def classify_prompt_source_provenance_intent(
             float(query @ example) for example in affect_evidence_negative
         )
         affect_evidence_margin = affect_evidence_positive_score - affect_evidence_negative_score
-        # The configured Nomic model scored the live, evidence-seeking affect
-        # question at 0.8643 vs 0.8317 (+0.0325). General psychology and casual
-        # social-status controls remained negative. A 0.03 boundary admits that
-        # strong positive match while leaving those adjacent intents separated.
-        if affect_evidence_positive_score >= 0.69 and affect_evidence_margin >= 0.03:
+        # Live Nomic scores include a concise current-value request at 0.6874
+        # vs 0.5764 (+0.1111). The direct prompt-source control remains below
+        # this floor (0.6393), while social and general-psychology controls have
+        # negative affect-evidence margins. Keep the positive floor at 0.68.
+        if affect_evidence_positive_score >= 0.68 and affect_evidence_margin >= 0.03:
             affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent", True
         elif affect_evidence_positive_score < 0.62 or affect_evidence_margin < 0.0:
             affect_evidence_status, affect_evidence_route = "not_affect_self_evidence_intent", False
@@ -1158,6 +1158,13 @@ def classify_prompt_source_provenance_intent(
                 "prompt_source_provenance", route, margin,
                 "affect_self_evidence", affect_evidence_route,
                 affect_evidence_margin,
+                # Nomic live scoring produced two active routes for a direct
+                # affect question (0.0833 vs 0.0988). Resolve this adjacent
+                # pair using the clearer measured intent; retain both only
+                # for a near tie, rather than treating a 0.0155 difference as
+                # a compound request and invoking incompatible handlers.
+                dominance_margin=0.01,
+                score_basis="route_margin",
             )
         )
         if _provenance_affect_arbitration:
@@ -1466,15 +1473,44 @@ def render_affect_self_report(evidence: str, *, language: str = "en") -> str:
 
 def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str:
     """Report every available affect channel and the latest logged appraisal."""
-    match = re.search(r"^Affect channels:\s*(.+)$", evidence, re.MULTILINE)
     channels: list[tuple[str, float]] = []
-    if match and match.group(1).strip().casefold() != "unavailable":
-        for item in match.group(1).split(","):
-            parsed = re.fullmatch(r"\s*([a-z_]+)\s*=\s*(-?\d+(?:\.\d+)?)\s*", item)
-            if parsed:
-                value = float(parsed.group(2))
-                if 0.0 <= value <= 1.0:
-                    channels.append((parsed.group(1), value))
+    structured_evidence = None
+    json_payload = str(evidence or "")
+    typed_marker = "AFFECT DATA (typed snapshot):"
+    if typed_marker in json_payload:
+        json_payload = json_payload.split(typed_marker, 1)[1]
+        json_payload = re.split(
+            r"\n(?:CAUSE REPORT RULE|INTERPRETATION RULE):", json_payload, maxsplit=1,
+        )[0]
+    try:
+        candidate = json.loads(json_payload.strip())
+        if isinstance(candidate, dict):
+            structured_evidence = candidate
+    except (TypeError, ValueError):
+        pass
+    if structured_evidence is not None:
+        raw_channels = structured_evidence.get("channel_values")
+        if isinstance(raw_channels, dict):
+            for raw_name, raw_value in raw_channels.items():
+                name = str(raw_name).casefold()
+                try:
+                    value = float(raw_value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if (
+                    re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name)
+                    and math.isfinite(value) and 0.0 <= value <= 1.0
+                ):
+                    channels.append((name, value))
+    else:
+        match = re.search(r"^Affect channels:\s*(.+)$", evidence, re.MULTILINE)
+        if match and match.group(1).strip().casefold() != "unavailable":
+            for item in match.group(1).split(","):
+                parsed = re.fullmatch(r"\s*([a-z_]+)\s*=\s*(-?\d+(?:\.\d+)?)\s*", item)
+                if parsed:
+                    value = float(parsed.group(2))
+                    if 0.0 <= value <= 1.0:
+                        channels.append((parsed.group(1), value))
     if not channels:
         if str(language).casefold().startswith("fr"):
             return "Aucun relevé de canal affectif exploitable n’est disponible actuellement."
@@ -1483,28 +1519,87 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
     channel_text = ", ".join(
         f"{name}={value:.2f}" for name, value in sorted(channels, key=lambda item: -item[1])
     )
-    event_match = re.search(
-        r"^Latest recorded affect-changing appraisal:\s*(.+)$",
-        evidence, re.MULTILINE,
-    )
-    event_text = str(event_match.group(1) if event_match else "none recorded").strip()
-    event_text = event_text.rstrip(" .")[:180]
-    no_event = event_text.casefold() in {"none recorded", "unavailable"}
-    if str(language).casefold().startswith("fr"):
-        event_report = (
-            "Aucun événement affectif récent n’est enregistré."
-            if no_event
-            else f"Dernière appréciation enregistrée : {event_text}. Elle ne prouve pas la cause de l’ensemble de l’état."
+    causal_edges = []
+    if structured_evidence is not None:
+        latest = structured_evidence.get("latest_recorded_event")
+        if not isinstance(latest, dict):
+            events = structured_evidence.get("recorded_events")
+            reference = structured_evidence.get("latest_recorded_event_ref")
+            if (
+                isinstance(events, list) and isinstance(reference, int)
+                and 0 <= reference < len(events)
+                and isinstance(events[reference], dict)
+            ):
+                latest = events[reference]
+        if isinstance(latest, dict):
+            event_type = str(latest.get("event_type") or "").strip()
+            source = str(latest.get("source") or "").strip()
+            event_text = " from ".join(part for part in (event_type, source) if part)
+            age = latest.get("age_seconds")
+            try:
+                if event_text and math.isfinite(float(age)):
+                    event_text += f", {max(0.0, float(age)):.1f}s ago"
+            except (TypeError, ValueError, OverflowError):
+                pass
+        else:
+            event_text = "none recorded"
+        causal = structured_evidence.get("causal_attribution")
+        if isinstance(causal, dict) and isinstance(causal.get("causal_edges"), list):
+            causal_edges = causal["causal_edges"]
+        no_event = not event_text or event_text.casefold() == "none recorded"
+    else:
+        event_match = re.search(
+            r"^Latest recorded affect-changing appraisal:\s*(.+)$",
+            evidence, re.MULTILINE,
         )
+        event_text = str(event_match.group(1) if event_match else "none recorded").strip()
+        event_text = event_text.rstrip(" .")[:180]
+        no_event = event_text.casefold() in {"none recorded", "unavailable"}
+    if str(language).casefold().startswith("fr"):
+        if structured_evidence is not None:
+            if no_event:
+                event_report = (
+                    "Aucun événement affectif récent ni lien causal n’est enregistré."
+                )
+            elif causal_edges:
+                event_report = (
+                    f"Dernière appréciation enregistrée : {event_text}. "
+                    "Des liens causaux sont présents dans les données."
+                )
+            else:
+                event_report = (
+                    f"Dernière appréciation enregistrée : {event_text}. "
+                    "Aucun lien causal ni cause précise n’est établi par les données disponibles."
+                )
+        else:
+            event_report = (
+                "Aucun événement affectif récent n’est enregistré."
+                if no_event
+                else f"Dernière appréciation enregistrée : {event_text}. Elle ne prouve pas la cause de l’ensemble de l’état."
+            )
         return (
             f"Canaux affectifs modélisés (échelle 0–1) : {channel_text}. "
             f"{event_report}"
         )
-    event_report = (
-        "No recent affect-changing appraisal is recorded."
-        if no_event
-        else f"Latest recorded appraisal: {event_text}. It does not establish the cause of the overall state."
-    )
+    if structured_evidence is not None:
+        if no_event:
+            event_report = "No recent affect-changing appraisal or causal link is recorded."
+        elif causal_edges:
+            event_report = (
+                f"Latest recorded appraisal: {event_text}. "
+                "Recorded causal links are available."
+            )
+        else:
+            event_report = (
+                f"Latest recorded appraisal: {event_text}. "
+                "No causal link or specific cause is established by the available records."
+            )
+    else:
+        event_report = (
+            "No recent affect-changing appraisal is recorded."
+            if no_event
+            else f"Latest recorded appraisal: {event_text}. It does not establish the cause of the overall state."
+        )
     return (
         f"Modeled affect channels (0–1 scale): {channel_text}. "
         f"{event_report}"
