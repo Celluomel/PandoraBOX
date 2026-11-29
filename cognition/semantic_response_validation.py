@@ -214,6 +214,7 @@ def review_response(
     constraints: str = "",
     require_evidence_support: bool = False,
     allow_empty_stream_fallback: bool = True,
+    audit_turn_id: str = "",
 ) -> dict[str, Any]:
     """Run a structured post-response advisory or return an unavailable receipt."""
     if not callable(review_fn) or not str(response or "").strip():
@@ -290,6 +291,7 @@ CANDIDATE ANSWER:
             reasoning_format="none",
             json_schema=_review_schema(require_evidence_support=require_evidence_support),
             _stream_structured_output=True,
+            **({"audit_turn_id": str(audit_turn_id)} if audit_turn_id else {}),
             **({"_allow_empty_stream_fallback": False} if not allow_empty_stream_fallback else {}),
         )
         provider_metadata: dict[str, Any] = {}

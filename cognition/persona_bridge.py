@@ -3618,6 +3618,7 @@ class PersonaBridge:
                 ),
                 require_evidence_support=affect_evidence_review,
                 allow_empty_stream_fallback=False,
+                audit_turn_id=turn_id,
             )
             status = str(review.get("status") or "unavailable")
             advisory_status = (

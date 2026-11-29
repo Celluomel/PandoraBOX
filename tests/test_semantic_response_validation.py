@@ -17,7 +17,9 @@ SPEC.loader.exec_module(semantic)
 
 class SemanticResponseValidationTests(unittest.TestCase):
     def test_reviewer_receipt_distinguishes_supported_answer_from_truth_proof(self):
+        captured = {}
         def reviewer(prompt, **kwargs):
+            captured.update(kwargs)
             self.assertIn("REQUEST:", prompt)
             self.assertIn("CANDIDATE ANSWER:", prompt)
             self.assertEqual(kwargs["temperature"], 0.0)
@@ -36,10 +38,12 @@ class SemanticResponseValidationTests(unittest.TestCase):
             request="What did the current sensor report?",
             response="The latest reading is 0.8 m.",
             context="Latest sensor reading: 0.8 m.",
+            audit_turn_id="turn-review-42",
         )
 
         self.assertEqual(result["status"], "passed")
         self.assertEqual(result["scope"], "probabilistic_semantic_consistency_not_truth_proof")
+        self.assertEqual(captured["audit_turn_id"], "turn-review-42")
 
     def test_invalid_reviewer_output_is_not_misreported_as_validation(self):
         result = semantic.review_response(
