@@ -33,6 +33,26 @@ class PromptContextInfluenceTests(unittest.TestCase):
         )
         self.assertEqual(receipt["status"], "compacted")
 
+    def test_long_protected_evidence_tail_is_never_cut_by_prompt_budget(self):
+        core = "CORE_IDENTITY\n" + ("intermediate-context " * 4000)
+        tail = ("AFFECT EVIDENCE CONTRACT\n" + ("measured-snapshot-value " * 110)).strip()
+        fitted, receipt = fit_system_prompt_to_context(
+            core,
+            "Describe the current recorded state.",
+            context_tokens=2048,
+            output_tokens=1024,
+            protected_tail=tail,
+        )
+
+        self.assertTrue(receipt["protected_tail_preserved"])
+        self.assertTrue(fitted.startswith("CORE_IDENTITY"))
+        self.assertTrue(fitted.endswith(tail))
+        self.assertEqual(fitted.count("AFFECT EVIDENCE CONTRACT"), 1)
+        self.assertLessEqual(
+            len(fitted) + len("Describe the current recorded state."),
+            receipt["total_input_char_budget"],
+        )
+
     def test_prompt_budget_leaves_short_prompt_unchanged(self):
         prompt = "A compact prompt with all its evidence."
         fitted, receipt = fit_system_prompt_to_context(

@@ -1440,6 +1440,10 @@ def test_post_response_affect_review_receipt_is_redacted_but_auditable():
         "reference_evidence_chars": 387,
         "reference_evidence_sha256": "a" * 64,
         "reviewer_status": "needs_revision",
+        "provider_status": "ok",
+        "completion_reason": "length",
+        "completion_verified": True,
+        "provider_call_count": 2,
         "evidence_support": "unsupported",
         "causal_claim_assessment": "unsupported",
         "contract_compliant": False,
@@ -1454,6 +1458,10 @@ def test_post_response_affect_review_receipt_is_redacted_but_auditable():
     assert receipt["reference_evidence_chars"] == 387
     assert receipt["reference_evidence_sha256"] == "a" * 64
     assert receipt["reviewer_status"] == "needs_revision"
+    assert receipt["provider_status"] == "ok"
+    assert receipt["completion_reason"] == "length"
+    assert receipt["completion_verified"] is True
+    assert receipt["provider_call_count"] == 2
     assert receipt["evidence_support"] == "unsupported"
     assert receipt["causal_claim_assessment"] == "unsupported"
     assert receipt["response_replaced"] is False
@@ -3031,4 +3039,44 @@ def _drain_immediate_async_generator(generator, *, fresh_context_per_next=False)
             result.append(completed.value)
         except StopAsyncIteration:
             return result
+
+
+def test_affect_evidence_recovery_reuses_the_bounded_primary_controls():
+    source = Path(inspect.getfile(PersonaBridge)).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    lifecycle = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    recovery_calls = [
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "to_thread"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "_recover_fn"
+    ]
+    assert len(recovery_calls) == 1
+    keywords = {item.arg: item.value for item in recovery_calls[0].keywords}
+    assert isinstance(keywords["max_tokens"], ast.Name)
+    assert keywords["max_tokens"].id == "_recovery_max_tokens"
+    assert isinstance(keywords["temperature"], ast.Name)
+    assert keywords["temperature"].id == "_recovery_temperature"
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "affect_evidence_generation_controls"
+        for node in ast.walk(lifecycle)
+    )
+    recovery_region = ast.get_source_segment(source, lifecycle)
+    assert 'generation_controls_for_recovery.get("temperature"' in recovery_region
+    assert 'generation_controls_for_recovery.get("max_tokens"' in recovery_region
+    recovery_start = recovery_region.index("if not raw_response.strip():")
+    recovery_tail = recovery_region[recovery_start:]
+    assert "affect_evidence_generation_controls(\n                        _recovery_temperature, _recovery_max_tokens," in recovery_tail
+    assert "affect_evidence_generation_controls(\n                        _temperature, _max_tokens," not in recovery_tail
+    assert "protected_system_prompt_tail=" in recovery_region
+    assert "budget_receipt_callback=" in recovery_region
 

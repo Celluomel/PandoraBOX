@@ -268,15 +268,18 @@ class SelfModelMoment:
                 )
             except (TypeError, ValueError):
                 parts.append(f"affect profile=[{channel_text}]")
-            causes = profile.get("recent_causes")
-            if isinstance(causes, list):
-                causal_labels = [
+            events = profile.get("recent_events", profile.get("recent_causes"))
+            if isinstance(events, list):
+                event_labels = [
                     str(event.get("event_type") or "")
-                    for event in causes[-2:]
+                    for event in events[-2:]
                     if isinstance(event, dict) and event.get("event_type")
                 ]
-                if causal_labels:
-                    parts.append(f"recent affect causes={', '.join(causal_labels)}")
+                if event_labels:
+                    parts.append(
+                        "recent affect event labels (not causal explanations)="
+                        + ", ".join(event_labels)
+                    )
             parts.append(describe_affect_configuration(profile, limit=6))
 
         if self.capability_stance:

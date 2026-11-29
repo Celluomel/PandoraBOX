@@ -142,22 +142,40 @@ def fit_system_prompt_to_context(
     input_tokens = max(256, context_limit - output_reserve)
     total_input_chars = max(256, int(input_tokens * max(1.0, float(chars_per_token))))
     max_chars = max(128, total_input_chars - len(str(user_prompt or "")))
-    base = original
-    if tail:
-        base = base.rstrip() + "\n\n" + tail
+    # A protected tail may already be embedded in the assembled prompt. Keep
+    # one copy as a separately budgeted unit so compaction cannot cut through
+    # the evidence contract that the caller explicitly asked us to preserve.
+    core = original.replace(tail, "", 1).rstrip() if tail and tail in original else original.rstrip()
+    base = core + ("\n\n" + tail if tail else "")
 
     fitted = base
     compacted = len(base) > max_chars
     if compacted:
-        available = max(0, max_chars - len(marker))
-        # Preserve a larger prefix for persona/core cognition and a substantial
-        # suffix for current evidence, provenance and final response contracts.
-        prefix_chars = min(len(base), int(available * 0.62))
-        suffix_chars = available - prefix_chars
-        fitted = base[:prefix_chars] + marker + (base[-suffix_chars:] if suffix_chars else "")
+        available = max(0, max_chars - len(marker) - len(tail) - (2 if tail else 0))
+        if tail and len(tail) + len(marker) + 2 >= max_chars:
+            # Preserve the explicitly protected evidence and report that it
+            # alone exceeds the estimated input budget instead of silently
+            # delivering a prompt that omits it.
+            fitted = tail
+            receipt_status = "protected_tail_exceeds_input_budget"
+        elif len(core) <= available:
+            fitted = core + ("\n\n" + tail if tail else "")
+            receipt_status = "compacted"
+        else:
+            # Keep the identity/core prefix and some later non-protected
+            # context, then append the complete route-specific tail intact.
+            prefix_chars = min(len(core), int(available * 0.62))
+            suffix_chars = available - prefix_chars
+            compact_core = core[:prefix_chars] + marker + (
+                core[-suffix_chars:] if suffix_chars else ""
+            )
+            fitted = compact_core + ("\n\n" + tail if tail else "")
+            receipt_status = "compacted"
+    else:
+        receipt_status = "within_budget"
 
     receipt: dict[str, int | str | bool] = {
-        "status": "compacted" if compacted else "within_budget",
+        "status": receipt_status,
         "original_chars": len(original),
         "protected_tail_chars": len(tail),
         "assembled_chars": len(base),

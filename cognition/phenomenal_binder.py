@@ -174,15 +174,20 @@ class ExperientialMoment:
                     for _, name, value, delta in deviations[:4]
                 )
                 parts.append(f"affect_mix={profile_text}")
-            causes = self.affect_profile.get("recent_causes", [])
-            if isinstance(causes, list):
-                cause_labels = [
+            events = self.affect_profile.get(
+                "recent_events", self.affect_profile.get("recent_causes", []),
+            )
+            if isinstance(events, list):
+                event_labels = [
                     str(event.get("event_type") or "")
-                    for event in causes[-2:]
+                    for event in events[-2:]
                     if isinstance(event, dict) and event.get("event_type")
                 ]
-                if cause_labels:
-                    parts.append(f"affect_causes={', '.join(cause_labels)}")
+                if event_labels:
+                    parts.append(
+                        "affect_event_labels (not causal explanations)="
+                        + ", ".join(event_labels)
+                    )
         return "[Experiential state derived from active signals: " + "; ".join(parts) + "]"
 
     def to_dict(self) -> Dict:

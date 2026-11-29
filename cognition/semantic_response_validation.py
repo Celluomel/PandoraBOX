@@ -289,9 +289,25 @@ CANDIDATE ANSWER:
             timeout=20,
             reasoning_format="none",
             json_schema=_review_schema(require_evidence_support=require_evidence_support),
+            _stream_structured_output=True,
             **({"_allow_empty_stream_fallback": False} if not allow_empty_stream_fallback else {}),
         )
+        provider_metadata: dict[str, Any] = {}
         if isinstance(raw, dict):
+            for field in ("status", "completion_reason"):
+                value = raw.get(field)
+                if value is not None:
+                    provider_metadata[
+                        "provider_status" if field == "status" else field
+                    ] = str(value)[:40]
+            if isinstance(raw.get("completion_verified"), bool):
+                provider_metadata["completion_verified"] = raw["completion_verified"]
+            try:
+                provider_calls = int(raw.get("provider_call_count"))
+            except (TypeError, ValueError, OverflowError):
+                provider_calls = 0
+            if provider_calls >= 0:
+                provider_metadata["provider_call_count"] = min(8, provider_calls)
             raw = raw.get("text", "")
         parsed = _parse_json(str(raw or ""))
     except Exception as exc:
@@ -319,6 +335,7 @@ CANDIDATE ANSWER:
             "status": "invalid_review_output",
             "scope": "probabilistic_semantic_consistency_not_truth_proof",
             "reason": _invalid_review_output_reason(str(raw or ""), parsed),
+            **provider_metadata,
         }
 
     issues = parsed.get("material_issues")
@@ -333,6 +350,11 @@ CANDIDATE ANSWER:
             issues.append("Causal attribution was unsupported or not assessed against the structured evidence.")
         elif causal_status == "not_established" and causal_claim_assessment == "supported":
             issues.append("Reviewer marked a causal claim supported although the structured receipt has no established causal edge.")
+            # A positive reviewer label cannot override the typed evidence it
+            # was asked to assess. With no recorded edge, the causal claim is
+            # unsupported by this evidence, even if the probabilistic reviewer
+            # says otherwise.
+            causal_claim_assessment = "unsupported"
         issues = issues[:MAX_ISSUES]
     passed = (
         parsed["relevant"]
@@ -355,4 +377,5 @@ CANDIDATE ANSWER:
         **({"causal_claim_assessment": causal_claim_assessment} if require_evidence_support else {}),
         "contract_compliant": parsed["contract_compliant"],
         "material_issues": issues,
+        **provider_metadata,
     }

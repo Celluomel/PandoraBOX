@@ -121,7 +121,7 @@ Rules:
 - NO extra keys, NO explanation"""
 
 _RELATION_TYPES = {"leads_to", "related_to", "part_of", "causes", "contradicts", "enables"}
-_TURN_KINDS = {"topic", "retrieval", "social", "instruction", "feedback", "decision", "other"}
+_TURN_KINDS = {"topic", "retrieval", "social", "self_report", "instruction", "feedback", "decision", "other"}
 _GOAL_SIGNALS = {"continuing_commitment", "topic_only", "none"}
 _MAX_DEFERRED_RETRIES = 30
 _DEFERRED_RETRY_DELAY_SECONDS = 1.0
@@ -331,7 +331,7 @@ class SemanticExtractor:
             trusted_hint = str(turn_kind_hint or "").strip().casefold()
             profile_claims = []
             uncertainty_signal = {}
-            preserved_turn_kinds = {"retrieval", "social", "instruction", "feedback", "other"}
+            preserved_turn_kinds = {"retrieval", "social", "self_report", "instruction", "feedback", "other"}
             extract_user_uncertainty = bool(
                 uncertainty_candidate and observation_role == "user_topic"
             )

@@ -2485,6 +2485,7 @@ class PersonaBridge:
                     if isinstance(prior_semantic, dict):
                         for key in (
                             "relevant", "claim_basis", "evidence_support", "causal_claim_assessment",
+                            "provider_status", "completion_reason", "completion_verified", "provider_call_count",
                             "contract_compliant", "material_issue_count", "repair_rechecked",
                             "reviewer_status", "reviewer_reason", "repair_reviewer_status",
                             "repair_reviewer_issue_count", "validation_method", "source_ref",
@@ -2589,6 +2590,7 @@ class PersonaBridge:
                         ).items() if key in {
                             "status", "scope", "stage_status", "relevant", "claim_basis",
                             "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
+                            "provider_status", "completion_reason", "completion_verified", "provider_call_count",
                             "repair_rechecked", "reviewer_status", "reviewer_reason",
                             "repair_reviewer_status", "repair_reviewer_issue_count",
                             "validation_method", "source_ref", "source_status",
@@ -2678,6 +2680,7 @@ class PersonaBridge:
                     ).items() if key in {
                         "status", "scope", "stage_status", "relevant", "claim_basis",
                         "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
+                        "provider_status", "completion_reason", "completion_verified", "provider_call_count",
                         "repair_rechecked", "reviewer_status", "reviewer_reason",
                         "repair_reviewer_status", "repair_reviewer_issue_count",
                         "validation_method", "source_ref", "source_status",
@@ -3420,6 +3423,10 @@ class PersonaBridge:
                     if bounded_evidence else ""
                 ),
                 "reviewer_status": status,
+                "provider_status": review.get("provider_status"),
+                "completion_reason": review.get("completion_reason"),
+                "completion_verified": review.get("completion_verified"),
+                "provider_call_count": review.get("provider_call_count"),
                 "relevant": review.get("relevant"),
                 "claim_basis": review.get("claim_basis"),
                 "evidence_support": review.get("evidence_support"),
@@ -5988,6 +5995,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         loop = asyncio.get_running_loop()
         token_q: asyncio.Queue = asyncio.Queue()
         progressive_gate: ProgressiveOutputGate | None = None
+        # _stream runs in an executor thread, while final-answer recovery runs
+        # back in this coroutine after the worker signals completion. Preserve
+        # the actual primary controls across that boundary instead of trying
+        # to read the worker's local variables from the coroutine scope.
+        generation_controls_for_recovery: dict[str, float | int | str] = {}
 
         def _take_progressive_chunk() -> str:
             if progressive_gate is None:
@@ -6203,6 +6215,30 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _max_tokens = 2048
                 if max_tokens_override is not None:
                     _max_tokens = max(64, min(4096, int(max_tokens_override)))
+                if _affect_self_evidence_query and not _affect_self_integration_query:
+                    from cognition.self_description import affect_evidence_generation_controls
+                    _affect_generation_controls = affect_evidence_generation_controls(
+                        _temperature, _max_tokens,
+                    )
+                    _temperature = float(_affect_generation_controls["temperature"])
+                    _max_tokens = int(_affect_generation_controls["max_tokens"])
+                    self._record_turn_stage(
+                        "affect_generation_controls", "applied",
+                        "Evidence-only affect self-report uses low-variance generation and reserves enough output budget for local-model reasoning plus the answer.",
+                        output={
+                            "temperature": _temperature,
+                            "temperature_ceiling": 0.25,
+                            "max_tokens": int(_max_tokens),
+                            "max_tokens_ceiling": 1024,
+                            "mode": "typed_affect_evidence",
+                        },
+                        consumes=("turn_evidence_routing", "affect_self_report_context"),
+                        turn_id=_audit_turn_id,
+                    )
+                generation_controls_for_recovery.update(
+                    temperature=float(_temperature),
+                    max_tokens=int(_max_tokens),
+                )
 
                 # Bound the fully assembled prompt after all late contexts have
                 # been added and the output-token reservation is known. The
@@ -6231,8 +6267,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "from inference; do not claim universal module access or collapse sources."
                         )
                 if _affect_self_integration_query or _affect_self_evidence_query:
+                    from cognition.self_description import AFFECT_SELF_REPORT_PROMPT_MARKER
                     _affect_match = re.search(
-                        r"━━ AFFECT SELF-REPORT EVIDENCE ━━.*?(?=\n━━ |\Z)",
+                        re.escape(AFFECT_SELF_REPORT_PROMPT_MARKER) + r".*?(?=\n━━ |\Z)",
                         system_prompt,
                         flags=re.DOTALL,
                     )
@@ -6249,6 +6286,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             _response_revision_contract.strip(),
                         ) if part
                     )
+                generation_controls_for_recovery["protected_tail"] = _protected_prompt_tail
                 from cognition.prompt_context_budget import fit_system_prompt_to_context
                 system_prompt, _prompt_budget_receipt = fit_system_prompt_to_context(
                     system_prompt,
@@ -6790,6 +6828,26 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _recover_fn = getattr(_llm_manager, "recover_final_response", None)
             if callable(_recover_fn):
                 self._chat_stage = 'recovering missing final answer'
+                _recovery_temperature = float(
+                    generation_controls_for_recovery.get("temperature", 0.35)
+                )
+                _recovery_max_tokens = int(
+                    generation_controls_for_recovery.get("max_tokens", 2048)
+                )
+                if _affect_self_evidence_query and not _affect_self_integration_query:
+                    from cognition.self_description import affect_evidence_generation_controls
+                    _recovery_controls = affect_evidence_generation_controls(
+                        _recovery_temperature, _recovery_max_tokens,
+                    )
+                    _recovery_temperature = float(_recovery_controls["temperature"])
+                    _recovery_max_tokens = int(_recovery_controls["max_tokens"])
+                    self._record_turn_stage(
+                        "affect_evidence_recovery_controls", "applied",
+                        "Affect evidence recovery reuses the constrained primary generation controls.",
+                        output=_recovery_controls,
+                        consumes=("affect_generation_controls", "affect_self_report_prompt_delivery"),
+                        turn_id=_audit_turn_id,
+                    )
                 _final_only_system = re.sub(
                     r"\[Inner process[^\]]*\].*?\[End inner process guidance\]\s*",
                     "",
@@ -6797,12 +6855,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     flags=re.IGNORECASE | re.DOTALL,
                 )
                 try:
+                    _recovery_budget_callback = None
+                    if _affect_self_evidence_query and not _affect_self_integration_query:
+                        def _recovery_budget_callback(receipt):
+                            self._record_turn_stage(
+                                "affect_evidence_recovery_prompt_delivery",
+                                "retained" if (
+                                    isinstance(receipt, dict)
+                                    and receipt.get("protected_tail_preserved") is True
+                                    and receipt.get("protected_tail_content_retained") is True
+                                ) else "missing",
+                                "Verifies the second prompt-budgeting pass used by missing-answer recovery.",
+                                output=receipt,
+                                consumes=(
+                                    "affect_self_report_prompt_delivery",
+                                    "affect_evidence_recovery_controls",
+                                ),
+                                turn_id=_audit_turn_id,
+                            )
                     raw_response = await asyncio.to_thread(
                         _recover_fn,
                         _generation_input,
                         _final_only_system,
-                        max_tokens=2048,
-                        temperature=0.35,
+                        max_tokens=_recovery_max_tokens,
+                        temperature=_recovery_temperature,
+                        protected_system_prompt_tail=str(
+                            generation_controls_for_recovery.get("protected_tail") or ""
+                        ),
+                        budget_receipt_callback=_recovery_budget_callback,
                         **({
                             "history_override": conversation_history or [],
                             "record_history": False,
@@ -8376,9 +8456,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                         if callable(_historical_reader):
                             _historical_self_affect_traces = _historical_reader(limit=3)
+                    _snapshot_events = _affect_self_model_snapshot.get(
+                        "recent_events", _affect_self_model_snapshot.get("recent_causes", [])
+                    )
                     _recent_affect_events = (
-                        _affect_self_model_snapshot.get("recent_causes", [])
-                        if isinstance(_affect_self_model_snapshot.get("recent_causes"), list)
+                        _snapshot_events if isinstance(_snapshot_events, list)
                         else s.emotional_state.get_recent_affect_events(5)
                     )
                     _safe_affect_events = sanitize_affect_event_receipts(_recent_affect_events)
@@ -8468,7 +8550,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             ), "captured",
                             "Current affect channels and turn-linked appraisal receipts captured for evidence-grounded self-reporting.",
                             output={
-                                "source": "EmotionalStateManager plus persistent SelfModelMoment in cognitive prompt",
+                                "source": "EmotionalStateManager plus persistent SelfModelMoment; recent labels are events, not causal evidence",
                                 "channel_count": len(_affect_profile) if isinstance(_affect_profile, dict) else 0,
                                 "baseline_deviation_channel_count": sum(
                                     1 for channel in _affect_self_model_snapshot.get("channels", {}).values()
@@ -9479,20 +9561,30 @@ Memory honesty — two distinct cases:
             if _affect_self_report:
                 from cognition.self_description import (
                     affect_self_report_context,
+                    affect_self_report_prompt_context,
                     affect_self_report_value_receipt,
                 )
-                _affect_prompt_context = affect_self_report_context(
-                    _affect_profile,
-                    mods.get("state_description", ""),
-                    _affect_report_latest_event,
-                    _recent_affect_events,
-                    integration_mode=(
-                        _affect_self_integration_query or _affect_self_evidence_query
-                    ),
-                    self_model_snapshot=_affect_self_model_snapshot,
-                    historical_traces=_historical_self_affect_traces,
-                    current_turn_id=audit_turn_id,
-                )
+                if _affect_self_evidence_query and not _affect_self_integration_query:
+                    _affect_prompt_context = affect_self_report_prompt_context(
+                        _affect_profile,
+                        _affect_self_model_snapshot,
+                        _recent_affect_events,
+                        _affect_report_latest_event,
+                        current_turn_id=audit_turn_id,
+                    )
+                    _affect_context_mode = "typed_evidence_snapshot"
+                else:
+                    _affect_prompt_context = affect_self_report_context(
+                        _affect_profile,
+                        mods.get("state_description", ""),
+                        _affect_report_latest_event,
+                        _recent_affect_events,
+                        integration_mode=_affect_self_integration_query,
+                        self_model_snapshot=_affect_self_model_snapshot,
+                        historical_traces=_historical_self_affect_traces,
+                        current_turn_id=audit_turn_id,
+                    )
+                    _affect_context_mode = "integrated_narrative_evidence"
                 system_prompt += "\n\n" + _affect_prompt_context
                 if _affect_self_integration_query or _affect_self_evidence_query:
                     _affect_context_stage = (
@@ -9506,6 +9598,7 @@ Memory honesty — two distinct cases:
                         output={
                             "type": "affect_self_report_context_receipt",
                             "source": "affective_state plus cognitive_prompt_context",
+                            "context_mode": _affect_context_mode,
                             **affect_self_report_value_receipt(
                                 _affect_profile,
                                 _affect_self_model_snapshot,

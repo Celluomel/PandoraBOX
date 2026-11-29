@@ -29,7 +29,7 @@ class _EmptyNonStreamingProvider:
             "text": (
                 '{"relevant":true,"claim_basis":"factual",'
                 '"evidence_support":"supported","contract_compliant":true,'
-                '"material_issues":[],"repair":""}'
+                '"material_issues":[]}'
             ),
         }
 
@@ -51,7 +51,7 @@ class _LengthCappedStructuredProvider:
             "text": (
                 '{"relevant":true,"claim_basis":"factual",'
                 '"evidence_support":"supported","contract_compliant":true,'
-                '"material_issues":[],"repair":""}'
+                '"material_issues":[]}'
             ),
         }
         yield {"type": "finish", "reason": "stop"}
@@ -70,7 +70,7 @@ class _SufficientBudgetStructuredProvider:
             "text": (
                 '{"relevant":true,"claim_basis":"factual",'
                 '"evidence_support":"supported","contract_compliant":true,'
-                '"material_issues":[],"repair":""}'
+                '"material_issues":[]}'
             ),
         }
         yield {"type": "finish", "reason": "stop"}

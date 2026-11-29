@@ -22,6 +22,7 @@ class SemanticResponseValidationTests(unittest.TestCase):
             self.assertIn("CANDIDATE ANSWER:", prompt)
             self.assertEqual(kwargs["temperature"], 0.0)
             self.assertEqual(kwargs["json_schema"], semantic.REVIEW_RESPONSE_SCHEMA)
+            self.assertTrue(kwargs["_stream_structured_output"])
             return json.dumps({
                 "relevant": True,
                 "claim_basis": "factual",
@@ -50,6 +51,30 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertEqual(result["status"], "invalid_review_output")
         self.assertEqual(result["reason"], "reviewer_output_missing_json_object")
         self.assertNotIn("Private answer text", str(result))
+
+    def test_reviewer_completion_provenance_survives_json_validation(self):
+        result = semantic.review_response(
+            lambda *_args, **_kwargs: {
+                "text": json.dumps({
+                    "relevant": True,
+                    "claim_basis": "factual",
+                    "evidence_support": "supported",
+                    "contract_compliant": True,
+                    "material_issues": [],
+                }),
+                "status": "ok",
+                "completion_reason": "stop",
+                "completion_verified": True,
+                "provider_call_count": 2,
+            },
+            request="Question", response="Answer",
+        )
+
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["provider_status"], "ok")
+        self.assertEqual(result["completion_reason"], "stop")
+        self.assertTrue(result["completion_verified"])
+        self.assertEqual(result["provider_call_count"], 2)
 
     def test_review_can_disable_schema_breaking_stream_recovery(self):
         captured = {}
@@ -199,7 +224,7 @@ class SemanticResponseValidationTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "needs_revision")
-        self.assertEqual(result["causal_claim_assessment"], "supported")
+        self.assertEqual(result["causal_claim_assessment"], "unsupported")
         self.assertTrue(any("no established causal edge" in item for item in result["material_issues"]))
         self.assertIn("causal_claim_assessment", captured["schema"]["schema"]["required"])
         self.assertIn("not_established", captured["prompt"])

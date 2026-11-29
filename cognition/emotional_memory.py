@@ -263,7 +263,7 @@ class EmotionalMemorySystem:
                 continue
             if math.isfinite(value):
                 result[key] = round(value, 4)
-        causes = profile.get("recent_causes")
+        causes = profile.get("recent_events", profile.get("recent_causes"))
         if isinstance(causes, list):
             safe_causes = []
             for event in causes[-4:]:
@@ -632,9 +632,11 @@ class EmotionalMemorySystem:
                     dom_name = max(valid_deviations, key=lambda name: abs(valid_deviations[name]))
                     valence = float(profile.get("valence", 0.0))
                     arousal = float(profile.get("arousal", 0.4))
-                    description = "Affect profile shift: " + ", ".join(
+                    description = "Affect event log (software updates): " + ", ".join(
                         str(event.get("event_type"))
-                        for event in profile.get("recent_causes", [])[-2:]
+                        for event in profile.get(
+                            "recent_events", profile.get("recent_causes", [])
+                        )[-2:]
                         if isinstance(event, dict) and event.get("event_type")
                     )
                     evidence_source = "emotional_state_snapshot"

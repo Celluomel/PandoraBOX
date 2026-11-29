@@ -1954,7 +1954,7 @@ class CognitiveOrganism:
                 human_interaction=human_interaction,
                 learn_semantic_profile=(
                     str(semantic_turn_kind_hint or "").casefold()
-                    not in {"retrieval", "social", "instruction", "feedback", "other"}
+                    not in {"retrieval", "social", "self_report", "instruction", "feedback", "other"}
                 ),
             )
         except Exception as exc:

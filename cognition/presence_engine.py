@@ -1001,6 +1001,7 @@ Speak directly. No quotes. No stage directions."""
                             request=situation,
                             response=draft,
                             context=context_block,
+                            allow_empty_stream_fallback=False,
                             constraints=(
                                 "Ambient output may describe recognized co-presence and the recorded "
                                 "functional affect state. It must not assert human-like subjective "

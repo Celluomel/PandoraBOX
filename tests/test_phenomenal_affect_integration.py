@@ -102,7 +102,10 @@ class PhenomenalAffectIntegrationTests(unittest.TestCase):
         self.assertEqual(len(profile["channels"]), 11)
         self.assertEqual(profile["recent_causes"][-1]["turn_id"], "turn-affect-42")
         self.assertIn("affect_mix=", prompt)
-        self.assertIn("affect_causes=identity_threatened", prompt)
+        self.assertIn(
+            "affect_event_labels (not causal explanations)=identity_threatened", prompt,
+        )
+        self.assertNotIn("affect_causes=", prompt)
         self.assertIn("anxiety=", prompt)
 
 

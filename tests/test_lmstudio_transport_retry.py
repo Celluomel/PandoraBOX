@@ -37,6 +37,76 @@ def test_native_endpoint_compatibility_error_still_uses_openai_fallback():
     provider._generate_messages.assert_called_once()
 
 
+def test_structured_review_can_skip_schema_breaking_empty_stream_retry():
+    provider = LMStudioProvider(model="gemma")
+    provider._generate_messages = Mock(return_value="")
+    provider._generate_messages_stream = Mock(return_value=iter([{
+        "type": "content", "text": "not constrained by the requested JSON schema",
+    }]))
+
+    result = LLMManager(provider).generate_bare_result(
+        "structured review", json_schema={"type": "object"},
+        _allow_empty_stream_fallback=False,
+    )
+
+    assert result["status"] == "empty"
+    assert result["provider_call_count"] == 1
+    provider._generate_messages.assert_called_once()
+    provider._generate_messages_stream.assert_not_called()
+
+
+def test_empty_structured_review_does_not_retry_through_unstructured_stream():
+    provider = LMStudioProvider(model="gemma")
+    provider._generate_messages = Mock(return_value="")
+    provider._generate_messages_stream = Mock(return_value=iter([{
+        "type": "content", "text": "unstructured fallback that cannot satisfy schema",
+    }]))
+
+    result = LLMManager(provider).generate_bare_result(
+        "review", json_schema={"type": "object"},
+        _allow_empty_stream_fallback=False,
+    )
+
+    assert result["status"] == "empty"
+    assert result["provider_call_count"] == 1
+    provider._generate_messages.assert_called_once()
+    provider._generate_messages_stream.assert_not_called()
+
+
+def test_structured_review_stream_preserves_finish_reason_and_retries_only_truncation():
+    provider = LMStudioProvider(model="gemma")
+    streams = iter([
+        iter([
+            {"type": "content", "text": '{"relevant": true'},
+            {"type": "finish", "reason": "length"},
+        ]),
+        iter([
+            {"type": "content", "text": '{"relevant": true}'},
+            {"type": "finish", "reason": "stop"},
+        ]),
+    ])
+    provider._generate_messages_stream = Mock(
+        side_effect=lambda *_args, **_kwargs: next(streams),
+    )
+    provider._generate_messages = Mock(return_value="non-stream response")
+
+    result = LLMManager(provider).generate_bare_result(
+        "structured review",
+        json_schema={"type": "object"},
+        max_tokens=1536,
+        _stream_structured_output=True,
+        _allow_empty_stream_fallback=False,
+    )
+
+    assert result["text"] == '{"relevant": true}'
+    assert result["completion_reason"] == "stop"
+    assert result["completion_verified"] is True
+    assert result["provider_call_count"] == 2
+    assert provider._generate_messages_stream.call_count == 2
+    assert provider._generate_messages_stream.call_args_list[1].kwargs["max_tokens"] == 2048
+    provider._generate_messages.assert_not_called()
+
+
 def test_lmstudio_timeout_uses_short_connect_and_separate_generation_deadline():
     provider = LMStudioProvider(model="gemma")
     response = Mock(status_code=200)

@@ -463,11 +463,13 @@ class EmotionalStateManager:
             return [dict(event) for event in self._recent_affect_events[-count:]] if count else []
 
     def get_self_model_snapshot(self, *, event_limit: int = 4) -> Dict[str, Any]:
-        """Return the affect dimensions, baselines, mood and causal receipts together.
+        """Return affect dimensions, baselines, mood and recent event receipts.
 
         The self model needs more than valence/arousal or the single largest
         channel. Capture under one lock so the prompt's affect profile is a
-        coherent view of the same state and its recent causes.
+        coherent view of the same state and its recent events. Event labels
+        and drive tags are not causal edges; this store does not establish why
+        the overall affect profile has its current values.
         """
         with self._lock:
             values = self.get_current_values()
@@ -494,6 +496,10 @@ class EmotionalStateManager:
                 "arousal": arousal,
                 "mood_valence": round(float(self._mood_valence), 4),
                 "mood_arousal": round(float(self._mood_arousal), 4),
+                "recent_events": causes,
+                "causal_attribution": {"status": "not_established", "causal_edges": []},
+                # Backward-compatible alias: these are event receipts, not
+                # verified causal explanations.
                 "recent_causes": causes,
             }
 

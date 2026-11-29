@@ -489,6 +489,50 @@ def test_upstream_turn_kind_is_forwarded_without_disabling_topic_learning():
     assert update_profile.call_args.kwargs["learn_semantic_profile"] is False
 
 
+def test_affect_self_report_uses_upstream_act_without_auxiliary_extraction_call():
+    llm_fn = Mock(side_effect=AssertionError("self-report act is already classified"))
+    extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=llm_fn)
+
+    receipt = extractor._extract(
+        "Describe the affect currently modeled in you.",
+        "My modeled state is positive.",
+        None,
+        Mock(),
+        "user_topic",
+        "self-report-turn",
+        None,
+        "self_report",
+    )
+
+    llm_fn.assert_not_called()
+    assert receipt["status"] == "completed"
+    assert receipt["turn_kind"] == "self_report"
+    assert receipt["classification_source"] == "upstream_turn_contract"
+    assert receipt["learning_status"] == "skipped_non_topic_turn"
+    assert receipt["concepts_parsed"] == 0
+
+
+def test_affect_self_report_does_not_update_user_semantic_profile():
+    organism = _organism_stub()
+
+    with patch(
+        "cognition.profile_flow.update_behavioral_user_profile",
+        return_value={"status": "skipped", "changed": False, "persisted": False},
+    ) as update_profile:
+        CognitiveOrganism._post_interaction(
+            organism,
+            user_input="Describe the affect currently modeled in you.",
+            response="My modeled state is positive.",
+            cycle_data={"emo_values": {}},
+            decision=None,
+            turn_id="self-report-profile-turn",
+            semantic_turn_kind_hint="self_report",
+        )
+
+    assert organism._semantic_extractor.extract_async.call_args.kwargs["turn_kind_hint"] == "self_report"
+    assert update_profile.call_args.kwargs["learn_semantic_profile"] is False
+
+
 def test_closed_world_report_route_is_forwarded_as_non_topic_learning_act():
     assert _semantic_turn_kind_for_route(
         explicit_memory_recall=False,
@@ -511,6 +555,24 @@ def test_closed_world_report_route_is_forwarded_as_non_topic_learning_act():
         closed_world_report=False,
         goal_means_decision=True,
     ) == "decision"
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        affect_self_evidence_query=True,
+    ) == "self_report"
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        affect_self_integration_query=True,
+    ) == "self_report"
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=True,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        affect_self_evidence_query=True,
+    ) == "retrieval"
     assert _semantic_turn_kind_for_route(
         explicit_memory_recall=False,
         deterministic_affect_report=False,

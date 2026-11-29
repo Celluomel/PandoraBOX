@@ -826,6 +826,8 @@ class LLMManager:
         retries internal to an adapter are outside this count.
         """
         allow_interactive_turn = bool(kwargs.pop("_allow_interactive_turn", False))
+        allow_empty_stream_fallback = bool(kwargs.pop("_allow_empty_stream_fallback", True))
+        stream_structured_output = bool(kwargs.pop("_stream_structured_output", False))
         audit_origin = str(kwargs.pop("_audit_origin", current_llm_call_origin.get()) or "")
         audit_execution_id = str(kwargs.pop(
             "_audit_execution_id", current_llm_call_execution_id.get(),
@@ -910,10 +912,55 @@ class LLMManager:
             )
             completion = None
             connection_failure = None
+            structured_stream = getattr(
+                self.provider, "_generate_messages_stream", None,
+            )
+            if structured_requested and stream_structured_output and callable(structured_stream):
+                def _collect_structured(stream_kwargs: Dict[str, Any]) -> tuple[str, str]:
+                    chunks: List[str] = []
+                    finish_reason = ""
+                    for part in structured_stream(messages, **stream_kwargs):
+                        if isinstance(part, str):
+                            chunks.append(part)
+                        elif isinstance(part, dict):
+                            if part.get("type") == "content":
+                                chunks.append(str(part.get("text") or ""))
+                            elif part.get("type") == "finish":
+                                finish_reason = str(part.get("reason") or "").casefold()
+                    return "".join(chunks), finish_reason
+
+                try:
+                    provider_call_count += 1
+                    text, finish_reason = _collect_structured(kwargs)
+                    if finish_reason in {"length", "max_tokens", "max_output_tokens"}:
+                        retry_kwargs = dict(kwargs)
+                        current_limit = max(64, int(kwargs.get("max_tokens", 1000)))
+                        retry_limit = min(2048, current_limit * 2)
+                        if retry_limit > current_limit:
+                            retry_kwargs["max_tokens"] = retry_limit
+                            provider_call_count += 1
+                            retry_text, retry_reason = _collect_structured(retry_kwargs)
+                            if retry_text.strip() or not text.strip():
+                                text, finish_reason = retry_text, retry_reason
+                    completion = {
+                        "status": "ok" if str(text).strip() else "empty",
+                        "reason": "",
+                        "completion_reason": finish_reason or "unknown",
+                        "completion_verified": bool(finish_reason),
+                    }
+                except Exception as stream_error:
+                    logger.warning(
+                        "Structured provider stream failed (%s)",
+                        type(stream_error).__name__,
+                    )
+                    connection_failure = stream_error
+                    text = ""
             # LM Studio's native /api/v1/chat endpoint does not accept the
             # OpenAI-compatible response_format contract. Route structured
             # requests through chat completions so the schema is enforceable.
-            if callable(background_result) and not structured_requested:
+            if completion is not None:
+                pass
+            elif callable(background_result) and not structured_requested:
                 try:
                     provider_call_count += 1
                     completion = background_result(messages, **kwargs)
@@ -975,7 +1022,7 @@ class LLMManager:
                     "provider_call_count": provider_call_count,
                 }
             stripped = str(text).strip()
-            if not stripped:
+            if not stripped and allow_empty_stream_fallback:
                 # A few local OpenAI-compatible servers/models return an empty
                 # `message.content` on non-stream completions while the
                 # streaming endpoint still supplies the assistant text. Retry
@@ -1143,6 +1190,8 @@ class LLMManager:
         *,
         history_override: Optional[List[Dict]] = None,
         record_history: bool = True,
+        protected_system_prompt_tail: str = "",
+        budget_receipt_callback=None,
         **kwargs,
     ) -> str:
         """Regenerate a missing visible answer after an incomplete stream."""
@@ -1174,7 +1223,19 @@ class LLMManager:
             recovery_prompt,
             context_tokens=ctx_limit,
             output_tokens=int(kwargs.get("max_tokens", 600) or 600),
+            protected_tail=protected_system_prompt_tail,
         )
+        if protected_system_prompt_tail:
+            _budget_receipt["protected_tail_content_retained"] = (
+                system_prompt.endswith(protected_system_prompt_tail)
+            )
+        else:
+            _budget_receipt["protected_tail_content_retained"] = True
+        if callable(budget_receipt_callback):
+            try:
+                budget_receipt_callback(_budget_receipt)
+            except Exception as exc:
+                logger.debug("Recovery prompt budget receipt callback failed: %s", exc)
         try:
             output_reserve = min(
                 max(800, int(kwargs.get("max_tokens", 600) or 600)),

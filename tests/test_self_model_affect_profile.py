@@ -40,10 +40,15 @@ class SelfModelAffectProfileTests(unittest.TestCase):
             [event["event_type"] for event in profile["recent_causes"]],
             ["contradiction_detected", "tension_released"],
         )
+        self.assertEqual(profile["recent_events"], profile["recent_causes"])
+        self.assertEqual(profile["causal_attribution"], {
+            "status": "not_established", "causal_edges": [],
+        })
         self.assertIn("affect profile=[", fragment)
         self.assertIn("moment valence=", fragment)
         self.assertIn("slow mood=", fragment)
-        self.assertIn("recent affect causes=", fragment)
+        self.assertIn("recent affect event labels (not causal explanations)=", fragment)
+        self.assertNotIn("recent affect causes=", fragment)
         self.assertEqual(reloaded.current.emotional_profile, profile)
 
     def test_self_model_revises_affect_configuration_when_mix_changes_at_same_phi(self):

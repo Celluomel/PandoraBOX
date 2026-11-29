@@ -65,6 +65,36 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(second)
         self.assertEqual(decisions[0]["retained_route"], "prompt_source_provenance")
 
+        evidence, social, decisions = _arbitrate_semantic_route_pair(
+            "affect_self_evidence", True, 0.0712,
+            "social_affect_status", True, 0.2173,
+            dominance_margin=0.01,
+            score_basis="route_margin",
+        )
+        self.assertFalse(evidence)
+        self.assertTrue(social)
+        self.assertEqual(decisions[0]["retained_route"], "social_affect_status")
+        self.assertEqual(decisions[0]["score_basis"], "route_margin")
+
+        evidence, social, decisions = _arbitrate_semantic_route_pair(
+            "affect_self_evidence", True, 0.12,
+            "social_affect_status", True, 0.115,
+            dominance_margin=0.01,
+        )
+        self.assertTrue(evidence)
+        self.assertTrue(social)
+        self.assertEqual(decisions, [])
+
+        evidence, social, decisions = _arbitrate_semantic_route_pair(
+            "affect_self_evidence", True, 0.12,
+            "social_affect_status", True, 0.10,
+            dominance_margin=0.01,
+            score_basis="route_margin",
+        )
+        self.assertTrue(evidence)
+        self.assertFalse(social)
+        self.assertEqual(decisions[0]["retained_route"], "affect_self_evidence")
+
 
     def test_focus_adjacent_route_arbitration_uses_semantic_evidence_and_preserves_close_multi_intent(self):
         focus, routes, decisions = _arbitrate_focus_adjacent_intents(
@@ -1096,6 +1126,112 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("positive valence co-occurs with high satisfaction", context)
         self.assertIn("does not show whether either causes the other", context)
         self.assertNotIn("driven", context.casefold())
+
+    def test_integrated_affect_report_blocks_unsupported_causal_narrative(self):
+        context = affect_self_report_context(
+            {"relief": 0.8, "satisfaction": 0.9},
+            recent_events=[{
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
+                "changes": {"relief": 0.01, "satisfaction": 0.01},
+                "cause_context": {"drive": "coherence"},
+            }],
+            integration_mode=True,
+        )
+
+        self.assertIn("Interpret only the co-presence and contrast of measured dimensions", context)
+        self.assertIn("no explanatory story is supported", context)
+        self.assertIn("A later disclaimer does not repair an earlier unsupported explanation", context)
+        self.assertIn("recorded_drive_tag=coherence (metadata only; trigger not recorded)", context)
+
+    def test_affect_evidence_prompt_uses_typed_snapshot_and_disambiguates_baseline(self):
+        import json
+        from cognition.self_description import (
+            AFFECT_SELF_REPORT_PROMPT_MARKER,
+            affect_self_report_prompt_context,
+        )
+
+        context = affect_self_report_prompt_context(
+            {"relief": 0.8, "satisfaction": 0.9},
+            {
+                "channels": {
+                    "relief": {"value": 0.8, "baseline": 0.3, "deviation": 0.5},
+                    "satisfaction": {"value": 0.9, "baseline": 0.4, "deviation": 0.5},
+                },
+                "valence": 0.8,
+                "arousal": 0.6,
+                "mood_valence": 0.7,
+                "mood_arousal": 0.5,
+            },
+            [{
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
+                "changes": {"relief": 0.01},
+                "cause_context": {"drive": "coherence"},
+            }],
+            current_turn_id="turn-current",
+        )
+
+        self.assertTrue(context.startswith(
+            AFFECT_SELF_REPORT_PROMPT_MARKER + "\nAFFECT DATA (typed snapshot):\n"
+        ))
+        payload_text = context.split("AFFECT DATA (typed snapshot):\n", 1)[1].split(
+            "\nCAUSE REPORT RULE", 1
+        )[0]
+        payload = json.loads(payload_text)
+        self.assertEqual(payload["causal_attribution"]["status"], "not_established")
+        self.assertEqual(payload["causal_attribution"]["causal_edges"], [])
+        self.assertIn("not change over time", payload["semantics"]["baseline_deviation"])
+        self.assertEqual(payload["recorded_events"][0]["operation_label"], "drive_satisfied")
+        self.assertEqual(payload["recorded_events"][0]["drive_tag"], "coherence")
+        self.assertEqual(payload["recorded_events"][0]["causal_status"], "not_established")
+        self.assertIn("not a cause or trigger", payload["semantics"]["drive_tag"])
+        self.assertIn("before/after story", payload["semantics"]["interpretation_policy"])
+        self.assertNotIn("cause_context", payload["recorded_events"][0])
+        self.assertNotIn("cause_attribution", payload["recorded_events"][0])
+        self.assertIn("CAUSE REPORT RULE", context)
+        self.assertIn("do not invent a preceding event", context)
+        self.assertIn("means no cause is established", context)
+        self.assertIn("do not infer one", context)
+
+    def test_affect_evidence_selects_freshest_event_instead_of_stale_latest_hint(self):
+        import json
+        from cognition.self_description import affect_self_report_value_receipt
+
+        receipt = affect_self_report_value_receipt(
+            {"relief": 0.6},
+            recent_events=[
+                {"event_type": "drive_satisfied", "source": "pressure_system",
+                 "timestamp": 90.0, "changes": {"relief": 0.01}},
+                {"event_type": "interaction_appraisal", "source": "interaction",
+                 "timestamp": 99.0, "changes": {"relief": 0.0}},
+            ],
+            latest_event={
+                "event_type": "drive_satisfied", "source": "pressure_system",
+                "timestamp": 90.0, "changes": {"relief": 0.01},
+            },
+            current_turn_id="turn-current",
+        )
+
+        self.assertEqual(
+            receipt["latest_recorded_event"]["event_type"], "interaction_appraisal",
+        )
+
+    def test_affect_evidence_generation_controls_bound_variance_and_length(self):
+        from cognition.self_description import affect_evidence_generation_controls
+
+        self.assertEqual(
+            affect_evidence_generation_controls(0.82, 2048),
+            {"temperature": 0.25, "max_tokens": 1024},
+        )
+        self.assertEqual(
+            affect_evidence_generation_controls(0.1, 256),
+            {"temperature": 0.1, "max_tokens": 256},
+        )
+        self.assertEqual(
+            affect_evidence_generation_controls(float("nan"), 10),
+            {"temperature": 0.25, "max_tokens": 64},
+        )
 
     def test_internal_drive_tag_is_explicitly_not_a_trigger_or_goal_outcome(self):
         context = affect_self_report_context(

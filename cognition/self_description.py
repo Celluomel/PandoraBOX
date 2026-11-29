@@ -31,6 +31,8 @@ from cognition.affect_composition import describe_affect_configuration
 
 logger = logging.getLogger(__name__)
 
+AFFECT_SELF_REPORT_PROMPT_MARKER = "━━ AFFECT SELF-REPORT EVIDENCE ━━"
+
 
 # Semantic examples define an intent boundary, not trigger phrases. Nomic's
 # cross-lingual vectors are compared as class centroids so this decision does
@@ -337,6 +339,9 @@ _SOCIAL_AFFECT_STATUS_POSITIVE = (
     "Wie geht es dir heute?",
     "Como você está hoje?",
     "¿Cómo estás hoy?",
+    "How are you feeling right now?",
+    "How are you feeling today?",
+    "How have you been feeling lately?",
 )
 _SOCIAL_AFFECT_STATUS_NEGATIVE = (
     "How are you using the camera?",
@@ -345,7 +350,7 @@ _SOCIAL_AFFECT_STATUS_NEGATIVE = (
     "What caused your modeled affect to change? Report only recorded events.",
     "How is the project progressing?",
     "How does this character feel in the story?",
-    "How do I feel today?",
+    "Based on what I told you earlier, how did I say I was feeling?",
     "Explain the current affective state and its recorded causes in detail.",
 )
 _AFFECT_SELF_EVIDENCE_POSITIVE = (
@@ -370,7 +375,7 @@ _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "How are you using the camera right now?",
     "How are you doing? Give a short social reply without reporting measurements.",
     "How do your different feelings combine over time to shape your identity?",
-    "How do I feel right now?",
+    "Based on my own messages, what emotions am I experiencing?",
 )
 ARCHITECTURE_ANSWER_CONTRACT = (
     "Answer questions about this software's cognitive architecture directly and concisely. "
@@ -1125,6 +1130,29 @@ def classify_prompt_source_provenance_intent(
             social_affect_route = False
             social_affect_status = "not_social_affect_status_intent"
             social_affect_reason_code = "semantic_route_arbitration"
+        # A short "how are you feeling?" question can score as both a social
+        # greeting and an evidence-seeking affect report. Compare the routes'
+        # positive-minus-negative semantic margins so the clearer social intent
+        # keeps its concise response, while an explicit request for modeled
+        # signals/evidence retains the detailed self-report route.
+        affect_evidence_route, social_affect_route, affect_social_arbitration = (
+            _arbitrate_semantic_route_pair(
+                "affect_self_evidence", affect_evidence_route,
+                affect_evidence_margin,
+                "social_affect_status", social_affect_route,
+                social_affect_margin,
+                dominance_margin=0.01,
+                score_basis="route_margin",
+            )
+        )
+        if affect_social_arbitration:
+            semantic_route_arbitration.extend(affect_social_arbitration)
+            if not affect_evidence_route:
+                affect_evidence_status = "not_affect_self_evidence_intent"
+                affect_evidence_reason_code = "semantic_route_arbitration"
+            if not social_affect_route:
+                social_affect_status = "not_social_affect_status_intent"
+                social_affect_reason_code = "semantic_route_arbitration"
         route, affect_evidence_route, _provenance_affect_arbitration = (
             _arbitrate_semantic_route_pair(
                 "prompt_source_provenance", route, margin,
@@ -1646,13 +1674,26 @@ def affect_self_report_value_receipt(
         known_channels=known_channels,
         current_turn_id=current_turn_id,
     )
+    # The legacy latest-event hint can lag behind the event journal. Choose
+    # the freshest timestamped receipt across both inputs instead of trusting
+    # whichever source happened to populate `latest_event`.
+    latest_candidates = [*safe_events, *safe_latest_event]
+    freshest_event = min(
+        latest_candidates,
+        key=lambda event: (
+            float(event["age_seconds"])
+            if isinstance(event.get("age_seconds"), (int, float))
+            and math.isfinite(float(event["age_seconds"])) else float("inf")
+        ),
+        default=None,
+    )
     return {
         "channel_values": dict(sorted(channel_values.items())[:64]),
         "channel_baselines": dict(sorted(baseline_values.items())[:64]),
         "instant_affect": _bounded_pair(""),
         "slow_mood": _bounded_pair("mood"),
         "recorded_events": safe_events,
-        "latest_recorded_event": safe_latest_event[-1] if safe_latest_event else None,
+        "latest_recorded_event": dict(freshest_event) if freshest_event else None,
     }
 
 
@@ -1768,6 +1809,115 @@ def affect_self_report_review_evidence(
     except (TypeError, ValueError, OverflowError):
         limit = 3600
     return serialized if len(serialized) <= limit else ""
+
+
+def affect_self_report_prompt_context(
+    profile: Any,
+    self_model_snapshot: Any = None,
+    recent_events: Any = None,
+    latest_event: Any = None,
+    *,
+    current_turn_id: str | None = None,
+) -> str:
+    """Present the current affect snapshot as typed data plus its inference limits."""
+    serialized = affect_self_report_review_evidence(
+        profile, self_model_snapshot, recent_events, latest_event,
+        current_turn_id=current_turn_id,
+    )
+    try:
+        evidence = json.loads(serialized)
+    except (TypeError, ValueError):
+        return ""
+    semantics = evidence.get("semantics")
+    if not isinstance(semantics, dict):
+        semantics = {}
+    evidence["semantics"] = semantics
+    semantics["baseline_deviation"] = (
+        "current minus stored baseline; not change over time"
+    )
+    semantics["event_delta"] = (
+        "applied change to listed channels only; not the cause of the whole profile"
+    )
+    semantics["drive_tag"] = "metadata only; not a cause or trigger"
+    semantics["operation_label"] = (
+        "software operation name; not evidence that a goal or external event occurred"
+    )
+    semantics["causal_status"] = (
+        "no cause is established unless causal_attribution contains a recorded edge"
+    )
+    semantics["interpretation_policy"] = (
+        "describe concurrent modeled signals only; do not turn the profile into a "
+        "before/after story, event narrative, motive, or interpersonal relationship"
+    )
+
+    def _model_event(event: Any) -> dict[str, Any] | None:
+        if not isinstance(event, dict):
+            return None
+        raw_cause_context = event.get("cause_context")
+        drive_tag = (
+            str(raw_cause_context.get("drive") or "")[:32]
+            if isinstance(raw_cause_context, dict) else ""
+        )
+        return {
+            "operation_label": str(event.get("event_type") or "")[:80],
+            "producer": str(event.get("source") or "")[:80],
+            "age_seconds": event.get("age_seconds"),
+            "channel_deltas": dict(event.get("changes", {}))
+            if isinstance(event.get("changes"), dict) else {},
+            "drive_tag": drive_tag or None,
+            "turn_association": str(event.get("current_turn_link") or "unknown"),
+            "causal_status": "not_established",
+        }
+
+    for key in ("recorded_events",):
+        events = evidence.get(key)
+        if not isinstance(events, list):
+            continue
+        normalized = []
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            item = _model_event(event)
+            if item is not None:
+                normalized.append(item)
+        evidence[key] = normalized
+    latest = evidence.get("latest_recorded_event")
+    if isinstance(latest, dict):
+        evidence["latest_recorded_event"] = _model_event(latest)
+    return (
+        AFFECT_SELF_REPORT_PROMPT_MARKER + "\n"
+        "AFFECT DATA (typed snapshot):\n"
+        + json.dumps(evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        + "\nCAUSE REPORT RULE: if causal_attribution.status is not_established or causal_edges is empty, "
+        "answer that no cause is established by the records; do not infer a cause from an operation label, "
+        "producer, drive tag, channel delta, or temporal proximity.\n"
+        "INTERPRETATION RULE: describe how current signals coexist; do not invent a preceding event, "
+        "a change sequence, a reason for the state, or a connection with another person. A software "
+        "operation is evidence of a model update, not a lived or external episode.\n"
+        "Use the user's language. Separate measurements from interpretation. A baseline offset is not change over time. "
+        "Event labels, deltas, and drive tags do not explain the overall profile. `causal_edges=[]` means no cause "
+        "is established; do not infer one. Keep any labeled interpretation non-causal and tied to measured channels."
+    )
+
+
+def affect_evidence_generation_controls(
+    temperature: Any, max_tokens: Any,
+) -> dict[str, float | int]:
+    """Bound evidence-only affect narration against speculative verbosity."""
+    try:
+        value = float(temperature)
+    except (TypeError, ValueError, OverflowError):
+        value = 0.25
+    if not math.isfinite(value):
+        value = 0.25
+    try:
+        token_budget = int(max_tokens)
+    except (TypeError, ValueError, OverflowError):
+        token_budget = 1024
+    return {
+        "temperature": round(max(0.0, min(0.25, value)), 3),
+        "max_tokens": max(64, min(1024, token_budget)),
+    }
 
 
 def affect_self_report_context(
@@ -1929,12 +2079,17 @@ def affect_self_report_context(
             for name, delta in sorted(event["baseline_changes"].items())
         )
         baseline_suffix = f", baseline=[{event_baseline_text}]" if event_baseline_text else ""
+        drive_tag = str(event.get("cause_context", {}).get("drive") or "").strip()
+        drive_metadata = (
+            f", recorded_drive_tag={drive_tag} (metadata only; trigger not recorded)"
+            if drive_tag else ""
+        )
         event_lines.append(
             "Recorded modeled-state update (not an independently verified external "
             "outcome): "
             f"operation={event['event_type']}, producer={event['source']}"
             f"{age_text}, changes=[{delta_text}]{baseline_suffix}"
-            f"{', internal_context=' + ', '.join(f'{key}={value}' for key, value in sorted(event.get('cause_context', {}).items())) if event.get('cause_context') else ''}"
+            f"{drive_metadata}"
             f"{', turn=' + event['turn_id'] if event.get('turn_id') else ''}"
             f"{', current_turn_link=' + event['current_turn_link'] if event.get('current_turn_link') else ''}"
             f"{', cause_attribution=' + event['cause_attribution'] if event.get('cause_attribution') else ''}"
@@ -2006,6 +2161,7 @@ def affect_self_report_context(
     history_text = "\n".join(history_rows)
     if integration_mode:
         interpretation_rule = (
+            "READING RULE FOR THIS ANSWER: this is a report of present modeled state, not a request to invent its origin. Interpret only the co-presence and contrast of measured dimensions; do not infer causes, temporal progression, motives, outcomes, or interpersonal meaning from signal values or names, event names, source labels, or drive tags. Here `causal_edges=[]` means the cause is unknown and no explanatory story is supported. You may give a clearly labeled non-causal synthesis anchored in measured dimensions. A later disclaimer does not repair an earlier unsupported explanation. "
             "Build a differentiated self-description from this complete affect snapshot, not merely its top one "
             "or two channels. Treat the listed channel names and values as measured model state. You may give a "
             "concise interpretation of how multiple signals coexist, but clearly mark it as an interpretation, "
@@ -2078,10 +2234,14 @@ def affect_self_report_context(
         if integration_mode else f"State description: {state_text}\n"
     )
     return (
-        "━━ AFFECT SELF-REPORT EVIDENCE ━━\n"
+        AFFECT_SELF_REPORT_PROMPT_MARKER + "\n"
         "Source: EmotionalStateManager.get_response_modifiers().affective_profile; "
         "these are live modeled affect channels, each on a 0–1 scale.\n"
-        "CAUSAL EVIDENCE: status=not_established; causal_edges=[]; "
+        + (
+            "READING RULE: report the current measured profile; infer no cause, change over time, motive, outcome, or interpersonal meaning from co-present values or metadata. `causal_edges=[]` means cause unknown. Any synthesis must remain non-causal and explicitly interpretive.\n"
+            if integration_mode else ""
+        )
+        + "CAUSAL EVIDENCE: status=not_established; causal_edges=[]; "
         "event types, producers, and internal drive tags are metadata, not causes. "
         "If asked whether a cause is recorded, say that no cause is established by these records.\n"
         f"{causal_status_text}"

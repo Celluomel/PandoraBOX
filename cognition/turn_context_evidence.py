@@ -638,6 +638,9 @@ def audit_safe_turn_summary(
             "quality": "present",
             "source": "EmotionalStateManager.affective_profile",
         }
+        context_mode = str(value.get("context_mode") or "")
+        if context_mode in {"typed_evidence_snapshot", "integrated_narrative_evidence"}:
+            receipt["context_mode"] = context_mode
         for source_key, receipt_key in (
             ("channel_values", "channel_values"),
             ("channel_baselines", "channel_baselines"),
@@ -747,6 +750,17 @@ def audit_safe_turn_summary(
             "none", "supported", "unsupported", "unassessed",
         }:
             receipt["causal_claim_assessment"] = value["causal_claim_assessment"]
+        provider_status = str(value.get("provider_status") or "")
+        if provider_status in {"ok", "empty", "error", "deferred", "unverified"}:
+            receipt["provider_status"] = provider_status
+        completion_reason = str(value.get("completion_reason") or "")
+        if completion_reason in {"stop", "length", "max_tokens", "max_output_tokens", "unknown"}:
+            receipt["completion_reason"] = completion_reason
+        if isinstance(value.get("completion_verified"), bool):
+            receipt["completion_verified"] = value["completion_verified"]
+        call_count = value.get("provider_call_count")
+        if isinstance(call_count, int) and not isinstance(call_count, bool):
+            receipt["provider_call_count"] = max(0, min(8, call_count))
         if isinstance(value.get("contract_compliant"), bool):
             receipt["contract_compliant"] = value["contract_compliant"]
         if isinstance(value.get("relevant"), bool):

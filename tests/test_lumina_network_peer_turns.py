@@ -74,6 +74,23 @@ class PeerHistoryIsolationTests(unittest.TestCase):
         self.assertEqual(provider.seen_history, peer_history)
         self.assertEqual(manager.history, original)
 
+    def test_recovery_preserves_and_reports_protected_prompt_tail(self):
+        manager, provider = self._manager()
+        tail = "━━ AFFECT SELF-REPORT EVIDENCE ━━\nNo causal event is recorded."
+        receipts = []
+
+        answer = manager.recover_final_response(
+            "Describe the modeled affect.",
+            "General identity context.\n\n" + tail,
+            protected_system_prompt_tail=tail,
+            budget_receipt_callback=receipts.append,
+        )
+
+        self.assertEqual(answer, "recovered answer")
+        self.assertEqual(len(receipts), 1)
+        self.assertTrue(receipts[0]["protected_tail_preserved"])
+        self.assertTrue(receipts[0]["protected_tail_content_retained"])
+
     def test_persona_does_not_duplicate_provider_history_into_system_prompt(self):
         from pathlib import Path
 
@@ -432,7 +449,10 @@ class PeerHistoryIsolationTests(unittest.TestCase):
         sce = Mock()
         sce.get_strategic_context_fragment.return_value = "shared strategic posture"
         are = Mock()
-        are.get_reasoning_fragment.return_value = "peer-scoped abstract reasoning"
+        are.get_reasoning_fragment_details.return_value = {
+            "fragment": "peer-scoped abstract reasoning",
+            "sources": [],
+        }
         fake_state = types.SimpleNamespace(acc=acc, empathy_engine=empathy, sce=sce, are=are)
         organism = types.SimpleNamespace(
             self_model=types.SimpleNamespace(prompt_fragment=Mock(return_value="self model")),
