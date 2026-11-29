@@ -17,6 +17,7 @@ from cognition.persona_bridge import (
     _prior_assistant_trace_evidence,
     _deterministic_projection_label,
     _prompt_assembly_dependencies,
+    _prompt_fragment_receipt,
     _turn_data_flow_issues,
     _prompt_source_provenance,
     _render_prompt_source_provenance,
@@ -717,6 +718,36 @@ def test_abstract_reasoning_context_is_a_prompt_assembly_dependency():
     })
 
     assert dependencies == ("turn_input", "abstract_reasoning_context")
+
+
+def test_self_model_and_personality_contexts_are_prompt_assembly_dependencies():
+    dependencies = _prompt_assembly_dependencies({
+        "self_model_context": {
+            "status": "injected", "output_fingerprint": "a" * 64,
+            "output_quality": "present",
+        },
+        "personality_attractors_context": {
+            "status": "injected", "output_fingerprint": "b" * 64,
+            "output_quality": "present",
+        },
+    })
+
+    assert dependencies == (
+        "turn_input", "self_model_context", "personality_attractors_context",
+    )
+
+
+def test_prompt_fragment_receipt_proves_output_without_exposing_fragment():
+    fragment = "private self-model description"
+
+    receipt = _prompt_fragment_receipt(fragment)
+
+    assert receipt["fragment_chars"] == len(fragment)
+    assert receipt["fragment_sha256"]
+    assert fragment not in repr(receipt)
+    assert _prompt_fragment_receipt("") == {
+        "fragment_chars": 0, "fragment_sha256": None,
+    }
 
 
 def test_prompt_fallback_does_not_claim_to_consume_partial_context():

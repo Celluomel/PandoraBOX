@@ -301,6 +301,7 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "cognitive_prompt_context", "dominant_thought_context",
         "current_cognitive_focus_context",
         "conversation_continuity_context", "self_description_context",
+        "self_model_context", "personality_attractors_context",
         "abstract_reasoning_context",
         "affect_advisory_context", "affect_self_integration_context",
         "affect_self_report_context", "session_archive_retrieval",
@@ -323,6 +324,17 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         ):
             dependencies.append(name)
     return tuple(dependencies)
+
+
+def _prompt_fragment_receipt(fragment: str) -> dict[str, Any]:
+    """Fingerprint a prompt fragment without putting its private text in a trace."""
+    value = str(fragment or "")
+    return {
+        "fragment_chars": len(value),
+        "fragment_sha256": hashlib.sha256(
+            value.encode("utf-8", errors="replace")
+        ).hexdigest() if value else None,
+    }
 
 
 def _turn_data_flow_issues(
@@ -10053,6 +10065,7 @@ Memory honesty — two distinct cases:
                     system_prompt += f"\n\n{sm_frag}"
                 self._record_turn_stage(
                     "self_model_context", "injected" if sm_frag else "empty",
+                    output=_prompt_fragment_receipt(sm_frag),
                 )
             except Exception as exc:
                 self._record_turn_stage("self_model_context", "failed", str(exc))
@@ -10062,6 +10075,7 @@ Memory honesty — two distinct cases:
                     system_prompt += f"\n{at_frag}"
                 self._record_turn_stage(
                     "personality_attractors_context", "injected" if at_frag else "empty",
+                    output=_prompt_fragment_receipt(at_frag),
                 )
             except Exception as exc:
                 self._record_turn_stage("personality_attractors_context", "failed", str(exc))
