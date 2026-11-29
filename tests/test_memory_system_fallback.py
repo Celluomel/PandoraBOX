@@ -151,6 +151,15 @@ class _Embedder:
         return np.ones(3, dtype="float32")
 
 
+class _ExactRecallEmbedder:
+    def encode_interactive_with_metadata(self, texts):
+        query = str(texts[0]).casefold()
+        mismatch = "projector" in query
+        vectors = [[0.0, 1.0] if mismatch else [1.0, 0.0]]
+        vectors.extend([[1.0, 0.0] for _ in texts[1:]])
+        return np.asarray(vectors, dtype="float32"), "test:text-embedding-nomic-embed-text-v1.5"
+
+
 class MemorySystemFallbackTests(unittest.TestCase):
     def setUp(self):
         now = datetime.now().isoformat()
@@ -1224,12 +1233,51 @@ class MemorySystemFallbackTests(unittest.TestCase):
             {"role": "assistant", "content": "Je le garderai en contexte immédiat."},
         ]
 
-        result = recent_dialogue_recall_source_result(query, history)
+        result = recent_dialogue_recall_source_result(
+            query, history, embedder=_ExactRecallEmbedder(),
+        )
 
         self.assertEqual(result["status"], "supported_recent_dialogue_source")
         self.assertEqual(result["source_type"], "recent_user_dialogue")
         self.assertIn("NIMBUS-472", result["answer"])
         self.assertIsNone(result["relevance"])
+
+    def test_exact_value_recall_does_not_let_a_recent_question_shadow_the_value_source(self):
+        query = "What exact audit token did I give you for the short-term recall test?"
+        history = [
+            {
+                "role": "user",
+                "content": (
+                    "For this short-term dialogue recall test only, the exact audit token "
+                    "is QZ-7P-amber-larch."
+                ),
+            },
+            {"role": "assistant", "content": "I have noted it for this test."},
+            {
+                "role": "user",
+                "content": "Which exact audit token did I give you for the short-term recall test?",
+            },
+            {"role": "assistant", "content": "The token question is recorded."},
+        ]
+
+        result = recent_dialogue_recall_source_result(
+            query, history, embedder=_ExactRecallEmbedder(),
+        )
+        self.assertEqual(result["status"], "supported_recent_dialogue_source")
+        self.assertIn("QZ-7P-amber-larch", result["answer"])
+        self.assertNotIn("Which exact audit token did I give you", result["answer"])
+
+        question_only = recent_dialogue_recall_source_result(
+            query, history[2:], embedder=_ExactRecallEmbedder(),
+        )
+        self.assertIsNone(question_only)
+
+        mismatch = recent_dialogue_recall_source_result(
+            "What exact audit token did I give you for the unplugged projector test?",
+            history[:2],
+            embedder=_ExactRecallEmbedder(),
+        )
+        self.assertIsNone(mismatch)
 
     def test_immediate_previous_message_recall_uses_nearest_user_turn_verbatim(self):
         query = (
@@ -1315,11 +1363,14 @@ class MemorySystemFallbackTests(unittest.TestCase):
             {"role": "user", "content": "Retiens le code témoin BETA-456 pour la question."},
             {"role": "assistant", "content": "Noté."},
         ]
-        immediate = recent_dialogue_recall_source_result(query, ambiguous)
+        immediate = recent_dialogue_recall_source_result(
+            query, ambiguous, embedder=_ExactRecallEmbedder(),
+        )
         self.assertEqual(immediate["status"], "supported_recent_dialogue_source")
         self.assertIn("BETA-456", immediate["answer"])
         self.assertIsNone(recent_dialogue_recall_source_result(
             "What witness code did I ask you to keep earlier?", ambiguous,
+            embedder=_ExactRecallEmbedder(),
         ))
 
     def test_text_recall_excludes_visual_results_from_mixed_retrieval_pool(self):

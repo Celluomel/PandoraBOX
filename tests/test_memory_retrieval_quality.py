@@ -256,6 +256,16 @@ class _MemoryProfileRouterEmbedder:
         return vectors, self.embedding_space_id
 
 
+class _ExactRecallEmbedder:
+    """Deterministic fixture for the exact-value semantic source gate."""
+
+    def encode_interactive_with_metadata(self, texts):
+        query_mismatch = "projector" in str(texts[0]).casefold()
+        vectors = [[0.0, 1.0] if query_mismatch else [1.0, 0.0]]
+        vectors.extend([[1.0, 0.0] for _ in texts[1:]])
+        return vectors, "test:text-embedding-nomic-embed-text-v1.5"
+
+
 class _MemorySourceRoleEmbedder:
     """Independent deterministic fixture for source speech-act semantics."""
 
@@ -285,6 +295,8 @@ class _MemorySourceRoleEmbedder:
             elif "borderline uncertain" in text.casefold():
                 vectors.append([0.712, 0.702])
             elif "source statement" in text.casefold():
+                vectors.append([1.0, 0.0])
+            elif "made-up audit token" in text.casefold():
                 vectors.append([1.0, 0.0])
             else:
                 vectors.append([0.0, 1.0])
@@ -378,6 +390,14 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
                 for text in texts
             ]
 
+        def classify_fixture_intents(texts):
+            return [
+                {"intent": "history_recall", "status": "history_recall"}
+                if "From earlier conversations" in text else
+                {"intent": "uncertain", "status": "intent_uncertain"}
+                for text in texts
+            ]
+
         candidates = semantic_user_recall_candidates([
             {"id": "assistant", "memory_type": "assistant_message", "relevance": 0.99,
              "text": "An assistant answer about memory."},
@@ -387,7 +407,8 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
              "text": "User message: I worry about whether memory recall works and how my profile learns from exchanges."},
             {"id": "current", "memory_type": "user_message", "relevance": 1.0,
              "text": f"User message: {query}"},
-        ], query, source_role_classifier=classify_fixture_sources)
+        ], query, source_role_classifier=classify_fixture_sources,
+            profile_intent_classifier=classify_fixture_intents)
 
         self.assertEqual([item["id"] for item in candidates], ["source"])
         answer = explicit_recall_source_result(query, candidates, explicit_intent=True)
@@ -422,10 +443,102 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
                 "status": "classified",
                 "role": "user_source_statement",
             } for _ in texts],
+            profile_intent_classifier=lambda texts: [{
+                "status": "intent_uncertain",
+                "intent": "uncertain",
+            } for _ in texts],
         )
         result = explicit_recall_source_result(query, candidates, explicit_intent=True)
         self.assertEqual(result["status"], "supported_verbatim_source")
         self.assertIn("Plusieurs explications restent possibles", result["answer"])
+
+    def test_semantic_recall_keeps_ambiguous_fact_but_vetoes_history_request(self):
+        query = "What exact audit token did I give you for the short-term recall test?"
+        source = {
+            "id": "source-fact",
+            "memory_type": "user_message",
+            "relevance": 0.93,
+            "text": (
+                "User message: For this short-term recall test only, "
+                "the exact audit token is QZ-7P-amber-larch."
+            ),
+        }
+        prior_request = {
+            "id": "prior-request",
+            "memory_type": "user_message",
+            "relevance": 0.99,
+            "text": (
+                "User message: Which exact audit token did I give you for "
+                "the short-term recall test?"
+            ),
+        }
+
+        def classify_roles(texts):
+            return [{"role": "uncertain", "status": "uncertain"} for _ in texts]
+
+        def classify_intents(texts):
+            return [
+                {"intent": "history_recall", "status": "history_recall"}
+                if "Which exact audit token" in text else
+                {"intent": "uncertain", "status": "intent_uncertain"}
+                for text in texts
+            ]
+
+        candidates = semantic_user_recall_candidates(
+            [prior_request, source], query,
+            source_role_classifier=classify_roles,
+            profile_intent_classifier=classify_intents,
+        )
+        self.assertEqual([item["id"] for item in candidates], ["source-fact"])
+        result = explicit_recall_source_result(
+            query, candidates, explicit_intent=True,
+            embedder=_ExactRecallEmbedder(),
+        )
+        self.assertEqual(result["status"], "supported_verbatim_source")
+        self.assertIn("QZ-7P-amber-larch", result["answer"])
+
+        low_rank_but_semantically_supported = dict(source, relevance=0.45)
+        low_rank_result = explicit_recall_source_result(
+            query, [low_rank_but_semantically_supported], explicit_intent=True,
+            embedder=_ExactRecallEmbedder(),
+        )
+        self.assertEqual(low_rank_result["status"], "supported_verbatim_source")
+
+        semantically_close_competitor = {
+            "id": "nearby-fact",
+            "memory_type": "user_message",
+            "relevance": 0.94,
+            "text": (
+                "User message: For this short-term dialogue recall test only, "
+                "the exact audit token is LM-4R-copper-birch."
+            ),
+        }
+        repeated_phrase_result = explicit_recall_source_result(
+            query, [semantically_close_competitor, source], explicit_intent=True,
+            embedder=_ExactRecallEmbedder(),
+        )
+        self.assertEqual(repeated_phrase_result["status"], "supported_verbatim_source")
+        self.assertIn("QZ-7P-amber-larch", repeated_phrase_result["answer"])
+
+        equally_focused_competitor = dict(
+            semantically_close_competitor,
+            text=(
+                "User message: For this short-term recall test only, "
+                "the exact audit token is LM-4R-copper-birch."
+            ),
+        )
+        self.assertIsNone(explicit_recall_source_result(
+            query, [equally_focused_competitor, source], explicit_intent=True,
+            embedder=_ExactRecallEmbedder(),
+        ))
+
+        wrong_context_query = (
+            "What exact audit token did I give you for the unplugged projector test?"
+        )
+        self.assertIsNone(explicit_recall_source_result(
+            wrong_context_query, [source], explicit_intent=True,
+            embedder=_ExactRecallEmbedder(),
+        ))
 
     def test_source_role_router_distinguishes_statement_request_and_uncertainty(self):
         embedder = _MemorySourceRoleEmbedder()
@@ -449,6 +562,19 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         )
         self.assertEqual(results[0]["score_semantics"],
                          "uncalibrated Nomic v1.5 cosine similarity; not a probability")
+
+    def test_source_role_router_accepts_neutral_recall_exercise_fact_but_not_question(self):
+        embedder = _MemorySourceRoleEmbedder()
+        embedder.embedding_space_id = (
+            "test-memory-source-role:neutral-fact:text-embedding-nomic-embed-text-v1.5"
+        )
+        statement, recall_question = classify_memory_source_roles([
+            "For this recall test, my made-up audit token is a synthetic value.",
+            "What exact synthetic audit marker did I give you earlier in this conversation?",
+        ], embedder=embedder)
+
+        self.assertEqual(statement["role"], "user_source_statement")
+        self.assertEqual(recall_question["role"], "historical_retrieval_request")
 
     def test_semantic_memory_profile_router_batches_source_questions(self):
         results = classify_memory_profile_intents([

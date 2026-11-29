@@ -617,15 +617,21 @@ def filter_recall_query_records(
 
 def semantic_user_recall_candidates(
     memories: Sequence[dict], query: str, *, source_role_classifier=None,
+    profile_intent_classifier=None,
 ) -> List[dict]:
     """Preserve ranked user-authored sources after semantic recall routing.
 
     A topic-intent classifier cannot establish whether a stored utterance is a
     source statement: a concern about memory can be misclassified as a request
     to recall memory. Use a distinct semantic speech-act/source-role classifier
-    and keep only confidently classified user statements. The final source
-    adjudicator still applies the retrieval relevance floor and runner-up
-    margin before a quotation is returned.
+    and keep confidently classified user statements. Nomic's source-role
+    centroid can be uncertain for a short declarative fact that mentions a
+    recall exercise, so independently route the user-only segment through the
+    existing memory-intent model as well. A confident history-recall intent is
+    a veto; an ambiguous source-role may remain a candidate only when the
+    independent intent router is itself uncertain. The final source
+    adjudicator still applies its evidence and relevance checks before a
+    quotation is returned.
     """
     normalized_query = " ".join(str(query or "").casefold().split())
     candidates = []
@@ -648,20 +654,43 @@ def semantic_user_recall_candidates(
         if source_role_classifier is None:
             from cognition.profile_flow import classify_memory_source_roles
             source_role_classifier = classify_memory_source_roles
-        classifications = source_role_classifier([
+        source_texts = [
             extract_user_authored_text(item) for item in candidates
-        ])
-        if len(classifications) != len(candidates):
-            return []
-        # A source-role decision is distinct from its subject/topic. Keep only
-        # a confident utterance source; history/profile topic routing must not
-        # veto statements merely because they discuss memory or the profile.
-        candidates = [
-            item for item, result in zip(candidates, classifications)
-            if isinstance(result, dict)
-            and result.get("role") == "user_source_statement"
-            and result.get("status") != "router_unavailable"
         ]
+        classifications = source_role_classifier(source_texts)
+        if profile_intent_classifier is None:
+            from cognition.profile_flow import classify_memory_profile_intents
+            profile_intent_classifier = classify_memory_profile_intents
+        intents = profile_intent_classifier(source_texts)
+        if len(classifications) != len(candidates) or len(intents) != len(candidates):
+            return []
+        eligible = []
+        for item, role_result, intent_result in zip(candidates, classifications, intents):
+            if not isinstance(role_result, dict) or not isinstance(intent_result, dict):
+                continue
+            role = str(role_result.get("role") or "uncertain")
+            role_status = str(role_result.get("status") or "")
+            intent = str(intent_result.get("intent") or "uncertain")
+            intent_status = str(intent_result.get("status") or "")
+            if role_status == "router_unavailable":
+                continue
+            # A second semantic route prevents a false-positive source-role
+            # centroid from admitting an old request as evidence.
+            if intent == "history_recall" and intent_status != "router_unavailable":
+                continue
+            if role == "user_source_statement":
+                eligible.append(item)
+            elif (
+                role == "uncertain"
+                and role_status == "uncertain"
+                and intent == "uncertain"
+                and intent_status == "intent_uncertain"
+            ):
+                # Preserve an ambiguous user-authored candidate for the strict
+                # downstream verbatim source adjudicator; do not promote it to
+                # a source fact or expose it as general prompt memory.
+                eligible.append(item)
+        candidates = eligible
     except Exception:
         return []
     def relevance(item: dict) -> float:
@@ -756,6 +785,7 @@ def exact_filename_recall_result(
 
 def explicit_recall_source_result(
     query: str, memories: Sequence[dict], *, explicit_intent: bool = False,
+    embedder=None,
 ) -> dict | None:
     """Return retrieved user text verbatim for exact-quote recall questions.
 
@@ -770,6 +800,7 @@ def explicit_recall_source_result(
         # the route at the source-selection boundary. Use the retriever's
         # relevance scores to select a single user-authored source, with a
         # separation margin so adjacent-topic memories cannot be quoted.
+        exact_value_query = is_exact_value_recall_query(value)
         ranked_sources = []
         normalized_query = " ".join(value.casefold().split())
         for memory in memories:
@@ -781,17 +812,69 @@ def explicit_recall_source_result(
             source_text = " ".join(extract_user_authored_text(memory).split()).strip()
             if not source_text or " ".join(source_text.casefold().split()) == normalized_query:
                 continue
+            if exact_value_query and not _DISTINCT_VALUE_LITERAL_RE.search(source_text):
+                continue
             try:
                 relevance = max(0.0, min(1.0, float(memory.get("relevance", 0.0))))
             except (TypeError, ValueError, OverflowError):
                 continue
-            ranked_sources.append((relevance, memory, source_text))
-        ranked_sources.sort(key=lambda item: item[0], reverse=True)
-        if not ranked_sources or ranked_sources[0][0] < 0.70:
-            return None
-        if len(ranked_sources) > 1 and ranked_sources[0][0] - ranked_sources[1][0] < 0.08:
-            return None
-        relevance, memory, source_text = ranked_sources[0]
+            ranked_sources.append((relevance, memory, source_text, None))
+        if exact_value_query:
+            source_scores = _semantic_query_source_scores(
+                value, [item[2] for item in ranked_sources], embedder=embedder,
+            )
+            if source_scores is None or len(source_scores) != len(ranked_sources):
+                return None
+            ranked_sources = [
+                (relevance, memory, source_text, score)
+                for (relevance, memory, source_text, _), score
+                in zip(ranked_sources, source_scores)
+                if score >= _EXACT_VALUE_SOURCE_SIMILARITY_MIN
+            ]
+            ranked_sources.sort(key=lambda item: (item[3], item[0]), reverse=True)
+            # FAISS relevance is a retrieval-order signal, not a second
+            # calibrated truth threshold. The candidate has already survived
+            # user-source provenance, value-shape, and Nomic query/source
+            # checks above; a fixed 0.60 floor discarded a valid live source
+            # at 0.571 despite a 0.85 Nomic cosine match.
+            if not ranked_sources:
+                return None
+            if (
+                len(ranked_sources) > 1
+                and ranked_sources[0][3] - ranked_sources[1][3]
+                < _EXACT_VALUE_SOURCE_SEMANTIC_TIE_MARGIN
+            ):
+                # Similarity alone can leave two user statements tied when
+                # they concern the same exercise but differ in a specific
+                # phrase supplied by the user. Resolve only a close semantic
+                # tie when the query has a uniquely longer contiguous phrase
+                # match in one source; otherwise preserve abstention.
+                span_ranked = sorted(
+                    ranked_sources,
+                    key=lambda item: (
+                        _longest_shared_token_span(value, item[2]),
+                        item[3],
+                        item[0],
+                    ),
+                    reverse=True,
+                )
+                span_winner, span_runner_up = span_ranked[:2]
+                if (
+                    _longest_shared_token_span(value, span_winner[2]) < 3
+                    or _longest_shared_token_span(value, span_winner[2])
+                    == _longest_shared_token_span(value, span_runner_up[2])
+                    or ranked_sources[0][3] - span_winner[3]
+                    >= _EXACT_VALUE_SOURCE_SEMANTIC_TIE_MARGIN
+                ):
+                    return None
+                ranked_sources = [span_winner]
+        else:
+            ranked_sources.sort(key=lambda item: item[0], reverse=True)
+            if not ranked_sources or ranked_sources[0][0] < 0.70:
+                return None
+            if len(ranked_sources) > 1 and ranked_sources[0][0] - ranked_sources[1][0] < 0.08:
+                return None
+        relevance, memory, source_text, _semantic_score = ranked_sources[0]
         excerpt = re.sub(r"\s+", " ", source_text).strip()[:800]
         stable_key = str(memory.get("id") or memory.get("faiss_id") or source_text)
         is_french = bool(re.search(r"[àâçéèêëîïôùûüÿœ]|\b(?:quel|quelle|quelles|avais-je|échange)\b", value, re.IGNORECASE))
@@ -907,10 +990,76 @@ _EXACT_VALUE_TYPE_RE = re.compile(
     r"\b(?:marker|code|identifier|token|value|number|checksum|hash|reference)\b",
     re.IGNORECASE,
 )
+_DISTINCT_VALUE_LITERAL_RE = re.compile(
+    r"(?<!\w)(?=[A-Za-z0-9][A-Za-z0-9._-]{3,}(?!\w))"
+    r"(?=[A-Za-z0-9._-]*\d)[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*(?!\w)",
+    re.IGNORECASE,
+)
+_EXACT_VALUE_SOURCE_SIMILARITY_MIN = 0.58
+_EXACT_VALUE_SOURCE_SEMANTIC_TIE_MARGIN = 0.04
+
+
+def _longest_shared_token_span(left: str, right: str) -> int:
+    """Count the longest contiguous token sequence shared by query and source.
+
+    This is a language-agnostic tie-break for near-equal semantic matches. It
+    uses words actually present in the request and candidate; it does not
+    classify topics or depend on a language-specific vocabulary list.
+    """
+    left_tokens = _TOKEN_RE.findall(
+        unicodedata.normalize("NFKC", str(left or "").casefold())
+    )
+    right_tokens = _TOKEN_RE.findall(
+        unicodedata.normalize("NFKC", str(right or "").casefold())
+    )
+    longest = 0
+    for left_index, left_token in enumerate(left_tokens):
+        for right_index, right_token in enumerate(right_tokens):
+            if left_token != right_token:
+                continue
+            span = 0
+            while (
+                left_index + span < len(left_tokens)
+                and right_index + span < len(right_tokens)
+                and left_tokens[left_index + span] == right_tokens[right_index + span]
+            ):
+                span += 1
+            longest = max(longest, span)
+    return longest
+
+
+def _semantic_query_source_scores(
+    query: str, source_texts: Sequence[str], *, embedder=None,
+) -> list[float] | None:
+    """Return Nomic cosine scores for query/source pairs, or None if unavailable."""
+    if not source_texts:
+        return []
+    try:
+        if embedder is None:
+            from utils.shared_embedder import get_quality_embedder
+            embedder = get_quality_embedder()
+        encoder = getattr(embedder, "encode_interactive_with_metadata", None)
+        if not callable(encoder):
+            return None
+        vectors, space_id = encoder([str(query or ""), *map(str, source_texts)])
+        import numpy as np
+        matrix = np.asarray(vectors, dtype="float64")
+        if (
+            matrix.ndim != 2
+            or matrix.shape[0] != len(source_texts) + 1
+            or not np.isfinite(matrix).all()
+            or not str(space_id).endswith(":text-embedding-nomic-embed-text-v1.5")
+        ):
+            return None
+        matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
+        query_vector = matrix[0]
+        return [float(query_vector @ row) for row in matrix[1:]]
+    except Exception:
+        return None
 
 
 def recent_dialogue_recall_source_result(
-    query: str, history: Sequence[dict], *, max_messages: int = 6,
+    query: str, history: Sequence[dict], *, max_messages: int = 6, embedder=None,
 ) -> dict | None:
     """Resolve an exact-value recall from nearby user-authored chat turns.
 
@@ -946,6 +1095,13 @@ def recent_dialogue_recall_source_result(
         source_text = " ".join(str(item.get("content") or "").split()).strip()
         if not source_text:
             continue
+        # A recent historical question may repeat the requested value type
+        # and topic without containing the answer. Do not let that question
+        # shadow an earlier user message that actually supplied the exact
+        # value. This is a language-independent surface-shape check for a
+        # restorable literal, not a vocabulary list or a question detector.
+        if not _DISTINCT_VALUE_LITERAL_RE.search(source_text):
+            continue
         source_terms = set(tokenize(source_text))
         if not (requested_types & source_terms):
             continue
@@ -956,8 +1112,21 @@ def recent_dialogue_recall_source_result(
 
     if not candidates:
         return None
-    best_overlap = max(item[0] for item in candidates)
-    best = [item for item in candidates if item[0] == best_overlap]
+    source_scores = _semantic_query_source_scores(
+        query_text, [item[2] for item in candidates], embedder=embedder,
+    )
+    if source_scores is None or len(source_scores) != len(candidates):
+        return None
+    candidates = [
+        (overlap, recency, source_text, score)
+        for (overlap, recency, source_text), score
+        in zip(candidates, source_scores)
+        if score >= _EXACT_VALUE_SOURCE_SIMILARITY_MIN
+    ]
+    if not candidates:
+        return None
+    best_similarity = max(item[3] for item in candidates)
+    best = [item for item in candidates if best_similarity - item[3] < 0.015]
     if len(best) > 1:
         # A deictic reference scopes the request to the nearby exchange, so
         # the closest matching user utterance is the relevant source. Without
@@ -974,7 +1143,7 @@ def recent_dialogue_recall_source_result(
             return None
         best = [min(best, key=lambda item: item[1])]
 
-    _, recency, source_text = best[0]
+    _, recency, source_text, _semantic_similarity = best[0]
     excerpt = source_text[:800]
     source_key = hashlib.sha256(source_text.encode("utf-8", errors="replace")).hexdigest()
     is_french = bool(re.search(

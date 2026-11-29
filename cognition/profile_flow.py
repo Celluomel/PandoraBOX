@@ -105,6 +105,16 @@ _USER_SOURCE_STATEMENT_EXAMPLES = (
     "Me preocupa que el perfil no refleje correctamente lo que digo en nuestras conversaciones.",
     "Ich bezweifle, dass der Abruf die richtige Quelle gefunden hat; mehrere Erklärungen sind möglich.",
     "Ich mache mir Sorgen, dass mein Profil meine Aussagen aus den Gesprächen nicht korrekt wiedergibt.",
+    # Source-role positives used to be almost entirely concerns. That made a
+    # neutral user-authored fact about a recall exercise resemble the request
+    # examples and caused the provenance filter to discard the actual source.
+    # These are semantic statements across languages, not lexical routing rules.
+    "For this recall test, the made-up audit marker I chose is [a value].",
+    "The marker I selected for this memory exercise is [a value].",
+    "My answer for this exercise is the identifier [a value].",
+    "Je précise que le marqueur fictif choisi pour cet exercice est [une valeur].",
+    "El marcador sintético que elegí para este ejercicio es [un valor].",
+    "Der von mir für diese Übung gewählte Prüfmarker ist [ein Wert].",
 )
 _HISTORICAL_RECALL_REQUEST_EXAMPLES = (
     "What concern did I raise in an earlier conversation about memory retrieval?",
