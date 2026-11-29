@@ -923,6 +923,48 @@ class InternalThoughtLoop:
                 }
                 if safe_reason_counts:
                     summary["rejection_reason_counts"] = safe_reason_counts
+            quality_diagnostics = value.get("quality_diagnostics")
+            if isinstance(quality_diagnostics, (list, tuple)):
+                safe_diagnostics = []
+                score_fields = (
+                    "good_similarity", "noise_similarity", "good_noise_margin",
+                    "subject_similarity", "command_similarity",
+                    "subject_command_margin", "good_noise_margin_required",
+                    "good_similarity_required", "subject_command_margin_required",
+                    "subject_similarity_alternative_required",
+                )
+                for item in quality_diagnostics[:20]:
+                    if not isinstance(item, dict):
+                        continue
+                    fingerprint = item.get("topic_fingerprint")
+                    reason = item.get("reason")
+                    detail = item.get("scores")
+                    if (not isinstance(fingerprint, str)
+                            or not re.fullmatch(r"[a-f0-9]{20}", fingerprint)
+                            or not isinstance(reason, str)
+                            or not re.fullmatch(r"[a-zA-Z0-9_]{1,48}", reason)
+                            or not isinstance(detail, dict)):
+                        continue
+                    safe_scores = {
+                        key: round(float(detail[key]), 6)
+                        for key in score_fields
+                        if isinstance(detail.get(key), (int, float))
+                        and not isinstance(detail.get(key), bool)
+                        and math.isfinite(float(detail[key]))
+                        and -1.0 <= float(detail[key]) <= 1.0
+                    }
+                    accepted = detail.get("accepted")
+                    if not isinstance(accepted, bool) or len(safe_scores) < 6:
+                        continue
+                    safe_diagnostics.append({
+                        "topic_fingerprint": fingerprint,
+                        "reason": reason,
+                        "scores": safe_scores,
+                        "accepted": accepted,
+                        "score_semantics": "uncalibrated_cosine_similarities_not_probabilities",
+                    })
+                if safe_diagnostics:
+                    summary["quality_diagnostics"] = safe_diagnostics
             topic_quality = value.get("topic_quality")
             if isinstance(topic_quality, dict):
                 safe_topic_quality: dict[str, Any] = {}
@@ -2290,6 +2332,16 @@ class InternalThoughtLoop:
                     _accepted_proposal_count = len(
                         _cycle_result.get("goal_suggestions", []) or []
                     )
+                    _quality_diagnostics = [
+                        {
+                            "topic_fingerprint": item.get("topic_fingerprint"),
+                            "reason": item.get("reason"),
+                            "scores": item.get("quality_diagnostics"),
+                        }
+                        for item in _proposal_admission
+                        if isinstance(item, dict)
+                        and isinstance(item.get("quality_diagnostics"), dict)
+                    ]
                     self._record_cycle_stage(
                         "goal_proposal_admission",
                         "partial" if _accepted_proposal_count else "rejected",
@@ -2297,6 +2349,7 @@ class InternalThoughtLoop:
                             "accepted_count": _accepted_proposal_count,
                             "rejected_count": len(_proposal_admission),
                             "rejection_reason_counts": _rejection_reason_counts,
+                            "quality_diagnostics": _quality_diagnostics[:20],
                         },
                     )
                 _phase1_evidence_output = dict(_phase1_competition_output)

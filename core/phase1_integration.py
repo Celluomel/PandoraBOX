@@ -19,6 +19,7 @@ Usage:
     decision = orchestrator.enhanced_cycle(external_input)
 """
 import sys
+import hashlib
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, Optional, List
@@ -163,6 +164,9 @@ class Phase1Orchestrator:
         validator = getattr(self.goal_engine, "thought_proposal_rejection_reason", None)
         if not callable(validator):
             return list(proposals or []), []
+        diagnostics_getter = getattr(
+            self.goal_engine, "thought_proposal_quality_diagnostics", None,
+        )
         admitted: List[Dict] = []
         rejected: List[Dict] = []
         for proposal in proposals or []:
@@ -177,10 +181,21 @@ class Phase1Orchestrator:
             if reason is None:
                 admitted.append(proposal)
             else:
+                diagnostics = None
+                if callable(diagnostics_getter):
+                    try:
+                        diagnostics = diagnostics_getter(concept)
+                    except Exception:
+                        diagnostics = None
                 rejected.append({
                     "topic_ref": concept[:96],
+                    "topic_fingerprint": hashlib.sha256(
+                        " ".join(concept.casefold().split()).encode("utf-8", errors="replace")
+                    ).hexdigest()[:20],
                     "reason": str(reason)[:48],
                     "origin_thought_ref": str(proposal.get("origin_thought") or "")[:96],
+                    **({"quality_diagnostics": diagnostics}
+                       if isinstance(diagnostics, dict) else {}),
                 })
         return admitted, rejected
     

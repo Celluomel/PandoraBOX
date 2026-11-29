@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,8 +33,13 @@ def test_selected_thought_proposal_is_persisted_with_source_evidence(tmp_path):
     }
 
     with patch(
-        "cognition.goal_semantics.batch_topic_quality",
-        return_value={"cognitive execution flow": (0.7, 0.2, True)},
+        "cognition.goal_semantics.batch_topic_quality_diagnostics",
+        return_value={"cognitive execution flow": {
+            "good_similarity": 0.7, "noise_similarity": 0.2,
+            "good_noise_margin": 0.5, "subject_similarity": 0.8,
+            "command_similarity": 0.2, "subject_command_margin": 0.6,
+            "accepted": True,
+        }},
     ):
         result = engine.commit_selected_thought_proposal(proposal, cycle=12)
 
@@ -85,6 +91,7 @@ def test_unadmissible_proposal_is_removed_before_workspace_competition(tmp_path)
     engine.thought_proposal_rejection_reason = lambda topic: (
         "low_quality_topic" if topic == "notice pull toward" else None
     )
+    engine.thought_proposal_quality_diagnostics = lambda _topic: None
     phase1 = Phase1Orchestrator.__new__(Phase1Orchestrator)
     phase1.goal_engine = engine
     proposals = [
@@ -97,9 +104,42 @@ def test_unadmissible_proposal_is_removed_before_workspace_competition(tmp_path)
     assert admitted == [proposals[1]]
     assert rejected == [{
         "topic_ref": "notice pull toward",
+        "topic_fingerprint": hashlib.sha256(b"notice pull toward").hexdigest()[:20],
         "reason": "low_quality_topic",
         "origin_thought_ref": "noise",
     }]
+
+
+def test_pre_arbitration_rejection_carries_semantic_scores_without_changing_verdict(tmp_path):
+    class _GoalEngine:
+        def thought_proposal_rejection_reason(self, _topic):
+            return "low_quality_topic"
+
+        def thought_proposal_quality_diagnostics(self, _topic):
+            return {
+                "good_similarity": 0.42,
+                "noise_similarity": 0.55,
+                "good_noise_margin": -0.13,
+                "subject_similarity": 0.51,
+                "command_similarity": 0.58,
+                "subject_command_margin": -0.07,
+                "accepted": False,
+                "score_semantics": "uncalibrated cosine similarities; not probabilities",
+            }
+
+    phase1 = Phase1Orchestrator.__new__(Phase1Orchestrator)
+    phase1.goal_engine = _GoalEngine()
+    proposal = {"concept": "a multilingual topic", "origin_thought": "thought-1"}
+
+    admitted, rejected = phase1._admit_goal_proposals([proposal])
+
+    assert admitted == []
+    assert rejected[0]["reason"] == "low_quality_topic"
+    assert rejected[0]["quality_diagnostics"]["good_noise_margin"] == -0.13
+    assert rejected[0]["quality_diagnostics"]["accepted"] is False
+    assert rejected[0]["topic_fingerprint"] == hashlib.sha256(
+        b"a multilingual topic"
+    ).hexdigest()[:20]
 
 
 def test_goal_proposal_gate_defers_when_semantic_quality_is_unavailable(tmp_path):
@@ -110,6 +150,30 @@ def test_goal_proposal_gate_defers_when_semantic_quality_is_unavailable(tmp_path
     assert engine.thought_proposal_rejection_reason("grounded perception") is None
     assert engine.thought_proposal_rejection_reason("notice pull toward") == "quality_unavailable"
     assert engine.thought_proposal_rejection_reason("module") == "quality_unavailable"
+
+
+def test_goal_proposal_gate_retains_the_scores_used_for_its_verdict(tmp_path):
+    engine = GoalEngine(SimpleNamespace(), persistence_file=str(tmp_path / "goals.json"))
+    engine._is_external_task_topic = lambda _topic: False
+    diagnostics = {
+        "good_similarity": 0.42,
+        "noise_similarity": 0.55,
+        "good_noise_margin": -0.13,
+        "subject_similarity": 0.51,
+        "command_similarity": 0.58,
+        "subject_command_margin": -0.07,
+        "accepted": False,
+    }
+
+    with patch(
+        "cognition.goal_semantics.batch_topic_quality_diagnostics",
+        return_value={"notice pull toward": diagnostics},
+    ):
+        reason = engine.thought_proposal_rejection_reason("notice pull toward")
+        receipt = engine.thought_proposal_quality_diagnostics("notice pull toward")
+
+    assert reason == "low_quality_topic"
+    assert receipt == diagnostics
 
 
 def test_enhanced_cycle_competes_only_admissible_goal_proposals():
@@ -378,8 +442,13 @@ def test_structured_thought_reaches_persisted_workspace_goal_end_to_end(tmp_path
     goals_file = persona_dir / "goals.json"
     engine = GoalEngine(SimpleNamespace(), persistence_file=str(goals_file))
     with patch(
-        "cognition.goal_semantics.batch_topic_quality",
-        return_value={"cognitive execution flow": (0.7, 0.2, True)},
+        "cognition.goal_semantics.batch_topic_quality_diagnostics",
+        return_value={"cognitive execution flow": {
+            "good_similarity": 0.7, "noise_similarity": 0.2,
+            "good_noise_margin": 0.5, "subject_similarity": 0.8,
+            "command_similarity": 0.2, "subject_command_margin": 0.6,
+            "accepted": True,
+        }},
     ):
         committed = engine.commit_selected_thought_proposal(selected, cycle=21)
     assert committed["created"] is True

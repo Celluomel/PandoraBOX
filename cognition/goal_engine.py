@@ -258,6 +258,7 @@ class GoalEngine:
         # them on writes unless the engine explicitly recycles their IDs.
         self._deleted_goal_ids: set[str] = set()
         self._topic_quality_cache: Dict[str, bool] = {}
+        self._topic_quality_diagnostics_cache: Dict[str, Dict[str, object]] = {}
         self._cycle_counter: int = 0
         self._persistence_file = Path(persistence_file or "data/persona/goals.json")
         self._external_tasks_file = self._persistence_file.with_name(
@@ -354,11 +355,13 @@ class GoalEngine:
             return cached
         try:
             from cognition import goal_semantics
-            semantic_quality = goal_semantics.batch_topic_quality([normalized])
+            semantic_quality = goal_semantics.batch_topic_quality_diagnostics([normalized])
             if semantic_quality is not None:
-                accepted = bool(semantic_quality[normalized][2])
+                diagnostics = dict(semantic_quality[normalized])
+                accepted = bool(diagnostics.get("accepted"))
                 with self._lock:
                     self._topic_quality_cache[normalized] = accepted
+                    self._topic_quality_diagnostics_cache[normalized] = diagnostics
                 return accepted
         except Exception:
             pass
@@ -383,6 +386,20 @@ class GoalEngine:
         with self._lock:
             semantic_verdict = self._topic_quality_cache.get(normalized)
         return "low_quality_topic" if semantic_verdict is False else "quality_unavailable"
+
+    def thought_proposal_quality_diagnostics(self, topic: str) -> Dict[str, object] | None:
+        """Return the semantic evidence behind this proposal's admission check.
+
+        No source text is returned; callers should fingerprint the topic if
+        they need to correlate a decision in execution receipts.
+        """
+        normalized = " ".join(str(topic or "").replace("_", " ").casefold().split())
+        if not normalized:
+            return None
+        self._is_valid_goal_topic(normalized)
+        with self._lock:
+            detail = self._topic_quality_diagnostics_cache.get(normalized)
+            return dict(detail) if isinstance(detail, dict) else None
 
     @staticmethod
     def _goal_provenance_records(goal: Goal) -> List[Dict[str, object]]:

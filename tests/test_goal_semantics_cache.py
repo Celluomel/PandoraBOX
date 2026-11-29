@@ -90,6 +90,25 @@ class GoalSemanticsCacheTests(unittest.TestCase):
         self.assertEqual(quality, expected_quality)
         self.assertEqual(len(self.embedder.calls), 1)
 
+    def test_topic_quality_diagnostics_preserve_the_deciding_comparisons(self):
+        topic = "sample cognitive topic"
+        compact = goal_semantics.batch_topic_quality([topic])[topic]
+        detailed = goal_semantics.batch_topic_quality_diagnostics([topic])[topic]
+
+        self.assertEqual(
+            compact,
+            (detailed["good_similarity"], detailed["noise_similarity"], detailed["accepted"]),
+        )
+        self.assertAlmostEqual(
+            detailed["good_noise_margin"],
+            detailed["good_similarity"] - detailed["noise_similarity"],
+        )
+        self.assertAlmostEqual(
+            detailed["subject_command_margin"],
+            detailed["subject_similarity"] - detailed["command_similarity"],
+        )
+        self.assertIn("not probabilities", detailed["score_semantics"])
+
     def test_same_dimension_model_change_does_not_reuse_old_vectors(self):
         first_model = _FakeEmbedder(model_name="model-a", offset=0)
         second_model = _FakeEmbedder(model_name="model-b", offset=100)

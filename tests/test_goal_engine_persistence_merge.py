@@ -144,8 +144,13 @@ def test_legacy_active_goal_without_source_is_preserved_but_deferred(tmp_path):
     }
     path.write_text(json.dumps({"goals": {record["id"]: record}}), encoding="utf-8")
 
-    with patch("cognition.goal_semantics.batch_topic_quality", return_value={
-        "rappelle": (0.6, 0.3, True),
+    with patch("cognition.goal_semantics.batch_topic_quality_diagnostics", return_value={
+        "rappelle": {
+            "good_similarity": 0.6, "noise_similarity": 0.3,
+            "good_noise_margin": 0.3, "subject_similarity": 0.7,
+            "command_similarity": 0.2, "subject_command_margin": 0.5,
+            "accepted": True,
+        },
     }):
         engine = GoalEngine(None, persistence_file=str(path))
 
@@ -311,9 +316,14 @@ def test_tension_source_receipt_survives_goal_engine_persistence(tmp_path):
     )
 
     with patch(
-        "cognition.goal_semantics.batch_topic_quality",
+        "cognition.goal_semantics.batch_topic_quality_diagnostics",
         return_value={
-            "how does memory consolidation work?": (0.7, 0.2, True),
+            "how does memory consolidation work?": {
+                "good_similarity": 0.7, "noise_similarity": 0.2,
+                "good_noise_margin": 0.5, "subject_similarity": 0.8,
+                "command_similarity": 0.2, "subject_command_margin": 0.6,
+                "accepted": True,
+            },
         },
     ):
         assert engine.add_goal(goal)

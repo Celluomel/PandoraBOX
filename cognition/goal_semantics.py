@@ -336,6 +336,22 @@ def _topic_quality_from_vectors(
     command_vectors: Sequence[np.ndarray],
 ) -> Tuple[float, float, bool]:
     """Apply shared topic and subject-completeness semantics to one vector."""
+    detail = _topic_quality_diagnostics_from_vectors(
+        topic_vector, good_vectors, noise_vectors, subject_vectors, command_vectors,
+    )
+    return (
+        detail["good_similarity"], detail["noise_similarity"], detail["accepted"],
+    )
+
+
+def _topic_quality_diagnostics_from_vectors(
+    topic_vector: np.ndarray,
+    good_vectors: Sequence[np.ndarray],
+    noise_vectors: Sequence[np.ndarray],
+    subject_vectors: Sequence[np.ndarray],
+    command_vectors: Sequence[np.ndarray],
+) -> Dict[str, float | bool]:
+    """Return the actual semantic comparisons behind a topic verdict."""
     good_sim = max_cosine(topic_vector, good_vectors)
     noise_sim = max_cosine(topic_vector, noise_vectors)
     subject_sim = max_cosine(topic_vector, subject_vectors)
@@ -352,7 +368,20 @@ def _topic_quality_from_vectors(
             or subject_sim >= MIN_TOPIC_SUBJECT_SIMILARITY
         )
     )
-    return float(good_sim), float(noise_sim), bool(accepted)
+    return {
+        "good_similarity": float(good_sim),
+        "noise_similarity": float(noise_sim),
+        "good_noise_margin": float(good_sim - noise_sim),
+        "subject_similarity": float(subject_sim),
+        "command_similarity": float(command_sim),
+        "subject_command_margin": float(subject_sim - command_sim),
+        "accepted": bool(accepted),
+        "good_noise_margin_required": float(MIN_GOOD_TOPIC_MARGIN),
+        "good_similarity_required": 0.10,
+        "subject_command_margin_required": float(MIN_TOPIC_SUBJECT_MARGIN),
+        "subject_similarity_alternative_required": float(MIN_TOPIC_SUBJECT_SIMILARITY),
+        "score_semantics": "uncalibrated cosine similarities; not probabilities",
+    }
 
 
 # ── Public semantic scorers ───────────────────────────────────────────────────
@@ -425,10 +454,32 @@ def batch_topic_quality(
     Returns {topic: (good_sim, noise_sim, pass)} or None if embeddings are
     unavailable (semantic scoring is deferred).
     """
-    topics = [str(t) for t in topics]
+    details = batch_topic_quality_diagnostics(topics)
+    if details is None:
+        return None
+    return {
+        topic: (
+            float(result["good_similarity"]),
+            float(result["noise_similarity"]),
+            bool(result["accepted"]),
+        )
+        for topic, result in details.items()
+    }
+
+
+def batch_topic_quality_diagnostics(
+    topics: Sequence[str],
+) -> Optional[Dict[str, Dict[str, float | bool | str]]]:
+    """Score topics once and expose the comparisons that determine admission.
+
+    This is the same embedding batch and decision rule as
+    :func:`batch_topic_quality`; callers use it when a durable decision needs
+    an auditable rationale. Topic strings are only keys in the returned map
+    and should not be copied into public execution receipts.
+    """
+    topics = [str(topic) for topic in topics]
     if not topics:
         return {}
-
     texts = (
         list(topics) + GOOD_TOPIC_EXEMPLARS + NOISE_TOPIC_EXEMPLARS
         + SUBJECT_TOPIC_EXEMPLARS + INCOMPLETE_COMMAND_EXEMPLARS
@@ -447,13 +498,12 @@ def batch_topic_quality(
     subject_vecs = mat[cursor : cursor + len(SUBJECT_TOPIC_EXEMPLARS)]
     cursor += len(SUBJECT_TOPIC_EXEMPLARS)
     command_vecs = mat[cursor : cursor + len(INCOMPLETE_COMMAND_EXEMPLARS)]
-
-    out: Dict[str, Tuple[float, float, bool]] = {}
-    for i, t in enumerate(topics):
-        out[t] = _topic_quality_from_vectors(
-            topic_vecs[i], good_vecs, noise_vecs, subject_vecs, command_vecs
+    return {
+        topic: _topic_quality_diagnostics_from_vectors(
+            topic_vecs[index], good_vecs, noise_vecs, subject_vecs, command_vecs,
         )
-    return out
+        for index, topic in enumerate(topics)
+    }
 
 
 def batch_goal_quality_scores(

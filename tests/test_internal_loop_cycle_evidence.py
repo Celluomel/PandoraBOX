@@ -1450,3 +1450,37 @@ def test_goal_tick_receipt_exposes_safe_semantic_and_candidate_counters_only():
     assert "private_topic" not in str(summary)
     assert "candidate_text" not in str(summary)
     assert "do not serialize" not in str(summary)
+
+
+def test_goal_proposal_rejection_receipt_keeps_scores_and_drops_topic_text():
+    summary = InternalThoughtLoop._evidence_summary({
+        "rejection_reason_counts": {"low_quality_topic": 1},
+        "quality_diagnostics": [{
+            "topic_fingerprint": "a" * 20,
+            "reason": "low_quality_topic",
+            "scores": {
+                "good_similarity": 0.42,
+                "noise_similarity": 0.55,
+                "good_noise_margin": -0.13,
+                "subject_similarity": 0.51,
+                "command_similarity": 0.58,
+                "subject_command_margin": -0.07,
+                "good_noise_margin_required": 0.04,
+                "good_similarity_required": 0.1,
+                "subject_command_margin_required": -0.05,
+                "subject_similarity_alternative_required": 0.55,
+                "accepted": False,
+                "score_semantics": "uncalibrated cosine similarities; not probabilities",
+                "topic_text": "private topic must not escape",
+            },
+            "topic_text": "private topic must not escape",
+        }],
+    })
+
+    detail = summary["quality_diagnostics"][0]
+    assert detail["topic_fingerprint"] == "a" * 20
+    assert detail["scores"]["good_noise_margin"] == -0.13
+    assert detail["scores"]["subject_command_margin"] == -0.07
+    assert detail["accepted"] is False
+    assert "topic_text" not in str(summary)
+    assert "private topic must not escape" not in str(summary)
