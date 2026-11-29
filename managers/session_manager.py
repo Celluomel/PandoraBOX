@@ -42,6 +42,8 @@ COMPRESS_TRIGGER = 16   # 80% of default _HISTORY_MAX=20
 COMPRESS_WINDOW  = 10   # number of oldest turns to compress into summary
 MAX_RAW_TURNS    = 20   # hard cap after compression
 MAX_SESSION_SUMMARY_CHARS = 10_000  # bounded restored context/prompt budget
+MAX_COMPRESSION_RETRIES = 5
+COMPRESSION_RETRY_BASE_SECONDS = 0.5
 _ARCHIVED_USER_SOURCE_RE = re.compile(
     r"Retrieved user-authored source\s*\(verbatim\):\s*"
     r"[\u201c\u00ab\"](?P<excerpt>[^\u201d\u00bb\"\r\n]{1,800})[\u201d\u00bb\"]",
@@ -78,6 +80,21 @@ def _bound_session_summary(value: Any) -> str:
     remaining = MAX_SESSION_SUMMARY_CHARS - len(marker)
     head_chars = remaining // 3
     tail_chars = remaining - head_chars
+    return text[:head_chars].rstrip() + marker + text[-tail_chars:].lstrip()
+
+
+def _bounded_turn_excerpt(value: Any, max_chars: int) -> str:
+    """Bound an archived turn while retaining both its request and final correction."""
+    text = str(value or "").strip()
+    limit = max(1, int(max_chars))
+    if len(text) <= limit:
+        return text
+    marker = "\n[… middle omitted …]\n"
+    if limit <= len(marker) + 2:
+        return text[:limit]
+    available = limit - len(marker)
+    head_chars = available // 2
+    tail_chars = available - head_chars
     return text[:head_chars].rstrip() + marker + text[-tail_chars:].lstrip()
 
 
@@ -161,6 +178,8 @@ class SessionManager:
         self._compression_lock = threading.Lock()
         self._dirty    = False   # True = unsaved changes pending
         self._summary: str = ""  # compressed older context
+        self._compression_retry_attempt = 0
+        self._compression_retry_exhausted = False
         os.makedirs("data/persona", exist_ok=True)
 
     # ── Attach / detach ───────────────────────────────────────────────────────
@@ -202,10 +221,29 @@ class SessionManager:
             # compacted without making the completed chat turn wait for it.
             with self._lock:
                 should_retry = len(self._load_raw()) >= COMPRESS_TRIGGER
-            if should_retry:
-                retry = threading.Timer(0.25, self._compress_latest)
+                if should_retry and self._compression_retry_attempt < MAX_COMPRESSION_RETRIES:
+                    self._compression_retry_attempt += 1
+                    retry_delay = min(
+                        30.0,
+                        COMPRESSION_RETRY_BASE_SECONDS
+                        * (2 ** (self._compression_retry_attempt - 1)),
+                    )
+                else:
+                    retry_delay = None
+                    if should_retry and not self._compression_retry_exhausted:
+                        self._compression_retry_exhausted = True
+                        logger.error(
+                            "SessionManager: compression retries exhausted; "
+                            "raw checkpoint retained for a later exchange or restart"
+                        )
+            if retry_delay is not None:
+                retry = threading.Timer(retry_delay, self._compress_latest)
                 retry.daemon = True
                 retry.start()
+        else:
+            with self._lock:
+                self._compression_retry_attempt = 0
+                self._compression_retry_exhausted = False
 
     def _save_and_maybe_compress(self, history: List[Dict]):
         with self._lock:
@@ -345,7 +383,7 @@ class SessionManager:
         # `ROLE: text` blocks lets blank lines or speaker-looking text inside a
         # user message be reparsed as a different speaker by the fallback.
         archived_turns = [
-            {"role": str(m.get("role") or ""), "content": str(m.get("content") or "")[:800]}
+            {"role": str(m.get("role") or ""), "content": _bounded_turn_excerpt(m.get("content"), 800)}
             for m in to_compress
             if isinstance(m, dict)
             and str(m.get("role") or "").casefold().strip() in {"user", "assistant"}
@@ -401,7 +439,7 @@ class SessionManager:
     ) -> str:
         """Run LLM compression or fallback to simple join."""
         turns = [
-            {"role": str(item.get("role") or ""), "content": str(item.get("content") or "")[:800]}
+            {"role": str(item.get("role") or ""), "content": _bounded_turn_excerpt(item.get("content"), 800)}
             for item in archived_turns
             if isinstance(item, dict)
             and str(item.get("role") or "").casefold().strip() in {"user", "assistant"}
@@ -457,9 +495,9 @@ class SessionManager:
         ]
         for user_text, assistant_text in exchanges[-5:]:
             if user_text:
-                lines.append(f"User asked/stated: {user_text[:500]}")
+                lines.append(f"User asked/stated: {_bounded_turn_excerpt(user_text, 500)}")
             if assistant_text:
-                lines.append(f"Assistant replied/claimed: {assistant_text[:700]}")
+                lines.append(f"Assistant replied/claimed: {_bounded_turn_excerpt(assistant_text, 700)}")
         new_turn_summary = "\n".join(lines)
         if previous_summary:
             return _bound_session_summary(

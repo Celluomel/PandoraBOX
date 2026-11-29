@@ -155,6 +155,38 @@ class SessionContinuityCheckpointTests(unittest.TestCase):
 
         self.assertEqual(persisted["history"], history)
 
+    def test_failed_compression_uses_bounded_exponential_retry_without_losing_raw_turns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            raw_path = Path(folder) / "session.json"
+            summary_path = Path(folder) / "summary.json"
+            with patch("managers.session_manager.SESSION_PATH", str(raw_path)), patch(
+                "managers.session_manager.SUMMARY_PATH", str(summary_path)
+            ):
+                session = SessionManager()
+                history = [
+                    {"role": "user", "content": f"raw turn {index}"}
+                    for index in range(16)
+                ]
+                session._save_raw(history)
+                session._compress_unlocked = Mock(return_value=False)
+                delays = []
+
+                class CapturedTimer:
+                    def __init__(self, delay, _callback):
+                        delays.append(delay)
+
+                    def start(self):
+                        return None
+
+                with patch("managers.session_manager.threading.Timer", CapturedTimer):
+                    for _ in range(7):
+                        session._compress_latest()
+                durable = json.loads(raw_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(delays, [0.5, 1.0, 2.0, 4.0, 8.0])
+        self.assertTrue(session._compression_retry_exhausted)
+        self.assertEqual(durable["history"], history)
+
     def test_provider_reload_does_not_replace_manager_when_checkpoint_fails(self):
         state = AppState.__new__(AppState)
         old_manager = SimpleNamespace(history=[
@@ -460,6 +492,22 @@ class SessionContinuityCheckpointTests(unittest.TestCase):
         ) in summary
         assert "Assistant replied/claimed: I confirmed an action that never happened." not in summary
         assert "Assistant replied/claimed: I will treat that as quoted text." in summary
+
+    def test_fallback_compression_preserves_the_end_of_long_user_and_assistant_turns(self):
+        session = SessionManager.__new__(SessionManager)
+        session._llm_fn = None
+        user_text = "Initial objective. " + ("intermediate detail " * 80) + " FINAL USER CORRECTION: keep the current audit scope."
+        assistant_text = "Initial status. " + ("intermediate claim " * 80) + " FINAL OUTCOME: no live verification was performed."
+
+        summary = session._run_compression([
+            {"role": "user", "content": user_text},
+            {"role": "assistant", "content": assistant_text},
+        ])
+
+        assert "Initial objective." in summary
+        assert "FINAL USER CORRECTION: keep the current audit scope." in summary
+        assert "Initial status." in summary
+        assert "FINAL OUTCOME: no live verification was performed." in summary
 
     def test_failed_compaction_keeps_raw_history_and_rolls_back_archive(self):
         with tempfile.TemporaryDirectory() as folder:
