@@ -102,6 +102,25 @@ class _SemanticLearningDeferred(RuntimeError):
     semantic_learning_deferred = True
 
 
+def _response_style_measurement(text: str, verbosity: str, word_target: int | None) -> dict[str, Any]:
+    """Measure concise-mode length without changing or blocking the answer."""
+    word_count = len(str(text or "").split())
+    concise = str(verbosity or "").strip().lower() == "concise"
+    target = max(1, int(word_target)) if concise and word_target is not None else None
+    status = (
+        "not_applicable" if target is None
+        else "within_target" if word_count <= target
+        else "over_target"
+    )
+    return {
+        "status": status,
+        "word_count": word_count,
+        "target_word_count": target,
+        "measurement": "whitespace_delimited_visible_words",
+        "advisory_only": True,
+    }
+
+
 def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
     """Choose the configured history-free LLM callable for semantic learning."""
     # PersonaBridge receives LLMManager.generate_bare, the same configured
@@ -6427,13 +6446,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 if _current_cognitive_focus_query:
                     _temperature = min(_temperature, 0.25)
                 # ── Token budget from verbosity setting ───────────────
+                _verbosity_tok = "concise"
+                _configured_tokens = 2048
                 try:
                     from managers.settings_manager import config as _tbcfg
                     _verbosity_tok = getattr(_tbcfg, 'RESPONSE_VERBOSITY', 'concise')
                     if voice_mode:
+                        _configured_tokens = int(getattr(_tbcfg, 'VOICE_MAX_TOKENS', 768))
                         _max_tokens = max(
                             256,
-                            min(1024, int(getattr(_tbcfg, 'VOICE_MAX_TOKENS', 768))),
+                            min(1024, _configured_tokens),
                         )
                     elif _verbosity_tok == 'concise':
                         _configured_tokens = int(getattr(_tbcfg, 'RESPONSE_TOKENS_CONCISE', 300))
@@ -6446,6 +6468,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _max_tokens = max(4096, _configured_tokens)
                 except Exception:
                     _max_tokens = 2048
+                _word_limit = 140
                 if max_tokens_override is not None:
                     _max_tokens = max(64, min(4096, int(max_tokens_override)))
                 if _affect_self_evidence_query and not _affect_self_integration_query:
@@ -6651,7 +6674,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 self._record_turn_stage(
                     "generation_request", "prepared",
                     "Final budgeted prompt delivered to provider route.",
-                    output={"user_input": _generation_input, "system_prompt": system_prompt},
+                    output={
+                        "user_input": _generation_input,
+                        "system_prompt": system_prompt,
+                        "response_verbosity": str(_verbosity_tok),
+                        "configured_max_tokens": int(_configured_tokens),
+                        "effective_max_tokens": int(_max_tokens),
+                        "concise_word_target": int(_word_limit) if _verbosity_tok == "concise" else None,
+                    },
                     consumes=(
                         "turn_input", "prompt_assembly",
                         *( ("conversation_recall_context",)
@@ -7038,6 +7068,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 output={
                     "finish_reason": _finish_reason or None,
                     "visible_characters": len(raw_response),
+                    "visible_word_count": len(raw_response.split()),
+                    "response_verbosity": str(_verbosity_tok),
+                    "concise_word_target": int(_word_limit) if _verbosity_tok == "concise" else None,
+                    "within_concise_word_target": (
+                        len(raw_response.split()) <= int(_word_limit)
+                        if _verbosity_tok == "concise" else None
+                    ),
                 },
                 consumes=("primary_generation",),
                 turn_id=_audit_turn_id,
@@ -7517,6 +7554,28 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         self._record_turn_stage(
             "response_finalization", "completed", output=raw_response,
             consumes=("output_safety",),
+            turn_id=_audit_turn_id,
+        )
+        _receipt_verbosity = locals().get("_verbosity_tok")
+        if not _receipt_verbosity:
+            try:
+                from managers.settings_manager import config as _receipt_cfg
+                _receipt_verbosity = getattr(_receipt_cfg, "RESPONSE_VERBOSITY", "concise")
+            except Exception:
+                _receipt_verbosity = "unknown"
+        _receipt_word_target = (
+            locals().get("_word_limit")
+            if str(_receipt_verbosity).lower() == "concise" else None
+        )
+        _style_measurement = _response_style_measurement(
+            raw_response, _receipt_verbosity, _receipt_word_target,
+        )
+        self._record_turn_stage(
+            "response_style_measurement",
+            _style_measurement["status"],
+            "Advisory measurement of the finalized visible response; never changes delivery.",
+            output=_style_measurement,
+            consumes=("response_finalization",),
             turn_id=_audit_turn_id,
         )
 
@@ -9446,12 +9505,12 @@ Memory honesty — two distinct cases:
                 _word_limit = min(140, max(50, int(_tok_budget * 0.70)))
                 system_prompt += (
                     f"\n\n━━ RESPONSE LENGTH ━━\n"
-                    f"CONCISE MODE: Keep your response under {_word_limit} words, normally in "
-                    f"two parts separated by a blank line. Part 1 must be a direct answer in one or "
-                    f"two short sentences; Part 2 may add only the most useful brief context. "
-                    f"Give the conclusion first. Include equations "
+                    f"CONCISE MODE: Answer the exact question in 1–3 sentences and aim for about "
+                    f"50 words. Stay under {_word_limit} words unless the user explicitly asks for "
+                    f"detail or necessary nuance requires more. Give the direct answer first; do not "
+                    f"add a second part or broad context just to fill space. Include equations "
                     f"or exhaustive steps only when the interlocutor explicitly requests calculation or "
-                    f"detail. Say what matters most; do not pad or repeat."
+                    f"detail. Preserve necessary caveats; do not pad or repeat."
                 )
             else:
                 system_prompt += (

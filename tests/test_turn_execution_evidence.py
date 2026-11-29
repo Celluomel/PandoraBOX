@@ -28,6 +28,7 @@ from cognition.persona_bridge import (
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
     _body_observation_unavailable_response,
+    _response_style_measurement,
 )
 from core.module_tick_log import summarize_output
 from cognition.turn_context_evidence import (
@@ -46,6 +47,27 @@ def _bridge():
     bridge._turn_trace_history = []
     bridge._turn_stage_health = {}
     return bridge
+
+
+def test_response_style_measurement_reports_concise_overrun_without_vetoing():
+    measurement = _response_style_measurement("one two three four", "concise", 3)
+
+    assert measurement == {
+        "status": "over_target",
+        "word_count": 4,
+        "target_word_count": 3,
+        "measurement": "whitespace_delimited_visible_words",
+        "advisory_only": True,
+    }
+
+
+def test_response_style_measurement_does_not_apply_concise_target_to_verbose():
+    measurement = _response_style_measurement("one two three four", "verbose", 3)
+
+    assert measurement["status"] == "not_applicable"
+    assert measurement["word_count"] == 4
+    assert measurement["target_word_count"] is None
+    assert measurement["advisory_only"] is True
 
 
 def test_workspace_snapshot_fallback_reports_latest_focus_writer_without_claiming_cycle():
