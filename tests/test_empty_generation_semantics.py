@@ -128,3 +128,35 @@ def test_terminal_error_marks_stream_lifecycle_failed():
         )
         for node in ast.walk(stream_impl)
     )
+
+
+def test_provider_style_receipts_share_verbosity_from_nested_stream():
+    source = ROOT / "cognition" / "persona_bridge.py"
+    lifecycle = _method(source, "PersonaBridge", "_stream_with_full_lifecycle")
+    nested_stream = next(
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.FunctionDef) and node.name == "_stream"
+    )
+    shared_names = {
+        name
+        for node in nested_stream.body
+        if isinstance(node, ast.Nonlocal)
+        for name in node.names
+    }
+    assert {"_verbosity_tok", "_word_limit"} <= shared_names
+
+    outer_initializers = set()
+
+    def collect_outer_assignments(node):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            if isinstance(child, ast.Assign):
+                outer_initializers.update(
+                    target.id for target in child.targets
+                    if isinstance(target, ast.Name)
+                )
+            collect_outer_assignments(child)
+
+    collect_outer_assignments(lifecycle)
+    assert {"_verbosity_tok", "_word_limit"} <= outer_initializers

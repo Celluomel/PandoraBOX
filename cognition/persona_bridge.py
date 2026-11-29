@@ -3825,6 +3825,18 @@ class PersonaBridge:
           Phase B (streaming): token-by-token via Robot's LLM
           Phase C (after last token, in thread): full post-turn lifecycle
         """
+        # These values are consumed both by the nested provider worker and by
+        # the outer lifecycle when it records provider/style receipts. Keep
+        # one shared closure value so a valid provider completion cannot be
+        # converted into a fallback by an unbound local in the outer scope.
+        try:
+            from managers.settings_manager import config as _outer_style_cfg
+            _verbosity_tok = getattr(
+                _outer_style_cfg, "RESPONSE_VERBOSITY", "concise",
+            )
+        except Exception:
+            _verbosity_tok = "concise"
+        _word_limit = 140
         s = self._system
         _audit_turn_id = audit_turn_id
         _cognitive_scope = str(cognitive_scope_id or user_id)
@@ -6265,7 +6277,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # it against the turn trace. Declare the closure assignment
             # explicitly; otherwise Python treats the name as local and the
             # stage check below raises UnboundLocalError before generation.
-            nonlocal _deterministic_response, progressive_gate, system_prompt
+            nonlocal _deterministic_response, progressive_gate, system_prompt, _verbosity_tok, _word_limit
             self._chat_stage = 'waiting for provider stream'
             self._record_turn_stage(
                 "primary_generation",
