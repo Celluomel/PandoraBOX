@@ -1351,6 +1351,40 @@ def audit_safe_turn_summary(
                 receipt["score_semantics"] = "uncalibrated Nomic cosine score; not a probability"
         return receipt
 
+    if value.get("type") == "semantic_topic_handoff_receipt":
+        allowed_statuses = {
+            "queued", "completed", "partial", "failed", "deferred",
+            "skipped_non_topic_turn",
+        }
+        status = str(value.get("status") or "unverified")
+        if status not in allowed_statuses:
+            status = "unverified"
+        receipt = {
+            "type": "semantic_topic_handoff_receipt",
+            "status": status,
+            "quality": (
+                "present" if status in {
+                    "completed", "skipped_non_topic_turn",
+                }
+                else "failed" if status == "failed" else "unverified"
+            ),
+        }
+        for key in (
+            "extraction_status", "learning_status", "turn_kind",
+            "persistence_status", "cag_status", "workspace_status",
+            "curiosity_status", "profile_learning_status",
+        ):
+            item = str(value.get(key) or "unknown")
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,47}", item):
+                receipt[key] = item
+        for key in ("concepts_parsed", "concepts_persisted", "observations_persisted"):
+            number = value.get(key)
+            if isinstance(number, int) and not isinstance(number, bool):
+                receipt[key] = max(0, min(1000, number))
+        if isinstance(value.get("profile_persisted"), bool):
+            receipt["profile_persisted"] = value["profile_persisted"]
+        return receipt
+
     if value.get("type") == "semantic_extraction_receipt":
         receipt: dict[str, Any] = {
             "type": "semantic_extraction_receipt",

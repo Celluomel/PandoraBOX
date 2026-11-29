@@ -1648,6 +1648,15 @@ class PersonaBridge:
                 ), None)
             if not trace:
                 return
+            if name == "semantic_topic_learning_handoff" and status == "queued":
+                current = trace.get("stages", {}).get(name, {})
+                if isinstance(current, dict) and current.get("status") not in {
+                    None, "queued",
+                }:
+                    # The worker can finish before _post_interaction returns.
+                    # Do not let the caller's late scheduling receipt overwrite
+                    # the terminal callback receipt for the same turn.
+                    return
             stage = {"status": status, "at": time.time()}
             if detail:
                 stage["detail"] = str(detail)[:240]
@@ -1996,6 +2005,86 @@ class PersonaBridge:
             )
             return profile_receipt
         return safe_receipt
+
+    def _complete_semantic_topic_learning(
+        self, receipt: Any, turn_id: str, *, user_id: str = "",
+        source_message: str = "", learn_profile: bool = False,
+    ) -> Any:
+        """Finalize the source turn's handoff when async semantic work returns."""
+        safe_receipt = dict(receipt) if isinstance(receipt, dict) else {
+            "type": "semantic_extraction_receipt",
+            "status": "invalid_receipt",
+            "learning_status": "invalid_receipt",
+        }
+        callback_result = self._record_semantic_topic_extraction(
+            safe_receipt, turn_id, user_id=user_id,
+            source_message=source_message, learn_profile=learn_profile,
+        )
+        profile_receipt = (
+            callback_result if learn_profile and isinstance(callback_result, dict)
+            else None
+        )
+        extraction_status = str(safe_receipt.get("status") or "unreported")
+        learning_status = str(safe_receipt.get("learning_status") or "unreported")
+        profile_status = str((profile_receipt or {}).get("status") or "not_requested")
+        profile_persisted = (profile_receipt or {}).get("persisted")
+        if extraction_status in {"failed", "invalid_receipt", "unreported"}:
+            handoff_status = "failed"
+        elif extraction_status == "deferred":
+            handoff_status = "deferred"
+        elif extraction_status == "partial":
+            handoff_status = "partial"
+        elif learning_status == "skipped_non_topic_turn":
+            handoff_status = learning_status
+        elif learning_status == "skipped_semantic_parse_failure":
+            handoff_status = "failed"
+        else:
+            required_effects = (
+                learning_status in {"accepted_topic_turn", "accepted_decision_turn"}
+                and str(safe_receipt.get("persistence_status") or "unverified")
+                in {"confirmed", "not_needed"}
+                and str(safe_receipt.get("cag_status") or "unknown") == "completed"
+                and str(safe_receipt.get("workspace_status") or "unknown")
+                in {"completed", "not_requested"}
+            )
+            curiosity_status = str(safe_receipt.get("curiosity_status") or "")
+            curiosity_ok = curiosity_status not in {"failed", "unavailable"}
+            profile_ok = not learn_profile or profile_status not in {
+                "failed", "persistence_failed", "source_provenance_mismatch",
+                "semantic_extraction_unavailable", "unreported",
+            }
+            if profile_status in {"updated", "duplicate_explicit_profile_fact"}:
+                profile_ok = profile_ok and profile_persisted is True
+            handoff_status = (
+                "completed" if extraction_status == "completed"
+                and required_effects and curiosity_ok and profile_ok
+                else "partial"
+            )
+
+        handoff = {
+            "type": "semantic_topic_handoff_receipt",
+            "status": handoff_status,
+            "extraction_status": extraction_status,
+            "learning_status": learning_status,
+            "turn_kind": safe_receipt.get("turn_kind", "unclassified"),
+            "persistence_status": safe_receipt.get("persistence_status", "unverified"),
+            "cag_status": safe_receipt.get("cag_status", "unknown"),
+            "workspace_status": safe_receipt.get("workspace_status", "unknown"),
+            "curiosity_status": safe_receipt.get("curiosity_status", "unknown"),
+            "profile_learning_status": profile_status,
+            "profile_persisted": profile_persisted,
+            "concepts_parsed": safe_receipt.get("concepts_parsed", 0),
+            "concepts_persisted": safe_receipt.get("concepts_persisted", 0),
+            "observations_persisted": safe_receipt.get("observations_persisted", 0),
+        }
+        self._record_turn_stage(
+            "semantic_topic_learning_handoff",
+            handoff_status,
+            output=handoff,
+            consumes=("turn_input", "semantic_topic_extraction"),
+            turn_id=turn_id,
+        )
+        return callback_result
 
     @staticmethod
     def _provider_events_for_turn(
@@ -10447,7 +10536,7 @@ Memory honesty — two distinct cases:
                         semantic_turn_kind_hint=semantic_turn_kind_hint,
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
-                        semantic_topic_callback=lambda receipt: self._record_semantic_topic_extraction(
+                        semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
                             receipt, audit_turn_id,
                             user_id=user_id,
                             source_message=user_input,
@@ -10682,7 +10771,7 @@ Memory honesty — two distinct cases:
                         semantic_turn_kind_hint=semantic_turn_kind_hint,
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
-                        semantic_topic_callback=lambda receipt: self._record_semantic_topic_extraction(
+                        semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
                             receipt, audit_turn_id,
                             user_id=user_id,
                             source_message=user_input,

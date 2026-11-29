@@ -154,15 +154,44 @@ class PeerHistoryIsolationTests(unittest.TestCase):
             "semantic_topic_callback"
         ]
         completion_callback({
+            "type": "semantic_extraction_receipt",
             "status": "completed",
+            "learning_status": "accepted_topic_turn",
+            "turn_kind": "topic",
             "turn_id": "peer-semantic-turn",
             "concepts_parsed": 2,
             "concept_upsert_calls_returned": 2,
+            "concepts_persisted": 2,
+            "observation_calls_returned": 2,
+            "observations_persisted": 2,
+            "persistence_status": "confirmed",
+            "cag_status": "completed",
+            "workspace_status": "completed",
+            "curiosity_status": "no_grounded_dominant_topic",
         })
+        # A fast worker may finalize before the caller records its queued
+        # scheduling receipt. That late receipt must not restore stale state.
+        bridge._record_turn_stage(
+            "semantic_topic_learning_handoff", "queued",
+            output={"status": "queued"}, consumes=("turn_input",),
+            turn_id="peer-semantic-turn",
+        )
         extraction_stage = bridge._last_turn_trace["stages"]["semantic_topic_extraction"]
         self.assertEqual(extraction_stage["status"], "completed")
         self.assertEqual(
             extraction_stage["consumes"][0]["fingerprint"], "input-fingerprint",
+        )
+        handoff_stage = bridge._last_turn_trace["stages"]["semantic_topic_learning_handoff"]
+        self.assertEqual(handoff_stage["status"], "completed")
+        self.assertEqual(
+            handoff_stage["consumes"],
+            [
+                {"stage": "turn_input", "fingerprint": "input-fingerprint"},
+                {
+                    "stage": "semantic_topic_extraction",
+                    "fingerprint": extraction_stage["output_fingerprint"],
+                },
+            ],
         )
 
     def test_post_turn_failure_is_not_reported_as_completed(self):

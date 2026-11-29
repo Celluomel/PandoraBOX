@@ -72,6 +72,62 @@ def test_workspace_snapshot_without_focus_writer_stays_unattributed():
     }, now=100.0) == {}
 
 
+def test_async_semantic_handoff_failure_is_terminal_and_causally_linked():
+    bridge = _bridge()
+    bridge._record_turn_stage(
+        "turn_input", "received", output={"input": "private"},
+        turn_id="turn-evidence-1",
+    )
+
+    bridge._complete_semantic_topic_learning({
+        "type": "semantic_extraction_receipt",
+        "status": "failed",
+        "learning_status": "worker_exception",
+        "turn_kind": "topic",
+        "turn_id": "turn-evidence-1",
+        "source_message_sha256": "a" * 64,
+        "error_type": "RuntimeError",
+    }, "turn-evidence-1")
+
+    stages = bridge.get_turn_trace("turn-evidence-1")["stages"]
+    handoff = stages["semantic_topic_learning_handoff"]
+    assert handoff["status"] == "failed"
+    assert [item["stage"] for item in handoff["consumes"]] == [
+        "turn_input", "semantic_topic_extraction",
+    ]
+    assert handoff["consumes"][1]["fingerprint"] == stages[
+        "semantic_topic_extraction"
+    ]["output_fingerprint"]
+    assert "private" not in repr(handoff["output_summary"])
+
+
+def test_semantic_handoff_requires_confirmed_profile_persistence_when_updated():
+    bridge = _bridge()
+    bridge._record_semantic_topic_extraction = lambda *_args, **_kwargs: {
+        "status": "updated", "changed": True, "persisted": False,
+    }
+
+    bridge._complete_semantic_topic_learning({
+        "type": "semantic_extraction_receipt",
+        "status": "completed",
+        "learning_status": "accepted_topic_turn",
+        "turn_kind": "topic",
+        "persistence_status": "confirmed",
+        "cag_status": "completed",
+        "workspace_status": "completed",
+        "curiosity_status": "stimulated",
+        "concepts_parsed": 1,
+        "concepts_persisted": 1,
+        "observations_persisted": 1,
+    }, "turn-evidence-1", learn_profile=True)
+
+    handoff = bridge.get_turn_trace("turn-evidence-1")["stages"][
+        "semantic_topic_learning_handoff"
+    ]
+    assert handoff["status"] == "partial"
+    assert handoff["output_summary"]["profile_persisted"] is False
+
+
 def test_workspace_context_receipt_with_its_own_status_cannot_break_prompt_build():
     bridge = _bridge()
     bridge._record_turn_context_source(

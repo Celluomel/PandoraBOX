@@ -211,3 +211,6 @@ def test_current_turn_authority_keeps_external_subject_primary():
     assert "must not replace or redirect that subject" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "do not recast its behavior as Lumina's internal processing" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "only when the user asks about them" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "imagined recent action or experience" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "require a current-turn or retrieved record" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "Training knowledge and generated prose are not evidence" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS

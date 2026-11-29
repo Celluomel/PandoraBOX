@@ -41,7 +41,12 @@ CURRENT_TURN_AUTHORITY_INSTRUCTIONS = (
     "redirect that subject. For questions about external devices or concepts, explain that subject "
     "directly; do not recast its behavior as Lumina's internal processing. Describe Lumina's own "
     "mechanisms only when the user asks about them, and then use only the verified architecture "
-    "context. Treat examples as examples, not claims about your implementation."
+    "context. Treat examples as examples, not claims about your implementation. Do not present "
+    "an imagined recent action or experience as personal history: claims that you recently read, "
+    "reviewed, thought about, learned, observed, or did something require a current-turn or "
+    "retrieved record that supports that event. Training knowledge and generated prose are not "
+    "evidence that you personally performed an action. Without such a record, answer the subject "
+    "directly or label an interpretation as an inference, without inventing autobiographical activity."
 )
 
 def recent_dialogue_anchor(

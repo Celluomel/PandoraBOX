@@ -286,6 +286,48 @@ def test_semantic_extraction_summary_exposes_persistence_without_concept_text():
     assert "private user evidence" not in str(summary)
 
 
+def test_semantic_handoff_summary_reports_effects_without_private_topic_text():
+    summary = audit_safe_turn_summary({
+        "type": "semantic_topic_handoff_receipt",
+        "status": "completed",
+        "extraction_status": "completed",
+        "learning_status": "accepted_topic_turn",
+        "turn_kind": "topic",
+        "persistence_status": "confirmed",
+        "cag_status": "completed",
+        "workspace_status": "completed",
+        "curiosity_status": "stimulated",
+        "profile_learning_status": "no_grounded_profile_claim",
+        "profile_persisted": False,
+        "concepts_parsed": 2,
+        "concepts_persisted": 2,
+        "observations_persisted": 2,
+        "topic": "private topic content",
+        "source_message": "private source content",
+    })
+
+    assert summary["status"] == "completed"
+    assert summary["quality"] == "present"
+    assert summary["persistence_status"] == "confirmed"
+    assert summary["cag_status"] == "completed"
+    assert summary["concepts_persisted"] == 2
+    assert summary["profile_persisted"] is False
+    assert "private topic content" not in repr(summary)
+    assert "private source content" not in repr(summary)
+
+
+def test_semantic_handoff_summary_does_not_promote_unverified_to_success():
+    summary = audit_safe_turn_summary({
+        "type": "semantic_topic_handoff_receipt",
+        "status": "partial",
+        "persistence_status": "unverified",
+        "cag_status": "failed",
+    })
+
+    assert summary["status"] == "partial"
+    assert summary["quality"] == "unverified"
+
+
 def test_global_workspace_prompt_receipt_proves_all_open_uncertainty_refs_included():
     summary = audit_safe_turn_summary({
         "type": "global_workspace_prompt_receipt",
