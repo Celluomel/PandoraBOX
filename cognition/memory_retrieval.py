@@ -12,7 +12,7 @@ from typing import List, Sequence, Tuple
 _TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
 SUPPORTED_USER_RECALL_STATUSES = frozenset({
     "supported", "supported_verbatim_source", "supported_recent_dialogue_source",
-    "supported_compressed_archive_source",
+    "supported_compressed_archive_source", "supported_exact_value",
 })
 _VISUAL_INTENT_TERMS = frozenset((
     "photo", "picture", "image", "see", "saw", "seeing", "room", "face",
@@ -876,15 +876,19 @@ def explicit_recall_source_result(
                 return None
         relevance, memory, source_text, _semantic_score = ranked_sources[0]
         excerpt = re.sub(r"\s+", " ", source_text).strip()[:800]
+        exact_value = (
+            _unique_distinct_value_literal(source_text)
+            if exact_value_query else None
+        )
         stable_key = str(memory.get("id") or memory.get("faiss_id") or source_text)
         is_french = bool(re.search(r"[àâçéèêëîïôùûüÿœ]|\b(?:quel|quelle|quelles|avais-je|échange)\b", value, re.IGNORECASE))
         return {
-            "answer": (
+            "answer": exact_value or (
                 f'Source utilisateur retrouvée (extrait exact) : « {excerpt} »'
                 if is_french else
                 f'Retrieved user-authored source (verbatim): “{excerpt}”'
             ),
-            "status": "supported_verbatim_source",
+            "status": "supported_exact_value" if exact_value else "supported_verbatim_source",
             "source_ref": hashlib.sha256(stable_key.encode("utf-8", errors="replace")).hexdigest()[:20],
             "source_type": str(memory.get("memory_type") or "user_message"),
             "relevance": round(relevance, 4),
@@ -997,6 +1001,19 @@ _DISTINCT_VALUE_LITERAL_RE = re.compile(
 )
 _EXACT_VALUE_SOURCE_SIMILARITY_MIN = 0.58
 _EXACT_VALUE_SOURCE_SEMANTIC_TIE_MARGIN = 0.04
+
+
+def _unique_distinct_value_literal(source_text: str) -> str | None:
+    """Project one identifier-like literal from a selected user source.
+
+    Source selection and relevance remain semantic. If the user-authored
+    source contains zero or multiple such literals, retain its full excerpt
+    instead of guessing which value the user meant.
+    """
+    values = list(dict.fromkeys(
+        _DISTINCT_VALUE_LITERAL_RE.findall(str(source_text or ""))
+    ))
+    return values[0] if len(values) == 1 else None
 
 
 def _longest_shared_token_span(left: str, right: str) -> int:
@@ -1145,6 +1162,7 @@ def recent_dialogue_recall_source_result(
 
     _, recency, source_text, _semantic_similarity = best[0]
     excerpt = source_text[:800]
+    exact_value = _unique_distinct_value_literal(source_text)
     source_key = hashlib.sha256(source_text.encode("utf-8", errors="replace")).hexdigest()
     is_french = bool(re.search(
         r"\b(?:quel(?:le)?s?|formulation|citation|texte|mot|demand[ée]s?|rappelle|"
@@ -1152,12 +1170,12 @@ def recent_dialogue_recall_source_result(
         query_text, re.IGNORECASE,
     ))
     return {
-        "answer": (
+        "answer": exact_value or (
             f'Source utilisateur du dialogue récent (extrait exact) : « {excerpt} »'
             if is_french else
             f'Recent user-authored dialogue source (verbatim): “{excerpt}”'
         ),
-        "status": "supported_recent_dialogue_source",
+        "status": "supported_exact_value" if exact_value else "supported_recent_dialogue_source",
         "source_ref": hashlib.sha256(
             f"recent-user-dialogue:{recency}:{source_key}".encode("utf-8")
         ).hexdigest()[:20],

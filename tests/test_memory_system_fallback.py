@@ -1237,10 +1237,42 @@ class MemorySystemFallbackTests(unittest.TestCase):
             query, history, embedder=_ExactRecallEmbedder(),
         )
 
-        self.assertEqual(result["status"], "supported_recent_dialogue_source")
+        self.assertEqual(result["status"], "supported_exact_value")
         self.assertEqual(result["source_type"], "recent_user_dialogue")
-        self.assertIn("NIMBUS-472", result["answer"])
+        self.assertEqual(result["answer"], "NIMBUS-472")
         self.assertIsNone(result["relevance"])
+
+    def test_exact_value_recall_keeps_source_when_multiple_literals_are_ambiguous(self):
+        query = "What exact code did I give you for the setup?"
+        source = {
+            "id": 43,
+            "memory_type": "user_message",
+            "text": "User message: For setup, use code A1B2 and keep backup code C3D4.",
+            "relevance": 0.95,
+        }
+        result = explicit_recall_source_result(
+            query, [source], explicit_intent=True, embedder=_ExactRecallEmbedder(),
+        )
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["status"], "supported_verbatim_source")
+        self.assertIn("A1B2", result["answer"])
+        self.assertIn("C3D4", result["answer"])
+
+    def test_exact_value_recall_projects_unique_identifier_without_source_prose(self):
+        query = "What exact marker did I ask you to keep in mind?"
+        source = {
+            "id": 44,
+            "memory_type": "user_message",
+            "text": "User message: For this continuity check, keep marker amber-kite-842 in mind.",
+            "relevance": 0.95,
+        }
+        result = explicit_recall_source_result(
+            query, [source], explicit_intent=True, embedder=_ExactRecallEmbedder(),
+        )
+
+        self.assertEqual(result["status"], "supported_exact_value")
+        self.assertEqual(result["answer"], "amber-kite-842")
 
     def test_exact_value_recall_does_not_let_a_recent_question_shadow_the_value_source(self):
         query = "What exact audit token did I give you for the short-term recall test?"
@@ -1263,8 +1295,8 @@ class MemorySystemFallbackTests(unittest.TestCase):
         result = recent_dialogue_recall_source_result(
             query, history, embedder=_ExactRecallEmbedder(),
         )
-        self.assertEqual(result["status"], "supported_recent_dialogue_source")
-        self.assertIn("QZ-7P-amber-larch", result["answer"])
+        self.assertEqual(result["status"], "supported_exact_value")
+        self.assertEqual(result["answer"], "QZ-7P-amber-larch")
         self.assertNotIn("Which exact audit token did I give you", result["answer"])
 
         question_only = recent_dialogue_recall_source_result(
@@ -1366,8 +1398,8 @@ class MemorySystemFallbackTests(unittest.TestCase):
         immediate = recent_dialogue_recall_source_result(
             query, ambiguous, embedder=_ExactRecallEmbedder(),
         )
-        self.assertEqual(immediate["status"], "supported_recent_dialogue_source")
-        self.assertIn("BETA-456", immediate["answer"])
+        self.assertEqual(immediate["status"], "supported_exact_value")
+        self.assertEqual(immediate["answer"], "BETA-456")
         self.assertIsNone(recent_dialogue_recall_source_result(
             "What witness code did I ask you to keep earlier?", ambiguous,
             embedder=_ExactRecallEmbedder(),

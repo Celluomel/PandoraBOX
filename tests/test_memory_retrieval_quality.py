@@ -494,15 +494,15 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             query, candidates, explicit_intent=True,
             embedder=_ExactRecallEmbedder(),
         )
-        self.assertEqual(result["status"], "supported_verbatim_source")
-        self.assertIn("QZ-7P-amber-larch", result["answer"])
+        self.assertEqual(result["status"], "supported_exact_value")
+        self.assertEqual(result["answer"], "QZ-7P-amber-larch")
 
         low_rank_but_semantically_supported = dict(source, relevance=0.45)
         low_rank_result = explicit_recall_source_result(
             query, [low_rank_but_semantically_supported], explicit_intent=True,
             embedder=_ExactRecallEmbedder(),
         )
-        self.assertEqual(low_rank_result["status"], "supported_verbatim_source")
+        self.assertEqual(low_rank_result["status"], "supported_exact_value")
 
         semantically_close_competitor = {
             "id": "nearby-fact",
@@ -517,7 +517,8 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             query, [semantically_close_competitor, source], explicit_intent=True,
             embedder=_ExactRecallEmbedder(),
         )
-        self.assertEqual(repeated_phrase_result["status"], "supported_verbatim_source")
+        self.assertEqual(repeated_phrase_result["status"], "supported_exact_value")
+        self.assertEqual(repeated_phrase_result["answer"], "QZ-7P-amber-larch")
         self.assertIn("QZ-7P-amber-larch", repeated_phrase_result["answer"])
 
         equally_focused_competitor = dict(
