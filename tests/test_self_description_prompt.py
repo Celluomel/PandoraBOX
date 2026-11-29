@@ -11,6 +11,7 @@ from cognition.self_description import (
     ComponentDesc,
     SelfDescription,
     affect_self_report_context,
+    affect_self_report_review_evidence,
     is_architecture_query,
     is_affect_change_analysis_query,
     is_cognitive_audit_status_query,
@@ -33,10 +34,81 @@ from cognition.self_description import (
     sanitize_affect_event_receipts,
     sanitize_displayed_cognitive_trace,
     trace_grounded_architecture_answer,
+    _arbitrate_focus_adjacent_intents,
+    _arbitrate_semantic_route_pair,
 )
 
 
 class SelfDescriptionPromptTests(unittest.TestCase):
+    def test_competing_prompt_provenance_and_affect_routes_keep_the_clearer_intent(self):
+        first, second, decisions = _arbitrate_semantic_route_pair(
+            "prompt_source_provenance", True, 0.0721,
+            "affect_self_evidence", True, 0.1632,
+        )
+        self.assertFalse(first)
+        self.assertTrue(second)
+        self.assertEqual(decisions[0]["suppressed_route"], "prompt_source_provenance")
+
+        first, second, decisions = _arbitrate_semantic_route_pair(
+            "prompt_source_provenance", True, 0.12,
+            "affect_self_evidence", True, 0.10,
+        )
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertEqual(decisions, [])
+
+        first, second, decisions = _arbitrate_semantic_route_pair(
+            "prompt_source_provenance", True, 0.18,
+            "affect_self_evidence", True, 0.02,
+        )
+        self.assertTrue(first)
+        self.assertFalse(second)
+        self.assertEqual(decisions[0]["retained_route"], "prompt_source_provenance")
+
+
+    def test_focus_adjacent_route_arbitration_uses_semantic_evidence_and_preserves_close_multi_intent(self):
+        focus, routes, decisions = _arbitrate_focus_adjacent_intents(
+            focus_route=True,
+            focus_score=0.7993,
+            candidates={
+                "affect_self_evidence": (True, 0.8643),
+                "affect_self_integration": (False, 0.60),
+                "social_affect_status": (False, 0.62),
+            },
+        )
+        self.assertFalse(focus)
+        self.assertTrue(routes["affect_self_evidence"])
+        self.assertEqual(decisions[0]["retained_route"], "affect_self_evidence")
+        self.assertEqual(decisions[0]["reason_code"], "clearer_semantic_intent")
+
+        focus, routes, decisions = _arbitrate_focus_adjacent_intents(
+            focus_route=True,
+            focus_score=1.0,
+            candidates={
+                "affect_self_evidence": (True, 0.7603),
+                "affect_self_integration": (False, 0.60),
+                "social_affect_status": (True, 0.70),
+            },
+        )
+        self.assertTrue(focus)
+        self.assertFalse(routes["affect_self_evidence"])
+        self.assertFalse(routes["social_affect_status"])
+        self.assertEqual(len(decisions), 2)
+
+        focus, routes, decisions = _arbitrate_focus_adjacent_intents(
+            focus_route=True,
+            focus_score=0.82,
+            candidates={
+                "affect_self_evidence": (True, 0.79),
+                "affect_self_integration": (False, 0.60),
+                "social_affect_status": (False, 0.62),
+            },
+        )
+        self.assertTrue(focus)
+        self.assertTrue(routes["affect_self_evidence"])
+        self.assertEqual(decisions, [])
+
+
     class _SemanticIntentEmbedder:
         model_name = "text-embedding-nomic-embed-text-v1.5"
         embedding_space_id = "test:text-embedding-nomic-embed-text-v1.5"
@@ -462,6 +534,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Was fühlst du gerade?",
             embedder=FakeEmbedder([0.0] * 10 + [0.02, 0.98]),
         )
+        evidence_affect_not_focus = classify_prompt_source_provenance_intent(
+            "How are you feeling right now? Describe the affect in your current modeled state, separate recorded signals from interpretation, and say whether any cause is actually recorded.",
+            embedder=FakeEmbedder([0.0] * 11 + [0.98, 0.02, 0.0]),
+        )
         affect_self_evidence = classify_prompt_source_provenance_intent(
             "Tell me more about the emotions and feelings modeled in you, using the state and source records currently available.",
             embedder=FakeEmbedder([0.0] * 12 + [0.98, 0.02]),
@@ -525,6 +601,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertTrue(german_focus["current_cognitive_focus_route"])
         self.assertTrue(internal_landscape_followup["current_cognitive_focus_route"])
         self.assertFalse(german_affect_not_focus["current_cognitive_focus_route"])
+        self.assertFalse(evidence_affect_not_focus["current_cognitive_focus_route"])
         self.assertTrue(affect_self_evidence["affect_self_evidence_route"])
         self.assertEqual(
             affect_self_evidence["affect_self_evidence_status"],
@@ -792,6 +869,271 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("baseline deviation is the current value relative to that channel's baseline", context)
         self.assertIn("it is not a temporal change", context)
 
+    def test_affect_self_report_receipt_matches_prompt_channel_values(self):
+        from cognition.self_description import affect_self_report_value_receipt
+
+        profile = {"curiosity": 0.8, "relief": 0.6, "surprise": 0.5}
+        snapshot = {
+            "channels": {
+                "curiosity": {"value": 0.81, "baseline": 0.30, "deviation": 0.51},
+                "relief": {"value": 0.58, "baseline": 0.20, "deviation": 0.38},
+                "surprise": {"value": 0.49, "baseline": 0.20, "deviation": 0.29},
+            },
+            "valence": 0.18, "arousal": 0.64,
+            "mood_valence": 0.11, "mood_arousal": 0.39,
+        }
+        context = affect_self_report_context(profile, self_model_snapshot=snapshot)
+        receipt = affect_self_report_value_receipt(
+            profile,
+            snapshot,
+            [{
+                "event_type": "memory_intrusion",
+                "source": "memory_intrusion_system",
+                "timestamp": 100.0,
+                "turn_id": "turn-17",
+                "changes": {"curiosity": 0.022, "surprise": 0.024, "unknown_channel": 0.4},
+                "cause_context": {"drive": "curiosity", "user_text": "private"},
+                "user_text": "private prose",
+            }],
+            {"event_type": "memory_intrusion", "source": "memory_intrusion_system"},
+            current_turn_id="turn-current",
+        )
+
+        self.assertIn("curiosity=0.810", context)
+        self.assertEqual(receipt["channel_values"], {
+            "curiosity": 0.81, "relief": 0.58, "surprise": 0.49,
+        })
+        self.assertEqual(receipt["instant_affect"], {"valence": 0.18, "arousal": 0.64})
+        self.assertEqual(receipt["slow_mood"], {"valence": 0.11, "arousal": 0.39})
+        self.assertEqual(receipt["recorded_events"][0]["event_type"], "memory_intrusion")
+        self.assertEqual(receipt["recorded_events"][0]["changes"], {
+            "curiosity": 0.022, "surprise": 0.024,
+        })
+        self.assertEqual(receipt["recorded_events"][0]["turn_id"], "turn-17")
+        self.assertEqual(receipt["recorded_events"][0]["current_turn_link"], "different_turn")
+        self.assertEqual(receipt["recorded_events"][0]["cause_attribution"], "internal_drive_tag_only")
+        self.assertIs(receipt["recorded_events"][0]["external_cause_recorded"], False)
+        self.assertEqual(receipt["recorded_events"][0]["current_turn_causal_link"], "not_established")
+        self.assertEqual(receipt["recorded_events"][0]["cause_context"], {"drive": "curiosity"})
+        self.assertEqual(receipt["recorded_events"][0]["effect_relation"], "recorded_channel_delta_applied")
+        self.assertEqual(receipt["recorded_events"][0]["effect_channels"], ["curiosity", "surprise"])
+        self.assertEqual(receipt["latest_recorded_event"]["event_type"], "memory_intrusion")
+        self.assertNotIn("private", repr(receipt))
+
+    def test_affect_review_evidence_is_compact_complete_and_never_truncated(self):
+        import json
+
+        profile = {"curiosity": 0.8, "relief": 0.7}
+        events = [{
+            "event_type": "memory_intrusion", "source": "memory_intrusion",
+            "timestamp": 100.0, "changes": {"curiosity": 0.02},
+        }]
+        evidence = affect_self_report_review_evidence(
+            profile, recent_events=events, current_turn_id="turn-current",
+        )
+        payload = json.loads(evidence)
+        self.assertEqual(
+            payload["causal_attribution"],
+            {
+                "status": "not_established",
+                "causal_edges": [],
+                "interpretation": (
+                    "event type, producer, and internal drive tags identify logged metadata; "
+                    "they do not establish what caused the current affect profile"
+                ),
+            },
+        )
+        event = payload["recorded_events"][0]
+        self.assertLessEqual(len(evidence), 3600)
+        self.assertNotIn("effect_relation", event)
+        self.assertEqual(event["changes"], {"curiosity": 0.02})
+        self.assertNotIn("effect_channels", event)
+        self.assertEqual(event["cause_attribution"], "no_cause_recorded")
+        self.assertEqual(event["current_turn_link"], "no_turn_id_recorded")
+        self.assertEqual(payload["causal_attribution"]["status"], "not_established")
+        self.assertEqual(
+            affect_self_report_review_evidence(
+                {f"channel_{index:02d}_with_long_name": 0.5 for index in range(64)},
+                recent_events=events, current_turn_id="turn-current", max_chars=256,
+            ),
+            "",
+        )
+
+    def test_affect_review_evidence_compacts_zero_deltas_without_losing_event_status(self):
+        import json
+
+        channels = {
+            f"channel_{index:02d}": {
+                "value": 0.5, "baseline": 0.4, "deviation": 0.1,
+            }
+            for index in range(11)
+        }
+        profile = {name: 0.5 for name in channels}
+        snapshot = {
+            "channels": channels,
+            "valence": 0.2, "arousal": 0.4,
+            "mood_valence": 0.1, "mood_arousal": 0.3,
+        }
+        zero_changes = {name: 0.0 for name in channels}
+        events = [
+            {
+                "event_type": "interaction_appraisal",
+                "source": "update_from_interaction",
+                "changes": zero_changes,
+            },
+            {
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
+                "changes": {**zero_changes, "channel_02": 0.012},
+                "cause_context": {"drive": "coherence"},
+            },
+        ]
+
+        evidence = affect_self_report_review_evidence(
+            profile, snapshot, events, current_turn_id="turn-current",
+        )
+
+        self.assertTrue(evidence)
+        self.assertLessEqual(len(evidence), 4000)
+        payload = json.loads(evidence)
+        self.assertEqual(
+            payload["recorded_events"][0]["effect_relation"],
+            "recorded_zero_channel_delta",
+        )
+        self.assertEqual(payload["recorded_events"][0]["changes"], {})
+        self.assertEqual(
+            payload["recorded_events"][1]["changes"], {"channel_02": 0.012},
+        )
+        self.assertNotIn("effect_channels", payload["recorded_events"][1])
+        self.assertNotIn("effect_relation", payload["recorded_events"][1])
+        self.assertEqual(
+            payload["recorded_events"][1]["cause_attribution"],
+            "internal_drive_tag_only",
+        )
+
+    def test_affect_review_evidence_keeps_five_event_window_with_full_channel_profile(self):
+        import json
+
+        names = [f"channel_{index:02d}" for index in range(11)]
+        profile = {name: 0.5 for name in names}
+        snapshot = {
+            "channels": {
+                name: {"value": 0.5, "baseline": 0.4, "deviation": 0.1}
+                for name in names
+            },
+            "valence": 0.2, "arousal": 0.4,
+            "mood_valence": 0.1, "mood_arousal": 0.3,
+        }
+        events = [
+            {
+                "event_type": "drive_satisfied" if index == 2 else "affect_regulation",
+                "source": "pressure_system" if index == 2 else "emotional_state_regulator",
+                "turn_id": None,
+                "changes": {**{name: 0.0 for name in names}, names[index]: 0.01},
+                "cause_context": {"drive": "expression"} if index == 2 else {},
+            }
+            for index in range(5)
+        ]
+
+        evidence = affect_self_report_review_evidence(
+            profile, snapshot, events, current_turn_id="turn-current",
+        )
+
+        self.assertTrue(evidence)
+        self.assertLessEqual(len(evidence), 4000)
+        payload = json.loads(evidence)
+        self.assertEqual(len(payload["recorded_events"]), 5)
+        self.assertEqual(len(payload["channel_values"]), 11)
+        self.assertEqual(payload["causal_attribution"]["status"], "not_established")
+
+    def test_zero_only_affect_event_is_not_reported_as_applied_channel_change(self):
+        from cognition.self_description import affect_self_report_value_receipt
+
+        receipt = affect_self_report_value_receipt(
+            {"warmth": 0.7},
+            recent_events=[{
+                "event_type": "interaction_appraisal",
+                "source": "update_from_interaction",
+                "changes": {"warmth": 0.0},
+            }],
+            current_turn_id="turn-current",
+        )
+
+        event = receipt["recorded_events"][0]
+        self.assertEqual(event["effect_relation"], "recorded_zero_channel_delta")
+        self.assertEqual(event["effect_channels"], [])
+
+    def test_direct_affect_report_separates_co_present_channels_from_causation(self):
+        context = affect_self_report_context(
+            {"curiosity": 0.9, "relief": 0.8},
+            recent_events=[
+                {"event_type": "drive_satisfied", "source": "pressure_system", "turn_id": "turn-old", "changes": {"relief": 0.1}},
+                {"event_type": "affect_regulation", "source": "state_regulator", "changes": {"curiosity": -0.1}},
+                {"event_type": "memory_intrusion", "source": "intrusion", "turn_id": "turn-now", "changes": {"curiosity": 0.1}},
+            ],
+            current_turn_id="turn-now",
+            self_model_snapshot={
+                "channels": {
+                    "curiosity": {"value": 0.9},
+                    "relief": {"value": 0.8},
+                },
+                "valence": 0.9, "arousal": 0.7,
+                "mood_valence": 0.8, "mood_arousal": 0.6,
+            },
+        )
+
+        self.assertIn("co-present measurements", context)
+        self.assertIn("A value in one is not evidence that it caused a value in another", context)
+        self.assertIn("State a causal relationship only when a timestamped event explicitly records it", context)
+        self.assertIn("`no_turn_id_recorded` means the log has no turn association", context)
+        self.assertIn("not that an external event occurred", context)
+        self.assertIn("Do not attribute an update to the user", context)
+        self.assertIn("external_cause_recorded=false", context)
+        self.assertIn("current_turn_causal_link=not_established", context)
+        self.assertIn("current_turn_link=different_turn", context)
+        self.assertIn("current_turn_link=no_turn_id_recorded", context)
+        self.assertIn("current_turn_link=same_turn", context)
+        self.assertIn("positive valence co-occurs with high satisfaction", context)
+        self.assertIn("does not show whether either causes the other", context)
+        self.assertNotIn("driven", context.casefold())
+
+    def test_internal_drive_tag_is_explicitly_not_a_trigger_or_goal_outcome(self):
+        context = affect_self_report_context(
+            {"relief": 0.8},
+            recent_events=[{
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
+                "turn_id": None,
+                "changes": {"relief": 0.02},
+                "cause_context": {"drive": "coherence"},
+            }],
+            current_turn_id="turn-current",
+        )
+
+        assert "cause_attribution=internal_drive_tag_only" in context
+        assert "drive tag is metadata only, trigger and goal outcome not recorded" in context
+        assert "CAUSAL ATTRIBUTION STATUS: No cause or causal edge is established" in context
+        assert "CAUSAL EVIDENCE: status=not_established; causal_edges=[]" in context
+        assert "Recorded internal drive tag(s): coherence" in context
+        assert "do not identify an event trigger" in context
+        assert "When asked for the cause, say that the cause is not established" in context
+        assert "Do not claim that satisfaction is why valence is positive" in context
+        self.assertLess(
+            context.index("CAUSAL ATTRIBUTION STATUS"),
+            context.index("Affect channels:"),
+        )
+
+    def test_affect_report_says_cause_unestablished_when_there_are_no_event_receipts(self):
+        context = affect_self_report_context(
+            {"satisfaction": 0.9, "valence": 0.8},
+            recent_events=[],
+        )
+
+        assert (
+            "CAUSAL ATTRIBUTION STATUS: No affect-changing event receipt is available; "
+            "the cause is not established by the available records."
+        ) in context
+
     def test_affect_self_integration_includes_baseline_mood_and_allows_grounded_mixtures(self):
         context = affect_self_report_context(
             {"curiosity": 0.75, "anxiety": 0.42},
@@ -1036,8 +1378,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("curiosity=0.785", context)
         self.assertIn("warmth=0.864", context)
         self.assertIn("unknown=0.990", context)
-        self.assertIn("CuriosityEngine/DecisionPressure `Curiosity Drive`", context)
-        self.assertIn("do not substitute it", context)
+        self.assertIn("separate CuriosityEngine/DecisionPressure curiosity-motivation signal", context)
+        self.assertIn("must not be substituted", context)
         self.assertIn("Latest recorded affect-changing appraisal: drive_satisfied from goal_engine, 3.2s ago", context)
         self.assertNotIn("human-like subjective experience", context)
 

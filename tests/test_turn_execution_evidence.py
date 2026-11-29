@@ -723,6 +723,124 @@ def test_current_observation_receipt_is_bounded_and_drops_private_fields():
     assert "sensitive detail" not in repr(summary)
 
 
+def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_text():
+    receipt = audit_safe_turn_summary({
+        "type": "affect_self_report_context_receipt",
+        "channel_values": {"curiosity": 0.8861, "warmth": 1.5, "bad name!": 0.5},
+        "channel_baselines": {"curiosity": {"baseline": 0.42, "deviation": 0.31}},
+        "instant_affect": {"valence": 0.6, "arousal": 0.7},
+        "slow_mood": {"valence": -0.1, "arousal": 0.3},
+        "context_chars": 876,
+        "recent_event_count": 2,
+        "historical_self_affect_trace_count": 1,
+        "context_sha256": "a" * 64,
+        "recorded_events": [{
+            "event_type": "memory_intrusion",
+            "source": "memory_intrusion_system",
+            "age_seconds": 12.0,
+            "turn_id": "turn-17",
+            "changes": {"curiosity": 0.022, "unknown_channel": 0.4},
+            "cause_context": {"drive": "curiosity", "private": "must not copy"},
+            "private_event_text": "must not copy",
+        }, {
+            "event_type": "affect_regulation",
+            "source": "emotional_state_regulator",
+            "turn_id": "turn-current",
+            "changes": {"warmth": -0.01},
+        }, {
+            "event_type": "drive_satisfied",
+            "source": "pressure_system",
+            "changes": {"relief": 0.02},
+        }],
+        "latest_recorded_event": {
+            "event_type": "memory_intrusion",
+            "source": "memory_intrusion_system",
+            "changes": {"curiosity": 0.022},
+        },
+        "private_event_text": "must not be copied into the receipt",
+    }, current_turn_id="turn-current")
+
+    assert receipt["channel_values"] == {"curiosity": 0.886, "warmth": 1.0}
+    assert receipt["channel_baselines"]["curiosity"] == {
+        "baseline": 0.42, "deviation": 0.31,
+    }
+    assert receipt["instant_affect"] == {"valence": 0.6, "arousal": 0.7}
+    assert receipt["slow_mood"] == {"valence": -0.1, "arousal": 0.3}
+    assert [event["current_turn_link"] for event in receipt["recorded_events"]] == [
+        "different_turn", "same_turn", "no_turn_id_recorded",
+    ]
+    assert [event["cause_attribution"] for event in receipt["recorded_events"]] == [
+        "internal_drive_tag_only", "no_cause_recorded", "no_cause_recorded",
+    ]
+    assert all(event["external_cause_recorded"] is False for event in receipt["recorded_events"])
+    assert all(
+        event["current_turn_causal_link"] == "not_established"
+        for event in receipt["recorded_events"]
+    )
+    assert receipt["recorded_events"][0]["cause_context"] == {"drive": "curiosity"}
+    assert receipt["latest_recorded_event"]["changes"] == {"curiosity": 0.022}
+    assert receipt["latest_recorded_event"]["current_turn_link"] == "no_turn_id_recorded"
+    assert "must not be copied" not in repr(receipt)
+
+
+def test_affect_review_evidence_crosses_prompt_worker_boundary_explicitly():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    lifecycle = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    builder = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    serializes_evidence = any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "affect_self_report_review_evidence"
+        for node in ast.walk(builder)
+    )
+    returns_evidence = any(
+        isinstance(node, ast.Return)
+        and isinstance(node.value, ast.Tuple)
+        and any(
+            isinstance(item, ast.Name) and item.id == "_affect_review_evidence"
+            for item in node.value.elts
+        )
+        for node in ast.walk(builder)
+    )
+    caller_receives_evidence = any(
+        isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Await)
+        and isinstance(node.value.value, ast.Call)
+        and isinstance(node.value.value.func, ast.Attribute)
+        and node.value.value.func.attr == "to_thread"
+        and isinstance(node.targets[0], ast.Tuple)
+        and any(
+            isinstance(item, ast.Name) and item.id == "_affect_review_evidence"
+            for item in node.targets[0].elts
+        )
+        for node in ast.walk(lifecycle)
+    )
+    reviewer_consumes_explicit_evidence = any(
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_semantic_validation_context"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "_affect_review_evidence"
+        for node in ast.walk(lifecycle)
+    )
+    assert serializes_evidence
+    assert returns_evidence
+    assert caller_receives_evidence
+    assert reviewer_consumes_explicit_evidence
+
+
 def test_source_provenance_separates_indexed_memory_from_session_archive():
     provenance = _prompt_source_provenance({
         "memory_prompt_context": {
@@ -1221,6 +1339,45 @@ def test_current_cognitive_focus_routing_fields_are_preserved_without_text():
     assert "private_query" not in repr(receipt)
 
 
+def test_semantic_route_arbitration_receipt_is_allowlisted_and_bounded():
+    receipt = audit_safe_turn_summary({
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": False,
+        "closed_world_report": False,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": False,
+        "prompt_source_provenance_query": False,
+        "current_cognitive_focus_query": False,
+        "current_cognitive_focus_intent_status": "not_current_cognitive_focus_intent",
+        "current_cognitive_focus_reason": "semantic_route_arbitration",
+        "semantic_route_arbitration": [{
+            "suppressed_route": "prompt_source_provenance",
+            "retained_route": "affect_self_evidence",
+            "score_difference": 0.065,
+            "score_basis": "route_margin",
+            "reason_code": "clearer_semantic_intent",
+            "private_query": "must not be copied",
+        }, {
+            "suppressed_route": "arbitrary_route",
+            "retained_route": "affect_self_evidence",
+            "positive_score_margin": 1.0,
+            "reason_code": "clearer_semantic_intent",
+        }],
+    })
+
+    assert receipt["semantic_route_arbitration"] == [{
+        "suppressed_route": "prompt_source_provenance",
+        "retained_route": "affect_self_evidence",
+        "score_difference": 0.065,
+        "score_basis": "route_margin",
+        "reason_code": "clearer_semantic_intent",
+    }]
+    assert receipt["current_cognitive_focus_reason"] == "semantic_route_arbitration"
+    assert "private_query" not in repr(receipt)
+
+
 def test_affect_self_integration_route_is_preserved_as_safe_turn_receipt():
     receipt = audit_safe_turn_summary({
         "type": "turn_evidence_routing_receipt",
@@ -1284,6 +1441,7 @@ def test_post_response_affect_review_receipt_is_redacted_but_auditable():
         "reference_evidence_sha256": "a" * 64,
         "reviewer_status": "needs_revision",
         "evidence_support": "unsupported",
+        "causal_claim_assessment": "unsupported",
         "contract_compliant": False,
         "relevant": True,
         "material_issue_count": 1,
@@ -1297,6 +1455,7 @@ def test_post_response_affect_review_receipt_is_redacted_but_auditable():
     assert receipt["reference_evidence_sha256"] == "a" * 64
     assert receipt["reviewer_status"] == "needs_revision"
     assert receipt["evidence_support"] == "unsupported"
+    assert receipt["causal_claim_assessment"] == "unsupported"
     assert receipt["response_replaced"] is False
     assert "private affect details" not in repr(receipt)
     assert "private repair text" not in repr(receipt)
@@ -2279,7 +2438,7 @@ def test_exact_filename_recall_result_crosses_prompt_worker_boundary():
     assert isinstance(target, ast.Tuple)
     target_names = [item.id for item in target.elts if isinstance(item, ast.Name)]
     assert "_memory_recall_result" in target_names
-    assert target_names[-1] == "_research_receipt"
+    assert target_names[-2:] == ["_research_receipt", "_affect_review_evidence"]
 
 
 def test_deferred_profile_and_post_turn_stages_keep_originating_turn_id():

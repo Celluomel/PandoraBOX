@@ -242,14 +242,16 @@ def _select_affect_self_evidence_route(
     )
 
 
-def _turn_output_evidence(value: Any) -> tuple[str, dict[str, Any]]:
+def _turn_output_evidence(
+    value: Any, *, current_turn_id: str = ""
+) -> tuple[str, dict[str, Any]]:
     """Return a stable fingerprint and redacted shape summary for turn data."""
     try:
         from core.module_tick_log import summarize_output
         summary = summarize_output(value)
     except Exception:
         summary = {"type": type(value).__name__, "quality": "shape_only"}
-    safe_summary = audit_safe_turn_summary(value)
+    safe_summary = audit_safe_turn_summary(value, current_turn_id=current_turn_id)
     if safe_summary is not None:
         summary = safe_summary
     try:
@@ -686,6 +688,8 @@ def _semantic_turn_kind_for_route(
     explicit_memory_recall: bool,
     deterministic_affect_report: bool,
     closed_world_report: bool,
+    affect_self_integration_query: bool = False,
+    affect_self_evidence_query: bool = False,
     goal_means_decision: bool = False,
     explicit_profile_learning_opt_out: bool = False,
     explicit_named_profile_query: bool = False,
@@ -698,6 +702,8 @@ def _semantic_turn_kind_for_route(
         return "instruction"
     if response_format_revision:
         return "instruction"
+    if affect_self_integration_query or affect_self_evidence_query:
+        return "self_report"
     if deterministic_affect_report:
         return "social"
     if closed_world_report:
@@ -1635,7 +1641,9 @@ class PersonaBridge:
             if error_type:
                 stage["error_type"] = str(error_type).rsplit(".", 1)[-1][:64]
             if output is not _TURN_OUTPUT_UNSET:
-                fingerprint, summary = _turn_output_evidence(output)
+                fingerprint, summary = _turn_output_evidence(
+                    output, current_turn_id=turn_id,
+                )
                 stage["output_fingerprint"] = fingerprint
                 stage["output_summary"] = summary
                 stage["output_quality"] = summary.get("quality", "unknown")
@@ -2064,6 +2072,10 @@ class PersonaBridge:
             "supported", "partially_supported", "unsupported", "insufficient_evidence",
         }:
             summary["evidence_support"] = review["evidence_support"]
+        if review.get("causal_claim_assessment") in {
+            "none", "supported", "unsupported", "unassessed",
+        }:
+            summary["causal_claim_assessment"] = review["causal_claim_assessment"]
         if review.get("status") in {"passed", "needs_revision", "unavailable", "invalid_review_output"}:
             summary["reviewer_status"] = review["status"]
         if review.get("reason"):
@@ -2472,7 +2484,7 @@ class PersonaBridge:
                     }
                     if isinstance(prior_semantic, dict):
                         for key in (
-                            "relevant", "claim_basis", "evidence_support",
+                            "relevant", "claim_basis", "evidence_support", "causal_claim_assessment",
                             "contract_compliant", "material_issue_count", "repair_rechecked",
                             "reviewer_status", "reviewer_reason", "repair_reviewer_status",
                             "repair_reviewer_issue_count", "validation_method", "source_ref",
@@ -2576,7 +2588,7 @@ class PersonaBridge:
                             item.get("semantic_answer_validation") or {}
                         ).items() if key in {
                             "status", "scope", "stage_status", "relevant", "claim_basis",
-                            "evidence_support", "contract_compliant", "material_issue_count",
+                            "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
                             "repair_rechecked", "reviewer_status", "reviewer_reason",
                             "repair_reviewer_status", "repair_reviewer_issue_count",
                             "validation_method", "source_ref", "source_status",
@@ -2665,7 +2677,7 @@ class PersonaBridge:
                         source.get("semantic_answer_validation") or {}
                     ).items() if key in {
                         "status", "scope", "stage_status", "relevant", "claim_basis",
-                        "evidence_support", "contract_compliant", "material_issue_count",
+                        "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
                         "repair_rechecked", "reviewer_status", "reviewer_reason",
                         "repair_reviewer_status", "repair_reviewer_issue_count",
                         "validation_method", "source_ref", "source_status",
@@ -3369,7 +3381,13 @@ class PersonaBridge:
                     "This is an asynchronous quality audit after delivery. The reference context, "
                     "when present, is the structured affect snapshot supplied to this same turn; "
                     "assess claims against it and distinguish measured values, recorded events, "
-                    "and interpretation. Do not infer an event or cause from channel levels. "
+                    "and interpretation. Specifically flag causal claims that channels drive "
+                    "valence/arousal or mood, or that one channel drives another, unless a "
+                    "timestamped source explicitly records that link. If the reference evidence "
+                    "says causal_attribution.status=not_established and causal_edges=[], then "
+                    "any answer claiming that a cause is recorded, or that an event/drive tag "
+                    "caused the current profile, is unsupported even if the event itself is real. "
+                    "Do not infer an event or cause from channel levels. "
                     "This result cannot retract or replace the delivered answer."
                     if affect_evidence_review else
                     "This is an asynchronous quality audit after delivery. No current runtime, "
@@ -3378,6 +3396,7 @@ class PersonaBridge:
                     "than guessed. This result cannot retract or replace the delivered answer."
                 ),
                 require_evidence_support=affect_evidence_review,
+                allow_empty_stream_fallback=False,
             )
             status = str(review.get("status") or "unavailable")
             advisory_status = (
@@ -3404,6 +3423,7 @@ class PersonaBridge:
                 "relevant": review.get("relevant"),
                 "claim_basis": review.get("claim_basis"),
                 "evidence_support": review.get("evidence_support"),
+                "causal_claim_assessment": review.get("causal_claim_assessment"),
                 "contract_compliant": review.get("contract_compliant"),
                 "material_issue_count": min(8, len(review.get("material_issues") or [])),
             }
@@ -4003,6 +4023,9 @@ class PersonaBridge:
                         _prompt_source_provenance_intent.get("current_cognitive_focus_reason_code")
                         or "unavailable"
                     ),
+                    "semantic_route_arbitration": _prompt_source_provenance_intent.get(
+                        "semantic_route_arbitration", []
+                    ),
                     "api_route_query": bool(_api_route_query),
                     "api_route_intent_status": str(_api_route_intent.get("status") or "unavailable"),
                     "api_route_intent_positive_similarity": _api_route_intent.get("positive_similarity"),
@@ -4594,7 +4617,11 @@ class PersonaBridge:
             # topics cannot contaminate a new answer through FAISS neighbors.
             max_prior_user_messages=0,
         )
-        system_prompt, emo_dict, cond_dict, arb_temperature, _memory_recall_result, _research_receipt = await asyncio.to_thread(
+        (
+            system_prompt, emo_dict, cond_dict, arb_temperature,
+            _memory_recall_result, _research_receipt,
+            _affect_review_evidence,
+        ) = await asyncio.to_thread(
             self._build_prompt_and_cache,
             effective_input,
             user_id,
@@ -6898,22 +6925,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 # Send only the structured affect evidence that grounded this
                 # answer to the asynchronous advisor. Do not forward the full
                 # private prompt or unrelated memory/profile context.
-                marker = "━━ AFFECT SELF-REPORT EVIDENCE ━━"
-                if marker in system_prompt:
-                    evidence_tail = system_prompt.rsplit(marker, 1)[-1]
-                    next_section = evidence_tail.find("\n━━ ")
-                    evidence_block = (
-                        evidence_tail[:next_section]
-                        if next_section >= 0 else evidence_tail
-                    )
-                    _semantic_validation_context = (
-                        marker + "\n" + evidence_block
-                    )[:4000]
-                    _semantic_validation_evidence_scope = (
-                        "affect_self_integration"
-                        if _affect_self_integration_query
-                        else "affect_self_evidence"
-                    )
+                # Evidence was serialized by the prompt builder from this
+                # turn's affect snapshot and returned explicitly across the
+                # worker boundary. Do not reach into that function's locals or
+                # shared bridge state here: concurrent turns would race.
+                _semantic_validation_context = _affect_review_evidence
+                _semantic_validation_evidence_scope = (
+                    "affect_self_integration"
+                    if _affect_self_integration_query
+                    else "affect_self_evidence"
+                )
         elif raw_response.strip() and not _generation_failed and _deterministic_affect_report:
             _semantic_status = "passed_deterministic_source_projection"
             self._record_turn_stage(
@@ -7358,6 +7379,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         explicit_memory_recall=_explicit_memory_recall,
                         deterministic_affect_report=_deterministic_affect_report,
                         closed_world_report=_closed_world_cognitive_report_query,
+                        affect_self_integration_query=_affect_self_integration_query,
+                        affect_self_evidence_query=_affect_self_evidence_query,
                         goal_means_decision=_goal_means_analysis is not None,
                         explicit_profile_learning_opt_out=_explicit_profile_opt_out,
                         explicit_named_profile_query=_explicit_named_profile_query,
@@ -7601,7 +7624,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         affect_self_integration_query: bool = False,
         affect_self_evidence_query: bool = False,
         affect_self_report_query: bool = False,
-    ) -> tuple[str, dict, dict, float | None, dict | None]:
+    ) -> tuple[str, dict, dict, float | None, dict | None, dict[str, Any], str]:
         """
         Run PandoraBOX's pre-LLM context pipeline and return:
           - system_prompt     (str)
@@ -7613,6 +7636,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         text to the streaming worker.
         """
         s = self._system
+        _affect_review_evidence = ""
         _explicit_named_profile_query = bool(explicit_named_profile_query)
         _semantic_explicit_memory_recall = bool(explicit_memory_recall)
         _api_route_intent = api_route_intent or {"status": "router_unavailable", "route": False}
@@ -9453,7 +9477,10 @@ Memory honesty — two distinct cases:
                     turn_id=audit_turn_id,
                 )
             if _affect_self_report:
-                from cognition.self_description import affect_self_report_context
+                from cognition.self_description import (
+                    affect_self_report_context,
+                    affect_self_report_value_receipt,
+                )
                 _affect_prompt_context = affect_self_report_context(
                     _affect_profile,
                     mods.get("state_description", ""),
@@ -9464,6 +9491,7 @@ Memory honesty — two distinct cases:
                     ),
                     self_model_snapshot=_affect_self_model_snapshot,
                     historical_traces=_historical_self_affect_traces,
+                    current_turn_id=audit_turn_id,
                 )
                 system_prompt += "\n\n" + _affect_prompt_context
                 if _affect_self_integration_query or _affect_self_evidence_query:
@@ -9476,7 +9504,15 @@ Memory honesty — two distinct cases:
                         _affect_context_stage, "injected",
                         "Current affect profile and timestamped source receipts appended for evidence-grounded self-reporting.",
                         output={
+                            "type": "affect_self_report_context_receipt",
                             "source": "affective_state plus cognitive_prompt_context",
+                            **affect_self_report_value_receipt(
+                                _affect_profile,
+                                _affect_self_model_snapshot,
+                                _recent_affect_events,
+                                _affect_report_latest_event,
+                                current_turn_id=audit_turn_id,
+                            ),
                             "channel_count": len(_affect_profile) if isinstance(_affect_profile, dict) else 0,
                             "recent_event_count": len(_recent_affect_events),
                             "historical_self_affect_trace_count": len(_historical_self_affect_traces),
@@ -9509,6 +9545,31 @@ Memory honesty — two distinct cases:
                 consumes=_prompt_assembly_dependencies(_context_stage_outputs),
                 turn_id=audit_turn_id,
             )
+            if not peer_name and (
+                _affect_self_integration_query or _affect_self_evidence_query
+            ):
+                from cognition.self_description import affect_self_report_review_evidence
+                _affect_review_evidence = affect_self_report_review_evidence(
+                    _affect_profile,
+                    _affect_self_model_snapshot,
+                    _recent_affect_events,
+                    _affect_report_latest_event,
+                    current_turn_id=audit_turn_id,
+                )
+                self._record_turn_stage(
+                    "affect_self_review_evidence",
+                    "prepared" if _affect_review_evidence else "unavailable_over_bound",
+                    "Bounded affect evidence serialized from the same prompt snapshot for optional post-response review.",
+                    output={
+                        "context_chars": len(_affect_review_evidence),
+                        "context_sha256": hashlib.sha256(
+                            _affect_review_evidence.encode("utf-8", errors="replace")
+                        ).hexdigest() if _affect_review_evidence else "",
+                        "contains_private_prompt": False,
+                    },
+                    consumes=("affective_state", "turn_input"),
+                    turn_id=audit_turn_id,
+                )
             return (
                 system_prompt, emo_dict, cond_dict, arb_temperature,
                 _memory_recall_result,
@@ -9525,6 +9586,7 @@ Memory honesty — two distinct cases:
                         if source.get("status") in {"snippet", "fetched"}
                     ],
                 },
+                _affect_review_evidence,
             )
 
         except Exception as e:
@@ -9542,6 +9604,7 @@ Memory honesty — two distinct cases:
                 None,
                 None,
                 {"attempted": False, "status": "unavailable", "sources": []},
+                "",
             )
 
     def _append_cognitive_prompt_context(

@@ -368,7 +368,9 @@ def profile_context_evidence(
     return result
 
 
-def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
+def audit_safe_turn_summary(
+    value: Any, *, current_turn_id: str | None = None
+) -> dict[str, Any] | None:
     """Expose bounded provenance fields while keeping private prompt/memory text hidden."""
     if not isinstance(value, Mapping):
         return None
@@ -630,6 +632,89 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
                 receipt[key] = digest
         return receipt
 
+    if value.get("type") == "affect_self_report_context_receipt":
+        receipt: dict[str, Any] = {
+            "type": "affect_self_report_context_receipt",
+            "quality": "present",
+            "source": "EmotionalStateManager.affective_profile",
+        }
+        for source_key, receipt_key in (
+            ("channel_values", "channel_values"),
+            ("channel_baselines", "channel_baselines"),
+        ):
+            raw_values = value.get(source_key)
+            safe_values: dict[str, Any] = {}
+            if isinstance(raw_values, Mapping):
+                for raw_name, raw_number in list(raw_values.items())[:64]:
+                    name = str(raw_name).casefold()
+                    if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+                        continue
+                    if source_key == "channel_values":
+                        try:
+                            number = float(raw_number)
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if math.isfinite(number):
+                            safe_values[name] = round(max(0.0, min(1.0, number)), 3)
+                    elif isinstance(raw_number, Mapping):
+                        pair: dict[str, float] = {}
+                        for field_name, lower, upper in (
+                            ("baseline", 0.0, 1.0), ("deviation", -1.0, 1.0),
+                        ):
+                            try:
+                                number = float(raw_number.get(field_name))
+                            except (TypeError, ValueError, OverflowError):
+                                continue
+                            if math.isfinite(number):
+                                pair[field_name] = round(max(lower, min(upper, number)), 3)
+                        if pair:
+                            safe_values[name] = pair
+            receipt[receipt_key] = dict(sorted(safe_values.items()))
+        for source_key in ("instant_affect", "slow_mood"):
+            raw_pair = value.get(source_key)
+            safe_pair = None
+            if isinstance(raw_pair, Mapping):
+                try:
+                    valence = float(raw_pair.get("valence"))
+                    arousal = float(raw_pair.get("arousal"))
+                except (TypeError, ValueError, OverflowError):
+                    pass
+                else:
+                    if math.isfinite(valence) and math.isfinite(arousal):
+                        safe_pair = {
+                            "valence": round(max(-1.0, min(1.0, valence)), 3),
+                            "arousal": round(max(0.0, min(1.0, arousal)), 3),
+                        }
+            receipt[source_key] = safe_pair
+        for key in ("context_chars", "recent_event_count", "historical_self_affect_trace_count"):
+            number = value.get(key)
+            if isinstance(number, int) and not isinstance(number, bool):
+                receipt[key] = max(0, min(10000, number))
+        raw_events = value.get("recorded_events")
+        raw_latest = value.get("latest_recorded_event")
+        try:
+            from cognition.self_description import sanitize_affect_event_receipts
+            known_channels = set(receipt.get("channel_values", {}))
+            if isinstance(raw_events, list):
+                receipt["recorded_events"] = sanitize_affect_event_receipts(
+                    raw_events, known_channels=known_channels,
+                    current_turn_id=current_turn_id,
+                )
+            if isinstance(raw_latest, Mapping):
+                latest = sanitize_affect_event_receipts(
+                    [raw_latest], known_channels=known_channels,
+                    current_turn_id=current_turn_id,
+                )
+                receipt["latest_recorded_event"] = latest[-1] if latest else None
+        except Exception:
+            # The rest of the numeric snapshot remains useful if event
+            # provenance cannot be safely serialized.
+            pass
+        digest = str(value.get("context_sha256") or "")
+        if re.fullmatch(r"[a-f0-9]{64}", digest):
+            receipt["context_sha256"] = digest
+        return receipt
+
     if value.get("type") == "semantic_response_review_receipt":
         scope = str(value.get("scope") or "")
         if scope not in {
@@ -658,6 +743,10 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
             "supported", "partially_supported", "unsupported", "insufficient_evidence",
         }:
             receipt["evidence_support"] = value["evidence_support"]
+        if value.get("causal_claim_assessment") in {
+            "none", "supported", "unsupported", "unassessed",
+        }:
+            receipt["causal_claim_assessment"] = value["causal_claim_assessment"]
         if isinstance(value.get("contract_compliant"), bool):
             receipt["contract_compliant"] = value["contract_compliant"]
         if isinstance(value.get("relevant"), bool):
@@ -854,9 +943,58 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
                     receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
         current_focus_reason = str(value.get("current_cognitive_focus_reason") or "")
         if current_focus_reason in {
-            "nearest_semantic_prototype_margin", "router_unavailable", "empty_input",
+            "nearest_semantic_prototype_margin", "semantic_route_arbitration",
+            "router_unavailable", "empty_input",
         }:
             receipt["current_cognitive_focus_reason"] = current_focus_reason
+        arbitration = value.get("semantic_route_arbitration")
+        allowed_routes = {
+            "current_cognitive_focus", "affect_self_evidence",
+            "affect_self_integration", "social_affect_status",
+            "prompt_source_provenance",
+        }
+        if isinstance(arbitration, list):
+            safe_decisions = []
+            for decision in arbitration[:4]:
+                if not isinstance(decision, dict):
+                    continue
+                suppressed = str(decision.get("suppressed_route") or "")
+                retained = str(decision.get("retained_route") or "")
+                margin = decision.get("positive_score_margin")
+                score_basis = str(decision.get("score_basis") or "")
+                score_difference = decision.get("score_difference")
+                if (
+                    suppressed not in allowed_routes
+                    or retained not in allowed_routes
+                    or decision.get("reason_code") != "clearer_semantic_intent"
+                ):
+                    continue
+                if (
+                    isinstance(margin, (int, float))
+                    and not isinstance(margin, bool)
+                    and math.isfinite(float(margin))
+                ):
+                    safe_decisions.append({
+                        "suppressed_route": suppressed,
+                        "retained_route": retained,
+                        "positive_score_margin": round(max(0.0, min(2.0, float(margin))), 4),
+                        "reason_code": "clearer_semantic_intent",
+                    })
+                elif (
+                    score_basis == "route_margin"
+                    and isinstance(score_difference, (int, float))
+                    and not isinstance(score_difference, bool)
+                    and math.isfinite(float(score_difference))
+                ):
+                    safe_decisions.append({
+                        "suppressed_route": suppressed,
+                        "retained_route": retained,
+                        "score_difference": round(max(0.0, min(2.0, float(score_difference))), 4),
+                        "score_basis": "route_margin",
+                        "reason_code": "clearer_semantic_intent",
+                    })
+            if safe_decisions:
+                receipt["semantic_route_arbitration"] = safe_decisions
         social_affect_status = str(value.get("social_affect_status_intent") or "")
         if social_affect_status in {
             "social_affect_status_intent", "not_social_affect_status_intent",
@@ -876,7 +1014,8 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
                     receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
         social_affect_reason = str(value.get("social_affect_status_reason") or "")
         if social_affect_reason in {
-            "cross_lingual_semantic_centroid_margin", "router_unavailable", "empty_input",
+            "cross_lingual_semantic_centroid_margin", "semantic_route_arbitration",
+            "router_unavailable", "empty_input",
         }:
             receipt["social_affect_status_reason"] = social_affect_reason
         workspace_state_status = str(value.get("global_workspace_state_intent_status") or "")
@@ -920,7 +1059,8 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
                     receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
         affect_reason = str(value.get("affect_self_integration_reason") or "")
         if affect_reason in {
-            "cross_lingual_semantic_centroid_margin", "router_unavailable", "empty_input",
+            "cross_lingual_semantic_centroid_margin", "semantic_route_arbitration",
+            "router_unavailable", "empty_input",
         }:
             receipt["affect_self_integration_reason"] = affect_reason
         affect_evidence_status = str(value.get("affect_self_evidence_status") or "")
@@ -942,7 +1082,8 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
                     receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
         affect_evidence_reason = str(value.get("affect_self_evidence_reason") or "")
         if affect_evidence_reason in {
-            "cross_lingual_semantic_prototype_margin", "router_unavailable",
+            "cross_lingual_semantic_prototype_margin", "semantic_route_arbitration",
+            "router_unavailable",
             "empty_input",
         }:
             receipt["affect_self_evidence_reason"] = affect_evidence_reason
@@ -966,7 +1107,8 @@ def audit_safe_turn_summary(value: Any) -> dict[str, Any] | None:
                     receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
         provenance_reason = str(value.get("prompt_source_provenance_reason") or "")
         if provenance_reason in {
-            "cross_lingual_semantic_centroid_margin", "router_unavailable", "empty_input",
+            "cross_lingual_semantic_centroid_margin", "semantic_route_arbitration",
+            "router_unavailable", "empty_input",
         }:
             receipt["prompt_source_provenance_reason"] = provenance_reason
         architecture_status = str(

@@ -174,6 +174,12 @@ _CURRENT_COGNITIVE_FOCUS_POSITIVE = (
 _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
     "How are you feeling today? This is a social greeting.",
     "Tell me about your emotions and how they shape your sense of self.",
+    "Describe your current modeled affect signals, their recorded evidence, and whether any event explains them. Do not report the thought currently occupying your attention.",
+    "Which feelings are represented in your affect model right now, what records support them, and is a cause recorded? This asks about affect, not your current train of thought.",
+    "Décris les signaux affectifs que ton modèle enregistre maintenant, leurs sources et les causes consignées, sans rapporter la pensée qui occupe ton attention.",
+    "Welche Affektsignale bildet dein Modell gerade ab, welche Aufzeichnungen stützen sie und sind Ursachen vermerkt? Es geht um den Affektzustand, nicht um deinen aktuellen Gedankengang.",
+    "Describe las señales afectivas que tu modelo registra ahora, sus fuentes y las causas anotadas, sin contar qué pensamiento ocupa tu atención.",
+    "Descreva os sinais afetivos que seu modelo registra agora, as fontes e as causas anotadas, sem relatar qual pensamento ocupa sua atenção.",
     "What do you believe about God or the meaning of life?",
     "What is your general philosophy?",
     "Tell me about the latest cognitive research on attention.",
@@ -193,6 +199,97 @@ _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
 )
 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT COGNITIVE FOCUS CONTRACT ━━
 The user is asking about the current focus of your cognitive process. Use the timestamped, cycle-attributed dominant-thought/workspace record supplied in this turn. Name that recorded focus directly and briefly. It is a software-selected attention item, not proof of a human-like stream of consciousness. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. If no fresh, cycle-attributed focus record is present, say that the current focus is unavailable instead of guessing. Clearly separate any interpretation from the recorded item."""
+
+
+def _arbitrate_focus_adjacent_intents(
+    *,
+    focus_route: bool,
+    focus_score: float,
+    candidates: dict[str, tuple[bool, float]],
+    dominance_margin: float = 0.05,
+) -> tuple[bool, dict[str, bool], list[dict[str, Any]]]:
+    """Resolve accidental overlap between focus and adjacent semantic routes.
+
+    Routes remain multi-select when scores are close, since a user can ask for
+    more than one thing. When both routes pass their own semantic boundary and
+    one has a clearly stronger positive match, keep the stronger route and
+    suppress the weaker context injection. This compares Nomic evidence; it
+    does not inspect query words or assume a particular language.
+    """
+    active = {name: bool(enabled) for name, (enabled, _score) in candidates.items()}
+    if not focus_route:
+        return False, active, []
+
+    competitors = [
+        (name, float(score))
+        for name, (enabled, score) in candidates.items()
+        if enabled
+    ]
+    if not competitors:
+        return True, active, []
+
+    strongest_name, strongest_score = max(competitors, key=lambda item: item[1])
+    delta = float(focus_score) - strongest_score
+    decisions: list[dict[str, Any]] = []
+    if delta >= dominance_margin:
+        for name, score in competitors:
+            if float(focus_score) - score >= dominance_margin:
+                active[name] = False
+                decisions.append({
+                    "suppressed_route": name,
+                    "retained_route": "current_cognitive_focus",
+                    "positive_score_margin": round(float(focus_score) - score, 4),
+                    "reason_code": "clearer_semantic_intent",
+                })
+    elif delta <= -dominance_margin:
+        return False, active, [{
+            "suppressed_route": "current_cognitive_focus",
+            "retained_route": strongest_name,
+            "positive_score_margin": round(strongest_score - float(focus_score), 4),
+            "reason_code": "clearer_semantic_intent",
+        }]
+    return True, active, decisions
+
+
+def _arbitrate_semantic_route_pair(
+    first_name: str,
+    first_route: bool,
+    first_score: float,
+    second_name: str,
+    second_route: bool,
+    second_score: float,
+    *,
+    dominance_margin: float = 0.05,
+    score_basis: str = "route_margin",
+) -> tuple[bool, bool, list[dict[str, Any]]]:
+    """Prefer the clearer semantic route when two incompatible routes pass.
+
+    ``first_score`` and ``second_score`` must use the same basis. For routes
+    built from different prototype sets, compare their positive/negative
+    semantic margins rather than raw cosine values.
+    """
+    if not (first_route and second_route):
+        return bool(first_route), bool(second_route), []
+    delta = float(first_score) - float(second_score)
+    if abs(delta) < dominance_margin:
+        # A close result may represent a genuine compound request; keep both
+        # routes available rather than guessing from its wording.
+        return True, True, []
+    if delta > 0:
+        return True, False, [{
+            "suppressed_route": second_name,
+            "retained_route": first_name,
+            "score_difference": round(delta, 4),
+            "score_basis": score_basis,
+            "reason_code": "clearer_semantic_intent",
+        }]
+    return False, True, [{
+        "suppressed_route": first_name,
+        "retained_route": second_name,
+        "score_difference": round(-delta, 4),
+        "score_basis": score_basis,
+        "reason_code": "clearer_semantic_intent",
+    }]
 _AFFECT_SELF_INTEGRATION_POSITIVE = (
     "The emotions and feelings available in your current self-model seem too few to form a rich and differentiated self. Explain how the affective signals and their recorded history actually contribute.",
     "There are only a small number of modeled feelings in your system, and they do not yet make for a rich sense of self.",
@@ -990,6 +1087,59 @@ def classify_prompt_source_provenance_intent(
             affect_evidence_status, affect_evidence_route = "not_affect_self_evidence_intent", False
         else:
             affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent_uncertain", False
+
+        provenance_reason_code = "cross_lingual_semantic_centroid_margin"
+        current_focus_reason_code = "nearest_semantic_prototype_margin"
+        affect_evidence_reason_code = "cross_lingual_semantic_prototype_margin"
+        affect_integration_reason_code = "cross_lingual_semantic_centroid_margin"
+        social_affect_reason_code = "cross_lingual_semantic_centroid_margin"
+        (
+            current_focus_route,
+            _adjacent_intent_routes,
+            semantic_route_arbitration,
+        ) = _arbitrate_focus_adjacent_intents(
+            focus_route=current_focus_route,
+            focus_score=current_focus_positive_score,
+            candidates={
+                "affect_self_evidence": (
+                    affect_evidence_route, affect_evidence_positive_score,
+                ),
+                "affect_self_integration": (affect_route, affect_positive_score),
+                "social_affect_status": (
+                    social_affect_route, social_affect_positive_score,
+                ),
+            },
+        )
+        if not current_focus_route and current_focus_status == "current_cognitive_focus_intent":
+            current_focus_status = "not_current_cognitive_focus_intent"
+            current_focus_reason_code = "semantic_route_arbitration"
+        if not _adjacent_intent_routes.get("affect_self_evidence", affect_evidence_route):
+            affect_evidence_route = False
+            affect_evidence_status = "not_affect_self_evidence_intent"
+            affect_evidence_reason_code = "semantic_route_arbitration"
+        if not _adjacent_intent_routes.get("affect_self_integration", affect_route):
+            affect_route = False
+            affect_status = "not_affect_self_integration_intent"
+            affect_integration_reason_code = "semantic_route_arbitration"
+        if not _adjacent_intent_routes.get("social_affect_status", social_affect_route):
+            social_affect_route = False
+            social_affect_status = "not_social_affect_status_intent"
+            social_affect_reason_code = "semantic_route_arbitration"
+        route, affect_evidence_route, _provenance_affect_arbitration = (
+            _arbitrate_semantic_route_pair(
+                "prompt_source_provenance", route, margin,
+                "affect_self_evidence", affect_evidence_route,
+                affect_evidence_margin,
+            )
+        )
+        if _provenance_affect_arbitration:
+            semantic_route_arbitration.extend(_provenance_affect_arbitration)
+            if not route:
+                status = "not_prompt_provenance_intent"
+                provenance_reason_code = "semantic_route_arbitration"
+            if not affect_evidence_route:
+                affect_evidence_status = "not_affect_self_evidence_intent"
+                affect_evidence_reason_code = "semantic_route_arbitration"
         return {
             "status": status,
             "route": route,
@@ -998,7 +1148,7 @@ def classify_prompt_source_provenance_intent(
             "margin": round(margin, 4),
             "score_semantics": "uncalibrated Nomic v1.5 cosine routing score; not a probability",
             "embedding_space": actual_space,
-            "reason_code": "cross_lingual_semantic_centroid_margin",
+            "reason_code": provenance_reason_code,
             "software_architecture_status": architecture_status,
             "software_architecture_route": architecture_route,
             "software_architecture_positive_similarity": round(architecture_positive_score, 4),
@@ -1016,25 +1166,26 @@ def classify_prompt_source_provenance_intent(
             "affect_self_integration_positive_similarity": round(affect_positive_score, 4),
             "affect_self_integration_negative_similarity": round(affect_negative_score, 4),
             "affect_self_integration_margin": round(affect_margin, 4),
-            "affect_self_integration_reason_code": "cross_lingual_semantic_centroid_margin",
+            "affect_self_integration_reason_code": affect_integration_reason_code,
             "social_affect_status": social_affect_status,
             "social_affect_status_route": social_affect_route,
             "social_affect_status_positive_similarity": round(social_affect_positive_score, 4),
             "social_affect_status_negative_similarity": round(social_affect_negative_score, 4),
             "social_affect_status_margin": round(social_affect_margin, 4),
-            "social_affect_status_reason_code": "cross_lingual_semantic_centroid_margin",
+            "social_affect_status_reason_code": social_affect_reason_code,
             "current_cognitive_focus_status": current_focus_status,
             "current_cognitive_focus_route": current_focus_route,
             "current_cognitive_focus_positive_similarity": round(current_focus_positive_score, 4),
             "current_cognitive_focus_negative_similarity": round(current_focus_negative_score, 4),
             "current_cognitive_focus_margin": round(current_focus_margin, 4),
-            "current_cognitive_focus_reason_code": "nearest_semantic_prototype_margin",
+            "current_cognitive_focus_reason_code": current_focus_reason_code,
             "affect_self_evidence_status": affect_evidence_status,
             "affect_self_evidence_route": affect_evidence_route,
             "affect_self_evidence_positive_similarity": round(affect_evidence_positive_score, 4),
             "affect_self_evidence_negative_similarity": round(affect_evidence_negative_score, 4),
             "affect_self_evidence_margin": round(affect_evidence_margin, 4),
-            "affect_self_evidence_reason_code": "cross_lingual_semantic_prototype_margin",
+            "affect_self_evidence_reason_code": affect_evidence_reason_code,
+            "semantic_route_arbitration": semantic_route_arbitration,
         }
     except Exception as exc:
         return {
@@ -1426,6 +1577,199 @@ def render_affect_change_analysis(evidence: str, *, language: str = "en") -> str
     )
 
 
+def affect_self_report_value_receipt(
+    profile: Any,
+    self_model_snapshot: Any = None,
+    recent_events: Any = None,
+    latest_event: Any = None,
+    *,
+    current_turn_id: str | None = None,
+) -> dict[str, Any]:
+    """Return the exact bounded numeric evidence used by an affect self-report.
+
+    This receipt is for redacted turn auditing: it contains modeled channel
+    values and mood dimensions, never event prose or user conversation text.
+    """
+    values = profile if isinstance(profile, dict) else {}
+    snapshot = self_model_snapshot if isinstance(self_model_snapshot, dict) else {}
+    snapshot_channels = snapshot.get("channels")
+    snapshot_channels = snapshot_channels if isinstance(snapshot_channels, dict) else {}
+    profile_by_name = {str(name).casefold(): value for name, value in values.items()}
+    channel_values: dict[str, float] = {}
+    baseline_values: dict[str, dict[str, float]] = {}
+    for raw_name in set(profile_by_name) | {str(name).casefold() for name in snapshot_channels}:
+        name = str(raw_name).casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+            continue
+        channel = next((
+            item for key, item in snapshot_channels.items()
+            if str(key).casefold() == name and isinstance(item, dict)
+        ), {})
+        try:
+            value = float(channel.get("value", profile_by_name[name]))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(value):
+            continue
+        channel_values[name] = round(max(0.0, min(1.0, value)), 3)
+        try:
+            baseline = float(channel["baseline"])
+            deviation = float(channel["deviation"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(baseline) and math.isfinite(deviation):
+            baseline_values[name] = {
+                "baseline": round(max(0.0, min(1.0, baseline)), 3),
+                "deviation": round(max(-1.0, min(1.0, deviation)), 3),
+            }
+
+    def _bounded_pair(prefix: str) -> dict[str, float] | None:
+        try:
+            first = float(snapshot[f"{prefix}_valence"] if prefix else snapshot["valence"])
+            second = float(snapshot[f"{prefix}_arousal"] if prefix else snapshot["arousal"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+        if not (math.isfinite(first) and math.isfinite(second)):
+            return None
+        return {
+            "valence": round(max(-1.0, min(1.0, first)), 3),
+            "arousal": round(max(0.0, min(1.0, second)), 3),
+        }
+
+    known_channels = set(channel_values)
+    safe_events = sanitize_affect_event_receipts(
+        recent_events, known_channels=known_channels,
+        current_turn_id=current_turn_id,
+    )
+    safe_latest_event = sanitize_affect_event_receipts(
+        [latest_event] if isinstance(latest_event, dict) else [],
+        known_channels=known_channels,
+        current_turn_id=current_turn_id,
+    )
+    return {
+        "channel_values": dict(sorted(channel_values.items())[:64]),
+        "channel_baselines": dict(sorted(baseline_values.items())[:64]),
+        "instant_affect": _bounded_pair(""),
+        "slow_mood": _bounded_pair("mood"),
+        "recorded_events": safe_events,
+        "latest_recorded_event": safe_latest_event[-1] if safe_latest_event else None,
+    }
+
+
+def affect_self_report_review_evidence(
+    profile: Any,
+    self_model_snapshot: Any = None,
+    recent_events: Any = None,
+    latest_event: Any = None,
+    *,
+    current_turn_id: str | None = None,
+    max_chars: int = 4000,
+) -> str:
+    """Serialize compact, complete affect receipts for post-response review.
+
+    If the evidence cannot fit the bound, return an empty context rather than
+    passing a truncated record that could hide the relevant event or fields.
+    """
+    receipt = affect_self_report_value_receipt(
+        profile, self_model_snapshot, recent_events, latest_event,
+        current_turn_id=current_turn_id,
+    )
+    evidence = {
+        "source": "EmotionalStateManager modeled affect snapshot",
+        "semantics": {
+            "channels": "coexisting modeled values, not causes",
+            "changes": "applied channel deltas only",
+            "turn_link": "software association, not user causation",
+            "cause_context": "a trigger only when explicitly recorded; otherwise unknown",
+        },
+        "causal_attribution": {
+            "status": "not_established",
+            "causal_edges": [],
+            "interpretation": (
+                "event type, producer, and internal drive tags identify logged metadata; "
+                "they do not establish what caused the current affect profile"
+            ),
+        },
+        **receipt,
+    }
+
+    def _compact_event(event: Any) -> Any:
+        if not isinstance(event, dict):
+            return event
+        compact = dict(event)
+        raw_changes = compact.get("changes")
+        effective_changes = {
+            str(name): value
+            for name, value in raw_changes.items()
+            if isinstance(value, (int, float))
+            and math.isfinite(float(value)) and float(value) != 0.0
+        } if isinstance(raw_changes, dict) else {}
+        compact["changes"] = effective_changes
+        compact.pop("effect_channels", None)
+        compact["effect_relation"] = (
+            "recorded_channel_delta_applied" if effective_changes else
+            "recorded_zero_channel_delta" if isinstance(raw_changes, dict) and raw_changes else
+            "no_channel_delta_recorded"
+        )
+        if effective_changes:
+            compact.pop("effect_relation", None)
+        if not compact.get("cause_context"):
+            compact.pop("cause_context", None)
+        if compact.get("turn_id") is None:
+            compact.pop("turn_id", None)
+        compact.pop("external_cause_recorded", None)
+        compact.pop("current_turn_causal_link", None)
+        if not compact.get("baseline_changes"):
+            compact.pop("baseline_changes", None)
+        return compact
+
+    compact_events = [
+        _compact_event(event) for event in receipt.get("recorded_events", [])
+    ]
+    latest_event = _compact_event(receipt.get("latest_recorded_event"))
+    latest_event_ref = None
+    if isinstance(latest_event, dict):
+        for index in range(len(compact_events) - 1, -1, -1):
+            candidate = compact_events[index]
+            if not isinstance(candidate, dict):
+                continue
+            stable_keys = (
+                "event_type", "source", "turn_id", "changes", "cause_context",
+                "current_turn_link", "cause_attribution",
+            )
+            same_receipt = all(
+                candidate.get(key) == latest_event.get(key) for key in stable_keys
+            )
+            candidate_age = candidate.get("age_seconds")
+            latest_age = latest_event.get("age_seconds")
+            same_time = (
+                isinstance(candidate_age, (int, float))
+                and isinstance(latest_age, (int, float))
+                and abs(float(candidate_age) - float(latest_age)) <= 1.0
+            )
+            if same_receipt and same_time:
+                latest_event_ref = index
+                break
+    evidence["recorded_events"] = compact_events
+    evidence["latest_recorded_event_ref"] = latest_event_ref
+    evidence["latest_recorded_event"] = (
+        None if latest_event_ref is not None else latest_event
+    )
+    evidence["event_coverage"] = {
+        "available_recent_receipts": len(compact_events),
+        "window": "bounded recent event journal",
+        "latest_event_is_in_recent_receipts": latest_event_ref is not None,
+    }
+    serialized = json.dumps(
+        evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    try:
+        limit = max(256, min(int(max_chars), 4000))
+    except (TypeError, ValueError, OverflowError):
+        limit = 3600
+    return serialized if len(serialized) <= limit else ""
+
+
 def affect_self_report_context(
     profile: Any,
     description: str = "",
@@ -1435,6 +1779,7 @@ def affect_self_report_context(
     integration_mode: bool = False,
     self_model_snapshot: Any = None,
     historical_traces: Any = None,
+    current_turn_id: str | None = None,
 ) -> str:
     """Format the live affect snapshot with source and similarly named-drive limits."""
     values = profile if isinstance(profile, dict) else {}
@@ -1521,7 +1866,8 @@ def affect_self_report_context(
     else:
         latest_text = "none recorded"
     safe_events = sanitize_affect_event_receipts(
-        recent_events, known_channels=allowed_channels
+        recent_events, known_channels=allowed_channels,
+        current_turn_id=current_turn_id,
     )
     if integration_mode:
         # A passive decay/recalibration can be the latest raw journal entry,
@@ -1571,8 +1917,13 @@ def affect_self_report_context(
             if event.get("age_seconds") is not None else ""
         )
         delta_text = ", ".join(
-            f"{name}={delta:+.3f}" for name, delta in sorted(event["changes"].items())
-        ) or "no channel delta recorded"
+            f"{name}={delta:+.3f}"
+            for name, delta in sorted(event["changes"].items())
+            if float(delta) != 0.0
+        ) or (
+            "recorded zero channel deltas" if event["changes"]
+            else "no channel delta recorded"
+        )
         event_baseline_text = ", ".join(
             f"{name}={delta:+.3f}"
             for name, delta in sorted(event["baseline_changes"].items())
@@ -1585,8 +1936,36 @@ def affect_self_report_context(
             f"{age_text}, changes=[{delta_text}]{baseline_suffix}"
             f"{', internal_context=' + ', '.join(f'{key}={value}' for key, value in sorted(event.get('cause_context', {}).items())) if event.get('cause_context') else ''}"
             f"{', turn=' + event['turn_id'] if event.get('turn_id') else ''}"
+            f"{', current_turn_link=' + event['current_turn_link'] if event.get('current_turn_link') else ''}"
+            f"{', cause_attribution=' + event['cause_attribution'] if event.get('cause_attribution') else ''}"
+            f"{'; drive tag is metadata only, trigger and goal outcome not recorded' if event.get('cause_attribution') == 'internal_drive_tag_only' else ''}"
+            f"{'; no trigger recorded' if event.get('cause_attribution') == 'no_cause_recorded' else ''}"
         )
     recent_text = "\n".join(event_lines) if event_lines else ""
+    drive_tags = sorted({
+        str(event.get("cause_context", {}).get("drive") or "").strip().casefold()
+        for event in safe_events
+        if event.get("cause_attribution") == "internal_drive_tag_only"
+        and isinstance(event.get("cause_context"), dict)
+        and event.get("cause_context", {}).get("drive")
+    })
+    if safe_events:
+        causal_status_text = (
+            "CAUSAL ATTRIBUTION STATUS: No cause or causal edge is established by these records. "
+            + (
+                "Recorded internal drive tag(s): " + ", ".join(drive_tags)
+                + ". These tags identify modeled drives only; they do not identify an event trigger, "
+                "explain the whole affect profile, or prove a goal/task outcome. "
+                if drive_tags else ""
+            )
+            + "A recorded source or same-turn association is not a causal explanation. "
+            "When asked for the cause, say that the cause is not established by the available records.\n"
+        )
+    else:
+        causal_status_text = (
+            "CAUSAL ATTRIBUTION STATUS: No affect-changing event receipt is available; "
+            "the cause is not established by the available records.\n"
+        )
     history_rows = []
     if isinstance(historical_traces, (list, tuple)):
         for trace in historical_traces[-3:]:
@@ -1653,18 +2032,46 @@ def affect_self_report_context(
             "does not prove a hurdle was cleared; warmth does not establish affinity with a person; curiosity "
             "does not by itself establish readiness or intention; surprise does not establish unpredictability. "
             "A recorded event delta is evidence of its logged channel update, not proof that it is the primary "
-            "cause of the current whole profile. Use recorded event deltas for specific changes; if there is no "
+            "cause of the current whole profile. Event `current_turn_link=same_turn` means the software associated "
+            "the update with this chat turn, not that the user caused it; `different_turn` means another turn, "
+            "and `no_turn_id_recorded` means the log has no turn association. That value does not mean an external "
+            "event occurred. `cause_attribution=no_cause_recorded` means no causal source is logged; "
+            "`internal_drive_tag_only` names a modeled drive, not an external cause or user interaction. "
+            "`effect_relation=recorded_channel_delta_applied` means only that the listed channel deltas were "
+            "applied during that operation; it does not establish why the operation occurred or explain the "
+            "whole profile. `cause_context` identifies a trigger only when explicitly present; otherwise it is unknown. "
+            "`external_cause_recorded=false` means no external cause is in the record; "
+            "`current_turn_causal_link=not_established` means no cause is linked to this user turn. Do not "
+            "attribute an update to the user, this conversation, or an external event without a recorded causal link. "
+            "Use recorded event "
+            "deltas for specific changes; if there is no "
             "event delta or linked prior snapshot, state that the change/cause is not recorded. Keep interpretation "
             "separate from fact, without inventing a cause or a mechanism."
         )
     else:
         interpretation_rule = (
             "For this self-report, use only these affect-channel values. In particular, "
-            "the CuriosityEngine/DecisionPressure `Curiosity Drive` elsewhere in cognitive "
-            "telemetry is a separate motivation signal; do not substitute it for the "
+            "the separate CuriosityEngine/DecisionPressure curiosity-motivation signal "
+            "elsewhere in cognitive telemetry must not be substituted for the "
             "EmotionalStateManager `curiosity` channel. Identify the source when giving "
-            "numbers. The appraisal is the latest logged event, not necessarily the sole "
-            "cause of the whole state. If the relevant value is unavailable here, say so."
+            "numbers. Treat channel values, immediate valence/arousal, and slow mood as "
+            "co-present measurements. A value in one is not evidence that it caused a "
+            "value in another. State a causal relationship only when a timestamped event "
+            "explicitly records it. Event `current_turn_link=same_turn` means software association with this chat turn, "
+            "not that the user caused it; `different_turn` means another turn, and `no_turn_id_recorded` means the "
+            "log has no turn association, not that an external event occurred. `cause_attribution=no_cause_recorded` "
+            "means no causal source is logged; `internal_drive_tag_only` identifies only a modeled drive. "
+            "`effect_relation=recorded_channel_delta_applied` means only that the listed channel deltas were "
+            "applied during that operation; it does not establish why the operation occurred or explain the "
+            "whole profile. `cause_context` identifies a trigger only when explicitly present; otherwise it is unknown. "
+            "`external_cause_recorded=false` means no external cause is in the record; "
+            "`current_turn_causal_link=not_established` means no cause is linked to this user turn. Do not "
+            "attribute an update to the user, this conversation, or an external event without a recorded causal link. "
+            "For example, say that positive valence co-occurs with "
+            "high satisfaction; the snapshot does not show whether either causes the other. "
+            "Do not claim that satisfaction is why valence is positive. The appraisal "
+            "is the latest logged event, not necessarily the sole cause of the whole state. "
+            "If the relevant value is unavailable here, say so."
         )
     state_description_line = (
         "State description omitted: the generated narrative is a lossy summary, not independent evidence.\n"
@@ -1674,6 +2081,10 @@ def affect_self_report_context(
         "━━ AFFECT SELF-REPORT EVIDENCE ━━\n"
         "Source: EmotionalStateManager.get_response_modifiers().affective_profile; "
         "these are live modeled affect channels, each on a 0–1 scale.\n"
+        "CAUSAL EVIDENCE: status=not_established; causal_edges=[]; "
+        "event types, producers, and internal drive tags are metadata, not causes. "
+        "If asked whether a cause is recorded, say that no cause is established by these records.\n"
+        f"{causal_status_text}"
         f"Affect channels: {channel_text}\n"
         f"Channel baselines and deviations: {channel_baseline_text}\n"
         f"{describe_affect_configuration(snapshot) if snapshot_channels else ''}\n"
@@ -1701,12 +2112,16 @@ def affect_advisory_context(description: str = "") -> str:
 
 
 def sanitize_affect_event_receipts(
-    recent_events: Any, *, known_channels: set[str] | None = None
+    recent_events: Any, *, known_channels: set[str] | None = None,
+    current_turn_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Expose only bounded event identifiers, ages, and known channel deltas."""
     result = []
     if not isinstance(recent_events, (list, tuple)):
         return result
+    current_turn = re.sub(
+        r"[^A-Za-z0-9_-]", "_", str(current_turn_id or "").strip()
+    )[:96]
     for row in recent_events[-5:]:
         if not isinstance(row, dict):
             continue
@@ -1755,21 +2170,49 @@ def sanitize_affect_event_receipts(
                 continue
             if math.isfinite(delta):
                 baseline_changes[name] = max(-1.0, min(1.0, delta))
-        result.append({
+        event_turn = re.sub(
+            r"[^A-Za-z0-9_-]", "_", str(row.get("turn_id") or "").strip()
+        )[:96] or None
+        event_receipt = {
             "event_type": event_type,
             "source": source,
-            "turn_id": re.sub(
-                r"[^A-Za-z0-9_-]", "_", str(row.get("turn_id") or "").strip()
-            )[:96] or None,
+            "turn_id": event_turn,
             "age_seconds": round(age_seconds, 1) if age_seconds is not None else None,
             "changes": changes,
+            # The event record identifies channel deltas applied during the
+            # operation; it does not necessarily identify why it occurred.
+            "effect_relation": (
+                "recorded_channel_delta_applied"
+                if any(delta != 0.0 for delta in changes.values()) else
+                "recorded_zero_channel_delta" if changes else
+                "no_channel_delta_recorded"
+            ),
+            "effect_channels": sorted(
+                name for name, delta in changes.items() if delta != 0.0
+            ),
             "baseline_changes": baseline_changes,
             "cause_context": {
                 "drive": str(row.get("cause_context", {}).get("drive") or "").casefold()
             } if isinstance(row.get("cause_context"), dict)
             and re.fullmatch(r"[a-z0-9_]{1,32}", str(row.get("cause_context", {}).get("drive") or "").casefold())
             else {},
-        })
+        }
+        if current_turn_id is not None:
+            event_receipt["current_turn_link"] = (
+                "no_turn_id_recorded" if not event_turn else
+                "same_turn" if current_turn and event_turn == current_turn else
+                "different_turn"
+            )
+            event_receipt["cause_attribution"] = (
+                "internal_drive_tag_only"
+                if event_receipt["cause_context"].get("drive")
+                else "no_cause_recorded"
+            )
+            # The event schema currently records only a modeled drive tag;
+            # it has no external-cause reference or explicit causal edge.
+            event_receipt["external_cause_recorded"] = False
+            event_receipt["current_turn_causal_link"] = "not_established"
+        result.append(event_receipt)
     return result
 
 

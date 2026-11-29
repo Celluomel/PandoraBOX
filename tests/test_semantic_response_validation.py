@@ -28,7 +28,6 @@ class SemanticResponseValidationTests(unittest.TestCase):
                 "evidence_support": "partially_supported",
                 "contract_compliant": True,
                 "material_issues": [],
-                "repair": "",
             })
 
         result = semantic.review_response(
@@ -49,7 +48,66 @@ class SemanticResponseValidationTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "invalid_review_output")
+        self.assertEqual(result["reason"], "reviewer_output_missing_json_object")
         self.assertNotIn("Private answer text", str(result))
+
+    def test_review_can_disable_schema_breaking_stream_recovery(self):
+        captured = {}
+
+        def reviewer(_prompt, **kwargs):
+            captured.update(kwargs)
+            return json.dumps({
+                "relevant": True,
+                "claim_basis": "factual",
+                "evidence_support": "supported",
+                "contract_compliant": True,
+                "material_issues": [],
+            })
+
+        result = semantic.review_response(
+            reviewer,
+            request="Question", response="Answer",
+            allow_empty_stream_fallback=False,
+        )
+
+        self.assertEqual(result["status"], "passed")
+        self.assertIs(captured["_allow_empty_stream_fallback"], False)
+
+    def test_invalid_json_and_invalid_fields_have_bounded_diagnostics(self):
+        invalid_json = semantic.review_response(
+            lambda *_args, **_kwargs: '{"relevant": true,',
+            request="Question", response="Answer",
+        )
+        self.assertEqual(invalid_json["reason"], "reviewer_output_invalid_json")
+
+        invalid_fields = semantic.review_response(
+            lambda *_args, **_kwargs: json.dumps({
+                "relevant": "yes", "claim_basis": "mixed",
+                "evidence_support": "supported", "contract_compliant": True,
+                "material_issues": [],
+            }),
+            request="Question", response="Answer",
+        )
+        self.assertEqual(
+            invalid_fields["reason"], "reviewer_output_invalid_fields:relevant",
+        )
+
+    def test_json_object_is_recovered_from_provider_wrapping_without_reading_braces_in_strings(self):
+        result = semantic.review_response(
+            lambda *_args, **_kwargs: (
+                "Reviewer result: "
+                + json.dumps({
+                    "relevant": True,
+                    "claim_basis": "factual",
+                    "evidence_support": "supported",
+                    "contract_compliant": True,
+                    "material_issues": [],
+                })
+                + " trailing fragment {broken"
+            ),
+            request="Question", response="Answer",
+        )
+        self.assertEqual(result["status"], "passed")
 
     def test_subjective_answer_can_pass_when_relevant_and_within_contract(self):
         def reviewer(*_args, **_kwargs):
@@ -59,7 +117,6 @@ class SemanticResponseValidationTests(unittest.TestCase):
                 "evidence_support": "insufficient_evidence",
                 "contract_compliant": True,
                 "material_issues": [],
-                "repair": "",
             })
 
         result = semantic.review_response(
@@ -81,21 +138,71 @@ class SemanticResponseValidationTests(unittest.TestCase):
                 "evidence_support": "insufficient_evidence",
                 "contract_compliant": True,
                 "material_issues": ["felt sensation is not in the signal snapshot"],
-                "repair": "The modeled warmth channel is active; this is not evidence of a felt sensation.",
+                "causal_claim_assessment": "unsupported",
             })
 
         result = semantic.review_response(
             reviewer,
             request="What affect signals are active in you?",
             response="I feel a strong warmth.",
-            context="AFFECT SELF-REPORT EVIDENCE: warmth=0.82 is a modeled channel.",
+            context=(
+                "AFFECT SELF-REPORT EVIDENCE: warmth=0.82 is a modeled channel. "
+                "Recorded modeled-state update: current_turn_link=no_turn_id_recorded, "
+                "cause_attribution=no_cause_recorded, external_cause_recorded=false, "
+                "current_turn_causal_link=not_established, changes=[warmth=+0.1]."
+            ),
             constraints="Do not claim subjective experience.",
             require_evidence_support=True,
         )
 
         self.assertIn("evidence support is mandatory", captured["prompt"])
+        self.assertIn("current_turn_link=no_turn_id_recorded", captured["prompt"])
+        normalized_prompt = " ".join(captured["prompt"].split())
+        self.assertIn("cannot support attribution to the current user turn or conversation", normalized_prompt)
+        self.assertIn(
+            "records software association with that turn",
+            normalized_prompt,
+        )
+        self.assertIn("does not mean an external event occurred", normalized_prompt)
+        self.assertIn("external_cause_recorded=false", normalized_prompt)
+        self.assertIn("current_turn_causal_link=not_established", normalized_prompt)
+        self.assertIn("supports only the named event's listed channel deltas", normalized_prompt)
+        self.assertIn("does not identify why the event occurred", normalized_prompt)
         self.assertEqual(result["status"], "needs_revision")
         self.assertEqual(result["evidence_support"], "insufficient_evidence")
+
+    def test_structured_causal_receipt_overrides_reviewers_false_supported_label(self):
+        captured = {}
+
+        def reviewer(prompt, **kwargs):
+            captured["prompt"] = prompt
+            captured["schema"] = kwargs["json_schema"]
+            return json.dumps({
+                "relevant": True,
+                "claim_basis": "mixed",
+                "evidence_support": "supported",
+                "contract_compliant": True,
+                "material_issues": [],
+                "causal_claim_assessment": "supported",
+            })
+
+        context = json.dumps({
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+            "channel_values": {"relief": 0.7},
+        })
+        result = semantic.review_response(
+            reviewer,
+            request="Describe the affect and say whether a cause is recorded.",
+            response="Relief shows that a tension was resolved; a cause is recorded.",
+            context=context,
+            require_evidence_support=True,
+        )
+
+        self.assertEqual(result["status"], "needs_revision")
+        self.assertEqual(result["causal_claim_assessment"], "supported")
+        self.assertTrue(any("no established causal edge" in item for item in result["material_issues"]))
+        self.assertIn("causal_claim_assessment", captured["schema"]["schema"]["required"])
+        self.assertIn("not_established", captured["prompt"])
 
     def test_review_call_exception_is_recorded_without_response_text(self):
         def fail(*_args, **_kwargs):
@@ -127,7 +234,6 @@ class SemanticResponseValidationTests(unittest.TestCase):
                 "evidence_support": "supported",
                 "contract_compliant": True,
                 "material_issues": [],
-                "repair": "",
             })
 
         semantic.review_response(
