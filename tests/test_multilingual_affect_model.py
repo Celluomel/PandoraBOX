@@ -13,6 +13,8 @@ sys.modules.setdefault("cognition", package)
 
 from cognition.multilingual_affect import MultilingualAffectClassifier
 from cognition.empathy_engine import EmpathyEngine
+from cognition.emotional_state import EmotionalStateManager
+from cognition.emotional_memory import EmotionalMemorySystem
 
 
 class MultilingualAffectModelTests(unittest.TestCase):
@@ -52,7 +54,9 @@ class MultilingualAffectModelTests(unittest.TestCase):
         ]
         for text, expected in cases:
             with self.subTest(text=text):
-                self.assertEqual(self.classifier.classify(text).valence, expected)
+                result = self.classifier.classify(text)
+                self.assertEqual(result.valence, expected)
+                self.assertEqual(result.scope, "self")
 
     def test_factual_or_ambiguous_text_abstains_instead_of_guessing_affect(self):
         cases = [
@@ -68,6 +72,19 @@ class MultilingualAffectModelTests(unittest.TestCase):
                 self.assertEqual(result.valence, "neutral")
                 self.assertEqual(result.confidence, 0.0)
 
+    def test_affect_about_lumina_or_another_person_does_not_claim_user_feeling(self):
+        cases = [
+            "How are you doing today?",
+            "How do you feel?",
+            "The report says the user was relieved.",
+            "Comment vas-tu ?",
+            "La personne se sent triste.",
+        ]
+        for text in cases:
+            with self.subTest(text=text):
+                result = self.classifier.classify(text)
+                self.assertNotEqual(result.scope, "self")
+
     def test_empathy_engine_applies_local_multilingual_result_asynchronously(self):
         engine = EmpathyEngine(
             organism=type("Organism", (), {})(),
@@ -80,7 +97,88 @@ class MultilingualAffectModelTests(unittest.TestCase):
 
         self.assertEqual(read.valence, "negative")
         self.assertEqual(read.source, "multilingual_embedding")
+        self.assertEqual(read.scope, "self")
         self.assertGreaterEqual(read.confidence, 0.5)
+
+    def test_other_directed_question_does_not_mutate_user_or_lumina_affect(self):
+        updates = []
+
+        class State:
+            def update_from_interaction(self, *args, **kwargs):
+                updates.append((args, kwargs))
+
+        organism = type("Organism", (), {
+            "ai_system": type("AI", (), {"emotional_state": State()})(),
+        })()
+        engine = EmpathyEngine(
+            organism, llm=None,
+            multilingual_classifier_factory=lambda: self.classifier,
+        )
+
+        read = engine.read_user("fred", "How are you doing today?", turn_id="question-turn")
+        engine._affect_queue.join()
+
+        self.assertEqual(read.scope, "other")
+        self.assertEqual(read.valence, "unassessed")
+        self.assertEqual(read.source, "unassessed")
+        self.assertEqual(engine.get_model("fred").session_valence, [])
+        self.assertEqual(updates, [])
+
+    def test_full_affect_path_keeps_question_scope_and_records_only_measured_channels(self):
+        import tempfile
+
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as directory:
+            affect = EmotionalStateManager(str(Path(directory) / "affect.json"))
+            organism = SimpleNamespace(
+                ai_system=SimpleNamespace(emotional_state=affect),
+            )
+            memory = EmotionalMemorySystem(
+                organism, str(Path(directory) / "emotional_memory.json"),
+            )
+            organism.emotional_memory = memory
+            engine = EmpathyEngine(
+                organism, llm=None,
+                multilingual_classifier_factory=lambda: self.classifier,
+            )
+
+            before = affect.get_current_values()
+            question = engine.read_user(
+                "fred", "How are you doing today?", turn_id="affect-question-1",
+            )
+            engine._affect_queue.join()
+            after_question = affect.get_current_values()
+            question_events = affect.get_recent_affect_events(20)
+
+            personal = engine.read_user(
+                "fred", "I feel relieved.", turn_id="affect-self-report-2",
+            )
+            engine._affect_queue.join()
+            memory.record_from_interaction(
+                "I feel relieved.", "I hear that you feel relieved.",
+                "fred", turn_id="affect-self-report-2",
+            )
+            self_trace = next(
+                trace for trace in memory._state.traces
+                if trace.get("perspective") == "organism"
+            )
+
+        self.assertEqual(question.scope, "other")
+        self.assertEqual(question.source, "unassessed")
+        self.assertEqual(before, after_question)
+        self.assertFalse(any(
+            event.get("turn_id") == "affect-question-1"
+            and event.get("event_type") == "interaction_appraisal"
+            for event in question_events
+        ))
+        self.assertEqual(personal.scope, "self")
+        self.assertEqual(personal.source, "multilingual_embedding")
+        self.assertEqual(self_trace["turn_id"], "affect-self-report-2")
+        self.assertEqual(self_trace["dominant_emotion"], "warmth")
+        self.assertEqual(self_trace["dominant_emotion_basis"], "turn_scoped_channel_change")
+        self.assertEqual(self_trace["event_channel_changes"]["relief"], 0.0)
+        self.assertGreater(self_trace["event_channel_changes"]["warmth"], 0.0)
 
     def test_configured_model_id_is_used_by_local_encoder(self):
         captured = []

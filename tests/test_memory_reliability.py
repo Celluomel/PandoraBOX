@@ -167,7 +167,7 @@ class MemoryReliabilityTests(unittest.TestCase):
     def test_semantic_extractor_queues_rapid_turns_instead_of_dropping_them(self):
         memory = _Memory()
         extractor = SemanticExtractor(memory)
-        extractor._parse = lambda user, response: ([user], [], user, 0.1)
+        extractor._parse = lambda user, response, **_kwargs: ([user], [], user, 0.1)
 
         extractor.extract_async("first topic", "first answer", workspace=_Workspace())
         extractor.extract_async("second topic", "second answer", workspace=_Workspace())
@@ -193,7 +193,7 @@ class MemoryReliabilityTests(unittest.TestCase):
 
         memory = _ReceiptMemory()
         extractor = SemanticExtractor(memory)
-        extractor._parse = lambda _user, _response: (
+        extractor._parse = lambda _user, _response, **_kwargs: (
             ["memory retrieval"], [], "memory retrieval", 0.2,
         )
         extractor._keyword_extract = lambda _text: ["memory retrieval"]
@@ -311,7 +311,7 @@ class MemoryReliabilityTests(unittest.TestCase):
 
         memory = _ObservationMemory()
         extractor = SemanticExtractor(memory)
-        extractor._parse = lambda _user, _response: (
+        extractor._parse = lambda _user, _response, **_kwargs: (
             ["accepted semantic concept"], [], "accepted semantic concept", 0.2,
         )
         extractor._keyword_extract = lambda _text: [
@@ -509,6 +509,7 @@ class MemoryReliabilityTests(unittest.TestCase):
                 multilingual_classifier_factory=lambda: type("Classifier", (), {
                     "classify": lambda _self, _text: type("Classification", (), {
                         "valence": "neutral", "confidence": 0.0,
+                        "scope": "self", "scope_margin": 0.2,
                     })(),
                 })(),
             )
@@ -550,6 +551,7 @@ class MemoryReliabilityTests(unittest.TestCase):
                 multilingual_classifier_factory=lambda: type("Classifier", (), {
                     "classify": lambda _self, _text: type("Classification", (), {
                         "valence": "negative", "confidence": 0.71,
+                        "scope": "self", "scope_margin": 0.2,
                     })(),
                 })(),
             )
@@ -572,6 +574,7 @@ class MemoryReliabilityTests(unittest.TestCase):
             def classify(self, _text):
                 return type("Classification", (), {
                     "valence": "negative", "confidence": 0.71,
+                    "scope": "self", "scope_margin": 0.2,
                 })()
 
         engine = EmpathyEngine(
@@ -641,6 +644,7 @@ class MemoryReliabilityTests(unittest.TestCase):
         classifier = lambda: type("Classifier", (), {
             "classify": lambda _self, _text: type("Classification", (), {
                 "valence": "negative", "confidence": 0.74,
+                "scope": "self", "scope_margin": 0.2,
             })(),
         })()
         organism = type("Organism", (), {
@@ -693,6 +697,7 @@ class MemoryReliabilityTests(unittest.TestCase):
                 release.wait(timeout=2.0)
                 return type("Classification", (), {
                     "valence": "positive", "confidence": 0.71,
+                    "scope": "self", "scope_margin": 0.2,
                 })()
 
         memory = type("Memory", (), {
@@ -758,7 +763,10 @@ class MemoryReliabilityTests(unittest.TestCase):
     def test_newer_turn_is_not_overwritten_by_stale_multilingual_result(self):
         class _NeutralClassifier:
             def classify(self, _text):
-                return type("Classification", (), {"valence": "neutral", "confidence": 0.0})()
+                return type("Classification", (), {
+                    "valence": "neutral", "confidence": 0.0,
+                    "scope": "self", "scope_margin": 0.2,
+                })()
 
         engine = EmpathyEngine(
             type("Organism", (), {})(), llm=None,
@@ -773,7 +781,10 @@ class MemoryReliabilityTests(unittest.TestCase):
 
         engine._apply_multilingual_classification(
             "fred", older.source_text, older.timestamp, older_generation,
-            type("Classification", (), {"valence": "negative", "confidence": 0.8})(),
+            type("Classification", (), {
+                "valence": "negative", "confidence": 0.8,
+                "scope": "self", "scope_margin": 0.2,
+            })(),
         )
 
         self.assertGreater(newer_generation, older_generation)

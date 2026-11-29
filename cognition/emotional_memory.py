@@ -78,6 +78,8 @@ class EmotionalTrace:
     description:  str   = ""      # brief description of what happened
     user_id:      str   = ""      # if user-triggered, which user
     dominant_emotion: str = ""    # primary emotion label
+    dominant_emotion_basis: str = "not_recorded"
+    event_channel_changes: Dict[str, float] = field(default_factory=dict)
     perspective:  str   = "organism"  # organism state or lexicon-inferred user cue
     confidence:   float = 0.5
     evidence_source: str = ""
@@ -177,17 +179,26 @@ class EmotionalMemorySystem:
         goal_eligible:   bool  = False,
         affect_profile:  Optional[Dict[str, Any]] = None,
         turn_id:         str   = "",
+        dominant_emotion_basis: str = "",
+        event_channel_changes: Optional[Dict[str, Any]] = None,
     ) -> Optional[EmotionalTrace]:
         """
         Store a trace if the emotional intensity is above threshold.
-        Intensity = |valence| × arousal × significance_heuristic.
+        Legacy and user-perspective traces use the valence/arousal projection;
+        turn-attributed organism traces use measured channel deltas.
         """
         compact_profile = self._compact_affect_profile(affect_profile)
-        channel_deviations = [
-            abs(float(item.get("deviation", 0.0)))
-            for item in compact_profile.get("channels", {}).values()
-            if isinstance(item, dict) and abs(float(item.get("deviation", 0.0))) >= 0.01
-        ]
+        compact_event_changes = self._compact_channel_changes(event_channel_changes)
+        if compact_event_changes:
+            # An event trace represents the measured change caused in this
+            # turn, not the system's pre-existing distance from its baselines.
+            channel_deviations = [abs(value) for value in compact_event_changes.values()]
+        else:
+            channel_deviations = [
+                abs(float(item.get("deviation", 0.0)))
+                for item in compact_profile.get("channels", {}).values()
+                if isinstance(item, dict) and abs(float(item.get("deviation", 0.0))) >= 0.01
+            ]
         # Net valence can cancel in a mixed state (for example, curiosity and
         # anxiety at once). Preserve a salient mixture based on channel
         # deviation as well as the signed valence/arousal projection.
@@ -195,8 +206,16 @@ class EmotionalMemorySystem:
             math.sqrt(sum(value * value for value in channel_deviations) / len(channel_deviations))
             if channel_deviations else 0.0
         )
-        significance = max(abs(valence) * arousal, profile_intensity * max(arousal, 0.25))
-        minimum_significance = 0.18 if perspective == "user" else SIGNIFICANCE_FLOOR
+        if compact_event_changes:
+            # For attributed self-affect, the magnitude of the actual channel
+            # change is the significance evidence. Global valence/arousal can
+            # be high before this turn and must not make a tiny appraisal look
+            # like a major emotional event.
+            significance = max(abs(value) for value in compact_event_changes.values())
+            minimum_significance = 0.01
+        else:
+            significance = max(abs(valence) * arousal, profile_intensity * max(arousal, 0.25))
+            minimum_significance = 0.18 if perspective == "user" else SIGNIFICANCE_FLOOR
         if significance < minimum_significance:
             return None
 
@@ -208,6 +227,8 @@ class EmotionalMemorySystem:
             description      = description[:120],
             user_id          = user_id,
             dominant_emotion = dominant_emotion,
+            dominant_emotion_basis = str(dominant_emotion_basis or "not_recorded")[:48],
+            event_channel_changes = compact_event_changes,
             perspective      = perspective,
             confidence       = max(0.0, min(1.0, float(confidence))),
             evidence_source  = str(evidence_source or "")[:40],
@@ -230,6 +251,21 @@ class EmotionalMemorySystem:
 
         self._save()
         return trace
+
+    @staticmethod
+    def _compact_channel_changes(raw_changes: Optional[Dict[str, Any]]) -> Dict[str, float]:
+        """Keep finite, bounded numeric channel deltas from source event receipts."""
+        if not isinstance(raw_changes, dict):
+            return {}
+        result: Dict[str, float] = {}
+        for name, raw in list(raw_changes.items())[:16]:
+            try:
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(value):
+                result[str(name)[:48]] = round(max(-1.0, min(1.0, value)), 4)
+        return result
 
     @staticmethod
     def _compact_affect_profile(profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -263,6 +299,15 @@ class EmotionalMemorySystem:
                 continue
             if math.isfinite(value):
                 result[key] = round(value, 4)
+        attribution = profile.get("causal_attribution")
+        if isinstance(attribution, dict):
+            status = str(attribution.get("status") or "")[:40]
+            edges = attribution.get("causal_edges")
+            if status:
+                result["causal_attribution"] = {
+                    "status": status,
+                    "causal_edges": edges[:8] if isinstance(edges, list) else [],
+                }
         causes = profile.get("recent_events", profile.get("recent_causes"))
         if isinstance(causes, list):
             safe_causes = []
@@ -274,6 +319,11 @@ class EmotionalMemorySystem:
                     for key in ("event_type", "source", "timestamp", "turn_id", "intensity")
                     if event.get(key) is not None
                 }
+                changes = EmotionalMemorySystem._compact_channel_changes(
+                    event.get("changes")
+                )
+                if changes:
+                    item["changes"] = changes
                 if isinstance(event.get("cause_context"), dict):
                     item["cause_context"] = {
                         str(key)[:48]: value
@@ -319,6 +369,11 @@ class EmotionalMemorySystem:
                 "turn_id": str(raw.get("turn_id") or "")[:120],
                 "category": str(raw.get("category") or "")[:32],
                 "significance": round(max(0.0, min(1.0, significance)), 3),
+                "dominant_emotion": str(raw.get("dominant_emotion") or "unassessed")[:48],
+                "dominant_emotion_basis": str(raw.get("dominant_emotion_basis") or "not_recorded")[:48],
+                "event_channel_changes": self._compact_channel_changes(
+                    raw.get("event_channel_changes")
+                ),
                 "affect_profile": profile,
             })
             if len(result) >= count:
@@ -359,18 +414,32 @@ class EmotionalMemorySystem:
                 valence_sum  += t.valence  * w
                 arousal_sum  += t.arousal  * w
                 total_weight += w
-                raw_channels = t.affect_profile.get("channels", {}) if isinstance(t.affect_profile, dict) else {}
-                if isinstance(raw_channels, dict):
-                    for name, item in raw_channels.items():
-                        if not isinstance(item, dict):
-                            continue
+                if t.event_channel_changes:
+                    # New traces carry turn-scoped deltas. Reapplying those
+                    # avoids feeding an old global baseline deviation back as
+                    # though every later conversation caused it again.
+                    for name, raw_delta in t.event_channel_changes.items():
                         try:
-                            deviation = float(item.get("deviation"))
+                            delta = float(raw_delta)
                         except (TypeError, ValueError, OverflowError):
                             continue
-                        if math.isfinite(deviation):
-                            channel_weights[name] = channel_weights.get(name, 0.0) + deviation * w
+                        if math.isfinite(delta):
+                            channel_weights[name] = channel_weights.get(name, 0.0) + delta * w
                             channel_total_weights[name] = channel_total_weights.get(name, 0.0) + w
+                else:
+                    # Backward compatibility for legacy persisted traces.
+                    raw_channels = t.affect_profile.get("channels", {}) if isinstance(t.affect_profile, dict) else {}
+                    if isinstance(raw_channels, dict):
+                        for name, item in raw_channels.items():
+                            if not isinstance(item, dict):
+                                continue
+                            try:
+                                deviation = float(item.get("deviation"))
+                            except (TypeError, ValueError, OverflowError):
+                                continue
+                            if math.isfinite(deviation):
+                                channel_weights[name] = channel_weights.get(name, 0.0) + deviation * w
+                                channel_total_weights[name] = channel_total_weights.get(name, 0.0) + w
                 if t.dominant_emotion:
                     emotion_weights[t.dominant_emotion] = \
                         emotion_weights.get(t.dominant_emotion, 0.0) + w
@@ -401,50 +470,6 @@ class EmotionalMemorySystem:
             dominant_category= dominant_category,
             channel_deviations=channel_deviations,
         )
-
-    def recent_self_affect_traces(self, limit: int = 3) -> List[Dict[str, Any]]:
-        """Return bounded, structured history of significant organism affect.
-
-        This is a read path for self-integration prompts. It deliberately
-        excludes user-perspective traces and free-text descriptions: historical
-        continuity should come from persisted affect profiles, not quoted user
-        content or a dominant-emotion label.
-        """
-        count = max(0, min(5, int(limit)))
-        if not count:
-            return []
-        now = time.time()
-        with self._lock:
-            traces = list(self._state.traces)
-
-        result: List[Dict[str, Any]] = []
-        for raw in reversed(traces):
-            if not isinstance(raw, dict) or raw.get("perspective", "organism") != "organism":
-                continue
-            try:
-                timestamp = float(raw.get("timestamp", 0.0))
-                age = max(0.0, now - timestamp)
-                significance = float(raw.get("significance", 0.0))
-                if not math.isfinite(timestamp) or not math.isfinite(significance):
-                    continue
-            except (TypeError, ValueError, OverflowError):
-                continue
-            profile = self._compact_affect_profile(raw.get("affect_profile"))
-            channels = profile.get("channels", {})
-            if not channels:
-                continue
-            result.append({
-                "timestamp": timestamp,
-                "age_seconds": round(age, 1),
-                "turn_id": str(raw.get("turn_id") or "")[:120],
-                "category": str(raw.get("category") or "")[:32],
-                "significance": round(max(0.0, min(1.0, significance)), 3),
-                "affect_profile": profile,
-            })
-            if len(result) >= count:
-                break
-        result.reverse()
-        return result
 
     def apply_residue_to_emotional_state(
         self,
@@ -621,25 +646,82 @@ class EmotionalMemorySystem:
             emotions = getattr(emo_state, "emotions", {}) if emo_state else {}
             if emotions:
                 snapshot_getter = getattr(emo_state, "get_self_model_snapshot", None)
-                profile = snapshot_getter(event_limit=4) if callable(snapshot_getter) else {}
+                profile = snapshot_getter(event_limit=8) if callable(snapshot_getter) else {}
                 channels = profile.get("channels", {}) if isinstance(profile, dict) else {}
                 if isinstance(channels, dict) and channels:
-                    valid_deviations = {
-                        str(name): float(item.get("deviation", 0.0))
-                        for name, item in channels.items()
-                        if isinstance(item, dict)
-                    }
-                    dom_name = max(valid_deviations, key=lambda name: abs(valid_deviations[name]))
-                    valence = float(profile.get("valence", 0.0))
-                    arousal = float(profile.get("arousal", 0.4))
-                    description = "Affect event log (software updates): " + ", ".join(
-                        str(event.get("event_type"))
-                        for event in profile.get(
-                            "recent_events", profile.get("recent_causes", [])
-                        )[-2:]
-                        if isinstance(event, dict) and event.get("event_type")
+                    recent_events = profile.get(
+                        "recent_events", profile.get("recent_causes", [])
                     )
-                    evidence_source = "emotional_state_snapshot"
+                    if not isinstance(recent_events, list):
+                        recent_events = []
+                    # A global state snapshot describes accumulated history;
+                    # it does not establish what this exchange caused. Only
+                    # events carrying this exact turn ID can support a new
+                    # organism-affect trace for the interaction.
+                    turn_events = [
+                        event for event in recent_events
+                        if isinstance(event, dict)
+                        and turn_id
+                        and str(event.get("turn_id") or "") == str(turn_id)
+                        and event.get("event_type") != "time_decay"
+                    ]
+                    event_changes: Dict[str, float] = {}
+                    for event in turn_events:
+                        for name, delta in self._compact_channel_changes(
+                            event.get("changes")
+                        ).items():
+                            event_changes[name] = event_changes.get(name, 0.0) + delta
+                    event_changes = self._compact_channel_changes(event_changes)
+                    if event_changes:
+                        from cognition.emotional_state import AFFECT_CHANNEL_DIMENSIONS
+
+                        valence_projection = sum(
+                            AFFECT_CHANNEL_DIMENSIONS.get(name, (0.0, 0.0))[0] * delta
+                            for name, delta in event_changes.items()
+                        )
+                        arousal_projection = sum(
+                            abs(delta) * AFFECT_CHANNEL_DIMENSIONS.get(name, (0.0, 0.0))[1]
+                            for name, delta in event_changes.items()
+                        )
+                        valence = max(-1.0, min(1.0, valence_projection * 2.5))
+                        arousal = max(0.0, min(1.0, arousal_projection))
+                        dom_name = max(event_changes, key=lambda name: abs(event_changes[name]))
+                        event_names = list(dict.fromkeys(
+                            str(event.get("event_type") or "affect_update")[:48]
+                            for event in turn_events
+                        ))
+                        description = "Turn-scoped affect changes: " + ", ".join(event_names[:3])
+                        event_confidences = []
+                        for event in turn_events:
+                            try:
+                                value = float(event.get("intensity", 0.0) or 0.0)
+                            except (TypeError, ValueError, OverflowError):
+                                continue
+                            if math.isfinite(value):
+                                event_confidences.append(max(0.0, min(1.0, value)))
+                        self.record_if_significant(
+                            valence=valence,
+                            arousal=arousal,
+                            description=description[:120],
+                            user_id=user_id,
+                            category="interaction",
+                            dominant_emotion=dom_name,
+                            perspective="organism",
+                            confidence=max(event_confidences, default=0.0),
+                            evidence_source="turn_scoped_affect_events",
+                            affect_profile=profile,
+                            turn_id=turn_id,
+                            dominant_emotion_basis="turn_scoped_channel_change",
+                            event_channel_changes=event_changes,
+                            # User conversation text is not an objective.
+                            goal_eligible=False,
+                        )
+                    else:
+                        logger.debug(
+                            "[EmotionalMemory] no turn-scoped affect change; "
+                            "global snapshot not stored as an interaction cause (turn=%s)",
+                            str(turn_id or "")[:48],
+                        )
                 else:
                     # Compatibility with older/test doubles that expose only
                     # scalar emotion values. Never infer arousal from answer
@@ -665,21 +747,22 @@ class EmotionalMemorySystem:
                     profile = {}
                     description = f"[{dom_name}] during interaction"
                     evidence_source = "legacy_emotion_channels"
-                self.record_if_significant(
-                    valence=valence,
-                    arousal=arousal,
-                    description=description[:120],
-                    user_id=user_id,
-                    category="interaction",
-                    dominant_emotion=dom_name,
-                    perspective="organism",
-                    evidence_source=evidence_source,
-                    affect_profile=profile,
-                    turn_id=turn_id,
-                    # This trace calibrates emotional residue; the raw user
-                    # request is not itself an enduring objective.
-                    goal_eligible=False,
-                )
+                    self.record_if_significant(
+                        valence=valence,
+                        arousal=arousal,
+                        description=description[:120],
+                        user_id=user_id,
+                        category="interaction",
+                        dominant_emotion=dom_name,
+                        perspective="organism",
+                        evidence_source=evidence_source,
+                        affect_profile=profile,
+                        turn_id=turn_id,
+                        dominant_emotion_basis="legacy_snapshot_without_turn_delta",
+                        # Compatibility path only; no current event receipt is
+                        # available from this older state implementation.
+                        goal_eligible=False,
+                    )
 
             # Reuse the turn's existing calibrated affect read. Do not run a
             # second lexicon pass or treat neutral language as user emotion.

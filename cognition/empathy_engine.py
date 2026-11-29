@@ -64,6 +64,8 @@ class AffectRead:
     valence:        str   = "unassessed"  # positive / neutral / negative / unassessed
     arousal:        str   = "unassessed"  # high / medium / low / unassessed
     dominant_emotion: str = "unassessed"
+    scope:          str   = "unassessed"  # self / other / unassessed
+    scope_margin: float = 0.0
 
     # Subtext signals (top 1–2)
     signals:        List[str] = field(default_factory=list)
@@ -298,6 +300,35 @@ class EmpathyEngine:
     def _apply_multilingual_classification(
         self, user_id: str, text: str, timestamp: float, generation: int, classification: Any,
     ) -> None:
+        scope = str(getattr(classification, "scope", "unassessed") or "unassessed").lower()
+        try:
+            scope_margin = max(0.0, min(1.0, float(
+                getattr(classification, "scope_margin", 0.0) or 0.0
+            )))
+        except (TypeError, ValueError, OverflowError):
+            scope_margin = 0.0
+        if scope != "self" or scope_margin < 0.10:
+            # Valence about Lumina, a quoted speaker, or an ambiguous subject
+            # is not evidence about the user and must not alter either affect
+            # state. Keep the explicit scope result for diagnostics only.
+            with self._lock:
+                if self._affect_generation.get(user_id) != generation:
+                    return
+                read = self._last_reads.get(user_id)
+                if read is None or read.timestamp != timestamp:
+                    return
+                read.scope = scope if scope == "other" else "unassessed"
+                read.scope_margin = scope_margin
+                try:
+                    self._org._last_user_affect_read = read
+                except Exception:
+                    pass
+            logger.debug(
+                "Multilingual affect left unassessed for %s: speaker scope=%s margin=%.3f",
+                user_id, scope, scope_margin,
+            )
+            return
+
         valence = str(getattr(classification, "valence", "neutral")).lower()
         confidence = max(0.0, min(0.85, float(getattr(classification, "confidence", 0.0))))
         if valence not in {"positive", "neutral", "negative"} or confidence < 0.5:
@@ -311,6 +342,8 @@ class EmpathyEngine:
                 return
             read.valence = valence
             read.source = "multilingual_embedding"
+            read.scope = "self"
+            read.scope_margin = scope_margin
             read.confidence = confidence
             memory = getattr(self._org, "emotional_memory", None)
             if memory and hasattr(memory, "calibrate_affect_read"):

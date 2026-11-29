@@ -34,13 +34,75 @@ class EmotionalMemoryProfileTests(unittest.TestCase):
             residue = memory.compute_residue()
 
         self.assertEqual(trace["turn_id"], "affect-turn-7")
-        self.assertEqual(trace["evidence_source"], "emotional_state_snapshot")
+        self.assertEqual(trace["evidence_source"], "turn_scoped_affect_events")
+        self.assertEqual(trace["dominant_emotion_basis"], "turn_scoped_channel_change")
         self.assertEqual(len(trace["affect_profile"]["channels"]), 11)
         self.assertEqual(trace["affect_profile"]["recent_causes"][-1]["turn_id"], "affect-turn-7")
+        self.assertEqual(trace["affect_profile"]["causal_attribution"]["status"], "not_established")
+        source_event = next(
+            event for event in trace["affect_profile"]["recent_causes"]
+            if event["event_type"] == "contradiction_detected"
+        )
+        self.assertEqual(
+            trace["event_channel_changes"]["anxiety"],
+            source_event["changes"]["anxiety"],
+        )
         self.assertIn("curiosity", residue.channel_deviations)
         self.assertIn("anxiety", residue.channel_deviations)
         self.assertGreater(residue.channel_deviations["curiosity"], 0.0)
         self.assertGreater(residue.channel_deviations["anxiety"], 0.0)
+
+    def test_current_turn_affect_does_not_inherit_global_relief_as_its_cause(self):
+        with tempfile.TemporaryDirectory() as directory:
+            affect = EmotionalStateManager(str(Path(directory) / "affect.json"))
+            # A strong old relief state is deliberately present before this
+            # mild positive interaction. It must remain background state.
+            affect.emotions["relief"].value = 0.95
+            affect.update_from_interaction(
+                "Positive", None, intensity=0.78,
+                turn_id="social-turn", source="multilingual_embedding",
+            )
+            organism = SimpleNamespace(
+                ai_system=SimpleNamespace(emotional_state=affect),
+            )
+            memory = EmotionalMemorySystem(
+                organism, str(Path(directory) / "emotional_memory.json"),
+            )
+
+            memory.record_from_interaction(
+                "How are you doing today?", "I am doing well.",
+                "fred", turn_id="social-turn",
+            )
+            trace = memory._state.traces[-1]
+            residue = memory.compute_residue()
+
+        self.assertEqual(trace["dominant_emotion"], "warmth")
+        self.assertEqual(trace["dominant_emotion_basis"], "turn_scoped_channel_change")
+        self.assertEqual(trace["evidence_source"], "turn_scoped_affect_events")
+        self.assertEqual(trace["event_channel_changes"]["relief"], 0.0)
+        self.assertEqual(residue.channel_deviations.get("relief", 0.0), 0.0)
+        self.assertGreater(trace["affect_profile"]["channels"]["relief"]["deviation"], 0.5)
+
+    def test_global_affect_snapshot_without_matching_turn_receipt_is_not_an_interaction_trace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            affect = EmotionalStateManager(str(Path(directory) / "affect.json"))
+            affect.emotions["relief"].value = 0.95
+            affect.update_from_interaction(
+                "Positive", None, intensity=0.78,
+                turn_id="other-turn", source="multilingual_embedding",
+            )
+            organism = SimpleNamespace(
+                ai_system=SimpleNamespace(emotional_state=affect),
+            )
+            memory = EmotionalMemorySystem(
+                organism, str(Path(directory) / "emotional_memory.json"),
+            )
+
+            memory.record_from_interaction(
+                "A different turn", "A response", "fred", turn_id="unmatched-turn",
+            )
+
+        self.assertEqual(memory._state.traces, [])
 
     def test_residue_reapplies_channel_mix_instead_of_nonexistent_label(self):
         with tempfile.TemporaryDirectory() as directory:
