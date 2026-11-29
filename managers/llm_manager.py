@@ -738,6 +738,18 @@ class LLMManager:
         except Exception:
             pass
 
+    def _apply_interactive_provider_defaults(self, kwargs: Dict[str, Any]) -> None:
+        """Carry LM Studio's reasoning preference into inference API calls.
+
+        The LM Studio desktop toggle does not automatically configure requests
+        sent to its OpenAI-compatible API. Background inference already opts out
+        explicitly; visible chat and recovery must do the same so a reasoning-
+        only completion does not trigger an avoidable second generation call.
+        Explicit caller overrides remain authoritative.
+        """
+        if isinstance(self.provider, LMStudioProvider):
+            kwargs.setdefault("reasoning_format", "none")
+
     def _trim_history(self):
         """
         Notify session manager of new exchange (triggers save + compress).
@@ -1195,6 +1207,7 @@ class LLMManager:
         **kwargs,
     ) -> str:
         """Regenerate a missing visible answer after an incomplete stream."""
+        self._apply_interactive_provider_defaults(kwargs)
         kwargs.setdefault("max_tokens", 600)
         kwargs.setdefault("temperature", 0.45)
         kwargs.setdefault("model", self.text_model)
@@ -1270,6 +1283,7 @@ class LLMManager:
         When use_vision_model=False (default) the lighter TEXT_MODEL is used.
         Pass use_vision_model=True for turns where LLaVA context is needed.
         """
+        self._apply_interactive_provider_defaults(kwargs)
         model = self.provider.model if use_vision_model else self.text_model
         self._trim_history()
         with self._provider_lock:
@@ -1299,6 +1313,7 @@ class LLMManager:
         When use_vision_model=False the lighter TEXT_MODEL is used so plain
         text turns never wait for LLaVA's heavier inference stack.
         """
+        self._apply_interactive_provider_defaults(kwargs)
         model = self.provider.model if use_vision_model else self.text_model
         if record_history:
             self._trim_history()

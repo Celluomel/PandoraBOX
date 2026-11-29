@@ -118,3 +118,39 @@ def test_lmstudio_timeout_uses_short_connect_and_separate_generation_deadline():
         ) == "ok"
 
     assert post.call_args.kwargs["timeout"] == (3.0, 60.0)
+
+
+def test_interactive_lmstudio_stream_disables_reasoning_by_default():
+    provider = LMStudioProvider(model="gemma")
+    provider._generate_messages_stream = Mock(return_value=iter(["visible answer"]))
+    manager = LLMManager(provider)
+
+    tokens = list(manager.generate_stream("question", record_history=False))
+
+    assert tokens == ["visible answer"]
+    assert provider._generate_messages_stream.call_args.kwargs["reasoning_format"] == "none"
+
+
+def test_interactive_lmstudio_stream_preserves_explicit_reasoning_override():
+    provider = LMStudioProvider(model="gemma")
+    provider._generate_messages_stream = Mock(return_value=iter(["visible answer"]))
+    manager = LLMManager(provider)
+
+    list(manager.generate_stream(
+        "question", record_history=False, reasoning_format="low",
+    ))
+
+    assert provider._generate_messages_stream.call_args.kwargs["reasoning_format"] == "low"
+
+
+def test_lmstudio_final_answer_recovery_disables_reasoning_by_default():
+    provider = LMStudioProvider(model="gemma")
+    provider._generate_messages = Mock(return_value="recovered answer")
+    manager = LLMManager(provider)
+
+    answer = manager.recover_final_response(
+        "question", "system", record_history=False,
+    )
+
+    assert answer == "recovered answer"
+    assert provider._generate_messages.call_args.kwargs["reasoning_format"] == "none"
