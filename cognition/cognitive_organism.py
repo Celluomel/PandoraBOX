@@ -1681,6 +1681,7 @@ class CognitiveOrganism:
         turn_id: str = "",
         semantic_topic_callback=None,
         semantic_turn_kind_hint: str = "",
+        profile_learning_allowed: bool = False,
         semantic_uncertainty_hint: bool = False,
         semantic_commitment_hint: bool = False,
     ) -> Dict[str, Any]:
@@ -1834,6 +1835,11 @@ class CognitiveOrganism:
                 turn_id=turn_id,
                 completion_callback=semantic_topic_callback,
                 turn_kind_hint=semantic_turn_kind_hint,
+                profile_claim_candidate_hint=bool(
+                    human_interaction and profile_learning_allowed
+                    and str(semantic_turn_kind_hint or "").strip().casefold()
+                    in {"feedback", "instruction"}
+                ),
                 **({"uncertainty_candidate": True} if (
                     bool(semantic_uncertainty_hint) and bool(human_interaction)
                 ) else {}),

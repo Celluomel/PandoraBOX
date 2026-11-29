@@ -151,6 +151,7 @@ class SemanticExtractor:
         turn_kind_hint: str = "",
         uncertainty_candidate: bool = False,
         goal_commitment_candidate: bool = False,
+        profile_claim_candidate_hint: bool = False,
     ):
         """Queue a completed turn for semantic extraction.
 
@@ -167,7 +168,7 @@ class SemanticExtractor:
             str(turn_id or ""), completion_callback,
             str(turn_kind_hint or "").strip().casefold(),
             bool(uncertainty_candidate), 0, completion_future,
-            bool(goal_commitment_candidate),
+            bool(goal_commitment_candidate), bool(profile_claim_candidate_hint),
         )
         with self._lock:
             self._queue.put_nowait(item)
@@ -196,6 +197,9 @@ class SemanticExtractor:
                     receipt = self._extract(
                         *item[:9],
                         goal_commitment_candidate=(bool(item[11]) if len(item) > 11 else False),
+                        profile_claim_candidate_hint=(
+                            bool(item[12]) if len(item) > 12 else False
+                        ),
                     )
                 except Exception as extraction_error:
                     # A malformed/provider-specific turn must resolve its
@@ -226,6 +230,7 @@ class SemanticExtractor:
                             *item[:9], retry_count + 1,
                             item[10] if len(item) > 10 else None,
                             item[11] if len(item) > 11 else False,
+                            item[12] if len(item) > 12 else False,
                         ))
                         continue
                     receipt.update({
@@ -277,7 +282,8 @@ class SemanticExtractor:
     def _extract(self, user_input, response, meta_scores, workspace,
                  observation_role="user_topic", turn_id="", completion_callback=None,
                  turn_kind_hint="", uncertainty_candidate=False,
-                 goal_commitment_candidate=False):
+                 goal_commitment_candidate=False,
+                 profile_claim_candidate_hint=False):
         receipt = {
             "type": "semantic_extraction_receipt",
             "status": "failed",
@@ -315,7 +321,16 @@ class SemanticExtractor:
             extract_user_uncertainty = bool(
                 uncertainty_candidate and observation_role == "user_topic"
             )
-            if trusted_hint in preserved_turn_kinds and not extract_user_uncertainty:
+            extract_user_profile_claims = bool(
+                profile_claim_candidate_hint
+                and observation_role == "user_topic"
+                and trusted_hint in {"feedback", "instruction"}
+            )
+            if (
+                trusted_hint in preserved_turn_kinds
+                and not extract_user_uncertainty
+                and not extract_user_profile_claims
+            ):
                 parsed = ([], [], "", 0.3, trusted_hint, "none", "")
                 receipt["classification_source"] = "upstream_turn_contract"
                 receipt["parse_status"] = "not_needed_upstream_classification"
@@ -354,7 +369,9 @@ class SemanticExtractor:
                 elif trusted_hint in preserved_turn_kinds and parse_status == "completed":
                     parsed = (*parsed[:4], trusted_hint, *parsed[5:])
                     receipt["classification_source"] = (
-                        "upstream_turn_contract_plus_uncertainty_extraction"
+                        "upstream_turn_contract_plus_profile_claim_extraction"
+                        if extract_user_profile_claims and not extract_user_uncertainty
+                        else "upstream_turn_contract_plus_uncertainty_extraction"
                     )
                 else:
                     receipt["classification_source"] = (
@@ -702,12 +719,12 @@ class SemanticExtractor:
             else:
                 goal_signal = "topic_only" if goal_signal == "continuing_commitment" else goal_signal
                 goal_signal_evidence = ""
-            if turn_kind == "topic" and topic not in concepts and len(concepts) == 1:
+            if turn_kind in {"topic", "decision"} and topic not in concepts and len(concepts) == 1:
                 # A single grounded concept is an unambiguous dominant topic;
                 # tolerate a formatting mismatch in the model's duplicate
                 # dominant_topic field without promoting any new text.
                 topic = concepts[0]
-            elif topic not in concepts or turn_kind != "topic":
+            elif topic not in concepts or turn_kind not in {"topic", "decision"}:
                 topic = ""
             raw_load = float(data.get("cognitive_load", 0.3))
             cog_load = max(0.0, min(1.0, raw_load)) if math.isfinite(raw_load) else 0.3

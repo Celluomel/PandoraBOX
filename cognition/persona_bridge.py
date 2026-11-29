@@ -10650,6 +10650,7 @@ Memory honesty — two distinct cases:
                         human_interaction=False,
                         turn_id=audit_turn_id,
                         semantic_turn_kind_hint=semantic_turn_kind_hint,
+                        profile_learning_allowed=profile_learning_allowed,
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
                         semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
@@ -10889,6 +10890,7 @@ Memory honesty — two distinct cases:
                         user_input, response, {"emo_values": emo_dict}, _decision,
                         turn_id=audit_turn_id,
                         semantic_turn_kind_hint=semantic_turn_kind_hint,
+                        profile_learning_allowed=profile_learning_allowed,
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
                         semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(

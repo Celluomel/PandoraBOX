@@ -286,6 +286,67 @@ def test_semantic_profile_learning_skips_guest_missing_turn_and_opt_out():
     )
 
 
+def test_feedback_turn_profile_candidate_runs_grounded_extraction_and_persists():
+    message = "Je préfère les réponses concises."
+    claim = {
+        "category": "preference",
+        "value": "les réponses concises",
+        "evidence": message,
+        "assertion": "explicit_first_person",
+        "durability": "durable",
+    }
+    payload = {
+        "turn_kind": "topic",
+        "goal_signal": "none",
+        "concepts": [],
+        "relations": [],
+        "profile_claims": [claim],
+        "dominant_topic": "",
+        "cognitive_load": 0.1,
+    }
+    with TemporaryDirectory() as directory:
+        manager = UserManager(Path(directory) / "users.json")
+        profile = manager.create("Fred")
+        extractor = SemanticExtractor(
+            semantic_memory=Mock(), llm_fn=lambda _prompt: json.dumps(payload),
+        )
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._record_turn_stage = Mock()
+        extraction_receipts = []
+
+        def persist_profile_claim(receipt):
+            extraction_receipts.append(receipt)
+            return bridge._record_semantic_topic_extraction(
+                receipt, "feedback-profile-turn", user_id=profile.id,
+                source_message=message, learn_profile=True,
+            )
+
+        with patch("managers.user_manager.user_manager", manager):
+            future = extractor.extract_async(
+                message, "Understood.", observation_role="user_topic",
+                turn_id="feedback-profile-turn",
+                completion_callback=persist_profile_claim,
+                turn_kind_hint="feedback",
+                profile_claim_candidate_hint=True,
+            )
+            result = future.result(timeout=3)
+        reloaded = UserManager(Path(directory) / "users.json")
+
+    persisted = reloaded.get(profile.id)
+    assert extraction_receipts[0]["classification_source"] == (
+        "upstream_turn_contract_plus_profile_claim_extraction"
+    )
+    assert extraction_receipts[0]["turn_kind"] == "feedback"
+    assert extraction_receipts[0]["profile_claims_status"] == "grounded_candidates"
+    assert result["human_profile_learning"]["status"] == "updated"
+    assert result["human_profile_learning"]["persisted"] is True
+    assert persisted.preferences == ["les réponses concises"]
+    fact_key = next(iter(persisted.profile_fact_provenance["preference"]))
+    assert persisted.profile_fact_provenance["preference"][fact_key][0]["turn_id"] == (
+        "feedback-profile-turn"
+    )
+
+
 def test_semantic_extractor_future_resolves_to_profile_callback_receipt():
     payload = {
         "turn_kind": "topic",
@@ -507,6 +568,7 @@ def test_ordinary_topic_turn_still_queues_semantic_learning():
         turn_id="ordinary-topic-turn",
         completion_callback=None,
         turn_kind_hint="",
+        profile_claim_candidate_hint=False,
         goal_commitment_candidate=False,
     )
     assert receipt["semantic_topic_learning"]["status"] == "queued"
@@ -538,11 +600,35 @@ def test_upstream_turn_kind_is_forwarded_without_disabling_topic_learning():
         turn_id="deterministic-social-turn",
         completion_callback=None,
         turn_kind_hint="social",
+        profile_claim_candidate_hint=False,
         goal_commitment_candidate=False,
     )
     assert receipt["semantic_topic_learning"]["status"] == "queued"
     update_profile.assert_called_once()
     assert update_profile.call_args.kwargs["learn_semantic_profile"] is False
+
+
+def test_profile_claim_candidate_requires_human_turn_and_learning_permission():
+    for human_interaction, profile_learning_allowed, expected in (
+        (True, True, True),
+        (True, False, False),
+        (False, True, False),
+    ):
+        organism = _organism_stub()
+        CognitiveOrganism._post_interaction(
+            organism,
+            user_input="Je préfère les réponses concises.",
+            response="Compris.",
+            cycle_data={"emo_values": {}},
+            decision=None,
+            human_interaction=human_interaction,
+            turn_id="profile-candidate-eligibility",
+            semantic_turn_kind_hint="feedback",
+            profile_learning_allowed=profile_learning_allowed,
+        )
+        assert organism._semantic_extractor.extract_async.call_args.kwargs[
+            "profile_claim_candidate_hint"
+        ] is expected
 
 
 def test_unclassified_turn_does_not_promote_lexical_words_into_semantic_profile():
