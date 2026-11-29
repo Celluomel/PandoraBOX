@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 import json
+import hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -12,6 +13,7 @@ from cognition.persona_bridge import (
 from cognition.semantic_extractor import SemanticExtractor
 from cognition.persona_bridge import PersonaBridge
 from managers.user_manager import UserManager
+from cognition.world_model import WorldModel
 
 
 def _organism_stub():
@@ -220,8 +222,8 @@ def test_semantic_profile_callback_persists_only_grounded_claim_with_turn_proven
     persisted = reloaded.get(profile.id)
     extraction_receipt = extraction_receipts[0]
     assert extraction_receipt["profile_claims_status"] == "grounded_candidates"
-    assert profile_receipt["status"] == "updated"
-    assert profile_receipt["persisted"] is True
+    assert profile_receipt["human_profile_learning"]["status"] == "updated"
+    assert profile_receipt["human_profile_learning"]["persisted"] is True
     assert persisted.preferences == ["des réponses concises"]
     fact_key = next(iter(persisted.profile_fact_provenance["preference"]))
     assert persisted.profile_fact_provenance["preference"][fact_key][0]["turn_id"] == "turn-profile-1"
@@ -563,7 +565,7 @@ def test_unclassified_turn_does_not_promote_lexical_words_into_semantic_profile(
     assert update_profile.call_args.kwargs["learn_semantic_profile"] is False
 
 
-def test_only_typed_topic_or_decision_turns_enable_semantic_profile_learning():
+def test_world_model_does_not_retokenize_typed_topic_or_decision_turns():
     for turn_kind in ("topic", "decision"):
         organism = _organism_stub()
         with patch(
@@ -580,7 +582,67 @@ def test_only_typed_topic_or_decision_turns_enable_semantic_profile_learning():
                 semantic_turn_kind_hint=turn_kind,
             )
 
-        assert update_profile.call_args.kwargs["learn_semantic_profile"] is True
+        assert update_profile.call_args.kwargs["learn_semantic_profile"] is False
+
+
+def test_grounded_semantic_concepts_update_world_model_with_source_receipt():
+    message = "I am exploring climate adaptation."
+    turn_id = "semantic-topic-profile-turn"
+    with TemporaryDirectory() as directory:
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._record_turn_stage = Mock()
+        bridge._organism = SimpleNamespace(
+            world_model=WorldModel(None, path=str(Path(directory) / "world.json")),
+        )
+        receipt = {
+            "turn_id": turn_id,
+            "source_message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(),
+            "status": "completed",
+            "learning_status": "accepted_topic_turn",
+            "turn_kind": "topic",
+            "_grounded_concepts": ["climate adaptation"],
+        }
+
+        result = bridge._record_semantic_topic_extraction(
+            receipt, turn_id, user_id="fred", source_message=message,
+            learn_world_model_topics=True,
+        )
+
+    topic_receipt = result["world_model_topic_profile"]
+    assert topic_receipt["status"] == "updated"
+    assert topic_receipt["persisted"] is True
+    assert topic_receipt["concepts_added"] == 1
+    assert topic_receipt["source_turn_records_in_memory"] == 1
+    assert topic_receipt["source_turn_records_persisted"] == 1
+    assert "_grounded_concepts" not in bridge._record_turn_stage.call_args_list[0].kwargs["output"]
+    assert bridge._record_turn_stage.call_args_list[1].args[:2] == (
+        "world_model_topic_profile_update", "updated",
+    )
+    assert bridge._record_turn_stage.call_args_list[1].kwargs["consumes"] == (
+        "semantic_topic_extraction",
+    )
+
+
+def test_semantic_topic_profile_refuses_mismatched_source_fingerprint():
+    with TemporaryDirectory() as directory:
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._record_turn_stage = Mock()
+        bridge._organism = SimpleNamespace(
+            world_model=WorldModel(None, path=str(Path(directory) / "world.json")),
+        )
+        receipt = {
+            "turn_id": "source-turn", "source_message_sha256": "wrong",
+            "status": "completed", "learning_status": "accepted_topic_turn",
+            "turn_kind": "topic", "_grounded_concepts": ["astronomy"],
+        }
+
+        result = bridge._record_semantic_topic_extraction(
+            receipt, "source-turn", user_id="fred", source_message="a different source",
+            learn_world_model_topics=True,
+        )
+
+        assert result["world_model_topic_profile"]["status"] == "source_provenance_mismatch"
+        assert bridge._organism.world_model.user_profiles == {}
 
 
 def test_affect_self_report_uses_upstream_act_without_auxiliary_extraction_call():

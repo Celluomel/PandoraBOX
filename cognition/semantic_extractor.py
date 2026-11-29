@@ -245,6 +245,9 @@ class SemanticExtractor:
                             "[SemanticExtractor] Completion receipt callback failed: %s",
                             callback_error,
                         )
+                # Private source-grounded labels are only for the callback;
+                # do not expose them through the completion Future.
+                receipt.pop("_grounded_concepts", None)
                 completion_future = item[10] if len(item) > 10 else None
                 if isinstance(completion_future, Future) and not completion_future.done():
                     completion_future.set_result(completion_result)
@@ -472,6 +475,11 @@ class SemanticExtractor:
                 "accepted_decision_turn" if turn_kind == "decision"
                 else "accepted_topic_turn"
             )
+            # Private callback payload: only the completion callback may use
+            # these user-grounded labels for the behavioural topic profile.
+            # PersonaBridge removes this field before recording the public
+            # redacted turn receipt.
+            receipt["_grounded_concepts"] = list(dict.fromkeys(concepts[:8]))
 
             # Curiosity receives only the dominant concept selected from, and
             # grounded in, this human-authored turn. The old organism cycle

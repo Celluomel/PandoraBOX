@@ -605,7 +605,7 @@ class CognitiveLogRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             memory = SemanticMemory(str(Path(directory) / "semantic.sqlite"))
             extractor = SemanticExtractor(memory)
-            extractor._parse = lambda *_args: (
+            extractor._parse = lambda *_args, **_kwargs: (
                 ["camera calibration"], [], "camera calibration", 0.2, "topic",
                 "continuing_commitment", "Camera calibration is the current topic",
             )

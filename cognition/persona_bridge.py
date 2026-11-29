@@ -1932,25 +1932,29 @@ class PersonaBridge:
     def _record_semantic_topic_extraction(
         self, receipt: Any, turn_id: str, *, user_id: str = "",
         source_message: str = "", learn_profile: bool = False,
-    ) -> None:
-        """Attach semantic and profile-learning effects to their source turn."""
+        learn_world_model_topics: bool = False,
+    ) -> dict[str, Any] | None:
+        """Attach source-grounded semantic and profile effects to their turn."""
         if not turn_id:
             return
         safe_receipt = dict(receipt) if isinstance(receipt, dict) else {
             "status": "invalid_receipt",
             "turn_id": str(turn_id or "") or None,
         }
+        grounded_concepts = safe_receipt.pop("_grounded_concepts", [])
+        if not isinstance(grounded_concepts, list):
+            grounded_concepts = []
+        expected_source_hash = hashlib.sha256(
+            str(source_message or "").encode("utf-8")
+        ).hexdigest()
+        source_provenance_valid = bool(
+            str(safe_receipt.get("turn_id") or "") == str(turn_id)
+            and str(safe_receipt.get("source_message_sha256") or "")
+            == expected_source_hash
+        )
         profile_receipt = None
         if learn_profile:
             try:
-                expected_source_hash = hashlib.sha256(
-                    str(source_message or "").encode("utf-8")
-                ).hexdigest()
-                source_provenance_valid = bool(
-                    str(safe_receipt.get("turn_id") or "") == str(turn_id)
-                    and str(safe_receipt.get("source_message_sha256") or "")
-                    == expected_source_hash
-                )
                 profile_claim_status = safe_receipt.get("profile_claims_status")
                 if not source_provenance_valid:
                     profile_receipt = {
@@ -1993,6 +1997,50 @@ class PersonaBridge:
             consumes=("turn_input",),
             turn_id=turn_id,
         )
+        topic_profile_receipt: dict[str, Any] | None = None
+        if learn_world_model_topics:
+            learning_status = str(safe_receipt.get("learning_status") or "")
+            if not source_provenance_valid:
+                topic_profile_receipt = {
+                    "status": "source_provenance_mismatch",
+                    "changed": False, "persisted": False,
+                }
+            elif learning_status not in {"accepted_topic_turn", "accepted_decision_turn"}:
+                topic_profile_receipt = {
+                    "status": "skipped_not_accepted_semantic_topic",
+                    "changed": False, "persisted": False,
+                }
+            else:
+                try:
+                    organism = getattr(self, "_organism", None)
+                    if organism is None:
+                        organism = getattr(self._system, "_organism", None)
+                    world_model = getattr(organism, "world_model", None)
+                    updater = getattr(world_model, "update_semantic_topics_with_receipt", None)
+                    if not callable(updater):
+                        topic_profile_receipt = {
+                            "status": "world_model_unavailable",
+                            "changed": False, "persisted": False,
+                        }
+                    else:
+                        topic_profile_receipt = updater(
+                            user_id, grounded_concepts, source_turn_id=turn_id,
+                        )
+                except Exception as topic_profile_error:
+                    topic_profile_receipt = {
+                        "status": "failed", "changed": False,
+                        "persisted": False,
+                        "error_type": type(topic_profile_error).__name__,
+                    }
+            self._record_turn_stage(
+                "world_model_topic_profile_update",
+                str(topic_profile_receipt.get("status") or "unreported"),
+                str(topic_profile_receipt.get("error_type") or ""),
+                output=topic_profile_receipt,
+                consumes=("semantic_topic_extraction",),
+                turn_id=turn_id,
+            )
+            safe_receipt["world_model_topic_profile"] = topic_profile_receipt
         if learn_profile and isinstance(profile_receipt, dict):
             profile_status = str(profile_receipt.get("status") or "unreported")
             self._record_turn_stage(
@@ -2003,12 +2051,12 @@ class PersonaBridge:
                 consumes=("turn_input", "semantic_topic_extraction"),
                 turn_id=turn_id,
             )
-            return profile_receipt
         return safe_receipt
 
     def _complete_semantic_topic_learning(
         self, receipt: Any, turn_id: str, *, user_id: str = "",
         source_message: str = "", learn_profile: bool = False,
+        learn_world_model_topics: bool = False,
     ) -> Any:
         """Finalize the source turn's handoff when async semantic work returns."""
         safe_receipt = dict(receipt) if isinstance(receipt, dict) else {
@@ -2019,10 +2067,23 @@ class PersonaBridge:
         callback_result = self._record_semantic_topic_extraction(
             safe_receipt, turn_id, user_id=user_id,
             source_message=source_message, learn_profile=learn_profile,
+            learn_world_model_topics=learn_world_model_topics,
         )
         profile_receipt = (
-            callback_result if learn_profile and isinstance(callback_result, dict)
-            else None
+            callback_result.get("human_profile_learning")
+            if isinstance(callback_result, dict) else None
+        )
+        if (
+            profile_receipt is None and learn_profile
+            and isinstance(callback_result, dict)
+            and "human_profile_learning" not in callback_result
+        ):
+            # Preserve compatibility with integrations/tests that provide
+            # the older profile-only callback receipt.
+            profile_receipt = callback_result
+        topic_profile_receipt = (
+            callback_result.get("world_model_topic_profile")
+            if isinstance(callback_result, dict) else None
         )
         extraction_status = str(safe_receipt.get("status") or "unreported")
         learning_status = str(safe_receipt.get("learning_status") or "unreported")
@@ -2055,9 +2116,19 @@ class PersonaBridge:
             }
             if profile_status in {"updated", "duplicate_explicit_profile_fact"}:
                 profile_ok = profile_ok and profile_persisted is True
+            topic_profile_receipt = topic_profile_receipt or {}
+            topic_profile_ok = (
+                not learn_world_model_topics
+                or (
+                    str(topic_profile_receipt.get("status") or "")
+                    in {"updated", "already_recorded"}
+                    and topic_profile_receipt.get("persisted") is True
+                )
+            )
             handoff_status = (
                 "completed" if extraction_status == "completed"
                 and required_effects and curiosity_ok and profile_ok
+                and topic_profile_ok
                 else "partial"
             )
 
@@ -2073,6 +2144,15 @@ class PersonaBridge:
             "curiosity_status": safe_receipt.get("curiosity_status", "unknown"),
             "profile_learning_status": profile_status,
             "profile_persisted": profile_persisted,
+            "world_model_topic_profile_status": (
+                str((topic_profile_receipt or {}).get("status") or "not_requested")
+            ),
+            "world_model_topic_profile_persisted": (
+                (topic_profile_receipt or {}).get("persisted")
+            ),
+            "world_model_topic_concepts_added": (
+                (topic_profile_receipt or {}).get("concepts_added", 0)
+            ),
             "concepts_parsed": safe_receipt.get("concepts_parsed", 0),
             "concepts_persisted": safe_receipt.get("concepts_persisted", 0),
             "observations_persisted": safe_receipt.get("observations_persisted", 0),
@@ -10541,6 +10621,10 @@ Memory honesty — two distinct cases:
                             user_id=user_id,
                             source_message=user_input,
                             learn_profile=profile_learning_allowed,
+                            learn_world_model_topics=(
+                                human_interaction
+                                and not has_explicit_profile_learning_opt_out(user_input)
+                            ),
                         ),
                     )
                     semantic_profile_future = (
@@ -10776,6 +10860,10 @@ Memory honesty — two distinct cases:
                             user_id=user_id,
                             source_message=user_input,
                             learn_profile=profile_learning_allowed,
+                            learn_world_model_topics=(
+                                human_interaction
+                                and not has_explicit_profile_learning_opt_out(user_input)
+                            ),
                         ),
                     )
                     semantic_profile_future = (

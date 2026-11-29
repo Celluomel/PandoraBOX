@@ -128,6 +128,49 @@ def test_semantic_handoff_requires_confirmed_profile_persistence_when_updated():
     assert handoff["output_summary"]["profile_persisted"] is False
 
 
+def test_semantic_handoff_cannot_complete_when_topic_profile_readback_fails():
+    bridge = _bridge()
+    bridge._record_semantic_topic_extraction = lambda *_args, **_kwargs: {
+        "status": "completed",
+        "world_model_topic_profile": {
+            "status": "persistence_failed", "changed": True,
+            "persisted": False, "source_turn_records_persisted": 0,
+        },
+    }
+
+    bridge._complete_semantic_topic_learning({
+        "type": "semantic_extraction_receipt",
+        "status": "completed",
+        "learning_status": "accepted_topic_turn",
+        "turn_kind": "topic",
+        "persistence_status": "confirmed",
+        "cag_status": "completed",
+        "workspace_status": "completed",
+        "curiosity_status": "stimulated",
+        "concepts_parsed": 1,
+        "concepts_persisted": 1,
+        "observations_persisted": 1,
+    }, "turn-evidence-1", learn_world_model_topics=True)
+
+    handoff = bridge.get_turn_trace("turn-evidence-1")["stages"][
+        "semantic_topic_learning_handoff"
+    ]
+    assert handoff["status"] == "partial"
+    assert handoff["output_summary"]["world_model_topic_profile_persisted"] is False
+
+
+def test_profile_receipt_summary_keeps_redacted_disk_readback_counts():
+    receipt = audit_safe_turn_summary({
+        "status": "persistence_failed", "changed": True, "persisted": False,
+        "source_turn_records_in_memory": 2,
+        "source_turn_records_persisted": 0,
+    })
+
+    assert receipt["source_turn_records_in_memory"] == 2
+    assert receipt["source_turn_records_persisted"] == 0
+    assert "concept" not in repr(receipt).casefold()
+
+
 def test_workspace_context_receipt_with_its_own_status_cannot_break_prompt_build():
     bridge = _bridge()
     bridge._record_turn_context_source(

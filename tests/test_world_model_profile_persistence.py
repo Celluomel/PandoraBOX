@@ -2,16 +2,17 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cognition.profile_flow import (
     has_explicit_profile_learning_opt_out,
     update_behavioral_user_profile,
 )
-from cognition.world_model import WorldModel
+from cognition.world_model import TopicEntry, UserProfile, WorldModel
 
 
 class WorldModelProfilePersistenceTests(unittest.TestCase):
-    def test_assistant_only_topics_do_not_become_user_profile_evidence(self):
+    def test_topic_profile_uses_semantic_user_concepts_not_surface_tokens(self):
         with tempfile.TemporaryDirectory() as directory:
             model = WorldModel(None, path=str(Path(directory) / "world.json"))
             profile = model.update_from_interaction(
@@ -20,15 +21,20 @@ class WorldModelProfilePersistenceTests(unittest.TestCase):
                 response="Quasars and nebulae are fascinating astronomy topics.",
                 emotion="neutral",
             )
+            self.assertEqual(profile.topic_entries, {})
+            receipt = model.update_semantic_topics_with_receipt(
+                "fred", ["robot", "sensors"], source_turn_id="robot-turn-1",
+            )
 
+        self.assertEqual(receipt["concepts_added"], 2)
         self.assertIn("robot", profile.topic_entries)
+        self.assertIn("sensors", model.related_topics("robot"))
         self.assertNotIn("quasars", profile.topic_entries)
         self.assertNotIn("nebulae", profile.topic_entries)
         self.assertNotIn("quasars", model._global_topic_df)
         self.assertNotIn("nebulae", model._global_topic_df)
         self.assertNotIn("quasars", model.topic_graph)
         self.assertNotIn("nebulae", model.topic_graph)
-        self.assertIn("sensors", model.related_topics("robot"))
 
     def test_behavioral_topic_context_does_not_claim_user_preferences(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -38,6 +44,9 @@ class WorldModelProfilePersistenceTests(unittest.TestCase):
                 user_text="Can you explain photosynthesis?",
                 response="Photosynthesis converts light into chemical energy.",
                 emotion="neutral",
+            )
+            model.update_semantic_topics_with_receipt(
+                "fred", ["photosynthesis"], source_turn_id="photosynthesis-turn",
             )
 
             fragment = profile.prompt_fragment()
@@ -98,10 +107,98 @@ class WorldModelProfilePersistenceTests(unittest.TestCase):
 
         self.assertEqual(receipt["status"], "updated")
         self.assertTrue(receipt["persisted"])
-        self.assertGreater(receipt["extracted_count"], 0)
-        self.assertIn("topic_profile", receipt["categories_updated"])
+        self.assertEqual(receipt["extracted_count"], 0)
+        self.assertNotIn("topic_profile", receipt["categories_updated"])
         self.assertIn("interaction_dynamics", receipt["categories_updated"])
         self.assertNotIn("robot", str(receipt))
+
+    def test_semantic_topic_profile_is_idempotent_and_survives_reload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "world.json"
+            model = WorldModel(None, path=str(path))
+            profile = model.user_profiles.setdefault("fred", UserProfile(user_id="fred"))
+            profile.topic_entries["legacy_surface_noise"] = TopicEntry(
+                name="legacy_surface_noise", raw_count=50,
+            )
+            model._save()
+            first = model.update_semantic_topics_with_receipt(
+                "fred", ["cambio climatico"], source_turn_id="lang-es-turn-1",
+            )
+            duplicate = model.update_semantic_topics_with_receipt(
+                "fred", ["cambio climatico"], source_turn_id="lang-es-turn-1",
+            )
+            fragment = profile.prompt_fragment()
+            reloaded = WorldModel(None, path=str(path))
+            restored = reloaded.get_user("fred")
+
+        self.assertEqual(first["concepts_added"], 1)
+        self.assertEqual(duplicate["status"], "already_recorded")
+        self.assertIn("cambio climatico", fragment)
+        self.assertNotIn("legacy_surface_noise", fragment)
+        self.assertEqual(restored.topic_entries["cambio climatico"].source_turn_ids, ["lang-es-turn-1"])
+        self.assertEqual(restored.topic_entries["legacy_surface_noise"].evidence_kind, "legacy_surface")
+
+    def test_low_frequency_grounded_topic_survives_tfidf_noise_pruning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "world.json"
+            model = WorldModel(None, path=str(path))
+            # Force the lexical noise threshold above any possible TF-IDF
+            # score so this regression exercises the precise pruning branch.
+            model.TFIDF_PRUNE_THRESHOLD = 10.0
+
+            receipt = model.update_semantic_topics_with_receipt(
+                "fred", ["rare marine ecosystem concept"],
+                source_turn_id="grounded-low-frequency-turn",
+            )
+            reloaded = WorldModel(None, path=str(path))
+            profile = reloaded.get_user("fred")
+
+        entry = profile.topic_entries["rare marine ecosystem concept"]
+        self.assertTrue(receipt["persisted"])
+        self.assertEqual(receipt["concepts_added"], 1)
+        self.assertEqual(entry.evidence_kind, "grounded_semantic")
+        self.assertEqual(entry.source_turn_ids, ["grounded-low-frequency-turn"])
+
+    def test_topic_write_fails_closed_when_source_turn_is_absent_from_disk(self):
+        with tempfile.TemporaryDirectory() as directory:
+            model = WorldModel(None, path=str(Path(directory) / "world.json"))
+            with patch.object(model, "_save", return_value=True):
+                receipt = model.update_semantic_topics_with_receipt(
+                    "fred", ["ocean ecology"], source_turn_id="missing-disk-turn",
+                )
+
+        self.assertEqual(receipt["status"], "persistence_failed")
+        self.assertFalse(receipt["persisted"])
+        self.assertEqual(receipt["source_turn_records_persisted"], 0)
+
+    def test_grounded_topics_beyond_legacy_sixty_entry_slice_are_serialized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "world.json"
+            model = WorldModel(None, path=str(path))
+            profile = UserProfile(user_id="fred")
+            profile.topic_entries = {
+                f"legacy topic {index}": TopicEntry(
+                    name=f"legacy topic {index}", raw_count=3,
+                    first_seen=float(index), last_seen=float(index),
+                )
+                for index in range(65)
+            }
+            model.user_profiles["fred"] = profile
+            self.assertTrue(model._save())
+
+            receipt = model.update_semantic_topics_with_receipt(
+                "fred", ["source grounded concept"],
+                source_turn_id="topic-after-sixty-turn",
+            )
+            reloaded = WorldModel(None, path=str(path))
+            restored = reloaded.get_user("fred")
+
+        self.assertEqual(receipt["status"], "updated")
+        self.assertEqual(receipt["source_turn_records_in_memory"], 1)
+        self.assertEqual(receipt["source_turn_records_persisted"], 1)
+        entry = restored.topic_entries["source grounded concept"]
+        self.assertEqual(entry.evidence_kind, "grounded_semantic")
+        self.assertEqual(entry.source_turn_ids, ["topic-after-sixty-turn"])
 
     def test_non_topic_turn_updates_interaction_dynamics_only(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -118,9 +215,10 @@ class WorldModelProfilePersistenceTests(unittest.TestCase):
             )
             profile = model.user_profiles["fred"]
 
-        self.assertEqual(receipt["learning_scope"], "interaction_dynamics_only")
+        self.assertEqual(receipt["learning_scope"], "interaction_dynamics_and_style_only")
         self.assertEqual(receipt["extracted_count"], 0)
-        self.assertEqual(receipt["categories_updated"], ["interaction_dynamics"])
+        self.assertIn("interaction_dynamics", receipt["categories_updated"])
+        self.assertIn("interaction_style", receipt["categories_updated"])
         self.assertEqual(profile.interaction_count, 1)
         self.assertEqual(profile.topic_entries, {})
         self.assertEqual(profile.expertise, {})

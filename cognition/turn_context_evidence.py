@@ -1373,6 +1373,7 @@ def audit_safe_turn_summary(
             "extraction_status", "learning_status", "turn_kind",
             "persistence_status", "cag_status", "workspace_status",
             "curiosity_status", "profile_learning_status",
+            "world_model_topic_profile_status",
         ):
             item = str(value.get(key) or "unknown")
             if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,47}", item):
@@ -1383,6 +1384,15 @@ def audit_safe_turn_summary(
                 receipt[key] = max(0, min(1000, number))
         if isinstance(value.get("profile_persisted"), bool):
             receipt["profile_persisted"] = value["profile_persisted"]
+        if isinstance(value.get("world_model_topic_profile_persisted"), bool):
+            receipt["world_model_topic_profile_persisted"] = value[
+                "world_model_topic_profile_persisted"
+            ]
+        topic_concepts = value.get("world_model_topic_concepts_added")
+        if isinstance(topic_concepts, int) and not isinstance(topic_concepts, bool):
+            receipt["world_model_topic_concepts_added"] = max(
+                0, min(1000, topic_concepts)
+            )
         return receipt
 
     if value.get("type") == "semantic_extraction_receipt":
@@ -1643,7 +1653,7 @@ def audit_safe_turn_summary(
         categories = value.get("categories_updated")
         if categories is not None and not isinstance(categories, (list, tuple)):
             categories = None
-        return {
+        receipt = {
             "type": "profile_learning_receipt",
             "status": status,
             "changed": bool(value.get("changed")),
@@ -1658,6 +1668,14 @@ def audit_safe_turn_summary(
             "learning_scope": str(value.get("learning_scope") or "")[:48] or None,
             "quality": quality,
         }
+        for key in (
+            "source_turn_records_in_memory",
+            "source_turn_records_persisted",
+        ):
+            number = value.get(key)
+            if isinstance(number, int) and not isinstance(number, bool):
+                receipt[key] = max(0, min(1000, number))
+        return receipt
 
     return None
 

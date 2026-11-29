@@ -70,6 +70,8 @@ class TopicEntry:
     tfidf_score: float = 0.0
     last_seen:   float = field(default_factory=time.time)
     first_seen:  float = field(default_factory=time.time)
+    evidence_kind: str = "legacy_surface"
+    source_turn_ids: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -256,6 +258,17 @@ class UserProfile:
             scored.append((name, entry.tfidf_score * recency + entry.raw_count * 0.05))
         return [t for t, _ in sorted(scored, key=lambda x: x[1], reverse=True)[:n]]
 
+    def top_grounded_topics(self, n: int = 5) -> List[str]:
+        """Return only topics selected by semantic extraction from user turns."""
+        now = time.time()
+        scored = []
+        for name, entry in self.topic_entries.items():
+            if entry.evidence_kind != "grounded_semantic" or not entry.source_turn_ids:
+                continue
+            recency = math.exp(-(now - entry.last_seen) / (14 * 86400))
+            scored.append((name, len(entry.source_turn_ids) * 0.05 * recency))
+        return [topic for topic, _ in sorted(scored, key=lambda item: item[1], reverse=True)[:n]]
+
     def top_expertise(self, n: int = 3) -> List[Tuple[str, str]]:
         return [
             (d, e.label())
@@ -271,7 +284,11 @@ class UserProfile:
             "Inferred interaction model; not explicit user-stated facts."
         ]
 
-        topics = [str(topic).strip()[:16] for topic in self.top_topics(2) if str(topic).strip()]
+        topics = [
+            str(topic).strip()[:32]
+            for topic in self.top_grounded_topics(2)
+            if str(topic).strip()
+        ]
         if topics:
             parts.append("Topics only (not preferences): " + ", ".join(topics))
 
@@ -345,7 +362,7 @@ class WorldModel:
 
     def update_from_interaction(
         self, user_id: str, user_text: str, response: str,
-        emotion: str = "neutral", *, learn_semantic_profile: bool = True,
+        emotion: str = "neutral", *, learn_semantic_profile: bool = False,
     ) -> UserProfile:
         profile, _receipt = self.update_from_interaction_with_receipt(
             user_id, user_text, response, emotion,
@@ -355,7 +372,7 @@ class WorldModel:
 
     def update_from_interaction_with_receipt(
         self, user_id: str, user_text: str, response: str,
-        emotion: str = "neutral", *, learn_semantic_profile: bool = True,
+        emotion: str = "neutral", *, learn_semantic_profile: bool = False,
     ) -> tuple[UserProfile | None, dict[str, Any]]:
         """Update a profile and return a redacted, measurable change receipt."""
         now = time.time()
@@ -388,8 +405,11 @@ class WorldModel:
                 self._recalculate_tfidf(profile)
 
             if learn_semantic_profile:
+                # Retained only for explicit legacy callers. The live
+                # cognitive path now supplies semantically selected concepts
+                # through update_semantic_topics_with_receipt instead.
                 self._update_expertise(profile, user_text)
-                self._update_style(profile, user_text)
+            self._update_style(profile, user_text)
 
             profile.temporal.record(now)
             profile.relational.record_interaction(user_text, len(response.split()))
@@ -440,11 +460,142 @@ class WorldModel:
                 "extracted_count": len(user_topics),
                 "learning_scope": (
                     "content_and_interaction" if learn_semantic_profile
-                    else "interaction_dynamics_only"
+                    else "interaction_dynamics_and_style_only"
                 ),
                 "interaction_count": profile.interaction_count,
             }
             return (profile if persisted else None), receipt
+
+    def update_semantic_topics_with_receipt(
+        self, user_id: str, concepts: List[str], *, source_turn_id: str,
+    ) -> dict[str, Any]:
+        """Persist concepts selected and source-grounded by SemanticExtractor.
+
+        This path deliberately accepts semantic concept labels instead of
+        re-tokenizing the original utterance with a language-specific word
+        list. The caller must verify the source-turn and message fingerprints.
+        """
+        uid = str(user_id or "default").strip() or "default"
+        turn_id = str(source_turn_id or "").strip()
+        if not turn_id:
+            return {
+                "status": "missing_source_turn_id", "changed": False,
+                "persisted": False, "concepts_added": 0,
+            }
+        normalized: list[str] = []
+        seen: set[str] = set()
+        for raw in concepts if isinstance(concepts, list) else []:
+            if not isinstance(raw, str):
+                continue
+            label = " ".join(raw.split()).strip().casefold()
+            if not label or len(label) > 120 or any(ord(ch) < 32 for ch in label):
+                continue
+            if label not in seen:
+                seen.add(label)
+                normalized.append(label)
+        if not normalized:
+            return {
+                "status": "no_grounded_concepts", "changed": False,
+                "persisted": False, "concepts_added": 0,
+            }
+
+        now = time.time()
+        with self._lock:
+            profile = self.user_profiles.setdefault(uid, UserProfile(user_id=uid))
+            additions = 0
+            for concept in normalized[:8]:
+                entry = profile.topic_entries.get(concept)
+                if entry is None:
+                    entry = TopicEntry(
+                        name=concept, first_seen=now,
+                        evidence_kind="grounded_semantic",
+                    )
+                    profile.topic_entries[concept] = entry
+                elif turn_id not in entry.source_turn_ids:
+                    entry.evidence_kind = "grounded_semantic"
+                if turn_id in entry.source_turn_ids:
+                    continue
+                entry.source_turn_ids = [*entry.source_turn_ids[-49:], turn_id]
+                entry.evidence_kind = "grounded_semantic"
+                entry.raw_count += 1
+                entry.last_seen = now
+                additions += 1
+                self._global_topic_df[concept] += 1
+            if additions:
+                co_topics = [
+                    name for name in normalized[:8]
+                    if (profile.topic_entries.get(name) is not None
+                        and turn_id in profile.topic_entries[name].source_turn_ids)
+                ]
+                for index, first in enumerate(co_topics):
+                    for second in co_topics[index + 1:]:
+                        self.topic_graph[first][second] += 1
+                        self.topic_graph[second][first] += 1
+            profile._recent_topic_windows.append(normalized[:8])
+            profile._recent_topic_windows = profile._recent_topic_windows[-10:]
+            self._recalculate_tfidf(profile)
+            if len(profile.topic_entries) > self.TOPIC_MAX_PER_USER:
+                removable = sorted(
+                    (
+                        (name, entry) for name, entry in profile.topic_entries.items()
+                        if entry.evidence_kind != "grounded_semantic"
+                    ),
+                    key=lambda pair: (pair[1].last_seen, pair[1].raw_count),
+                )
+                for name, _entry in removable[:len(profile.topic_entries) - self.TOPIC_MAX_PER_USER]:
+                    profile.topic_entries.pop(name, None)
+            if additions == 0:
+                in_memory_source_records = sum(
+                    1 for entry in profile.topic_entries.values()
+                    if turn_id in entry.source_turn_ids
+                )
+                persisted_source_records = 0
+                try:
+                    saved = json.loads(self._path.read_text(encoding="utf-8"))
+                    for saved_profile in (saved.get("user_profiles") or {}).values():
+                        for saved_entry in (saved_profile.get("topic_entries") or {}).values():
+                            if turn_id in (saved_entry.get("source_turn_ids") or []):
+                                persisted_source_records += 1
+                except Exception:
+                    pass
+                persisted = persisted_source_records >= len(normalized[:8])
+                return {
+                    "status": "already_recorded" if persisted else "persistence_failed",
+                    "changed": False, "persisted": bool(persisted),
+                    "concepts_received": len(normalized[:8]),
+                    "concepts_added": 0, "source_turn_id": turn_id,
+                    "source_turn_records_in_memory": in_memory_source_records,
+                    "source_turn_records_persisted": persisted_source_records,
+                    "categories_updated": [],
+                }
+            in_memory_source_records = sum(
+                1 for entry in profile.topic_entries.values()
+                if turn_id in entry.source_turn_ids
+            )
+            persisted = self._save()
+            persisted_source_records = 0
+            if persisted:
+                try:
+                    saved = json.loads(self._path.read_text(encoding="utf-8"))
+                    for saved_profile in (saved.get("user_profiles") or {}).values():
+                        for saved_entry in (saved_profile.get("topic_entries") or {}).values():
+                            if turn_id in (saved_entry.get("source_turn_ids") or []):
+                                persisted_source_records += 1
+                    # _save() verifies a file write, but this additional
+                    # readback verifies the specific causal evidence survived
+                    # pruning and serialization.
+                    persisted = persisted_source_records >= additions
+                except Exception:
+                    persisted = False
+            return {
+                "status": "updated" if persisted else "persistence_failed",
+                "changed": bool(additions), "persisted": bool(persisted),
+                "concepts_received": len(normalized[:8]),
+                "concepts_added": additions, "source_turn_id": turn_id,
+                "source_turn_records_in_memory": in_memory_source_records,
+                "source_turn_records_persisted": persisted_source_records,
+                "categories_updated": ["semantic_topic_profile"] if persisted and additions else [],
+            }
 
     def learn_vocab(
         self,
@@ -725,28 +876,55 @@ class WorldModel:
             entry.tfidf_score = round(tf * idf, 4)
 
         # ── Prune noise topics ─────────────────────────────────────────────
-        noise = [n for n, e in profile.topic_entries.items()
-                 if e.tfidf_score < self.TFIDF_PRUNE_THRESHOLD and e.raw_count < 3]
+        # TF-IDF frequency is a ranking heuristic, not an evidence-quality
+        # signal. Preserve source-linked concepts even when they occur once;
+        # only legacy surface-token entries may be pruned as lexical noise.
+        noise = [
+            n for n, e in profile.topic_entries.items()
+            if e.evidence_kind != "grounded_semantic"
+            and e.tfidf_score < self.TFIDF_PRUNE_THRESHOLD
+            and e.raw_count < 3
+        ]
         for n in noise:
             del profile.topic_entries[n]
 
         # ── Trim to MAX_PROFILE_TOPICS if needed ───────────────────────────
         if len(profile.topic_entries) > self.MAX_PROFILE_TOPICS:
-            sorted_topics = sorted(
-                profile.topic_entries.items(),
-                key=lambda kv: kv[1].tfidf_score, reverse=True
+            grounded = sorted(
+                (
+                    (name, entry) for name, entry in profile.topic_entries.items()
+                    if entry.evidence_kind == "grounded_semantic"
+                    and entry.source_turn_ids
+                ),
+                key=lambda kv: (kv[1].last_seen, kv[1].raw_count),
+                reverse=True,
             )
-            keep = {k for k, _ in sorted_topics[:self.MAX_PROFILE_TOPICS]}
+            legacy = sorted(
+                (
+                    (name, entry) for name, entry in profile.topic_entries.items()
+                    if not (
+                        entry.evidence_kind == "grounded_semantic"
+                        and entry.source_turn_ids
+                    )
+                ),
+                key=lambda kv: kv[1].tfidf_score, reverse=True,
+            )
+            keep = {
+                name for name, _entry in
+                (grounded + legacy)[:self.MAX_PROFILE_TOPICS]
+            }
             for k in list(profile.topic_entries.keys()):
                 if k not in keep:
                     del profile.topic_entries[k]
 
-        # ── Topic quality metric (semantic vs surface tokens) ──────────────
+        # Profile quality reflects only source-linked semantic concepts;
+        # legacy surface entries remain stored but are not trusted.
         total_t  = len(profile.topic_entries)
-        # Surface tokens: short, no underscore, no uppercase origin
-        surface  = sum(1 for n in profile.topic_entries
-                       if len(n) <= 5 and '_' not in n)
-        profile._topic_quality = round(1.0 - surface / max(1, total_t), 3)
+        grounded = sum(
+            1 for entry in profile.topic_entries.values()
+            if entry.evidence_kind == "grounded_semantic" and entry.source_turn_ids
+        )
+        profile._topic_quality = round(grounded / max(1, total_t), 3)
 
     def _update_expertise(self, profile: UserProfile, user_text: str) -> None:
         text_lower = user_text.lower()
@@ -769,7 +947,10 @@ class WorldModel:
 
     def _update_style(self, profile: UserProfile, user_text: str) -> None:
         n = len(user_text.split())
-        profile.avg_message_words = profile.avg_message_words * 0.85 + n * 0.15
+        if profile.interaction_count <= 1 or profile.avg_message_words <= 0:
+            profile.avg_message_words = float(n)
+        else:
+            profile.avg_message_words = profile.avg_message_words * 0.85 + n * 0.15
         avg = profile.avg_message_words
         profile.preferred_depth = "brief" if avg < 8 else "deep" if avg > 35 else "medium"
         if profile.relational:
@@ -783,6 +964,21 @@ class WorldModel:
         try:
             profiles_data = {}
             for uid, p in self.user_profiles.items():
+                # Keep source-linked concepts ahead of legacy topics when
+                # serializing. Profiles may contain more than the old
+                # 60-entry persistence slice; newly learned grounded topics
+                # are appended and would otherwise be silently omitted.
+                persisted_topics = sorted(
+                    p.topic_entries.items(),
+                    key=lambda pair: (
+                        pair[1].evidence_kind == "grounded_semantic"
+                        and bool(pair[1].source_turn_ids),
+                        pair[1].last_seen,
+                        pair[1].raw_count,
+                        pair[1].tfidf_score,
+                    ),
+                    reverse=True,
+                )[:self.TOPIC_MAX_PER_USER]
                 profiles_data[uid] = {
                     "user_id": p.user_id, "display_name": p.display_name,
                     "first_seen": p.first_seen, "last_seen": p.last_seen,
@@ -791,8 +987,10 @@ class WorldModel:
                     "avg_message_words": p.avg_message_words,
                     "topic_entries": {
                         n: {"name": e.name, "raw_count": e.raw_count, "tfidf_score": e.tfidf_score,
-                            "last_seen": e.last_seen, "first_seen": e.first_seen}
-                        for n, e in list(p.topic_entries.items())[:60]
+                            "last_seen": e.last_seen, "first_seen": e.first_seen,
+                            "evidence_kind": e.evidence_kind,
+                            "source_turn_ids": e.source_turn_ids[-50:]}
+                        for n, e in persisted_topics
                     },
                     "expertise": {
                         d: {"domain": ex.domain, "score": ex.score, "confirmations": ex.confirmations,
@@ -882,6 +1080,12 @@ class WorldModel:
                     avg_message_words=pd.get("avg_message_words", 0.0),
                 )
                 for name, ed in pd.get("topic_entries", {}).items():
+                    # Legacy entries were tokenized from exchanges and have
+                    # no semantic source receipt. Keep them in storage for
+                    # migration/audit, but never present them as grounded
+                    # topics in the prompt.
+                    ed.setdefault("evidence_kind", "legacy_surface")
+                    ed.setdefault("source_turn_ids", [])
                     p.topic_entries[name] = TopicEntry(**ed)
                 for domain, exd in pd.get("expertise", {}).items():
                     p.expertise[domain] = ExpertiseSignal(**exd)

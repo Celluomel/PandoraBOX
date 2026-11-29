@@ -1004,7 +1004,7 @@ def update_behavioral_user_profile(
     response: str,
     emotion: str,
     human_interaction: bool,
-    learn_semantic_profile: bool = True,
+    learn_semantic_profile: bool = False,
 ) -> dict:
     """Update a human profile and return a safe receipt; never learn from peer turns."""
     if not human_interaction:
