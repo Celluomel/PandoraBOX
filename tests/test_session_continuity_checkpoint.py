@@ -132,6 +132,29 @@ class SessionContinuityCheckpointTests(unittest.TestCase):
         self.assertEqual(durable["history"], old_history)
         self.assertEqual(reloaded, old_history)
 
+    def test_shutdown_flush_saves_raw_history_without_running_llm_compression(self):
+        with tempfile.TemporaryDirectory() as folder:
+            raw_path = Path(folder) / "session.json"
+            summary_path = Path(folder) / "summary.json"
+            with patch("managers.session_manager.SESSION_PATH", str(raw_path)), patch(
+                "managers.session_manager.SUMMARY_PATH", str(summary_path)
+            ):
+                session = SessionManager(llm_fn=lambda *_args: self.fail(
+                    "shutdown must not start summary inference"
+                ))
+                history = [
+                    {"role": "user", "content": "first question"},
+                    {"role": "assistant", "content": "first answer"},
+                    {"role": "user", "content": "second question"},
+                    {"role": "assistant", "content": "second answer"},
+                ]
+                with patch.object(session, "_compress") as compress:
+                    session.on_shutdown(history)
+                    compress.assert_not_called()
+                persisted = json.loads(raw_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(persisted["history"], history)
+
     def test_provider_reload_does_not_replace_manager_when_checkpoint_fails(self):
         state = AppState.__new__(AppState)
         old_manager = SimpleNamespace(history=[

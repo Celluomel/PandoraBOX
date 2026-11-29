@@ -305,8 +305,9 @@ class SessionManager:
         if not saved:
             logger.error("SessionManager: shutdown checkpoint failed; history remains dirty")
             return
-        if saved and len(history) >= 4:
-            self._compress(history, force=True)
+        # Do not invoke the LLM from shutdown. Every completed exchange has
+        # already been checkpointed; compaction is maintenance and must not
+        # delay Ctrl+C or replace the final raw transcript with a lossy summary.
         logger.info("SessionManager: shutdown raw checkpoint complete")
 
     def clear(self, llm_manager: Any):
