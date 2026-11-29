@@ -83,6 +83,7 @@ class ReasoningResult:
     reason_code:    str       = ""
     completion_status: str    = "unverified"
     completion_verified: bool = False
+    json_parse_mode: str      = ""
     source_turn_id: str       = ""
     dialogue_context_messages: int = 0
 
@@ -485,8 +486,8 @@ Return only one JSON object with all of these fields:
                     user_id=user_id, method="failed", abstract_score=abstract_score,
                     reason_code="empty_provider_output", llm_call_count=call_count,
                 )
-            raw = re.sub(r"```json|```", "", raw).strip()
-            result_data = json.loads(raw)
+            raw = re.sub(r"```json|```", "", raw, flags=re.IGNORECASE).strip()
+            result_data, json_parse_mode = self._decode_reasoning_object(raw)
 
             core_concept = str(result_data.get("core_concept", "") or "")[:120]
             components = result_data.get("components", [])
@@ -529,6 +530,7 @@ Return only one JSON object with all of these fields:
                 llm_call_count     = call_count,
                 completion_status  = completion_status,
                 completion_verified=True,
+                json_parse_mode=json_parse_mode,
             )
 
         except Exception as e:
@@ -538,6 +540,36 @@ Return only one JSON object with all of these fields:
                 reason_code=type(e).__name__[:64],
                 llm_call_count=1 if "call_count" not in locals() else call_count,
             )
+
+    @staticmethod
+    def _decode_reasoning_object(raw: str) -> tuple[dict[str, Any], str]:
+        """Decode the ARE object while tolerating harmless provider wrappers.
+
+        Keep malformed/truncated output as an error. The embedded-object path
+        only accepts a dictionary carrying at least one field from ARE's
+        response contract, so arbitrary JSON in surrounding prose is ignored.
+        """
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError as strict_error:
+            decoder = json.JSONDecoder()
+            contract_keys = {
+                "core_concept", "components", "structural_mapping",
+                "best_analogy_domain", "derived_insight", "open_question",
+            }
+            for index, char in enumerate(raw):
+                if char != "{":
+                    continue
+                try:
+                    candidate, _end = decoder.raw_decode(raw, index)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(candidate, dict) and contract_keys.intersection(candidate):
+                    return candidate, "embedded_object"
+            raise strict_error
+        if not isinstance(value, dict):
+            raise json.JSONDecodeError("ARE response must be a JSON object", raw, 0)
+        return value, "strict_object"
 
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     #  Side effects — WorldModel, CuriosityEngine, SemanticMemory

@@ -1317,6 +1317,40 @@ def audit_safe_turn_summary(
     if value.get("type") == "response_learning_receipt":
         return response_learning_evidence(value)
 
+    if value.get("type") == "memory_profile_intent_receipt":
+        receipt: dict[str, Any] = {
+            "type": "memory_profile_intent_receipt",
+            "quality": "present",
+        }
+        intent = str(value.get("intent") or "")[:32]
+        if intent in {"profile_lookup", "history_recall", "uncertain"}:
+            receipt["intent"] = intent
+        semantic_act = value.get("semantic_turn_kind")
+        if isinstance(semantic_act, dict):
+            act_status = str(semantic_act.get("status") or "")
+            act_kind = str(semantic_act.get("kind") or "")
+            if act_status in {"classified", "uncertain", "unavailable"}:
+                receipt["semantic_turn_kind_status"] = act_status
+            if act_kind in {
+                "topic", "retrieval", "social", "instruction", "feedback",
+                "decision", "self_report", "uncertain",
+            }:
+                receipt["semantic_turn_kind"] = act_kind
+            for source_key, target_key in (
+                ("top_similarity", "semantic_turn_kind_similarity"),
+                ("margin", "semantic_turn_kind_margin"),
+            ):
+                number = semantic_act.get(source_key)
+                if isinstance(number, (int, float)) and not isinstance(number, bool):
+                    numeric = float(number)
+                    if math.isfinite(numeric):
+                        receipt[target_key] = round(max(-2.0, min(2.0, numeric)), 4)
+            if semantic_act.get("source") == "cross_lingual_semantic_centroid":
+                receipt["semantic_turn_kind_source"] = semantic_act["source"]
+            if "not a probability" in str(semantic_act.get("score_semantics") or ""):
+                receipt["score_semantics"] = "uncalibrated Nomic cosine score; not a probability"
+        return receipt
+
     if value.get("type") == "semantic_extraction_receipt":
         receipt: dict[str, Any] = {
             "type": "semantic_extraction_receipt",
@@ -1335,9 +1369,18 @@ def audit_safe_turn_summary(
         learning_status = str(value.get("learning_status") or "")[:32]
         if learning_status in {
             "accepted_topic_turn", "accepted_decision_turn", "skipped_non_topic_turn",
-            "deferred_provider_busy", "deferred_retry_exhausted",
+            "skipped_semantic_parse_failure", "deferred_provider_busy",
+            "deferred_retry_exhausted",
         }:
             receipt["learning_status"] = learning_status
+        parse_status = str(value.get("parse_status") or "")[:40]
+        if parse_status in {
+            "completed", "failed", "unavailable", "not_needed_upstream_classification",
+        }:
+            receipt["parse_status"] = parse_status
+        parse_error_type = str(value.get("parse_error_type") or "").rsplit(".", 1)[-1][:48]
+        if parse_error_type and parse_error_type.replace("_", "").isalnum():
+            receipt["parse_error_type"] = parse_error_type
         if isinstance(value.get("retry_exhausted"), bool):
             receipt["retry_exhausted"] = value["retry_exhausted"]
         for key in (
@@ -1526,7 +1569,8 @@ def audit_safe_turn_summary(
         "updated", "duplicate_explicit_profile_fact", "persistence_failed",
         "no_explicit_profile_fact", "quarantined_ephemeral_profile_data",
         "skipped_by_scope", "skipped_no_named_profile", "skipped_empty_message",
-        "no_profile_returned", "failed", "unavailable",
+        "no_profile_returned", "no_grounded_profile_claim",
+        "failed", "unavailable",
     }
     if {"status", "changed"}.issubset(value) and (
         "quarantined_count" in value or "persisted" in value
@@ -1551,10 +1595,13 @@ def audit_safe_turn_summary(
         persisted = persisted_value if isinstance(persisted_value, bool) else None
         if status.startswith("skipped_"):
             quality = "skipped"
+        elif status in {
+            "no_explicit_profile_fact", "no_profile_returned",
+            "no_grounded_profile_claim", "quarantined_ephemeral_profile_data",
+        }:
+            quality = "empty"
         elif status in {"persistence_failed", "failed"} or persisted is False:
             quality = "failed"
-        elif status in {"no_explicit_profile_fact", "no_profile_returned", "quarantined_ephemeral_profile_data"}:
-            quality = "empty"
         elif persisted is True:
             quality = "present"
         else:

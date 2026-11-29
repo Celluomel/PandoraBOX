@@ -416,6 +416,16 @@ class ModuleTickLogTests(unittest.TestCase):
         assert output["receipt_fields"]["reason_code"] == "no_global_internal_chapters"
         assert output["summary_counts"]["global_chapter_count"] == 0
 
+    def test_are_json_parse_mode_is_retained_as_a_bounded_receipt_field(self):
+        output = summarize_output({
+            "method": "llm",
+            "json_parse_mode": "embedded_object",
+            "private_text": "must not be copied into the audit receipt",
+        })
+
+        assert output["receipt_fields"]["json_parse_mode"] == "embedded_object"
+        assert "private_text" not in output["receipt_fields"]
+
     def test_probe_targets_match_live_internal_loop_entrypoints(self):
         calls = []
         loop = InternalThoughtLoop.__new__(InternalThoughtLoop)

@@ -694,6 +694,7 @@ def _semantic_turn_kind_for_route(
     explicit_profile_learning_opt_out: bool = False,
     explicit_named_profile_query: bool = False,
     response_format_revision: bool = False,
+    semantic_turn_kind: dict[str, Any] | None = None,
 ) -> str:
     """Carry the already-resolved turn act into asynchronous semantic learning."""
     if explicit_memory_recall:
@@ -710,6 +711,13 @@ def _semantic_turn_kind_for_route(
         return "other"
     if goal_means_decision:
         return "decision"
+    if isinstance(semantic_turn_kind, dict):
+        kind = str(semantic_turn_kind.get("kind") or "").strip().casefold()
+        if (
+            semantic_turn_kind.get("status") == "classified"
+            and kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report"}
+        ):
+            return kind
     return ""
 
 
@@ -3703,8 +3711,10 @@ class PersonaBridge:
             "completed" if _memory_profile_intent.get("status") != "router_unavailable" else "unavailable",
             turn_id=_audit_turn_id,
             output={
+                "type": "memory_profile_intent_receipt",
                 "intent": _memory_profile_intent.get("intent"),
                 "communicative_posture": _memory_profile_intent.get("communicative_posture"),
+                "semantic_turn_kind": _memory_profile_intent.get("semantic_turn_kind"),
                 "embedding_space": _memory_profile_intent.get("embedding_space"),
                 "last_user_question_recall": bool(
                     _memory_profile_intent.get("last_user_question_recall")
@@ -4460,6 +4470,7 @@ class PersonaBridge:
                         "result_available": _are_method == "llm",
                         "method": _are_method,
                         "reason_code": getattr(_are_result, "reason_code", "") if _are_result else "below_threshold_or_unavailable",
+                        "json_parse_mode": getattr(_are_result, "json_parse_mode", "") if _are_result else "",
                         "llm_call_count": getattr(_are_result, "llm_call_count", 0) if _are_result else 0,
                         "abstract_score": getattr(_are_result, "abstract_score", None),
                         "abstract_score_semantics": "uncalibrated semantic cosine; not a probability",
@@ -7470,6 +7481,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         explicit_profile_learning_opt_out=_explicit_profile_opt_out,
                         explicit_named_profile_query=_explicit_named_profile_query,
                         response_format_revision=_response_format_revision,
+                        semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                     ),
                     not bool(peer_name),
                     not bool(peer_name)

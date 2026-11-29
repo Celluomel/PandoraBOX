@@ -1662,6 +1662,38 @@ def test_world_model_profile_failure_is_attributed_to_turn_and_fails_stage():
     assert profile_stage["output_summary"]["quality"] == "failed"
 
 
+def test_no_grounded_profile_claim_is_empty_not_a_failed_output():
+    _fingerprint, summary = _turn_output_evidence({
+        "status": "no_grounded_profile_claim",
+        "changed": False,
+        "persisted": False,
+        "extracted_count": 0,
+        "interaction_count": 0,
+    })
+
+    assert summary["quality"] == "empty"
+    assert summary["status"] == "no_grounded_profile_claim"
+
+
+def test_semantic_parse_failure_provenance_is_exposed_in_redacted_receipt():
+    _fingerprint, summary = _turn_output_evidence({
+        "type": "semantic_extraction_receipt",
+        "status": "degraded",
+        "parse_status": "failed",
+        "parse_error_type": "RuntimeError",
+        "learning_status": "skipped_semantic_parse_failure",
+        "persistence_status": "not_needed",
+        "cag_status": "skipped_semantic_parse_failure",
+        "concepts_parsed": 0,
+    })
+
+    assert summary["status"] == "degraded"
+    assert summary["parse_status"] == "failed"
+    assert summary["parse_error_type"] == "RuntimeError"
+    assert summary["learning_status"] == "skipped_semantic_parse_failure"
+    assert summary["concepts_parsed"] == 0
+
+
 def test_async_peer_post_turn_stage_does_not_attach_to_newer_turn():
     bridge = _bridge()
     originating = {"turn_id": "turn-peer-origin", "stages": {}}

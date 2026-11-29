@@ -26,6 +26,7 @@ from cognition.memory_retrieval import (
 from cognition.profile_flow import (
     classify_memory_profile_intents,
     classify_memory_source_roles,
+    _semantic_turn_kind_route,
 )
 
 
@@ -51,6 +52,7 @@ class _MemoryProfileRouterEmbedder:
             _RESPONSE_FORMAT_REVISION_EXAMPLES,
             _RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
             _FUTURE_RESPONSE_STYLE_EXAMPLES,
+            _SEMANTIC_TURN_KIND_EXAMPLES,
         )
 
         if isinstance(texts, str):
@@ -74,12 +76,27 @@ class _MemoryProfileRouterEmbedder:
         response_revision_start = posture_start + posture_example_count
         response_ack_start = response_revision_start + len(_RESPONSE_FORMAT_REVISION_EXAMPLES)
         future_style_start = response_ack_start + len(_RESPONSE_ACKNOWLEDGMENT_EXAMPLES)
-        query_start = future_style_start + len(_FUTURE_RESPONSE_STYLE_EXAMPLES)
+        semantic_kind_start = future_style_start + len(_FUTURE_RESPONSE_STYLE_EXAMPLES)
+        semantic_kind_count = sum(len(items) for items in _SEMANTIC_TURN_KIND_EXAMPLES.values())
+        query_start = semantic_kind_start + semantic_kind_count
+        semantic_axis_start = 9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES) + 3
+        semantic_kind_axis = {
+            kind: semantic_axis_start + offset
+            for offset, kind in enumerate(_SEMANTIC_TURN_KIND_EXAMPLES)
+        }
         batch_has_prototypes = len(texts) > query_start
         vectors = []
         for index, text in enumerate(texts):
             if not batch_has_prototypes:
-                if "believe in god" in text.casefold():
+                if "semantic-topic-control" in text.casefold():
+                    row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                    row[semantic_kind_axis["topic"]] = 1.0
+                    vectors.append(row)
+                elif "semantic-instruction-control" in text.casefold():
+                    row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                    row[semantic_kind_axis["instruction"]] = 1.0
+                    vectors.append(row)
+                elif "believe in god" in text.casefold():
                     vectors.append([0.0] * 10 + [1.0] + [0.0] * (len(_COMMUNICATIVE_POSTURE_EXAMPLES) - 2))
                 elif any(marker in text.casefold() for marker in (
                     "i am committed", "keep pursuing this goal", "je m'engage",
@@ -131,7 +148,7 @@ class _MemoryProfileRouterEmbedder:
                     vectors.append([0.0] * 12 + [1.0] + [0.0] * (len(_COMMUNICATIVE_POSTURE_EXAMPLES) - 4))
                 else:
                     vectors.append([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
-                expected_query_width = 9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES) + 3
+                expected_query_width = semantic_axis_start + len(semantic_kind_axis)
                 vectors[-1].extend([0.0] * max(0, expected_query_width - len(vectors[-1])))
                 continue
             if index < len(_PROFILE_LOOKUP_EXAMPLES):
@@ -168,8 +185,26 @@ class _MemoryProfileRouterEmbedder:
                 vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [1.0, 0.0, 0.0])
             elif index < future_style_start:
                 vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [0.0, 1.0, 0.0])
-            elif index < query_start:
+            elif index < semantic_kind_start:
                 vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [0.0, 0.0, 1.0])
+            elif index < query_start:
+                offset = semantic_kind_start
+                for kind, examples in _SEMANTIC_TURN_KIND_EXAMPLES.items():
+                    end = offset + len(examples)
+                    if index < end:
+                        row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                        row[semantic_kind_axis[kind]] = 1.0
+                        vectors.append(row)
+                        break
+                    offset = end
+            elif "semantic-topic-control" in text.casefold():
+                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                row[semantic_kind_axis["topic"]] = 1.0
+                vectors.append(row)
+            elif "semantic-instruction-control" in text.casefold():
+                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                row[semantic_kind_axis["instruction"]] = 1.0
+                vectors.append(row)
             elif "believe in god" in text.casefold():
                 vectors.append([0.0] * 10 + [1.0] + [0.0] * (len(_COMMUNICATIVE_POSTURE_EXAMPLES) - 2))
             elif "near-history-centroid" in text.casefold():
@@ -571,6 +606,33 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(result["source"], "cross_lingual_semantic_centroid")
         self.assertIn("not a probability", result["score_semantics"])
         self.assertEqual(results[1]["communicative_posture"]["status"], "uncertain")
+
+    def test_semantic_turn_kind_requires_cross_lingual_centroid_confidence_and_margin(self):
+        topic = _semantic_turn_kind_route(
+            {"topic": 0.79, "instruction": 0.61},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
+        ambiguous = _semantic_turn_kind_route(
+            {"topic": 0.64, "instruction": 0.62},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
+
+        self.assertEqual(topic["status"], "classified")
+        self.assertEqual(topic["kind"], "topic")
+        self.assertIn("not a probability", topic["score_semantics"])
+        self.assertEqual(ambiguous["status"], "uncertain")
+        self.assertEqual(ambiguous["kind"], "uncertain")
+
+    def test_semantic_turn_kind_is_computed_in_the_existing_nomic_batch(self):
+        topic, instruction = classify_memory_profile_intents([
+            "semantic-topic-control",
+            "semantic-instruction-control",
+        ], embedder=_MemoryProfileRouterEmbedder())
+
+        self.assertEqual(topic["semantic_turn_kind"]["kind"], "topic")
+        self.assertEqual(topic["semantic_turn_kind"]["status"], "classified")
+        self.assertEqual(instruction["semantic_turn_kind"]["kind"], "instruction")
+        self.assertEqual(instruction["semantic_turn_kind"]["status"], "classified")
 
     def test_semantic_historical_intent_abstains_without_a_clear_retrieved_source(self):
         query = "From earlier conversations, what concern did I raise about memory recall?"

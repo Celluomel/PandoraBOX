@@ -84,41 +84,14 @@ _GENERIC_CONCEPTS = {
     "chose", "choses", "truc", "trucs",
 }
 
-_EXTRACTION_PROMPT = """Extract concepts and relations stated or requested in the incoming message.
-Return ONLY valid JSON, no preamble, no markdown.
+_EXTRACTION_PROMPT = """Analyze only the user's message. Return one minified JSON object only, with no reasoning, markdown, or prose; keep it under 300 output tokens. Use empty arrays/strings and cognitive_load 0.3 when unsupported.
 
-Incoming message: {user_input}
+Upstream semantic act: {turn_kind_hint}
+Message: {user_input}
 
-Return exactly this structure:
-{{
-  "turn_kind": "topic",
-  "goal_signal": "none",
-  "goal_signal_evidence": "",
-  "uncertainty_signal": {{"present": false, "issue": "", "evidence": "", "kind": "", "salience": 0.0}},
-  "concepts": [{{"name": "concept1", "evidence": "exact words from the incoming message"}}],
-  "relations": [
-    {{"from": "concept1", "to": "concept2", "type": "leads_to", "evidence": "exact words from the incoming message supporting this relation"}}
-  ],
-  "profile_claims": [
-    {{"category": "preference", "value": "concise answers", "evidence": "I prefer concise answers", "assertion": "explicit_first_person", "durability": "durable"}}
-  ],
-  "dominant_topic": "one of the concept names",
-  "cognitive_load": 0.0
-}}
+Schema: {{"turn_kind":"topic|retrieval|social|instruction|feedback|decision|other","goal_signal":"continuing_commitment|topic_only|none","goal_signal_evidence":"exact quote or empty","uncertainty_signal":{{"present":false,"issue":"","evidence":"exact quote or empty","kind":"user_exchange","salience":0.0}},"concepts":[{{"name":"","evidence":"exact quote"}}],"relations":[{{"from":"","to":"","type":"leads_to|related_to|part_of|causes|contradicts|enables","evidence":"exact quote"}}],"profile_claims":[{{"category":"preference|dislike|interest|characteristic","value":"","evidence":"exact first-person quote","assertion":"explicit_first_person","durability":"durable"}}],"dominant_topic":"one concept name or empty","cognitive_load":0.3}}
 
-Rules:
-- Classify the incoming message's primary conversational act as exactly one of: topic, retrieval, social, instruction, feedback, decision, other. Use "topic" for a substantive subject the user asks to explain, investigate, or discuss. Use "retrieval" when they ask what was said, decided, or observed earlier. Use "social" for greetings, thanks, and small talk. Use "instruction" for operational commands to the assistant/system. Use "feedback" for evaluation of a prior response. Use "decision" for a request to compare feasible actions to achieve a concrete outcome. Use "other" when none fits. Classify the user's intent, not the assistant response.
-- Classify whether the user is asking Lumina to maintain an objective beyond this exchange as exactly one of: continuing_commitment, topic_only, none. Use continuing_commitment only when the incoming message clearly expresses an ongoing project, durable objective, or explicit intent to keep pursuing this subject across turns. A question, request for information, one-off task, or repeated mention alone is topic_only; social/non-substantive turns are none. Use the message meaning in any language; do not infer this signal from the assistant response.
-- If and only if goal_signal is continuing_commitment, set goal_signal_evidence to the exact contiguous phrase from the incoming message that supports ongoing commitment. Copy it verbatim, preserving its original language. Otherwise set it to an empty string. Never paraphrase or use assistant text as evidence.
-- Report a user-origin uncertainty signal when this message semantically expresses an unresolved question, doubt, conflict between plausible alternatives, or an unknown the user is asking to clarify. Do not infer uncertainty merely because the message is interrogative or because the assistant response sounds uncertain. Set present=true only with exact verbatim evidence from the incoming message; preserve its language. "kind" is an open descriptive label, not a fixed category list. Set salience from the strength of the expressed uncertainty (0.0–1.0). Otherwise leave present=false and the other fields empty/zero. Never use assistant text as evidence.
-- Persist only concepts and relations grounded in the incoming message. Assistant wording is not evidence of an interlocutor's belief, fact, preference, or intent.
-- profile_claims: 0-3 claims explicitly stated by the user about themself. Allowed categories: preference, dislike, interest, characteristic. Include a claim only when it is a direct first-person assertion, not quoted/reported speech, a question, hypothetical, negation reversal, instruction, or temporary state. Preferences/interests must express a durable preference or interest; characteristics must be explicitly stable identity facts, not current feelings or activities. Set assertion to exactly "explicit_first_person" and durability to exactly "durable" only when both conditions hold; otherwise omit the claim. Evidence must be an exact contiguous quotation from the incoming message. Value must itself be an exact phrase contained in that evidence, in the user's original language. Never infer a fact from context or assistant text.
-- concepts: 0-8 lowercase nouns or noun phrases, max 3 words each; every concept needs an exact evidence phrase from the incoming message
-- relations: max 5, both endpoints must be concepts; evidence must directly support the relation in the incoming message
-- Do not infer a relation from co-occurrence alone
-- dominant_topic must be selected from concepts
-- cognitive_load: float 0.0-1.0 (0=trivial, 1=very complex reasoning)
-- NO extra keys, NO explanation"""
+Rules: when the upstream semantic act is a recognized label, copy it exactly to turn_kind; do not reclassify it. Otherwise classify the user's primary act, not the assistant response. A request to explain, investigate, or discuss a subject is topic; an operational command that changes what the assistant/system should do is instruction. A request to recall prior conversation is retrieval; choosing among actions is decision. A continuing commitment must be explicit and its evidence an exact contiguous quote. Mark uncertainty only when the user asks to resolve an unknown, doubt, or conflict, with exact evidence; an ordinary question alone is not uncertainty. Include only source-grounded concepts, relations, and explicit durable first-person profile claims. Limit output to 4 concepts, 2 relations, and 2 profile claims. Do not infer relations from co-occurrence. dominant_topic must be one of concepts. No extra keys."""
 
 _RELATION_TYPES = {"leads_to", "related_to", "part_of", "causes", "contradicts", "enables"}
 _TURN_KINDS = {"topic", "retrieval", "social", "self_report", "instruction", "feedback", "decision", "other"}
@@ -130,10 +103,13 @@ _DEFERRED_RETRY_DELAY_SECONDS = 1.0
 class _SemanticParseResult:
     """Seven-field legacy parse tuple plus non-positional source metadata."""
 
-    def __init__(self, values, profile_claims=None, uncertainty_signal=None):
+    def __init__(self, values, profile_claims=None, uncertainty_signal=None,
+                 extraction_status="completed", error_type=""):
         self._values = tuple(values)
         self.profile_claims = list(profile_claims or [])
         self.uncertainty_signal = dict(uncertainty_signal or {})
+        self.extraction_status = str(extraction_status or "completed")
+        self.error_type = str(error_type or "")
 
     def __iter__(self):
         return iter(self._values)
@@ -331,6 +307,7 @@ class SemanticExtractor:
             trusted_hint = str(turn_kind_hint or "").strip().casefold()
             profile_claims = []
             uncertainty_signal = {}
+            parse_status = "not_needed_upstream_classification"
             preserved_turn_kinds = {"retrieval", "social", "self_report", "instruction", "feedback", "other"}
             extract_user_uncertainty = bool(
                 uncertainty_candidate and observation_role == "user_topic"
@@ -338,6 +315,7 @@ class SemanticExtractor:
             if trusted_hint in preserved_turn_kinds and not extract_user_uncertainty:
                 parsed = ([], [], "", 0.3, trusted_hint, "none", "")
                 receipt["classification_source"] = "upstream_turn_contract"
+                receipt["parse_status"] = "not_needed_upstream_classification"
             else:
                 # The queue worker runs on a fresh thread, so ContextVars from
                 # the response turn do not propagate automatically. Restore its
@@ -345,27 +323,41 @@ class SemanticExtractor:
                 from core.turn_execution_context import current_turn_id, set_current_turn_id
                 turn_context_token = set_current_turn_id(turn_id)
                 try:
-                    parsed = self._parse(user_input, response)
+                    parsed = self._parse(
+                        user_input, response, turn_kind_hint=trusted_hint,
+                    )
+                    parse_status = str(
+                        getattr(parsed, "extraction_status", "completed") or "completed"
+                    )
+                    parse_error_type = str(getattr(parsed, "error_type", "") or "")
+                    receipt["parse_status"] = parse_status
+                    if parse_error_type:
+                        receipt["parse_error_type"] = parse_error_type
                     profile_claims = list(getattr(parsed, "profile_claims", []))
                     uncertainty_signal = dict(
                         getattr(parsed, "uncertainty_signal", {}) or {}
                     )
                 finally:
                     current_turn_id.reset(turn_context_token)
-                if trusted_hint == "decision" and len(parsed) >= 5:
+                if parse_status == "not_needed_upstream_classification":
+                    pass
+                elif trusted_hint == "decision" and len(parsed) >= 5 and parse_status == "completed":
                     # The foreground decision analyzer already classified the
                     # conversational act. Keep semantic concept extraction in
                     # this post-response worker, but don't spend another model
                     # call rediscovering whether the user asked for a decision.
                     parsed = (*parsed[:4], "decision", *parsed[5:])
                     receipt["classification_source"] = "upstream_turn_contract_plus_semantic_extraction"
-                elif trusted_hint in preserved_turn_kinds:
+                elif trusted_hint in preserved_turn_kinds and parse_status == "completed":
                     parsed = (*parsed[:4], trusted_hint, *parsed[5:])
                     receipt["classification_source"] = (
                         "upstream_turn_contract_plus_uncertainty_extraction"
                     )
                 else:
-                    receipt["classification_source"] = "semantic_llm"
+                    receipt["classification_source"] = (
+                        "semantic_llm" if parse_status == "completed"
+                        else "semantic_llm_unavailable"
+                    )
             if len(parsed) >= 7:
                 concepts, relations, topic, cog_load, turn_kind, goal_signal, goal_signal_evidence = parsed[:7]
             elif len(parsed) >= 6:
@@ -450,11 +442,18 @@ class SemanticExtractor:
             receipt["dominant_topic_selected"] = bool(topic and topic in concepts)
 
             if turn_kind not in {"topic", "decision"}:
+                parse_failed = receipt.get("parse_status") in {"failed", "unavailable"}
                 receipt.update({
-                    "status": "completed",
-                    "learning_status": "skipped_non_topic_turn",
+                    "status": "degraded" if parse_failed else "completed",
+                    "learning_status": (
+                        "skipped_semantic_parse_failure" if parse_failed
+                        else "skipped_non_topic_turn"
+                    ),
                     "persistence_status": "not_needed",
-                    "cag_status": "skipped_non_topic_turn",
+                    "cag_status": (
+                        "skipped_semantic_parse_failure" if parse_failed
+                        else "skipped_non_topic_turn"
+                    ),
                     "workspace_status": (
                         "uncertainty_recorded"
                         if uncertainty_receipt.get("recorded") else "not_requested"
@@ -618,34 +617,42 @@ class SemanticExtractor:
             logger.debug(f"[SemanticExtractor] Error: {e}")
         return receipt
 
-    def _parse(self, user_input: str, response: str
+    def _parse(self, user_input: str, response: str, turn_kind_hint: str = ""
                ) -> Tuple[List[str], List[Dict], str, float, str, str, str]:
         """Compatibility wrapper for callers using the original seven-field contract."""
-        parsed = self._parse_with_profile(user_input, response)
+        parsed = self._parse_with_profile(
+            user_input, response, turn_kind_hint=turn_kind_hint,
+        )
         return _SemanticParseResult(
             parsed[:7],
             parsed[7] if len(parsed) >= 8 else [],
             parsed[8] if len(parsed) >= 9 else {},
+            extraction_status=getattr(parsed, "extraction_status", "completed"),
+            error_type=getattr(parsed, "error_type", ""),
         )
 
-    def _parse_with_profile(self, user_input: str, response: str):
+    def _parse_with_profile(self, user_input: str, response: str, turn_kind_hint: str = ""):
         """Extract semantic topics and evidence-grounded user profile claims."""
 
         # Durable graph evidence comes only from the authored input. If
         # assistant wording were folded into this graph, later recall and
         # associative thought could recycle Lumina's own claims as evidence.
-        kw_concepts = list(self._keyword_extract(user_input))
-        kw_relations = self._keyword_relations(kw_concepts)
-
         if not self._llm:
-            # Lexical fallback can suggest concepts but cannot reliably select
-            # a dominant semantic topic. Leave topic arbitration to a later
-            # stage instead of promoting the first surface token.
-            return kw_concepts, kw_relations, "", 0.3, "unclassified", "none", "", [], {}
+            # Without a semantic provider, lexical candidates are not a valid
+            # substitute for classification or evidence-grounded extraction.
+            return _SemanticParseResult(
+                ([], [], "", 0.3, "unclassified", "none", "", [], {}),
+                extraction_status="unavailable", error_type="llm_not_configured",
+            )
 
         try:
             prompt = _EXTRACTION_PROMPT.format(
                 user_input=user_input[:1200],
+                turn_kind_hint=(
+                    str(turn_kind_hint).strip().casefold()
+                    if str(turn_kind_hint or "").strip().casefold() in _TURN_KINDS
+                    else "uncertain"
+                ),
             )
             raw = self._llm(prompt)
             # Strip markdown fences
@@ -665,7 +672,12 @@ class SemanticExtractor:
             )
             topic_value = data.get("dominant_topic", "")
             topic = self._normalize_concept(topic_value)
-            turn_kind = str(data.get("turn_kind") or "").strip().casefold()
+            model_turn_kind = str(data.get("turn_kind") or "").strip().casefold()
+            trusted_turn_kind = str(turn_kind_hint or "").strip().casefold()
+            turn_kind = (
+                trusted_turn_kind if trusted_turn_kind in _TURN_KINDS
+                else model_turn_kind
+            )
             if turn_kind not in _TURN_KINDS:
                 turn_kind = "unclassified"
             goal_signal = str(data.get("goal_signal") or "none").strip().casefold()
@@ -702,8 +714,14 @@ class SemanticExtractor:
         except Exception as e:
             if getattr(e, "semantic_learning_deferred", False):
                 raise
-            logger.debug(f"[SemanticExtractor] LLM parse failed ({e}), using keywords")
-            return kw_concepts, kw_relations, "", 0.3, "unclassified", "none", "", [], {}
+            logger.warning(
+                "[SemanticExtractor] semantic parse failed (%s); durable extraction skipped",
+                type(e).__name__,
+            )
+            return _SemanticParseResult(
+                ([], [], "", 0.3, "unclassified", "none", "", [], {}),
+                extraction_status="failed", error_type=type(e).__name__,
+            )
 
     @staticmethod
     def _ground_uncertainty_signal(value, user_input: str) -> Dict[str, Any]:

@@ -138,6 +138,44 @@ def test_abstract_reasoning_clamps_bad_confidence_and_bounds_fields():
     assert result.analogy_confidence == 1.0
 
 
+def test_abstract_reasoning_accepts_contract_object_wrapped_in_provider_prose():
+    response = {
+        "core_concept": "causal evidence",
+        "components": ["source", "effect"],
+        "derived_insight": "An effect needs a linked source.",
+    }
+    llm = _LLM("Here is the requested analysis:\n" + json.dumps(response) + "\nEnd of analysis.")
+    engine = AbstractReasoningEngine(_Organism(), llm)
+
+    result = engine._llm_reason("user-1", "Why does causal evidence matter?", 0.8)
+
+    assert len(llm.calls) == 1
+    assert result is not None and result.method == "llm"
+    assert result.core_concept == "causal evidence"
+    assert result.json_parse_mode == "embedded_object"
+
+
+def test_abstract_reasoning_accepts_fenced_json_and_reports_strict_parse():
+    response = {"core_concept": "memory", "components": ["source", "retrieval"]}
+    llm = _LLM("```json\n" + json.dumps(response) + "\n```")
+    engine = AbstractReasoningEngine(_Organism(), llm)
+
+    result = engine._llm_reason("user-1", "How does memory retrieval work?", 0.8)
+
+    assert result is not None and result.method == "llm"
+    assert result.json_parse_mode == "strict_object"
+
+
+def test_abstract_reasoning_does_not_accept_truncated_embedded_json():
+    llm = _LLM('Analysis follows: {"core_concept": "unfinished", "components": [')
+    engine = AbstractReasoningEngine(_Organism(), llm)
+
+    result = engine._llm_reason("user-1", "Why does causal evidence matter?", 0.8)
+
+    assert result is not None and result.method == "failed"
+    assert result.reason_code == "JSONDecodeError"
+
+
 def test_invalid_single_call_output_is_not_replaced_by_keyword_heuristic():
     llm = _LLM("not json")
     engine = AbstractReasoningEngine(_Organism(), llm)

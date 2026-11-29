@@ -64,6 +64,60 @@ def test_semantic_learning_prompt_contains_user_input_but_not_assistant_response
     assert "Explain the cognitive memory architecture." in prompts[0]
     assert "ASSISTANT_ONLY_SECRET" not in prompts[0]
     assert "Lumina claims Fred prefers topic X" not in prompts[0]
+    assert "under 300 output tokens" in prompts[0]
+    assert "A request to explain, investigate, or discuss a subject is topic" in prompts[0]
+    assert "operational command" in prompts[0]
+    assert '"concepts":[{"name":"","evidence":"exact quote"}]' in prompts[0]
+
+
+def test_semantic_parse_failure_is_degraded_and_never_reported_as_completed_learning():
+    memory = Mock()
+
+    def truncated_provider(_prompt):
+        raise RuntimeError("semantic learning provider failed: output_token_limit_reached")
+
+    extractor = SemanticExtractor(semantic_memory=memory, llm_fn=truncated_provider)
+    receipt = extractor._extract(
+        "Repeat these three tokens exactly: cobalt, amber, ivory.",
+        "Cobalt, amber, ivory.",
+        None,
+        Mock(),
+        "user_topic",
+        "truncated-semantic-turn",
+        None,
+        "",
+    )
+
+    assert receipt["status"] == "degraded"
+    assert receipt["parse_status"] == "failed"
+    assert receipt["parse_error_type"] == "RuntimeError"
+    assert receipt["learning_status"] == "skipped_semantic_parse_failure"
+    assert receipt["concepts_parsed"] == 0
+    assert receipt["persistence_status"] == "not_needed"
+    memory.upsert_concept.assert_not_called()
+    memory.record_observation.assert_not_called()
+
+
+def test_upstream_topic_act_keeps_grounded_topic_when_model_labels_request_as_instruction():
+    message = "Explain why causal evidence matters."
+    payload = {
+        "turn_kind": "instruction",
+        "goal_signal": "topic_only",
+        "concepts": [{"name": "causal evidence", "evidence": "causal evidence"}],
+        "relations": [],
+        "profile_claims": [],
+        "dominant_topic": "causal evidence",
+        "cognitive_load": 0.3,
+    }
+    extractor = SemanticExtractor(
+        semantic_memory=Mock(), llm_fn=lambda _prompt: json.dumps(payload),
+    )
+
+    parsed = extractor._parse(message, "An explanation.", turn_kind_hint="topic")
+
+    assert parsed[2] == "causal evidence"
+    assert parsed[4] == "topic"
+    assert parsed.extraction_status == "completed"
 
 
 def test_profile_claim_extraction_is_multilingual_and_requires_verbatim_evidence():
@@ -624,6 +678,27 @@ def test_closed_world_report_route_is_forwarded_as_non_topic_learning_act():
         closed_world_report=False,
         explicit_profile_learning_opt_out=True,
     ) == "instruction"
+
+
+def test_cross_lingual_semantic_act_is_used_only_when_upstream_confident():
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+    ) == "topic"
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=True,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+    ) == "retrieval"
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+    ) == ""
 
 
 def test_response_revision_route_skips_reclassifying_an_instruction_as_a_topic():

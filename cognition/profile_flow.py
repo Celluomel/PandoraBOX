@@ -254,6 +254,88 @@ _COMMUNICATIVE_POSTURE_EXAMPLES = {
 }
 _COMMUNICATIVE_POSTURE_MIN_SIMILARITY = 0.62
 _COMMUNICATIVE_POSTURE_MIN_MARGIN = 0.025
+_SEMANTIC_TURN_KIND_EXAMPLES = {
+    "topic": (
+        "Explain why causal evidence matters in a cognitive audit.",
+        "Quelles sont les causes de cette variation et que signifie le résultat ?",
+        "Erkläre, warum kausale Belege für eine Analyse wichtig sind.",
+        "¿Por qué es importante esta evidencia para entender el resultado?",
+        "What does the cognitive harness mean?",
+        "Define the main function of the semantic extractor.",
+        "What is the relationship between memory and goals?",
+        "Que signifie le harnais cognitif ?",
+        "Was bedeutet der kognitive Lernrahmen?",
+    ),
+    "instruction": (
+        "Please repeat exactly these three tokens.",
+        "Redémarre Lumina avec le script contrôlé.",
+        "Schließe jetzt das Programm und speichere die Datei.",
+        "Move the robot toward the TV now.",
+        "Could you move the hexapod to the television?",
+        "Déplace le robot vers la télévision.",
+    ),
+    "social": (
+        "Hello, how are you doing today?",
+        "Bonjour Lumina, comment vas-tu aujourd’hui ?",
+        "Guten Morgen, wie geht es dir heute?",
+        "Good evening, nice to see you.",
+    ),
+    "retrieval": (
+        "What did I ask you in our previous conversation?",
+        "Que t’ai-je demandé tout à l’heure ?",
+        "Was habe ich dich zuvor gefragt?",
+        "What did you say about causal evidence earlier?",
+    ),
+    "feedback": (
+        "That answer is wrong; check the evidence again.",
+        "Je ne suis pas convaincu par ta réponse, vérifie-la.",
+        "Diese Antwort ist falsch; überprüfe die Belege erneut.",
+        "I disagree with that conclusion.",
+    ),
+    "decision": (
+        "Which of these two options should I choose?",
+        "Dois-je prendre la voiture ou marcher ?",
+        "Welche der beiden Möglichkeiten soll ich wählen?",
+        "Should I drive or walk to the car wash?",
+    ),
+    "self_report": (
+        "How are you feeling right now?",
+        "Quelles émotions sont actives en toi maintenant ?",
+        "Wie fühlst du dich gerade?",
+        "What are you thinking about?",
+    ),
+}
+_SEMANTIC_TURN_KIND_MIN_SIMILARITY = 0.62
+_SEMANTIC_TURN_KIND_MIN_MARGIN = 0.03
+
+
+def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "") -> dict[str, Any]:
+    """Return a conservative, inspectable act route from semantic centroid scores."""
+    ranked = sorted(
+        ((str(kind), float(score)) for kind, score in scores.items()),
+        key=lambda item: item[1], reverse=True,
+    )
+    if len(ranked) < 2:
+        return {"status": "unavailable", "kind": "uncertain"}
+    top_kind, top_score = ranked[0]
+    margin = top_score - ranked[1][1]
+    classified = bool(
+        top_kind in _SEMANTIC_TURN_KIND_EXAMPLES
+        and top_score >= _SEMANTIC_TURN_KIND_MIN_SIMILARITY
+        and margin >= _SEMANTIC_TURN_KIND_MIN_MARGIN
+    )
+    return {
+        "status": "classified" if classified else "uncertain",
+        "kind": top_kind if classified else "uncertain",
+        "top_similarity": round(top_score, 4),
+        "margin": round(margin, 4),
+        "scores": {kind: round(score, 4) for kind, score in ranked},
+        "source": "cross_lingual_semantic_centroid",
+        "embedding_space": str(embedding_space or "")[:160],
+        "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
+    }
+
+
 _RESPONSE_FORMAT_REVISION_EXAMPLES = (
     "Restate the answer you just gave in a shorter form.",
     "Give me a concise version of your previous answer.",
@@ -374,6 +456,11 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 *_RESPONSE_FORMAT_REVISION_EXAMPLES,
                 *_RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
                 *_FUTURE_RESPONSE_STYLE_EXAMPLES,
+                *(
+                    example
+                    for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values()
+                    for example in examples
+                ),
                 *(texts[index] for index in active_indices),
             ])
             import numpy as np
@@ -398,12 +485,16 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             response_format_revision_count = len(_RESPONSE_FORMAT_REVISION_EXAMPLES)
             response_acknowledgment_count = len(_RESPONSE_ACKNOWLEDGMENT_EXAMPLES)
             future_response_style_count = len(_FUTURE_RESPONSE_STYLE_EXAMPLES)
+            semantic_turn_kind_count = sum(
+                len(examples) for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values()
+            )
             expected_rows = (
                 prototype_count + category_example_count + uncertainty_positive_count
                 + uncertainty_negative_count + commitment_positive_count
                 + commitment_negative_count + posture_example_count
                 + response_format_revision_count + response_acknowledgment_count
-                + future_response_style_count + len(active_indices)
+                + future_response_style_count + semantic_turn_kind_count
+                + len(active_indices)
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
                 raise ValueError("memory/profile router received invalid embeddings")
@@ -478,6 +569,14 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             future_response_style /= max(
                 float(np.linalg.norm(future_response_style)), 1e-12
             )
+            semantic_turn_kind_offset = future_style_end
+            semantic_turn_kind_centroids = {}
+            for kind, examples in _SEMANTIC_TURN_KIND_EXAMPLES.items():
+                kind_end = semantic_turn_kind_offset + len(examples)
+                center = normalized[semantic_turn_kind_offset:kind_end].mean(axis=0)
+                center /= max(float(np.linalg.norm(center)), 1e-12)
+                semantic_turn_kind_centroids[kind] = center
+                semantic_turn_kind_offset = kind_end
             actual_space = str(space_id)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("memory/profile thresholds require Nomic v1.5")
@@ -488,21 +587,23 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     uncertainty_positive, uncertainty_negative,
                     commitment_positive, commitment_negative, posture_centroids,
                     response_format_revision, response_acknowledgment,
-                    future_response_style,
+                    future_response_style, semantic_turn_kind_centroids,
                 )
             queries = normalized[
                 prototype_count + category_example_count
                 + uncertainty_positive_count + uncertainty_negative_count
                 + commitment_positive_count + commitment_negative_count
                 + posture_example_count + response_format_revision_count
-                + response_acknowledgment_count + future_response_style_count:
+                + response_acknowledgment_count + future_response_style_count
+                + semantic_turn_kind_count:
             ]
         else:
             (profile, history, general, last_user_question, other_history_target,
              category_centroids, uncertainty_positive,
              uncertainty_negative, commitment_positive, commitment_negative,
              posture_centroids, response_format_revision,
-             response_acknowledgment, future_response_style) = cached
+             response_acknowledgment, future_response_style,
+             semantic_turn_kind_centroids) = cached
             vectors, actual_space = encoder([texts[index] for index in active_indices])
             import numpy as np
             queries = np.asarray(vectors, dtype="float64")
@@ -587,6 +688,13 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "embedding_space": actual_space,
                 "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
             }
+            semantic_turn_kind_scores = {
+                kind: float(query @ center)
+                for kind, center in semantic_turn_kind_centroids.items()
+            }
+            semantic_turn_kind = _semantic_turn_kind_route(
+                semantic_turn_kind_scores, embedding_space=actual_space,
+            )
             response_revision_score = float(query @ response_format_revision)
             response_ack_score = float(query @ response_acknowledgment)
             future_style_score = float(query @ future_response_style)
@@ -628,6 +736,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "score_semantics": "uncalibrated Nomic v1.5 cosine routing score; not a probability",
                 "embedding_space": actual_space,
                 "communicative_posture": communicative_posture,
+                "semantic_turn_kind": semantic_turn_kind,
                 "response_format_revision": response_format_revision_candidate,
                 "response_format_revision_similarity": round(response_revision_score, 4),
                 "response_format_revision_competitor_similarity": round(

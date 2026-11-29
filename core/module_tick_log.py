@@ -91,6 +91,7 @@ def summarize_output(value: Any) -> dict[str, Any]:
             "cag_status", "workspace_status", "durability", "organism_sync",
             "event_status",
             "affect_status", "tension_status", "curiosity_status",
+            "json_parse_mode",
         }
         receipt_numeric_fields = {
             "cycle", "goal_plans_synchronized", "goal_plans_scheduled",
