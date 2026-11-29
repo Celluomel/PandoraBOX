@@ -1114,7 +1114,7 @@ def test_source_backed_deterministic_planner_answer_skips_uninformative_llm_revi
     assert _should_schedule_semantic_review_post_response(
         response_present=True,
         generation_failed=False,
-        source_recall_attempt=False,
+        explicit_memory_recall=False,
         deterministic_affect_report=False,
         deterministic_planner_answer=True,
         peer_name=None,
@@ -1123,7 +1123,7 @@ def test_source_backed_deterministic_planner_answer_skips_uninformative_llm_revi
     assert _should_schedule_semantic_review_post_response(
         response_present=True,
         generation_failed=False,
-        source_recall_attempt=False,
+        explicit_memory_recall=False,
         deterministic_affect_report=False,
         deterministic_planner_answer=False,
         peer_name=None,
@@ -1135,7 +1135,7 @@ def test_affect_integration_answer_gets_only_post_response_advisory_review():
     common = dict(
         response_present=True,
         generation_failed=False,
-        source_recall_attempt=False,
+        explicit_memory_recall=False,
         deterministic_affect_report=False,
         deterministic_planner_answer=False,
         peer_name=None,
@@ -1156,6 +1156,13 @@ def test_affect_integration_answer_gets_only_post_response_advisory_review():
     assert _should_schedule_semantic_review_post_response(
         **{**common, "deterministic_affect_report": True},
         affect_self_integration_query=True,
+    ) is False
+    assert _should_schedule_semantic_review_post_response(
+        **{
+            **common,
+            "explicit_memory_recall": True,
+            "state_signaled_depth_turn": True,
+        },
     ) is False
 
 

@@ -489,6 +489,46 @@ def test_upstream_turn_kind_is_forwarded_without_disabling_topic_learning():
     assert update_profile.call_args.kwargs["learn_semantic_profile"] is False
 
 
+def test_unclassified_turn_does_not_promote_lexical_words_into_semantic_profile():
+    organism = _organism_stub()
+
+    with patch(
+        "cognition.profile_flow.update_behavioral_user_profile",
+        return_value={"status": "updated", "changed": True, "persisted": True},
+    ) as update_profile:
+        CognitiveOrganism._post_interaction(
+            organism,
+            user_input="Repeat these three tokens exactly: cobalt, amber, ivory.",
+            response="cobalt, amber, ivory.",
+            cycle_data={"emo_values": {}},
+            decision=None,
+            turn_id="unclassified-profile-turn",
+            semantic_turn_kind_hint="unclassified",
+        )
+
+    assert update_profile.call_args.kwargs["learn_semantic_profile"] is False
+
+
+def test_only_typed_topic_or_decision_turns_enable_semantic_profile_learning():
+    for turn_kind in ("topic", "decision"):
+        organism = _organism_stub()
+        with patch(
+            "cognition.profile_flow.update_behavioral_user_profile",
+            return_value={"status": "updated", "changed": True, "persisted": True},
+        ) as update_profile:
+            CognitiveOrganism._post_interaction(
+                organism,
+                user_input="A semantically classified input.",
+                response="A response.",
+                cycle_data={"emo_values": {}},
+                decision=None,
+                turn_id=f"{turn_kind}-profile-turn",
+                semantic_turn_kind_hint=turn_kind,
+            )
+
+        assert update_profile.call_args.kwargs["learn_semantic_profile"] is True
+
+
 def test_affect_self_report_uses_upstream_act_without_auxiliary_extraction_call():
     llm_fn = Mock(side_effect=AssertionError("self-report act is already classified"))
     extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=llm_fn)

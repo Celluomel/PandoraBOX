@@ -1952,9 +1952,15 @@ class CognitiveOrganism:
                 response=response,
                 emotion=self._read_emotion_state(),
                 human_interaction=human_interaction,
+                # The WorldModel topic/profile extractor is lexical. It may
+                # update semantic profile fields only after an upstream
+                # semantic contract has positively classified this turn as
+                # a topic or decision. A missing/unclassified hint is not
+                # evidence of a topic; defaulting it to True promoted words
+                # from control prompts and greetings into the user profile.
                 learn_semantic_profile=(
-                    str(semantic_turn_kind_hint or "").casefold()
-                    not in {"retrieval", "social", "self_report", "instruction", "feedback", "other"}
+                    str(semantic_turn_kind_hint or "").strip().casefold()
+                    in {"topic", "decision"}
                 ),
             )
         except Exception as exc:

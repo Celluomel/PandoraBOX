@@ -717,7 +717,7 @@ def _should_schedule_semantic_review_post_response(
     *,
     response_present: bool,
     generation_failed: bool,
-    source_recall_attempt: bool,
+    explicit_memory_recall: bool,
     deterministic_affect_report: bool,
     deterministic_planner_answer: bool,
     peer_name: str | None,
@@ -729,7 +729,12 @@ def _should_schedule_semantic_review_post_response(
     return bool(
         response_present
         and not generation_failed
-        and not source_recall_attempt
+        # The memory-recall route already owns source selection and its
+        # evidence boundary. Its generated answer is based on those retrieved
+        # records; this generic reviewer receives no memory source payload and
+        # would mark a correct recall as unsupported while adding another LLM
+        # call. Do not schedule it for any explicitly routed recall turn.
+        and not explicit_memory_recall
         and not deterministic_affect_report
         and not deterministic_planner_answer
         and not peer_name
@@ -6974,7 +6979,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _semantic_review_post_response = _should_schedule_semantic_review_post_response(
                 response_present=bool(raw_response.strip()),
                 generation_failed=_generation_failed,
-                source_recall_attempt=_source_recall_attempt,
+                explicit_memory_recall=bool(_explicit_memory_recall),
                 deterministic_affect_report=_deterministic_affect_report,
                 deterministic_planner_answer=bool(
                     _factual_plan_query and str(_deterministic_response or "").strip()
