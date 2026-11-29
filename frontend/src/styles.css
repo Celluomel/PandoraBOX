@@ -33,6 +33,10 @@
 .camera-face-labels{display:none}.camera-face-box{position:absolute;z-index:5;border:3px solid #67dc72;pointer-events:none;box-sizing:border-box}.camera-face-box span{position:absolute;left:-3px;top:-30px;background:#67dc72;color:#102015;padding:3px 8px;font-size:16px;font-weight:700;line-height:1.2;white-space:nowrap;text-shadow:none}.camera-face-box span:empty{display:none}
 @media(max-width:540px){.camera-face-box{border-width:2px}.camera-face-box span{top:-21px;padding:2px 5px;font-size:11px}}
 .camera-face-labels span{font-size:16px;font-weight:600;padding:7px 10px}.camera-face-labels{bottom:16px}
+/* Keep the primary language selector reachable when the desktop toolbar no longer fits. */
+.language-control select{min-width:62px}
+.language-control[aria-busy=true] select{opacity:.7}
+@media(max-width:900px){.topbar{padding-right:12px}.brand-symbol{width:48px}.brand{padding-left:8px}.connection{margin-left:14px}.header-actions{gap:4px}.header-actions .icon-button{width:36px;height:38px}.session-label{display:none}.language-control{flex:none}.language-control select{min-width:58px}}
 @media(max-width:540px){.camera-face-labels{bottom:8px}.camera-face-labels span{font-size:11px;padding:4px 6px}}
 .organism-stage{z-index:1}.camera-orb{left:50%;right:auto;top:50%;width:min(78%,520px);height:auto;aspect-ratio:1;transform:translate(-50%,-50%);z-index:2;background:#10191545;box-shadow:0 0 0 9px #8fd1b512,0 0 58px #70c6a41a}.camera-orb img{opacity:.30}.camera-orb-label{top:7%;font-size:11px;background:#15231db8}.camera-face-labels{z-index:4}
 @media(max-width:800px){.camera-orb{left:50%;top:50%;width:min(78%,300px);height:auto}}

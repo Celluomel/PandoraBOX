@@ -761,6 +761,7 @@ def _should_schedule_semantic_review_post_response(
     deterministic_planner_answer: bool,
     peer_name: str | None,
     state_signaled_depth_turn: bool,
+    deterministic_answer: bool = False,
     affect_self_integration_query: bool = False,
     affect_self_evidence_query: bool = False,
 ) -> bool:
@@ -776,6 +777,10 @@ def _should_schedule_semantic_review_post_response(
         and not explicit_memory_recall
         and not deterministic_affect_report
         and not deterministic_planner_answer
+        # A direct evidence/source projection has already applied its own
+        # source boundary. The generic reviewer has no additional evidence
+        # payload and previously spent an LLM call to re-review that answer.
+        and not deterministic_answer
         and not peer_name
         and (
             state_signaled_depth_turn
@@ -7267,6 +7272,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     or _goal_means_followup
                     or displayed_cognitive_trace is not None
                 ),
+                deterministic_answer=_answer_origin_stage == "deterministic_reasoning",
                 affect_self_integration_query=_affect_self_integration_query,
                 affect_self_evidence_query=_affect_self_evidence_query,
             )

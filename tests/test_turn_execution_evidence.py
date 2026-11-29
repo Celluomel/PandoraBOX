@@ -1283,6 +1283,24 @@ def test_source_backed_deterministic_planner_answer_skips_uninformative_llm_revi
     ) is True
 
 
+def test_direct_deterministic_answer_skips_generic_post_response_review():
+    common = dict(
+        response_present=True,
+        generation_failed=False,
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        deterministic_planner_answer=False,
+        peer_name=None,
+        state_signaled_depth_turn=True,
+    )
+    assert _should_schedule_semantic_review_post_response(
+        **common, deterministic_answer=True,
+    ) is False
+    assert _should_schedule_semantic_review_post_response(
+        **common, deterministic_answer=False,
+    ) is True
+
+
 def test_affect_integration_answer_gets_only_post_response_advisory_review():
     common = dict(
         response_present=True,
