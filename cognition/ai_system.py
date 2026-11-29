@@ -867,7 +867,12 @@ class EnhancedLLM:
             else:
                 self._repetition_boost = max(0.0, self._repetition_boost - 0.05)
 
-    def get_response(self, messages: List[Dict], temperature: float = 0.7, max_tokens: int = 1000) -> str:
+    def get_response(
+        self, messages: List[Dict], temperature: float = 0.7,
+        max_tokens: int = 1000, *, _audit_origin: str = "",
+        _audit_execution_id: str = "", _audit_cycle_id: str = "",
+        _audit_operation: str = "",
+    ) -> str:
         if not self.client:
             raise LLMError("Ollama not initialized")
         effective_temp = min(1.0, temperature + self._repetition_boost)
@@ -2491,7 +2496,12 @@ class ExternalLLMAdapter:
         self._recent_responses: List[str] = []
         self._repetition_boost: float = 0.0
 
-    def get_response(self, messages: List[Dict], temperature: float = 0.7, max_tokens: int = 1000) -> str:
+    def get_response(
+        self, messages: List[Dict], temperature: float = 0.7,
+        max_tokens: int = 1000, *, _audit_origin: str = "",
+        _audit_execution_id: str = "", _audit_cycle_id: str = "",
+        _audit_operation: str = "",
+    ) -> str:
         """
         Convert messages list → (prompt, system_prompt) and call the external fn.
 
@@ -2512,6 +2522,10 @@ class ExternalLLMAdapter:
                     user, system,
                     temperature=temperature,
                     max_tokens=max_tokens,
+                    _audit_origin=_audit_origin,
+                    _audit_execution_id=_audit_execution_id,
+                    _audit_cycle_id=_audit_cycle_id,
+                    _audit_operation=_audit_operation,
                 )
             else:
                 result = self._fn(

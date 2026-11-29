@@ -44,6 +44,7 @@ For async handlers, wrap with asyncio.create_task().
 """
 
 import logging
+import math
 import threading
 import time
 import uuid
@@ -246,25 +247,35 @@ def wire_cognitive_bus(organism: Any, bus: CognitiveEventBus) -> None:
             CURIOSITY_PEAKED: ("pressure", "salience"),
             LIFE_EVENT_RECORDED: ("significance", "salience"),
         }
-        value = 0.45
+        value = None
         for key in intensity_keys.get(event.event_type, ("salience",)):
             try:
                 raw = float(event.payload[key])
+                if not math.isfinite(raw):
+                    continue
                 if event.event_type == ENERGY_CRITICAL and key == "level":
                     value = 1.0 - raw / 100.0 if raw > 1.0 else 1.0 - raw
                 elif key == "amount":
-                    value = min(1.0, max(value, raw * 2.5))
+                    value = min(1.0, max(0.0, raw * 2.5))
                 else:
                     value = raw
                 break
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError, OverflowError):
                 continue
+        if value is None:
+            event.payload["affect_outcome"] = {
+                "status": "missing_salience",
+                "required_fields": list(intensity_keys.get(event.event_type, ("salience",))),
+            }
+            return
         value = max(0.0, min(1.0, value))
         try:
             event.payload["affect_outcome"] = apply_event(
                 event.event_type, intensity=value, source=event.source,
                 context=event.payload,
                 turn_id=str(event.payload.get("turn_id") or ""),
+                cycle_id=str(event.payload.get("cycle_id") or ""),
+                source_event_id=event.event_id,
             )
         except Exception as exc:
             event.payload["affect_outcome"] = {

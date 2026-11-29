@@ -187,9 +187,12 @@ class NarrativeCompression:
             clusters  = self._cluster(chapters)
             new_themes: List[IdentityTheme] = []
 
-            for cluster_ids in clusters:
+            for synthesis_index, cluster_ids in enumerate(clusters):
                 cluster = [chapters[i] for i in cluster_ids]
-                theme   = self._synthesise_theme(cluster)
+                theme   = self._synthesise_theme(
+                    cluster, cycle_id=slow_cycle,
+                    synthesis_index=synthesis_index,
+                )
                 if not theme: continue
                 sig = max(getattr(c,'significance',0.5) for c in cluster)
                 new_themes.append(IdentityTheme(
@@ -296,7 +299,9 @@ class NarrativeCompression:
 
         return clusters
 
-    def _synthesise_theme(self, chapters: list) -> Optional[str]:
+    def _synthesise_theme(
+        self, chapters: list, *, cycle_id: int = 0, synthesis_index: int = 0,
+    ) -> Optional[str]:
         titles = [getattr(c,'title','') for c in chapters[:5]]
         descs  = [getattr(c,'description','') for c in chapters[:3]]
         prompt = (
@@ -321,6 +326,13 @@ class NarrativeCompression:
                     res = self._ai.llm.get_response(
                         messages=[{"role":"user","content":prompt}],
                         max_tokens=50, temperature=0.6,
+                        _audit_origin="cognition.narrative_compression._synthesise_theme",
+                        _audit_execution_id=(
+                            f"narrative-compression-{int(cycle_id)}-"
+                            f"{int(synthesis_index)}"
+                        ),
+                        _audit_cycle_id=str(int(cycle_id)) if cycle_id else "",
+                        _audit_operation="narrative_theme_synthesis",
                     ) or ""
             return res.strip()[:200] or None
         except Exception as e:

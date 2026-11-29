@@ -1879,6 +1879,7 @@ class CognitiveOrganism:
                     elif isinstance(coherence, (int, float)) and coherence > 0.8:
                         self.event_bus.emit(IDENTITY_AFFIRMED, {
                             "coherence": coherence,
+                            "significance": min(1.0, max(0.0, (coherence - 0.8) / 0.2)),
                         }, source="self_concept")
         except Exception:
             pass

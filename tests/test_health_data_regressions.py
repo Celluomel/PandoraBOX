@@ -18,6 +18,7 @@ with patch.dict(sys.modules, {'cognition': package}):
     from cognition.cognitive_audit_engine import (
         AuditState, CognitiveAuditEngine, SignalSnapshot, SIGNAL_TARGETS,
     )
+    from cognition.ai_system import ExternalLLMAdapter
     from cognition.narrative_compression import NarrativeCompression
     from cognition.temporal_projection import TemporalProjection, PathProjection
 
@@ -447,10 +448,50 @@ class HealthDataTests(unittest.TestCase):
         scheduler = ModuleType('core.llm_scheduler')
         scheduler.llm_scheduler = NS(sync_slot=Mock(return_value=nullcontext(True)))
         with patch.dict(sys.modules, {'core.llm_scheduler': scheduler}):
-            self.assertEqual(engine._synthesise_theme([NS(title='t', description='d')]),
+            self.assertEqual(engine._synthesise_theme(
+                [NS(title='t', description='d')], cycle_id=80, synthesis_index=2,
+            ),
                              'I learn.')
         engine._ai.llm.get_response.assert_called_once()
+        call = engine._ai.llm.get_response.call_args.kwargs
+        self.assertEqual(call['messages'][0]['role'], 'user')
+        self.assertIn('Synthesise ONE sentence', call['messages'][0]['content'])
+        self.assertEqual(call['max_tokens'], 50)
+        self.assertEqual(call['temperature'], 0.6)
+        self.assertEqual(call['_audit_origin'],
+                         'cognition.narrative_compression._synthesise_theme')
+        self.assertEqual(call['_audit_execution_id'], 'narrative-compression-80-2')
+        self.assertEqual(call['_audit_cycle_id'], '80')
+        self.assertEqual(call['_audit_operation'], 'narrative_theme_synthesis')
         engine._ai.get_response.assert_not_called()
+
+    def test_external_llm_adapter_forwards_cognitive_audit_provenance(self):
+        calls = {}
+
+        class Manager:
+            def generate_bare(self, prompt, system_prompt=None, **kwargs):
+                calls.update(prompt=prompt, system=system_prompt, kwargs=kwargs)
+                return 'theme result'
+
+        adapter = ExternalLLMAdapter(Manager().generate_bare, 'test-model')
+        result = adapter.get_response(
+            [{'role': 'system', 'content': 'system'},
+             {'role': 'user', 'content': 'prompt'}],
+            _audit_origin='cognition.narrative_compression._synthesise_theme',
+            _audit_execution_id='narrative-compression-80-2',
+            _audit_cycle_id='80',
+            _audit_operation='narrative_theme_synthesis',
+        )
+
+        self.assertEqual(result, 'theme result')
+        self.assertEqual(calls['prompt'], 'prompt')
+        self.assertEqual(calls['system'], 'system')
+        self.assertEqual(calls['kwargs']['_audit_origin'],
+                         'cognition.narrative_compression._synthesise_theme')
+        self.assertEqual(calls['kwargs']['_audit_execution_id'],
+                         'narrative-compression-80-2')
+        self.assertEqual(calls['kwargs']['_audit_cycle_id'], '80')
+        self.assertEqual(calls['kwargs']['_audit_operation'], 'narrative_theme_synthesis')
 
     def test_streaming_deliberation_precedes_prompt_build(self):
         tree = ast.parse((ROOT / 'cognition/persona_bridge.py').read_text(encoding='utf-8'))

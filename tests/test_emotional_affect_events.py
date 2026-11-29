@@ -38,6 +38,7 @@ CognitiveEventBus = _event_bus.CognitiveEventBus
 CONTRADICTION_DETECTED = _event_bus.CONTRADICTION_DETECTED
 DRIVE_SATISFIED = _event_bus.DRIVE_SATISFIED
 TENSION_RELEASED = _event_bus.TENSION_RELEASED
+IDENTITY_AFFIRMED = _event_bus.IDENTITY_AFFIRMED
 wire_cognitive_bus = _event_bus.wire_cognitive_bus
 
 
@@ -249,6 +250,62 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertEqual(
                 bus.recent(1)[0].payload["affect_outcome"]["status"], "already_counted"
             )
+
+    def test_event_bus_does_not_invent_default_affect_salience(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            before = state.get_current_values()
+            organism = NS(ai_system=NS(emotional_state=state))
+            bus = CognitiveEventBus()
+            wire_cognitive_bus(organism, bus)
+
+            event, _ = bus.emit_with_receipt(
+                IDENTITY_AFFIRMED, {"coherence": 0.9}, source="test",
+            )
+
+            self.assertEqual(event.payload["affect_outcome"]["status"], "missing_salience")
+            self.assertEqual(state.get_current_values(), before)
+            self.assertEqual(state.get_recent_affect_events(), [])
+
+    def test_identity_affirmation_uses_explicit_measured_significance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            before = state.get_current_values()
+            organism = NS(ai_system=NS(emotional_state=state))
+            bus = CognitiveEventBus()
+            wire_cognitive_bus(organism, bus)
+
+            event, _ = bus.emit_with_receipt(
+                IDENTITY_AFFIRMED,
+                {"coherence": 0.9, "significance": 0.5, "cycle_id": 92},
+                source="self_concept",
+            )
+
+            after = state.get_current_values()
+            self.assertEqual(event.payload["affect_outcome"]["status"], "applied")
+            self.assertGreater(after["warmth"], before["warmth"])
+            receipt = state.get_recent_affect_events(1)[0]
+            self.assertEqual(receipt["intensity"], 0.5)
+            self.assertEqual(receipt["source_event_id"], event.event_id)
+            self.assertEqual(receipt["cycle_id"], "92")
+
+    def test_affect_receipt_keeps_originating_event_and_cycle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            organism = NS(ai_system=NS(emotional_state=state))
+            bus = CognitiveEventBus()
+            wire_cognitive_bus(organism, bus)
+
+            event, _ = bus.emit_with_receipt(
+                CONTRADICTION_DETECTED,
+                {"pressure": 0.8, "turn_id": "turn-44", "cycle_id": 91},
+                source="test",
+            )
+
+            receipt = state.get_recent_affect_events(1)[0]
+            self.assertEqual(receipt["turn_id"], "turn-44")
+            self.assertEqual(receipt["cycle_id"], "91")
+            self.assertEqual(receipt["source_event_id"], event.event_id)
 
     def test_contradiction_receipt_reports_each_downstream_handler_return(self):
         tension_calls = []

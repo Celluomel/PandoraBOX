@@ -395,6 +395,8 @@ class EmotionalStateManager:
         source: str = "cognitive_event",
         context: Optional[Dict[str, Any]] = None,
         turn_id: str = "",
+        cycle_id: str = "",
+        source_event_id: str = "",
     ) -> Dict[str, Any]:
         """Apply a persistent, intensity-scaled affective response to an
         internal event and retain its causal trace for introspection.
@@ -453,6 +455,7 @@ class EmotionalStateManager:
             receipt = self._append_affect_event(
                 event_name, source or "cognitive_event", scale, changes,
                 cause_context, timestamp=now, turn_id=turn_id,
+                cycle_id=cycle_id, source_event_id=source_event_id,
             )
             self._save()
             return {"status": "applied", **receipt}
@@ -951,6 +954,8 @@ class EmotionalStateManager:
         timestamp: Optional[float] = None,
         baseline_changes: Optional[Dict[str, float]] = None,
         turn_id: str = "",
+        cycle_id: str = "",
+        source_event_id: str = "",
     ) -> Dict[str, Any]:
         """Append a bounded, non-free-text receipt for an affect mutation."""
         safe_changes = {}
@@ -1002,6 +1007,10 @@ class EmotionalStateManager:
             "baseline_changes": safe_baseline_changes,
             "cause_context": safe_context,
             "turn_id": re.sub(r"[^a-zA-Z0-9_-]", "_", str(turn_id or "").strip())[:96] or None,
+            "cycle_id": re.sub(r"[^a-zA-Z0-9_-]", "_", str(cycle_id or "").strip())[:96] or None,
+            "source_event_id": re.sub(
+                r"[^a-zA-Z0-9_.:-]", "_", str(source_event_id or "").strip()
+            )[:128] or None,
         }
         self._recent_affect_events.append(receipt)
         self._recent_affect_events = self._recent_affect_events[-20:]

@@ -2,7 +2,7 @@
 import threading
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cognition.introspective_observer import IntrospectiveObserver
 from cognition.counterfactual_simulator import CounterfactualSimulator
@@ -478,7 +478,7 @@ class AsyncCognitiveTickTests(unittest.TestCase):
         identity._save = lambda: False
         engine._organism = SimpleNamespace(narrative_identity=identity)
         engine._cluster = lambda _: [[0, 1]]
-        engine._synthesise_theme = lambda _: "A coherent identity theme."
+        engine._synthesise_theme = lambda _, **kwargs: "A coherent identity theme."
         engine._save = lambda: True
 
         outcome = engine._run(COMPRESS_EVERY_N)
@@ -487,6 +487,31 @@ class AsyncCognitiveTickTests(unittest.TestCase):
         self.assertEqual(outcome["outcome_status"], "failed")
         self.assertEqual(len(identity.life_story), len(chapters))
         self.assertEqual(identity._current_arc, "")
+
+    def test_narrative_theme_synthesis_receives_its_origin_cycle(self):
+        engine = NarrativeCompression.__new__(NarrativeCompression)
+        engine._lock = threading.Lock()
+        engine._themes = []
+        engine._last_attempt_cycle = None
+        engine._last_error = ""
+        chapters = [SimpleNamespace(
+            significance=0.8, title=f"chapter {i}", description="identity",
+            scope="global_internal",
+        ) for i in range(10)]
+        identity = SimpleNamespace(
+            life_story=chapters, _current_arc="", _save=lambda: True,
+        )
+        engine._organism = SimpleNamespace(narrative_identity=identity)
+        engine._cluster = lambda _: [[0, 1]]
+        engine._synthesise_theme = Mock(return_value="A coherent identity theme.")
+        engine._save = Mock(return_value=True)
+
+        outcome = engine._run(160)
+
+        self.assertEqual(outcome["outcome_status"], "completed")
+        engine._synthesise_theme.assert_called_once_with(
+            chapters[:2], cycle_id=160, synthesis_index=0,
+        )
 
     def test_cognitive_immune_check_tick_is_single_flight_and_receipted(self):
         immune = CognitiveImmuneSystem.__new__(CognitiveImmuneSystem)
