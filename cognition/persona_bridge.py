@@ -3882,6 +3882,8 @@ class PersonaBridge:
             output={
                 "type": "memory_profile_intent_receipt",
                 "intent": _memory_profile_intent.get("intent"),
+                "profile_subject": _memory_profile_intent.get("profile_subject"),
+                "profile_query_shape": _memory_profile_intent.get("profile_query_shape"),
                 "communicative_posture": _memory_profile_intent.get("communicative_posture"),
                 "semantic_turn_kind": _memory_profile_intent.get("semantic_turn_kind"),
                 "embedding_space": _memory_profile_intent.get("embedding_space"),
@@ -3960,6 +3962,7 @@ class PersonaBridge:
         _explicit_profile_opt_out = has_explicit_profile_learning_opt_out(effective_input)
         _explicit_named_profile_query = (
             _memory_profile_intent.get("intent") == "profile_lookup"
+            and (_memory_profile_intent.get("profile_subject") or {}).get("subject") == "user"
             and not _explicit_memory_recall
             and not bool(peer_name)
         )
@@ -5579,12 +5582,24 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _profile_answer = render_explicit_profile_facts(
                     _named_profile_facts, effective_input,
                     requested_categories=_requested_profile_categories,
+                    query_shape=str(
+                        (_memory_profile_intent.get("profile_query_shape") or {}).get("shape")
+                        or "uncertain"
+                    ),
                 )
                 _deterministic_response = str(_profile_answer.get("answer") or "")
+                _selected_profile_refs = set(_profile_answer.get("selected_refs") or [])
                 _profile_fact_refs = sorted({
                     str(item.get("source_sha256") or "")
                     for item in _named_profile_facts
                     if isinstance(item, dict) and item.get("source_sha256")
+                    and (
+                        str(
+                            (_memory_profile_intent.get("profile_query_shape") or {}).get("shape")
+                            or "uncertain"
+                        ) == "broad_summary"
+                        or str(item.get("source_sha256") or "") in _selected_profile_refs
+                    )
                     and (
                         _requested_profile_categories is None
                         or item.get("category") in _requested_profile_categories
@@ -5595,12 +5610,22 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "captured" if _profile_fact_refs else "empty",
                     "Read only UserManager values with a user-origin provenance receipt; legacy and behavioral-model entries are excluded.",
                     output={
+                        "type": "named_profile_fact_selection_receipt",
                         "source": "named_user_manager_profile",
                         "fact_count": int(_profile_answer.get("fact_count") or 0),
                         "categories": _profile_answer.get("categories") or [],
                         "scope": str(_profile_fact_scope.get("scope") or "all"),
                         "scope_status": str(_profile_fact_scope.get("status") or "unavailable"),
                         "scope_scores": _profile_fact_scope.get("scores") or {},
+                        "query_shape": str(
+                            (_memory_profile_intent.get("profile_query_shape") or {}).get("shape")
+                            or "uncertain"
+                        ),
+                        "match_status": str(_profile_answer.get("match_status") or "unverified"),
+                        "match_similarity": _profile_answer.get("top_similarity"),
+                        "match_margin": _profile_answer.get("match_margin"),
+                        "selected_fact_count": int(_profile_answer.get("fact_count") or 0),
+                        "source_ref_count": len(_profile_fact_refs),
                         "fact_refs": _profile_fact_refs,
                         "profile_provenance_summary": user_manager.profile_provenance_summary_for(user_id),
                     },
@@ -5612,11 +5637,22 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     str(_profile_answer.get("status") or "unverified"),
                     "Rendered directly from the captured named-profile snapshot; no LLM or behavioral memory supplied profile values.",
                     output={
+                        "type": "named_profile_fact_selection_receipt",
                         "answer_sha256": hashlib.sha256(
                             _deterministic_response.encode("utf-8", errors="replace")
                         ).hexdigest(),
                         "fact_count": int(_profile_answer.get("fact_count") or 0),
+                        "selected_fact_count": int(_profile_answer.get("fact_count") or 0),
+                        "source_ref_count": len(_profile_fact_refs),
                         "categories": _profile_answer.get("categories") or [],
+                        "query_shape": str(
+                            (_memory_profile_intent.get("profile_query_shape") or {}).get("shape")
+                            or "uncertain"
+                        ),
+                        "match_status": str(_profile_answer.get("match_status") or "unverified"),
+                        "match_similarity": _profile_answer.get("top_similarity"),
+                        "match_margin": _profile_answer.get("match_margin"),
+                        "fact_refs": _profile_fact_refs,
                     },
                     consumes=("named_profile_facts_snapshot", "turn_input"),
                     turn_id=_audit_turn_id,

@@ -1325,6 +1325,42 @@ def audit_safe_turn_summary(
         intent = str(value.get("intent") or "")[:32]
         if intent in {"profile_lookup", "history_recall", "uncertain"}:
             receipt["intent"] = intent
+        profile_subject = value.get("profile_subject")
+        if isinstance(profile_subject, dict):
+            subject = str(profile_subject.get("subject") or "")
+            status = str(profile_subject.get("status") or "")
+            if subject in {"user", "assistant", "uncertain"}:
+                receipt["profile_subject"] = subject
+            if status in {"classified", "uncertain", "unavailable"}:
+                receipt["profile_subject_status"] = status
+            for source_key, target_key in (
+                ("user_similarity", "profile_subject_user_similarity"),
+                ("assistant_similarity", "profile_subject_assistant_similarity"),
+                ("margin", "profile_subject_margin"),
+            ):
+                number = profile_subject.get(source_key)
+                if isinstance(number, (int, float)) and not isinstance(number, bool):
+                    numeric = float(number)
+                    if math.isfinite(numeric):
+                        receipt[target_key] = round(max(-2.0, min(2.0, numeric)), 4)
+        profile_shape = value.get("profile_query_shape")
+        if isinstance(profile_shape, dict):
+            shape = str(profile_shape.get("shape") or "")
+            status = str(profile_shape.get("status") or "")
+            if shape in {"broad_summary", "specific_fact", "uncertain"}:
+                receipt["profile_query_shape"] = shape
+            if status in {"classified", "uncertain", "unavailable"}:
+                receipt["profile_query_shape_status"] = status
+            for source_key, target_key in (
+                ("broad_similarity", "profile_query_broad_similarity"),
+                ("specific_similarity", "profile_query_specific_similarity"),
+                ("margin", "profile_query_shape_margin"),
+            ):
+                number = profile_shape.get(source_key)
+                if isinstance(number, (int, float)) and not isinstance(number, bool):
+                    numeric = float(number)
+                    if math.isfinite(numeric):
+                        receipt[target_key] = round(max(-2.0, min(2.0, numeric)), 4)
         semantic_act = value.get("semantic_turn_kind")
         if isinstance(semantic_act, dict):
             act_status = str(semantic_act.get("status") or "")
@@ -1349,6 +1385,35 @@ def audit_safe_turn_summary(
                 receipt["semantic_turn_kind_source"] = semantic_act["source"]
             if "not a probability" in str(semantic_act.get("score_semantics") or ""):
                 receipt["score_semantics"] = "uncalibrated Nomic cosine score; not a probability"
+        return receipt
+
+    if value.get("type") == "named_profile_fact_selection_receipt":
+        query_shape = str(value.get("query_shape") or "uncertain")
+        if query_shape not in {"broad_summary", "specific_fact", "uncertain"}:
+            query_shape = "uncertain"
+        match_status = str(value.get("match_status") or "unverified")
+        if match_status not in {
+            "not_applicable", "matched_provenanced_fact",
+            "no_confident_provenanced_fact_match", "no_facts_in_requested_scope",
+            "unverified",
+        } and not match_status.startswith("fact_match_unavailable:"):
+            match_status = "unverified"
+        receipt = {
+            "type": "named_profile_fact_selection_receipt",
+            "quality": "present",
+            "query_shape": query_shape,
+            "match_status": match_status,
+        }
+        for key in ("fact_count", "selected_fact_count", "source_ref_count"):
+            number = value.get(key)
+            if isinstance(number, int) and not isinstance(number, bool):
+                receipt[key] = max(0, min(1000, number))
+        for key in ("match_similarity", "match_margin"):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
         return receipt
 
     if value.get("type") == "semantic_topic_handoff_receipt":

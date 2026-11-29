@@ -32,6 +32,48 @@ _PROFILE_LOOKUP_EXAMPLES = (
     "Welche Fakten und Präferenzen sind ausdrücklich im Benutzerprofil gespeichert?",
     "Welche Angaben über mich sind in meinem dauerhaften Nutzerprofil festgehalten?",
     "Nenne die Fakten, die ausdrücklich in meinem gespeicherten Benutzerprofil stehen.",
+    "Which preference did I state about myself and save in my user profile?",
+    "Tell me which personal facts about me are stored in my named user profile.",
+    "Which fact did the user explicitly provide about themselves?",
+    "Quelles préférences ai-je moi-même indiquées et enregistrées dans mon profil ?",
+    "¿Qué dato personal expresé y quedó guardado en mi perfil de usuario?",
+    "Welche persönliche Angabe habe ich über mich in meinem Profil festhalten lassen?",
+    "Which detail did I name as my favorite and have recorded in my profile?",
+    "Did I tell you which fictional planet is my favorite? Find the exact saved profile fact.",
+    "Which language did I ask you to use for concise status reports in my saved profile?",
+)
+_PROFILE_SUBJECT_USER_EXAMPLES = (
+    "Which preference did I state about myself and save in my user profile?",
+    "Tell me which personal facts about me are stored in my named user profile.",
+    "Which fact did the user explicitly provide about themselves?",
+    "Quelles préférences ai-je moi-même indiquées et enregistrées dans mon profil ?",
+    "¿Qué dato personal expresé y quedó guardado en mi perfil de usuario?",
+    "Welche persönliche Angabe habe ich über mich in meinem Profil festhalten lassen?",
+)
+_PROFILE_SUBJECT_ASSISTANT_EXAMPLES = (
+    "What do you like about your own personality and why?",
+    "What are your own preferences, values, and personality traits?",
+    "Tell me about your own personality and what you like about yourself.",
+    "What does Lumina like about her personality?",
+    "Qu’aimes-tu dans ta personnalité et pourquoi ?",
+    "Was magst du an deiner eigenen Persönlichkeit und warum?",
+)
+_PROFILE_BROAD_QUERY_EXAMPLES = (
+    "List all explicit facts recorded in my user profile.",
+    "Summarize the preferences, interests, and characteristics stored in my profile.",
+    "What information about me is present across my saved profile?",
+    "Quelles préférences et quels centres d’intérêt sont enregistrés dans mon profil ?",
+    "Enumera los hechos explícitos que constan en mi perfil de usuario.",
+    "Welche Vorlieben und Interessen sind in meinem Benutzerprofil gespeichert?",
+)
+_PROFILE_SPECIFIC_QUERY_EXAMPLES = (
+    "Which specific personal fact did I name and save in my profile?",
+    "Which exact preference did I state about myself?",
+    "Did I explicitly record a particular favorite in my profile?",
+    "What single saved fact answers this personal question?",
+    "Quelle préférence précise ai-je formulée et qui est enregistrée dans mon profil ?",
+    "¿Qué dato concreto sobre mí quedó guardado en mi perfil?",
+    "Welche einzelne persönliche Angabe steht ausdrücklich in meinem Profil?",
 )
 _HISTORY_RECALL_EXAMPLES = (
     "Recall a concern or fact that the user stated in an earlier conversation or chat.",
@@ -415,6 +457,12 @@ _MEMORY_SOURCE_ROLE_MIN_SIMILARITY = 0.66
 _MEMORY_SOURCE_ROLE_MIN_MARGIN = 0.015
 _LAST_USER_QUESTION_MIN_SIMILARITY = 0.70
 _LAST_USER_QUESTION_MIN_MARGIN = 0.03
+_PROFILE_SUBJECT_MIN_SIMILARITY = 0.62
+_PROFILE_SUBJECT_MIN_MARGIN = 0.03
+_PROFILE_QUERY_SHAPE_MIN_SIMILARITY = 0.62
+_PROFILE_QUERY_SHAPE_MIN_MARGIN = 0.03
+_PROFILE_FACT_MATCH_MIN_SIMILARITY = 0.68
+_PROFILE_FACT_MATCH_MIN_MARGIN = 0.04
 
 
 def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[str, Any]]:
@@ -471,6 +519,10 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values()
                     for example in examples
                 ),
+                *_PROFILE_SUBJECT_USER_EXAMPLES,
+                *_PROFILE_SUBJECT_ASSISTANT_EXAMPLES,
+                *_PROFILE_BROAD_QUERY_EXAMPLES,
+                *_PROFILE_SPECIFIC_QUERY_EXAMPLES,
                 *(texts[index] for index in active_indices),
             ])
             import numpy as np
@@ -498,12 +550,18 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             semantic_turn_kind_count = sum(
                 len(examples) for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values()
             )
+            profile_subject_user_count = len(_PROFILE_SUBJECT_USER_EXAMPLES)
+            profile_subject_assistant_count = len(_PROFILE_SUBJECT_ASSISTANT_EXAMPLES)
+            profile_broad_query_count = len(_PROFILE_BROAD_QUERY_EXAMPLES)
+            profile_specific_query_count = len(_PROFILE_SPECIFIC_QUERY_EXAMPLES)
             expected_rows = (
                 prototype_count + category_example_count + uncertainty_positive_count
                 + uncertainty_negative_count + commitment_positive_count
                 + commitment_negative_count + posture_example_count
                 + response_format_revision_count + response_acknowledgment_count
                 + future_response_style_count + semantic_turn_kind_count
+                + profile_subject_user_count + profile_subject_assistant_count
+                + profile_broad_query_count + profile_specific_query_count
                 + len(active_indices)
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
@@ -587,6 +645,25 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 center /= max(float(np.linalg.norm(center)), 1e-12)
                 semantic_turn_kind_centroids[kind] = center
                 semantic_turn_kind_offset = kind_end
+            profile_subject_user_end = semantic_turn_kind_offset + profile_subject_user_count
+            profile_subject_user = normalized[
+                semantic_turn_kind_offset:profile_subject_user_end
+            ].mean(axis=0)
+            profile_subject_user /= max(float(np.linalg.norm(profile_subject_user)), 1e-12)
+            profile_subject_assistant_end = profile_subject_user_end + profile_subject_assistant_count
+            profile_subject_assistant = normalized[
+                profile_subject_user_end:profile_subject_assistant_end
+            ].mean(axis=0)
+            profile_subject_assistant /= max(float(np.linalg.norm(profile_subject_assistant)), 1e-12)
+            profile_broad_end = profile_subject_assistant_end + profile_broad_query_count
+            profile_broad_query = normalized[
+                profile_subject_assistant_end:profile_broad_end
+            ].mean(axis=0)
+            profile_broad_query /= max(float(np.linalg.norm(profile_broad_query)), 1e-12)
+            profile_specific_query = normalized[
+                profile_broad_end:profile_broad_end + profile_specific_query_count
+            ].mean(axis=0)
+            profile_specific_query /= max(float(np.linalg.norm(profile_specific_query)), 1e-12)
             actual_space = str(space_id)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("memory/profile thresholds require Nomic v1.5")
@@ -598,6 +675,8 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     commitment_positive, commitment_negative, posture_centroids,
                     response_format_revision, response_acknowledgment,
                     future_response_style, semantic_turn_kind_centroids,
+                    profile_subject_user, profile_subject_assistant,
+                    profile_broad_query, profile_specific_query,
                 )
             queries = normalized[
                 prototype_count + category_example_count
@@ -605,7 +684,9 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + commitment_positive_count + commitment_negative_count
                 + posture_example_count + response_format_revision_count
                 + response_acknowledgment_count + future_response_style_count
-                + semantic_turn_kind_count:
+                + semantic_turn_kind_count + profile_subject_user_count
+                + profile_subject_assistant_count + profile_broad_query_count
+                + profile_specific_query_count:
             ]
         else:
             (profile, history, general, last_user_question, other_history_target,
@@ -613,7 +694,9 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
              uncertainty_negative, commitment_positive, commitment_negative,
              posture_centroids, response_format_revision,
              response_acknowledgment, future_response_style,
-             semantic_turn_kind_centroids) = cached
+             semantic_turn_kind_centroids, profile_subject_user,
+             profile_subject_assistant, profile_broad_query,
+             profile_specific_query) = cached
             vectors, actual_space = encoder([texts[index] for index in active_indices])
             import numpy as np
             queries = np.asarray(vectors, dtype="float64")
@@ -705,6 +788,34 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             semantic_turn_kind = _semantic_turn_kind_route(
                 semantic_turn_kind_scores, embedding_space=actual_space,
             )
+            profile_subject_user_score = float(query @ profile_subject_user)
+            profile_subject_assistant_score = float(query @ profile_subject_assistant)
+            profile_subject_margin = profile_subject_user_score - profile_subject_assistant_score
+            if (
+                max(profile_subject_user_score, profile_subject_assistant_score)
+                >= _PROFILE_SUBJECT_MIN_SIMILARITY
+                and abs(profile_subject_margin) >= _PROFILE_SUBJECT_MIN_MARGIN
+            ):
+                profile_subject = {
+                    "subject": "user" if profile_subject_margin > 0 else "assistant",
+                    "status": "classified",
+                }
+            else:
+                profile_subject = {"subject": "uncertain", "status": "uncertain"}
+            profile_broad_score = float(query @ profile_broad_query)
+            profile_specific_score = float(query @ profile_specific_query)
+            profile_shape_margin = profile_specific_score - profile_broad_score
+            if (
+                max(profile_broad_score, profile_specific_score)
+                >= _PROFILE_QUERY_SHAPE_MIN_SIMILARITY
+                and abs(profile_shape_margin) >= _PROFILE_QUERY_SHAPE_MIN_MARGIN
+            ):
+                profile_query_shape = {
+                    "shape": "specific_fact" if profile_shape_margin > 0 else "broad_summary",
+                    "status": "classified",
+                }
+            else:
+                profile_query_shape = {"shape": "uncertain", "status": "uncertain"}
             response_revision_score = float(query @ response_format_revision)
             response_ack_score = float(query @ response_acknowledgment)
             future_style_score = float(query @ future_response_style)
@@ -747,6 +858,22 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "embedding_space": actual_space,
                 "communicative_posture": communicative_posture,
                 "semantic_turn_kind": semantic_turn_kind,
+                "profile_subject": {
+                    **profile_subject,
+                    "user_similarity": round(profile_subject_user_score, 4),
+                    "assistant_similarity": round(profile_subject_assistant_score, 4),
+                    "margin": round(profile_subject_margin, 4),
+                    "source": "cross_lingual_semantic_centroid",
+                    "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
+                },
+                "profile_query_shape": {
+                    **profile_query_shape,
+                    "broad_similarity": round(profile_broad_score, 4),
+                    "specific_similarity": round(profile_specific_score, 4),
+                    "margin": round(profile_shape_margin, 4),
+                    "source": "cross_lingual_semantic_centroid",
+                    "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
+                },
                 "response_format_revision": response_format_revision_candidate,
                 "response_format_revision_similarity": round(response_revision_score, 4),
                 "response_format_revision_competitor_similarity": round(
@@ -922,7 +1049,13 @@ def is_explicit_named_profile_query(
 ) -> bool:
     """Return true only for a confident semantic named-profile lookup."""
     result = intent_result or classify_memory_profile_intent(user_text, embedder=embedder)
-    return result.get("intent") == "profile_lookup"
+    subject = result.get("profile_subject")
+    return (
+        result.get("intent") == "profile_lookup"
+        and isinstance(subject, dict)
+        and subject.get("subject") == "user"
+        and subject.get("status") == "classified"
+    )
 
 
 def classify_profile_fact_scope(user_text: str, *, embedder=None) -> dict[str, Any]:
@@ -946,6 +1079,7 @@ def classify_profile_fact_scope(user_text: str, *, embedder=None) -> dict[str, A
 
 def render_explicit_profile_facts(
     facts: list[dict], user_text: str, *, requested_categories=None,
+    query_shape: str = "broad_summary", embedder=None,
 ) -> dict[str, object]:
     """Render a direct answer from provenance-backed profile values only."""
     text = str(user_text or "").casefold()
@@ -964,13 +1098,71 @@ def render_explicit_profile_facts(
         and item.get("category") in {"preference", "dislike", "interest", "characteristic"}
         and (selected_categories is None or item.get("category") in selected_categories)
     ]
+    match_status = "not_applicable"
+    top_similarity = None
+    match_margin = None
+    # An uncertain query shape must not expand a targeted question into a full
+    # profile dump. Only a confidently broad request may render every fact.
+    if query_shape != "broad_summary":
+        if eligible:
+            try:
+                if embedder is None:
+                    from utils.shared_embedder import get_quality_embedder
+                    embedder = get_quality_embedder()
+                encoder = getattr(embedder, "encode_interactive_with_metadata", None)
+                if not callable(encoder):
+                    raise RuntimeError("interactive quality embedding unavailable")
+                fact_texts = [
+                    f"{item['category']}: {item['value']}" for item in eligible
+                ]
+                vectors, embedding_space = encoder([str(user_text), *fact_texts])
+                import numpy as np
+                matrix = np.asarray(vectors, dtype="float64")
+                if (
+                    matrix.ndim != 2
+                    or matrix.shape[0] != len(eligible) + 1
+                    or not np.isfinite(matrix).all()
+                    or not str(embedding_space).endswith(
+                        ":text-embedding-nomic-embed-text-v1.5"
+                    )
+                ):
+                    raise ValueError("profile fact retrieval received incompatible embeddings")
+                matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
+                scores = matrix[1:] @ matrix[0]
+                ranked = np.argsort(scores)[::-1]
+                best_index = int(ranked[0])
+                top_similarity = float(scores[best_index])
+                match_margin = (
+                    top_similarity - float(scores[int(ranked[1])])
+                    if len(ranked) > 1 else 1.0
+                )
+                if (
+                    top_similarity >= _PROFILE_FACT_MATCH_MIN_SIMILARITY
+                    and match_margin >= _PROFILE_FACT_MATCH_MIN_MARGIN
+                ):
+                    eligible = [eligible[best_index]]
+                    match_status = "matched_provenanced_fact"
+                else:
+                    eligible = []
+                    match_status = "no_confident_provenanced_fact_match"
+            except Exception as exc:
+                eligible = []
+                match_status = f"fact_match_unavailable:{type(exc).__name__}"
+        else:
+            match_status = "no_facts_in_requested_scope"
     if not eligible:
         answer = (
-            "Le profil utilisateur nommé ne contient aucun fait explicite avec une provenance utilisateur pour cette demande."
+            "Le profil utilisateur nommé ne contient aucun fait explicite, sourcé par l’utilisateur, qui corresponde à cette demande."
             if french else
-            "The named user profile contains no provenance-backed explicit fact for that request."
+            "The named user profile contains no explicit user-sourced fact that matches this request."
         )
-        return {"answer": answer, "fact_count": 0, "categories": [], "status": "empty"}
+        return {
+            "answer": answer, "fact_count": 0, "categories": [],
+            "status": "empty", "match_status": match_status,
+            "top_similarity": round(top_similarity, 4) if top_similarity is not None else None,
+            "match_margin": round(match_margin, 4) if match_margin is not None else None,
+            "selected_refs": [],
+        }
 
     labels = {
         "preference": "préférence" if french else "preference",
@@ -997,6 +1189,13 @@ def render_explicit_profile_facts(
         "fact_count": len(eligible),
         "categories": sorted(grouped),
         "status": "rendered_from_provenance_backed_profile",
+        "match_status": match_status,
+        "top_similarity": round(top_similarity, 4) if top_similarity is not None else None,
+        "match_margin": round(match_margin, 4) if match_margin is not None else None,
+        "selected_refs": sorted({
+            str(item.get("source_sha256")) for item in eligible
+            if item.get("source_sha256")
+        }),
     }
 
 

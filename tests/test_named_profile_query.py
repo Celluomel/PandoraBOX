@@ -3,11 +3,17 @@ from cognition.profile_flow import (
     _HISTORY_RECALL_EXAMPLES,
     _PROFILE_FACT_SCOPE_EXAMPLES,
     _PROFILE_LOOKUP_EXAMPLES,
+    _PROFILE_SUBJECT_USER_EXAMPLES,
+    _PROFILE_SUBJECT_ASSISTANT_EXAMPLES,
+    _PROFILE_BROAD_QUERY_EXAMPLES,
+    _PROFILE_SPECIFIC_QUERY_EXAMPLES,
     classify_profile_fact_scope,
     classify_memory_profile_intent,
+    classify_memory_profile_intents,
     is_explicit_named_profile_query,
     render_explicit_profile_facts,
 )
+from cognition.turn_context_evidence import audit_safe_turn_summary
 
 
 class _ProfileIntentEmbedder:
@@ -26,25 +32,27 @@ class _ProfileIntentEmbedder:
                     "named user profile" in normalized or \
                     "explicitement enregistrées dans le profil utilisateur" in normalized or \
                     "faits sauvegardés dans mon profil" in normalized:
-                rows.append([1.0, 0.0])
+                rows.append([1.0, 0.0, 1.0, 0.0])
             elif any(marker in normalized for marker in (
                 "earlier conversation", "previous conversations", "past conversations",
                 "conversation memory", "conversations précédentes", "auparavant dans nos échanges",
                 "previously say", "earlier statement", "préoccupation avais-je exprimée",
                 "précédemment sur le rappel", "rappelle-moi ce que j'avais dit",
             )):
-                rows.append([0.0, 1.0])
+                rows.append([0.0, 1.0, 0.0, 0.0])
             elif "explain conceptually how a user profile" in normalized or \
                     "describe the general process" in normalized or \
                     "comment un profil utilisateur peut-il se construire" in normalized or \
                     "memory recall works and how the user profile is built" in normalized or \
                     "memory retrieval reflect what i say in conversation" in normalized or \
                     "profil se construit à partir de nos échanges" in normalized:
-                rows.append([0.6, 0.6])
+                rows.append([0.6, 0.6, 0.0, 0.0])
             elif "explain how user profiles are built" in normalized:
-                rows.append([0.6, 0.6])
+                rows.append([0.6, 0.6, 0.0, 0.0])
+            elif "what do you like about your own personality" in normalized:
+                rows.append([1.0, 0.0, -1.0, 0.0])
             else:
-                rows.append([0.8, 0.2])
+                rows.append([0.8, 0.2, 0.0, 0.0])
         return rows, self.embedding_space_id
 
 
@@ -176,4 +184,161 @@ def test_empty_profile_answer_does_not_fall_back_to_behavioral_inference():
 
     assert rendered["status"] == "empty"
     assert rendered["fact_count"] == 0
-    assert "no provenance-backed explicit fact" in rendered["answer"]
+    assert "no explicit user-sourced fact" in rendered["answer"]
+
+
+class _ProfileSubjectAndShapeEmbedder:
+    embedding_space_id = "test:profile-subject-shape:text-embedding-nomic-embed-text-v1.5"
+
+    def encode_interactive_with_metadata(self, texts):
+        import numpy as np
+        from cognition.profile_flow import (
+            _HISTORY_RECALL_EXAMPLES, _GENERAL_MEMORY_PROFILE_EXAMPLES,
+            _LAST_USER_QUESTION_EXAMPLES, _OTHER_HISTORY_RECALL_EXAMPLES,
+            _PROFILE_FACT_SCOPE_EXAMPLES, _USER_UNCERTAINTY_EXAMPLES,
+            _NO_EXPLICIT_UNCERTAINTY_EXAMPLES, _CONTINUING_COMMITMENT_EXAMPLES,
+            _NO_CONTINUING_COMMITMENT_EXAMPLES, _COMMUNICATIVE_POSTURE_EXAMPLES,
+            _RESPONSE_FORMAT_REVISION_EXAMPLES, _RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
+            _FUTURE_RESPONSE_STYLE_EXAMPLES, _SEMANTIC_TURN_KIND_EXAMPLES,
+        )
+        rows = [np.zeros(4) for _ in texts]
+        offset = 0
+
+        def assign(examples, vector):
+            nonlocal offset
+            for _ in examples:
+                rows[offset] = np.asarray(vector, dtype=float)
+                offset += 1
+
+        assign(_PROFILE_LOOKUP_EXAMPLES, [1, 0, 0, 0])
+        assign(_HISTORY_RECALL_EXAMPLES, [0, 1, 0, 0])
+        assign(_GENERAL_MEMORY_PROFILE_EXAMPLES, [.5, .5, 0, 0])
+        assign(_LAST_USER_QUESTION_EXAMPLES, [0, 1, 0, 0])
+        assign(_OTHER_HISTORY_RECALL_EXAMPLES, [0, 1, 0, 0])
+        for examples in _PROFILE_FACT_SCOPE_EXAMPLES.values():
+            assign(examples, [0, 0, 0, 0])
+        for examples in (
+            _USER_UNCERTAINTY_EXAMPLES, _NO_EXPLICIT_UNCERTAINTY_EXAMPLES,
+            _CONTINUING_COMMITMENT_EXAMPLES, _NO_CONTINUING_COMMITMENT_EXAMPLES,
+        ):
+            assign(examples, [0, 0, 0, 0])
+        for examples in _COMMUNICATIVE_POSTURE_EXAMPLES.values():
+            assign(examples, [0, 0, 0, 0])
+        for examples in (
+            _RESPONSE_FORMAT_REVISION_EXAMPLES, _RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
+            _FUTURE_RESPONSE_STYLE_EXAMPLES,
+        ):
+            assign(examples, [0, 0, 0, 0])
+        for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values():
+            assign(examples, [0, 0, 0, 0])
+        assign(_PROFILE_SUBJECT_USER_EXAMPLES, [0, 0, 1, 0])
+        assign(_PROFILE_SUBJECT_ASSISTANT_EXAMPLES, [0, 0, -1, 0])
+        assign(_PROFILE_BROAD_QUERY_EXAMPLES, [0, 0, 0, 1])
+        assign(_PROFILE_SPECIFIC_QUERY_EXAMPLES, [0, 0, 0, -1])
+        for query_index, text in enumerate(texts[offset:]):
+            if text == "USER_PROFILE_QUERY":
+                rows[offset + query_index] = np.asarray([2.0, 0.0, 2.0, 1.0])
+            elif text == "ASSISTANT_PERSONALITY_QUERY":
+                rows[offset + query_index] = np.asarray([2.0, 0.0, -2.0, -1.0])
+            elif text == "BROAD_PROFILE_SHAPE_QUERY":
+                rows[offset + query_index] = np.asarray([0.0, 0.0, 0.0, 1.0])
+            elif text == "SPECIFIC_PROFILE_SHAPE_QUERY":
+                rows[offset + query_index] = np.asarray([0.0, 0.0, 0.0, -1.0])
+        return [row.tolist() for row in rows], self.embedding_space_id
+
+
+def test_profile_route_resolves_who_the_profile_question_is_about():
+    user, assistant, broad, specific = classify_memory_profile_intents(
+        [
+            "USER_PROFILE_QUERY", "ASSISTANT_PERSONALITY_QUERY",
+            "BROAD_PROFILE_SHAPE_QUERY", "SPECIFIC_PROFILE_SHAPE_QUERY",
+        ],
+        embedder=_ProfileSubjectAndShapeEmbedder(),
+    )
+
+    assert user["intent"] == "profile_lookup"
+    assert user["profile_subject"]["subject"] == "user"
+    assert assistant["profile_subject"]["subject"] == "assistant"
+    assert not is_explicit_named_profile_query(
+        "ASSISTANT_PERSONALITY_QUERY", embedder=_ProfileSubjectAndShapeEmbedder(),
+    )
+    assert broad["profile_query_shape"]["shape"] == "broad_summary"
+    assert specific["profile_query_shape"]["shape"] == "specific_fact"
+
+
+class _ProfileFactMatchEmbedder:
+    embedding_space_id = "test:profile-fact-match:text-embedding-nomic-embed-text-v1.5"
+
+    def encode_interactive_with_metadata(self, texts):
+        import numpy as np
+        if texts[0] == "saved language preference":
+            rows = [[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
+        else:
+            rows = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0]]
+        return np.asarray(rows[:len(texts)], dtype=float).tolist(), self.embedding_space_id
+
+
+def test_specific_profile_question_requires_a_semantically_matching_sourced_fact():
+    facts = [
+        {"category": "preference", "value": "concise reports in French", "source_sha256": "a"},
+        {"category": "interest", "value": "robotics", "source_sha256": "b"},
+    ]
+    matched = render_explicit_profile_facts(
+        facts, "saved language preference", query_shape="specific_fact",
+        embedder=_ProfileFactMatchEmbedder(),
+    )
+    unmatched = render_explicit_profile_facts(
+        facts, "favorite fictional planet", query_shape="specific_fact",
+        embedder=_ProfileFactMatchEmbedder(),
+    )
+    uncertain_shape = render_explicit_profile_facts(
+        facts, "saved language preference", query_shape="uncertain",
+        embedder=_ProfileFactMatchEmbedder(),
+    )
+
+    assert matched["match_status"] == "matched_provenanced_fact"
+    assert matched["fact_count"] == 1
+    assert matched["selected_refs"] == ["a"]
+    assert unmatched["match_status"] == "no_confident_provenanced_fact_match"
+    assert unmatched["fact_count"] == 0
+    assert unmatched["selected_refs"] == []
+    assert uncertain_shape["match_status"] == "matched_provenanced_fact"
+    assert uncertain_shape["fact_count"] == 1
+    assert uncertain_shape["selected_refs"] == ["a"]
+
+
+def test_profile_audit_receipts_expose_route_and_match_without_profile_values():
+    intent = audit_safe_turn_summary({
+        "type": "memory_profile_intent_receipt",
+        "intent": "profile_lookup",
+        "profile_subject": {
+            "subject": "assistant", "status": "classified",
+            "user_similarity": 0.61, "assistant_similarity": 0.82,
+            "margin": -0.21, "private_text": "must not be retained",
+        },
+        "profile_query_shape": {
+            "shape": "specific_fact", "status": "classified",
+            "broad_similarity": 0.61, "specific_similarity": 0.80,
+            "margin": 0.19,
+        },
+    })
+    selection = audit_safe_turn_summary({
+        "type": "named_profile_fact_selection_receipt",
+        "query_shape": "specific_fact",
+        "match_status": "matched_provenanced_fact",
+        "fact_count": 1,
+        "selected_fact_count": 1,
+        "source_ref_count": 1,
+        "match_similarity": 0.77,
+        "match_margin": 0.15,
+        "fact_refs": ["private-source-reference"],
+        "answer": "private profile value",
+    })
+
+    assert intent["profile_subject"] == "assistant"
+    assert intent["profile_query_shape"] == "specific_fact"
+    assert selection["match_status"] == "matched_provenanced_fact"
+    assert selection["selected_fact_count"] == 1
+    assert "private_text" not in str(intent)
+    assert "private-source-reference" not in str(selection)
+    assert "private profile value" not in str(selection)
