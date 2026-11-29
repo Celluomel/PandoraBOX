@@ -803,11 +803,26 @@ class EnhancedPersistence:
 
                 if faiss_index is not None and faiss_ids and faiss is not None:
                     try:
+                        faiss_id_array = np.ascontiguousarray(
+                            faiss_ids, dtype=np.int64,
+                        )
                         sel = faiss.IDSelectorArray(
-                            len(faiss_ids), np.array(faiss_ids, dtype=np.int64))
-                        faiss_index.remove_ids(sel)
+                            len(faiss_id_array), faiss.swig_ptr(faiss_id_array),
+                        )
+                        removed_count = int(faiss_index.remove_ids(sel))
+                        if removed_count != len(faiss_id_array):
+                            logger.error(
+                                "FAISS removal incomplete: requested %d IDs, removed %d; "
+                                "keeping SQLite memories for reconciliation",
+                                len(faiss_id_array), removed_count,
+                            )
+                            return 0
                     except Exception as fe:
                         logger.error(f"FAISS removal failed: {fe}")
+                        # SQLite is the source of truth. Keep those records if
+                        # their indexed vectors could not be removed; a later
+                        # differential reconciliation can retry safely.
+                        return 0
 
                 ph = ",".join("?" for _ in db_ids)
                 c.execute(f"DELETE FROM memories WHERE id IN ({ph})", db_ids)

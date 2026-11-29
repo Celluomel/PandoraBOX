@@ -294,6 +294,62 @@ class MemorySystemFallbackTests(unittest.TestCase):
             )
             persistence.close_thread_connection()
 
+    def test_memory_cleanup_uses_faiss_pointer_and_deletes_only_after_removal(self):
+        import tempfile
+
+        class Index:
+            def __init__(self, removed=None, fail=False):
+                self.removed = removed
+                self.fail = fail
+
+            def remove_ids(self, selector):
+                if self.fail:
+                    raise RuntimeError("injected FAISS removal failure")
+                self.removed.extend(selector.ids)
+                return len(selector.ids)
+
+        fake_faiss = SimpleNamespace(
+            swig_ptr=lambda values: tuple(int(value) for value in values),
+            IDSelectorArray=lambda count, values: SimpleNamespace(
+                ids=tuple(values[:count]),
+            ),
+        )
+
+        with tempfile.TemporaryDirectory() as folder:
+            persistence = EnhancedPersistence(SimpleNamespace(
+                name=str(Path(folder) / "memory.sqlite3"), timeout=5.0,
+                check_same_thread=False, max_backups=2,
+            ))
+            with persistence.get_connection() as conn:
+                conn.executemany(
+                    "INSERT INTO memories (faiss_id,text,timestamp,impact_score,memory_type,memory_tier) "
+                    "VALUES (?,?,?,?,?,?)",
+                    [
+                        (11, "keep", "2026-11-01", 0.9, "user_message", "interaction"),
+                        (22, "delete", "2026-11-02", 0.1, "user_message", "interaction"),
+                    ],
+                )
+
+            with patch.object(ai_system_module, "faiss", fake_faiss):
+                removed = []
+                deleted = persistence.cleanup_old_memories(1, Index(removed))
+                self.assertEqual(deleted, 1)
+                self.assertEqual(removed, [22])
+                with persistence.get_connection() as conn:
+                    self.assertEqual(
+                        conn.execute("SELECT faiss_id FROM memories").fetchall(),
+                        [(11,)],
+                    )
+
+                failed = persistence.cleanup_old_memories(0, Index([], fail=True))
+                self.assertEqual(failed, 0)
+                with persistence.get_connection() as conn:
+                    self.assertEqual(
+                        conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0],
+                        1,
+                    )
+            persistence.close_thread_connection()
+
     def test_personal_tier_recall_requires_matching_owner(self):
         system = self._system()
         system.persistence.rows = [
