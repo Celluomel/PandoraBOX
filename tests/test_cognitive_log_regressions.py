@@ -989,6 +989,75 @@ class CognitiveLogRegressionTests(unittest.TestCase):
         analyzer = IdentityAnalyzer.__new__(IdentityAnalyzer)
         self.assertIsNone(analyzer._calc_coherence([], []))
 
+    def test_identity_emotion_analysis_ignores_unclassified_samples_and_reports_coverage(self):
+        analyzer = IdentityAnalyzer.__new__(IdentityAnalyzer)
+        memories = [
+            {"emotional_valence": value, "arousal_level": arousal,
+             "timestamp": f"2026-11-{day:02d}T00:00:00", "memory_type": "interaction",
+             "impact_score": 0.5, "text": "exchange"}
+            for day, value, arousal in (
+                (1, "Positive", "High"), (2, "Negative", None),
+                (3, "Neutral", "Low"), (4, None, None),
+                (5, "Positive", "Medium"), (6, "unclassified", "unknown"),
+            )
+        ]
+
+        affect = analyzer._analyze_emotions(memories)
+        relation = analyzer._analyze_relationships(memories)
+
+        self.assertAlmostEqual(affect["positivity"], 0.5)
+        self.assertAlmostEqual(affect["negativity"], 0.25)
+        self.assertAlmostEqual(affect["neutrality"], 0.25)
+        self.assertAlmostEqual(affect["valence_coverage"], 4 / 6)
+        self.assertAlmostEqual(affect["arousal_coverage"], 3 / 6)
+        self.assertAlmostEqual(relation["positive_interaction_ratio"], 0.5)
+        self.assertAlmostEqual(relation["interaction_valence_coverage"], 4 / 6)
+
+    def test_identity_build_survives_null_emotions_in_recent_memory(self):
+        analyzer = IdentityAnalyzer.__new__(IdentityAnalyzer)
+        analyzer._trait_evidence = {}
+        analyzer._value_evidence = {}
+        analyzer._trait_desc_cache = {}
+        memories = [
+            {"id": index, "text": "ordinary exchange", "timestamp": f"2026-11-{index:02d}",
+             "impact_score": 0.4, "emotional_valence": value,
+             "arousal_level": arousal, "memory_type": "interaction", "access_count": 0}
+            for index, value, arousal in (
+                (1, "Positive", "High"), (2, "Negative", None),
+                (3, "Neutral", "Low"), (4, None, None),
+                (5, "Positive", "Medium"), (6, None, None),
+            )
+        ]
+
+        identity = analyzer._build_identity_from_accumulators(memories)
+
+        self.assertEqual(identity.self_awareness_status, "unmeasured")
+        self.assertAlmostEqual(identity.emotional_tendencies["valence_coverage"], 4 / 6)
+        self.assertAlmostEqual(identity.emotional_tendencies["arousal_coverage"], 3 / 6)
+        self.assertAlmostEqual(identity.relationship_patterns["interaction_valence_coverage"], 4 / 6)
+
+    def test_identity_build_failure_log_names_stage_without_exception_text(self):
+        analyzer = IdentityAnalyzer.__new__(IdentityAnalyzer)
+        analyzer._trait_evidence = {}
+        analyzer._value_evidence = {}
+        analyzer._trait_desc_cache = {}
+        analyzer._analyze_emotions = lambda _memories: (_ for _ in ()).throw(
+            KeyError("private memory contents")
+        )
+        memories = [{
+            "id": 1, "text": "ordinary exchange", "timestamp": "2026-11-01",
+            "impact_score": 0.4, "emotional_valence": None,
+            "arousal_level": None, "memory_type": "interaction", "access_count": 0,
+        }]
+
+        with self.assertLogs("cognition.ai_identity", level="ERROR") as captured:
+            result = analyzer._build_identity_from_accumulators(memories)
+
+        self.assertIsInstance(result, AIIdentity)
+        self.assertIn("stage=analyze_emotions", captured.output[0])
+        self.assertIn("exception=KeyError", captured.output[0])
+        self.assertNotIn("private memory contents", captured.output[0])
+
     def test_identity_analyzer_marks_available_score_as_proxy(self):
         analyzer = IdentityAnalyzer.__new__(IdentityAnalyzer)
         trait = IdentityComponent(

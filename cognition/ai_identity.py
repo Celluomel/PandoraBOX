@@ -14,6 +14,7 @@ import os
 import threading
 import re
 import time
+import traceback
 from collections import defaultdict, Counter
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timedelta
@@ -377,19 +378,30 @@ class IdentityAnalyzer:
     def _build_identity_from_accumulators(
         self, all_memories: Optional[List[Dict]] = None
     ) -> AIIdentity:
+        stage = "load_memories"
         try:
             memories = all_memories or self._get_all_memories(limit=500)
 
+            stage = "build_traits"
             core_traits  = self._build_traits()
+            stage = "build_values"
             values_system = self._build_values(memories)
+            stage = "construct_narrative"
             self_narrative = self._construct_narrative(memories)
+            stage = "analyze_communication_style"
             comm_style     = self._analyze_comm_style(memories)
+            stage = "analyze_emotions"
             emo_tendencies = self._analyze_emotions(memories)
+            stage = "analyze_relationships"
             rel_patterns   = self._analyze_relationships(memories)
+            stage = "calculate_self_awareness"
             self_reflection_proxy = self._calc_self_awareness(memories)
+            stage = "calculate_coherence"
             coherence      = self._calc_coherence(core_traits, values_system)
+            stage = "determine_growth"
             growth         = self._determine_growth(memories)
 
+            stage = "assemble_identity"
             return AIIdentity(
                 core_traits=core_traits,
                 values_system=values_system,
@@ -412,7 +424,16 @@ class IdentityAnalyzer:
                 last_updated=datetime.now().isoformat(),
             )
         except Exception as e:
-            logger.error(f"_build_identity_from_accumulators failed: {e}")
+            frames = traceback.extract_tb(e.__traceback__)
+            location = frames[-1] if frames else None
+            logger.error(
+                "_build_identity_from_accumulators failed at stage=%s; exception=%s; location=%s:%s:%s",
+                stage,
+                type(e).__name__,
+                os.path.basename(location.filename) if location else "unknown",
+                location.lineno if location else 0,
+                location.name if location else "unknown",
+            )
             return AIIdentity()
 
     def _build_traits(self) -> List[IdentityComponent]:
@@ -582,26 +603,42 @@ class IdentityAnalyzer:
     def _analyze_emotions(self, memories: List[Dict]) -> Dict[str, float]:
         if not memories:
             return {}
-        n = len(memories)
-        vc = Counter(m["emotional_valence"] for m in memories)
-        ac = Counter(m["arousal_level"] for m in memories)
+        valence_labels = {"Positive", "Negative", "Neutral"}
+        arousal_labels = {"High", "Medium", "Low"}
+        valence_values = [m.get("emotional_valence") for m in memories
+                          if m.get("emotional_valence") in valence_labels]
+        arousal_values = [m.get("arousal_level") for m in memories
+                          if m.get("arousal_level") in arousal_labels]
+        vc = Counter(valence_values)
+        ac = Counter(arousal_values)
+        valence_n = len(valence_values)
+        arousal_n = len(arousal_values)
+        total_n = len(memories)
         return {
-            "positivity":  vc["Positive"] / n,
-            "negativity":  vc["Negative"] / n,
-            "neutrality":  vc["Neutral"]  / n,
-            "high_arousal":  ac["High"]   / n,
-            "medium_arousal":ac["Medium"] / n,
-            "low_arousal":   ac["Low"]    / n,
+            "positivity":  vc["Positive"] / valence_n if valence_n else 0.0,
+            "negativity":  vc["Negative"] / valence_n if valence_n else 0.0,
+            "neutrality":  vc["Neutral"]  / valence_n if valence_n else 0.0,
+            "high_arousal":  ac["High"]   / arousal_n if arousal_n else 0.0,
+            "medium_arousal":ac["Medium"] / arousal_n if arousal_n else 0.0,
+            "low_arousal":   ac["Low"]    / arousal_n if arousal_n else 0.0,
             "emotional_volatility": self._emotional_volatility(memories),
+            "valence_coverage": valence_n / total_n,
+            "arousal_coverage": arousal_n / total_n,
         }
 
     def _analyze_relationships(self, memories: List[Dict]) -> Dict[str, Any]:
         ints = [m for m in memories if m["memory_type"] == "interaction"]
         n = max(len(ints), 1)
+        valence_labels = {"Positive", "Negative", "Neutral"}
+        classified = [m for m in ints if m.get("emotional_valence") in valence_labels]
         return {
             "interaction_frequency": len(ints),
             "avg_interaction_impact": sum(m["impact_score"] for m in ints) / n,
-            "positive_interaction_ratio": sum(1 for m in ints if m["emotional_valence"]=="Positive") / n,
+            "positive_interaction_ratio": (
+                sum(1 for m in classified if m["emotional_valence"] == "Positive")
+                / len(classified) if classified else 0.0
+            ),
+            "interaction_valence_coverage": len(classified) / n,
         }
 
     def _calc_self_awareness(self, memories: List[Dict]) -> Optional[float]:
@@ -654,10 +691,13 @@ class IdentityAnalyzer:
         return max(scores, key=scores.get)
 
     def _emotional_volatility(self, memories: List[Dict]) -> float:
-        if len(memories) < 5:
-            return 0.0
         vmap = {"Positive": 1, "Neutral": 0, "Negative": -1}
-        seq  = [vmap[m["emotional_valence"]] for m in sorted(memories, key=lambda x: x["timestamp"])]
+        classified = [m for m in memories if m.get("emotional_valence") in vmap]
+        if len(classified) < 5:
+            return 0.0
+        seq = [vmap[m["emotional_valence"]] for m in sorted(
+            classified, key=lambda x: x["timestamp"],
+        )]
         mean = sum(seq) / len(seq)
         variance = sum((v - mean) ** 2 for v in seq) / len(seq)
         return min(1.0, variance)
