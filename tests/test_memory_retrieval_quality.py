@@ -149,6 +149,14 @@ class _MemoryProfileRouterEmbedder:
                     row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                     row[semantic_kind_axis["instruction"]] = 1.0
                     vectors.append(row)
+                elif "unverified-history-act" in text.casefold():
+                    vectors.append([0.0, 0.95, 0.312] + [0.0] * (semantic_axis_start + len(semantic_kind_axis) - 3))
+                elif "current-body-data-control" in text.casefold():
+                    row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                    row[1] = 1.3
+                    row[2] = 0.5
+                    row[semantic_kind_axis["topic"]] = 1.2
+                    vectors.append(row)
                 elif "believe in god" in text.casefold():
                     vectors.append([0.0] * 10 + [1.0] + [0.0] * (len(_COMMUNICATIVE_POSTURE_EXAMPLES) - 2))
                 elif any(marker in text.casefold() for marker in (
@@ -179,7 +187,11 @@ class _MemoryProfileRouterEmbedder:
                 elif any(marker in text.casefold() for marker in (
                     "avoid assuming", "not assume", "assumptions to avoid",
                 )):
-                    vectors.append([0.0, 0.707, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.707] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
+                    row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                    row[1] = 1.0
+                    row[8] = 0.5
+                    row[semantic_kind_axis["retrieval"]] = 1.0
+                    vectors.append(row)
                 elif any(marker in text.casefold() for marker in (
                     "last question", "most recent question", "dernière question",
                     "última pregunta", "letzte frage",
@@ -194,7 +206,11 @@ class _MemoryProfileRouterEmbedder:
                 elif any(marker in text.casefold() for marker in (
                     "previous conversations", "conversation précédente",
                 )):
-                    vectors.append([0.0, 0.707, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.707] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
+                    row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                    row[1] = 1.0
+                    row[8] = 0.5
+                    row[semantic_kind_axis["retrieval"]] = 1.0
+                    vectors.append(row)
                 elif "explicitly stored" in text.casefold():
                     vectors.append([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
                 elif "stance:challenging" in text.casefold():
@@ -263,6 +279,18 @@ class _MemoryProfileRouterEmbedder:
                 row[1] = 2 ** -0.5  # history-recall centroid
                 row[semantic_kind_axis["social"]] = 2 ** -0.5
                 vectors.append(row)
+            elif "unverified-history-act" in text.casefold():
+                # History centroid wins, while the independent speech-act
+                # classifier has no evidence strong enough to choose a kind.
+                vectors.append([0.0, 0.95, 0.312] + [0.0] * (semantic_axis_start + len(semantic_kind_axis) - 3))
+            elif "current-body-data-control" in text.casefold():
+                # A current sensor question is close to the history centroid,
+                # but is independently classified as a topic, not retrieval.
+                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                row[1] = 1.3
+                row[2] = 0.5
+                row[semantic_kind_axis["topic"]] = 1.2
+                vectors.append(row)
             elif "immediate-last-question-control" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                 row[7] = 1.0  # specific immediate-question target
@@ -304,9 +332,21 @@ class _MemoryProfileRouterEmbedder:
             )):
                 vectors.append([0.0, 0.707, 0.0, 0.0, 0.0, 0.0, 0.0, 0.707, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
             elif any(marker in text.casefold() for marker in (
+                "avoid assuming", "not assume", "assumptions to avoid",
+            )):
+                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                row[1] = 0.707
+                row[8] = 0.707
+                row[semantic_kind_axis["retrieval"]] = 1.2
+                vectors.append(row)
+            elif any(marker in text.casefold() for marker in (
                 "previous conversations", "conversation précédente",
             )):
-                vectors.append([0.0, 0.707, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.707] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
+                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                row[1] = 0.707
+                row[8] = 0.707
+                row[semantic_kind_axis["retrieval"]] = 1.2
+                vectors.append(row)
             elif "explicitly stored" in text.casefold():
                 vectors.append([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
             elif "stance:challenging" in text.casefold():
@@ -944,6 +984,34 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             "rejected_conflicting_semantic_turn_kind",
         )
         self.assertFalse(result["last_user_question_recall"])
+
+    def test_history_centroid_alone_cannot_authorize_verbatim_recall(self):
+        result = classify_memory_profile_intents(
+            ["unverified-history-act"], embedder=_MemoryProfileRouterEmbedder(),
+        )[0]
+
+        self.assertEqual(result["intent_candidate"], "history_recall")
+        self.assertEqual(result["semantic_turn_kind"]["status"], "uncertain")
+        self.assertEqual(result["intent"], "uncertain")
+        self.assertEqual(result["status"], "intent_uncertain")
+        self.assertEqual(
+            result["intent_resolution_reason"],
+            "history_recall_requires_classified_retrieval_act",
+        )
+
+    def test_current_sensor_question_cannot_be_routed_to_historical_quote(self):
+        result = classify_memory_profile_intents(
+            ["current-body-data-control"], embedder=_MemoryProfileRouterEmbedder(),
+        )[0]
+
+        self.assertEqual(result["intent_candidate"], "history_recall")
+        self.assertEqual(result["semantic_turn_kind"]["kind"], "topic")
+        self.assertEqual(result["intent"], "uncertain")
+        self.assertEqual(result["status"], "intent_uncertain")
+        self.assertEqual(
+            result["intent_resolution_reason"],
+            "rejected_conflicting_semantic_turn_kind",
+        )
 
     def test_memory_recall_route_remains_available_for_unambiguous_recall(self):
         result = classify_memory_profile_intents(

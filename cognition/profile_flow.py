@@ -932,13 +932,24 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 status, intent = "history_recall", "history_recall"
                 intent_resolution_reason = "semantic_retrieval_act_and_history_centroid"
             # Memory/profile similarity is not a complete speech-act decision.
-            # A social or instructional message can sit close to the historical
-            # recall centroid, so only let a classified retrieval act activate
-            # those routes. This is cross-lingual semantic arbitration, not a
-            # language-specific keyword gate. Unclassified acts retain the
-            # existing conservative centroid behavior.
+            # A current observation question can sit close to the historical
+            # recall centroid. Historical retrieval therefore requires an
+            # independently classified retrieval act, except for the distinct
+            # semantic target that identifies a request for the immediately
+            # preceding user question. An uncertain act must not authorize a
+            # verbatim history answer.
+            if intent == "history_recall" and not last_user_question_recall:
+                if (
+                    semantic_turn_kind.get("status") == "classified"
+                    and semantic_turn_kind.get("kind") != "retrieval"
+                ):
+                    status, intent = "intent_uncertain", "uncertain"
+                    intent_resolution_reason = "rejected_conflicting_semantic_turn_kind"
+                elif semantic_turn_kind.get("kind") != "retrieval":
+                    status, intent = "intent_uncertain", "uncertain"
+                    intent_resolution_reason = "history_recall_requires_classified_retrieval_act"
             if (
-                intent in {"history_recall", "profile_lookup"}
+                intent == "profile_lookup"
                 and semantic_turn_kind.get("status") == "classified"
                 and semantic_turn_kind.get("kind") != "retrieval"
             ):
