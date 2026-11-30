@@ -2182,7 +2182,9 @@ class InternalThoughtLoop:
                 # Scanning for contradictions passively reduces coherence pressure
                 # (even if unresolved, the act of inspection brings relief)
                 if hasattr(o, 'pressure'):
-                    o.pressure.satiate("coherence", 0.06)
+                    o.pressure.satiate(
+                        "coherence", 0.06, cycle_id=self._slow_cycle_count
+                    )
             except Exception as e:
                 logger.debug(f"[InternalLoop] Tension compute failed: {e}")
 
@@ -2242,7 +2244,7 @@ class InternalThoughtLoop:
         # ── PressureSystem: autonomous drive buildup ──────────────────────
         if hasattr(o, 'pressure'):
             try:
-                pressures = o.pressure.tick()
+                pressures = o.pressure.tick(cycle_id=self._slow_cycle_count)
                 dominant = max(pressures, key=pressures.get) if pressures else None
                 if dominant and pressures[dominant] > 0.75:
                     logger.debug(
@@ -4516,9 +4518,15 @@ class InternalThoughtLoop:
         # Reflection satiates identity and epistemic pressure
         try:
             if hasattr(o, 'pressure'):
-                o.pressure.satiate("identity",  0.15)
-                o.pressure.satiate("epistemic", 0.10)
-                o.pressure.satiate("coherence", 0.12)
+                o.pressure.satiate(
+                    "identity", 0.15, cycle_id=self._slow_cycle_count
+                )
+                o.pressure.satiate(
+                    "epistemic", 0.10, cycle_id=self._slow_cycle_count
+                )
+                o.pressure.satiate(
+                    "coherence", 0.12, cycle_id=self._slow_cycle_count
+                )
         except Exception:
             pass
 

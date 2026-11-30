@@ -53,10 +53,12 @@ class CognitiveStreamTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             pressure = PressureSystem(organism, str(Path(folder) / "pressure.json"))
             pressure.reservoirs["epistemic"].level = CRITICAL_THRESHOLD
-            pressure._emit_critical_events()
+            pressure._emit_critical_events(cycle_id=41)
 
         events = bus.recent(10)
-        self.assertTrue(any(e.event_type == CURIOSITY_PEAKED for e in events))
+        curiosity_events = [e for e in events if e.event_type == CURIOSITY_PEAKED]
+        self.assertTrue(curiosity_events)
+        self.assertEqual(curiosity_events[0].payload["cycle_id"], "41")
         self.assertTrue(curiosity.calls)
         self.assertTrue(any(e["source"] == "event_bus.curiosity_peak"
                             for e in workspace.events))
@@ -78,6 +80,31 @@ class CognitiveStreamTests(unittest.TestCase):
         self.assertIn(TENSION_RELEASED, event_types)
         self.assertTrue(any(e["source"] == "event_bus.recovery"
                             for e in workspace.events))
+
+    def test_satiation_preserves_turn_and_cycle_causality(self):
+        bus = CognitiveEventBus()
+        organism = NS(event_bus=bus, workspace=_Workspace())
+        wire_cognitive_bus(organism, bus)
+
+        with tempfile.TemporaryDirectory() as folder:
+            pressure = PressureSystem(organism, str(Path(folder) / "pressure.json"))
+            pressure.satiate(
+                "social", 0.10, turn_id="turn-causal-1", cycle_id=42
+            )
+
+        events = bus.recent(10)
+        self.assertEqual(len(events), 2)
+        for event in events:
+            self.assertEqual(event.payload["turn_id"], "turn-causal-1")
+            self.assertEqual(event.payload["cycle_id"], "42")
+
+        receipts = [
+            event for event in bus.recent(10)
+            if event.event_type in (DRIVE_SATISFIED, TENSION_RELEASED)
+        ]
+        self.assertEqual({event.event_type for event in receipts}, {
+            DRIVE_SATISFIED, TENSION_RELEASED,
+        })
 
 
 if __name__ == "__main__":

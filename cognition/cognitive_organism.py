@@ -1931,7 +1931,7 @@ class CognitiveOrganism:
         try:
             # Contact can satisfy some social/expression pressure. A completed
             # answer alone does not prove that uncertainty was resolved.
-            self.pressure.record_interaction()
+            self.pressure.record_interaction(turn_id=str(turn_id or ""))
             # Prediction error → epistemic pressure
             if 'prediction_error' in locals() and prediction_error is not None:
                 if hasattr(prediction_error, 'get'):

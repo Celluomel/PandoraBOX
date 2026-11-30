@@ -2690,7 +2690,9 @@ def test_deferred_profile_and_post_turn_stages_keep_originating_turn_id():
         node for node in ast.walk(stream)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "run_in_executor"
+        and node.func.attr == "to_thread"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "asyncio"
         and any(
             isinstance(argument, ast.Attribute)
             and argument.attr == "_run_full_post_turn_lifecycle"
@@ -2944,7 +2946,9 @@ def test_response_finalization_receipt_precedes_post_response_workers():
         node for node in ast.walk(stream)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "run_in_executor"
+        and node.func.attr == "to_thread"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "asyncio"
         and any(
             isinstance(argument, ast.Attribute)
             and argument.attr == "_run_full_post_turn_lifecycle"

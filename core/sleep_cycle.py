@@ -333,11 +333,12 @@ class SleepCycleManager:
         try:
             ps = getattr(self._o, 'pressure', None)
             if ps:
+                sleep_cycle_id = f"sleep:{self._state.cycles_completed + 1}"
                 if target == Phase.SLEEP:
-                    ps.satiate("vitality", 0.20)
+                    ps.satiate("vitality", 0.20, cycle_id=sleep_cycle_id)
                 elif target == Phase.DREAM:
-                    ps.record_rest_cycle()
-                    ps.satiate("epistemic", 0.15)
+                    ps.record_rest_cycle(cycle_id=sleep_cycle_id)
+                    ps.satiate("epistemic", 0.15, cycle_id=sleep_cycle_id)
         except Exception:
             pass
 

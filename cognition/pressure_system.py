@@ -227,7 +227,7 @@ class PressureSystem:
 
     # ── Core lifecycle ────────────────────────────────────────────────────────
 
-    def tick(self) -> Dict[str, float]:
+    def tick(self, *, cycle_id: Optional[int | str] = None) -> Dict[str, float]:
         """
         One autonomous pressure tick.
         Called every slow cycle (~120s) from internal_loop.py.
@@ -279,7 +279,7 @@ class PressureSystem:
                     res.escalation_onset = None   # reset when drops below onset
 
             # Emit bus events for critical reservoirs
-            self._emit_critical_events()
+            self._emit_critical_events(cycle_id=cycle_id)
 
             # Push urgency into GoalEcology
             self._update_goal_urgency()
@@ -287,7 +287,14 @@ class PressureSystem:
             self._save()
             return {n: round(r.effective_pressure(), 3) for n, r in self.reservoirs.items()}
 
-    def satiate(self, drive: str, amount: Optional[float] = None) -> float:
+    def satiate(
+        self,
+        drive: str,
+        amount: Optional[float] = None,
+        *,
+        turn_id: str = "",
+        cycle_id: Optional[int | str] = None,
+    ) -> float:
         """
         Reduce pressure for a drive after a satisfying action.
         Returns the new level.
@@ -322,6 +329,8 @@ class PressureSystem:
                         "before": round(before, 4),
                         "after": round(after, 4),
                         "source": "pressure_system",
+                        "turn_id": str(turn_id or ""),
+                        "cycle_id": str(cycle_id) if cycle_id is not None else None,
                     }
                     bus.emit(DRIVE_SATISFIED, payload, source="pressure_system")
                     bus.emit(TENSION_RELEASED, payload, source="pressure_system")
@@ -357,22 +366,26 @@ class PressureSystem:
         self.boost("coherence", 0.15)
         self.boost("identity",  0.08)
 
-    def record_interaction(self) -> None:
+    def record_interaction(
+        self, *, turn_id: str = "", cycle_id: Optional[int | str] = None
+    ) -> None:
         """Record social contact without claiming the answer was successful."""
-        self.satiate("social",     0.35)
-        self.satiate("expression", 0.30)
+        self.satiate("social", 0.35, turn_id=turn_id, cycle_id=cycle_id)
+        self.satiate("expression", 0.30, turn_id=turn_id, cycle_id=cycle_id)
 
-    def record_successful_interaction(self) -> None:
+    def record_successful_interaction(
+        self, *, turn_id: str = "", cycle_id: Optional[int | str] = None
+    ) -> None:
         """Backward-compatible alias; success must not be inferred from contact."""
-        self.record_interaction()
+        self.record_interaction(turn_id=turn_id, cycle_id=cycle_id)
 
     def record_insight(self) -> None:
         """After resolving a curiosity or learning something meaningful."""
         self.satiate("epistemic", 0.25)
 
-    def record_rest_cycle(self) -> None:
+    def record_rest_cycle(self, *, cycle_id: Optional[int | str] = None) -> None:
         """After a dream/reflection cycle — satiate vitality."""
-        self.satiate("vitality", 0.45)
+        self.satiate("vitality", 0.45, cycle_id=cycle_id)
 
     def record_identity_affirmation(self) -> None:
         """After identity is confirmed (low violation ratio)."""
@@ -599,7 +612,7 @@ class PressureSystem:
                 adjustments[tgt] += weight * excess * self.reservoirs[src].fill_rate
         return adjustments
 
-    def _emit_critical_events(self) -> None:
+    def _emit_critical_events(self, *, cycle_id: Optional[int | str] = None) -> None:
         """Emit EventBus events when pressure crosses critical threshold."""
         try:
             bus = getattr(self._o, 'event_bus', None)
@@ -631,6 +644,8 @@ class PressureSystem:
                         "drive":    name,
                         "pressure": round(res.effective_pressure(), 3),
                         "source":   "pressure_system",
+                        "turn_id":  "",
+                        "cycle_id": str(cycle_id) if cycle_id is not None else None,
                     }, source="pressure_system", priority=0.75)
         except Exception as e:
             logger.debug(f"[PressureSystem] Bus emit error: {e}")

@@ -7761,8 +7761,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # subsequent turn retrieval; the remaining cognitive work
                     # stays asynchronous and is not part of this barrier.
                     await asyncio.shield(memory_future)
-                return await loop.run_in_executor(
-                    None,
+                # run_in_executor does not propagate ContextVars. The lifecycle
+                # receives audit_turn_id explicitly, but the module profiler
+                # and nested cognitive stages also need the originating turn
+                # context. asyncio.to_thread copies that context into its worker.
+                return await asyncio.to_thread(
                     self._run_full_post_turn_lifecycle,
                     effective_input, user_id, raw_response,
                     emo_dict, cond_dict, _organism, not bool(peer_name), _audit_turn_id,
