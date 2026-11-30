@@ -22,6 +22,16 @@ _PROFILE_LEARNING_OPTOUT_PATTERNS = (
     ),
 )
 
+_PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES = (
+    "What communication style have I asked you to use?",
+    "What response style have I asked you to use?",
+    "Which language and style did I ask you to use for status reports?",
+    "What communication preferences did I state for your replies?",
+    "What preferences about your responses have I told you?",
+    "Quelles préférences de communication t’ai-je demandé de respecter dans tes réponses ?",
+    "¿Qué preferencias de comunicación te he pedido que sigas en tus respuestas?",
+    "Quais preferências de comunicação pedi que você seguisse nas suas respostas?",
+)
 _PROFILE_LOOKUP_EXAMPLES = (
     "What facts and preferences are explicitly stored in the named user profile?",
     "According to the saved user profile, which preferences or characteristics are recorded?",
@@ -41,6 +51,7 @@ _PROFILE_LOOKUP_EXAMPLES = (
     "Which detail did I name as my favorite and have recorded in my profile?",
     "Did I tell you which fictional planet is my favorite? Find the exact saved profile fact.",
     "Which language did I ask you to use for concise status reports in my saved profile?",
+    *_PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES,
 )
 _PROFILE_SUBJECT_USER_EXAMPLES = (
     "Which preference did I state about myself and save in my user profile?",
@@ -49,6 +60,7 @@ _PROFILE_SUBJECT_USER_EXAMPLES = (
     "Quelles préférences ai-je moi-même indiquées et enregistrées dans mon profil ?",
     "¿Qué dato personal expresé y quedó guardado en mi perfil de usuario?",
     "Welche persönliche Angabe habe ich über mich in meinem Profil festhalten lassen?",
+    *_PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES,
 )
 _PROFILE_SUBJECT_ASSISTANT_EXAMPLES = (
     "What do you like about your own personality and why?",
@@ -74,6 +86,7 @@ _PROFILE_SPECIFIC_QUERY_EXAMPLES = (
     "Quelle préférence précise ai-je formulée et qui est enregistrée dans mon profil ?",
     "¿Qué dato concreto sobre mí quedó guardado en mi perfil?",
     "Welche einzelne persönliche Angabe steht ausdrücklich in meinem Profil?",
+    *_PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES,
 )
 _HISTORY_RECALL_EXAMPLES = (
     "Recall a concern or fact that the user stated in an earlier conversation or chat.",
@@ -441,6 +454,7 @@ _PROFILE_FACT_SCOPE_EXAMPLES = {
         "Quelles préférences sont explicitement enregistrées dans le profil ?",
         "¿Qué preferencias están registradas explícitamente en el perfil?",
         "Welche Vorlieben sind ausdrücklich im Profil gespeichert?",
+        *_PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES,
     ),
     "dislike": (
         "Which dislikes or aversions are explicitly recorded in the user's profile?",
@@ -478,6 +492,28 @@ _PROFILE_QUERY_SHAPE_MIN_SIMILARITY = 0.62
 _PROFILE_QUERY_SHAPE_MIN_MARGIN = 0.03
 _PROFILE_FACT_MATCH_MIN_SIMILARITY = 0.68
 _PROFILE_FACT_MATCH_MIN_MARGIN = 0.04
+_PROFILE_FACT_MATCH_TEXT_TEMPLATES = {
+    "preference": (
+        "Communication style requested by the user: {value}.",
+        "Response style requested by the user: {value}.",
+        "User-stated response preference: {value}.",
+    ),
+    "dislike": (
+        "Something the user dislikes: {value}.",
+        "User-stated dislike: {value}.",
+        "Saved user dislike: {value}.",
+    ),
+    "interest": (
+        "A topic the user is interested in: {value}.",
+        "User-stated interest: {value}.",
+        "Saved user interest: {value}.",
+    ),
+    "characteristic": (
+        "A characteristic the user stated about themself: {value}.",
+        "User-stated personal characteristic: {value}.",
+        "Saved user characteristic: {value}.",
+    ),
+}
 
 
 def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[str, Any]]:
@@ -1114,13 +1150,17 @@ def classify_profile_fact_scope(user_text: str, *, embedder=None) -> dict[str, A
 
 def render_explicit_profile_facts(
     facts: list[dict], user_text: str, *, requested_categories=None,
-    query_shape: str = "broad_summary", embedder=None,
+    query_shape: str = "broad_summary", embedder=None, response_language: str = "auto",
 ) -> dict[str, object]:
     """Render a direct answer from provenance-backed profile values only."""
     text = str(user_text or "").casefold()
-    french = bool(
-        re.search(r"\b(?:mon|ma|notre|votre|quelle|quelles|selon|enregistr[eé])\b", text)
-        or re.search(r"[àâçéèêëîïôùûüÿœ]", text)
+    language = str(response_language or "auto").casefold().replace("_", "-").strip()
+    french = language.startswith("fr") or (
+        language in {"", "auto"}
+        and bool(
+            re.search(r"\b(?:mon|ma|notre|votre|quelle|quelles|selon|enregistr[eé])\b", text)
+            or re.search(r"[àâçéèêëîïôùûüÿœ]", text)
+        )
     )
     selected_categories = (
         {str(value) for value in requested_categories}
@@ -1136,6 +1176,7 @@ def render_explicit_profile_facts(
     match_status = "not_applicable"
     top_similarity = None
     match_margin = None
+    ambiguous = False
     # An uncertain query shape must not expand a targeted question into a full
     # profile dump. Only a confidently broad request may render every fact.
     if query_shape != "broad_summary":
@@ -1148,14 +1189,18 @@ def render_explicit_profile_facts(
                 if not callable(encoder):
                     raise RuntimeError("interactive quality embedding unavailable")
                 fact_texts = [
-                    f"{item['category']}: {item['value']}" for item in eligible
+                    template.format(value=item["value"])
+                    for item in eligible
+                    for template in _PROFILE_FACT_MATCH_TEXT_TEMPLATES[item["category"]]
                 ]
                 vectors, embedding_space = encoder([str(user_text), *fact_texts])
                 import numpy as np
                 matrix = np.asarray(vectors, dtype="float64")
+                templates_per_fact = len(next(iter(_PROFILE_FACT_MATCH_TEXT_TEMPLATES.values())))
+                expected_fact_rows = len(eligible) * templates_per_fact
                 if (
                     matrix.ndim != 2
-                    or matrix.shape[0] != len(eligible) + 1
+                    or matrix.shape[0] != expected_fact_rows + 1
                     or not np.isfinite(matrix).all()
                     or not str(embedding_space).endswith(
                         ":text-embedding-nomic-embed-text-v1.5"
@@ -1163,7 +1208,15 @@ def render_explicit_profile_facts(
                 ):
                     raise ValueError("profile fact retrieval received incompatible embeddings")
                 matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
-                scores = matrix[1:] @ matrix[0]
+                representation_scores = matrix[1:] @ matrix[0]
+                # A single storage label such as "preference: ..." can be
+                # semantically weaker than the user's natural question. Score
+                # several neutral renderings of the same sourced fact, then
+                # rank facts by their best rendering. This changes no stored
+                # value and still requires the same score and separation gates.
+                scores = representation_scores.reshape(
+                    len(eligible), templates_per_fact
+                ).max(axis=1)
                 ranked = np.argsort(scores)[::-1]
                 best_index = int(ranked[0])
                 top_similarity = float(scores[best_index])
@@ -1178,10 +1231,18 @@ def render_explicit_profile_facts(
                     eligible = [eligible[best_index]]
                     match_status = "matched_provenanced_fact"
                 else:
-                    eligible = []
-                    match_status = "no_confident_provenanced_fact_match"
+                    # An uncertain semantic rank is not evidence that the
+                    # profile has no matching facts. Preserve the sourced
+                    # candidates and report the ambiguity instead of handing
+                    # them to unconstrained generation.
+                    ambiguous = True
+                    match_status = "ambiguous_provenanced_candidates"
             except Exception as exc:
-                eligible = []
+                # If the semantic service is unavailable, keep the scoped
+                # source records visible and state that no unique match can
+                # be established. Never turn an embedding outage into either
+                # a false "no fact" claim or an unrestricted LLM inference.
+                ambiguous = True
                 match_status = f"fact_match_unavailable:{type(exc).__name__}"
         else:
             match_status = "no_facts_in_requested_scope"
@@ -1212,18 +1273,32 @@ def render_explicit_profile_facts(
         f"{labels[category]}: " + "; ".join(values)
         for category, values in grouped.items()
     ]
-    answer = (
-        "Dans le profil utilisateur nommé, les faits explicitement enregistrés sont : "
-        + ". ".join(details) + "."
-        if french else
-        "The explicitly recorded facts in the named user profile are: "
-        + ". ".join(details) + "."
-    )
+    if ambiguous:
+        answer = (
+            "Je trouve plusieurs faits utilisateur sourcés dans cette catégorie, sans pouvoir en isoler un seul avec confiance : "
+            + ". ".join(details)
+            + "."
+            if french else
+            "I found multiple sourced user facts in this category and cannot confidently isolate a single one: "
+            + ". ".join(details)
+            + "."
+        )
+    else:
+        answer = (
+            "Dans le profil utilisateur nommé, les faits explicitement enregistrés sont : "
+            + ". ".join(details) + "."
+            if french else
+            "The explicitly recorded facts in the named user profile are: "
+            + ". ".join(details) + "."
+        )
     return {
         "answer": answer,
         "fact_count": len(eligible),
         "categories": sorted(grouped),
-        "status": "rendered_from_provenance_backed_profile",
+        "status": (
+            "rendered_ambiguous_provenanced_candidates" if ambiguous
+            else "rendered_from_provenance_backed_profile"
+        ),
         "match_status": match_status,
         "top_similarity": round(top_similarity, 4) if top_similarity is not None else None,
         "match_margin": round(match_margin, 4) if match_margin is not None else None,
@@ -1232,6 +1307,37 @@ def render_explicit_profile_facts(
             if item.get("source_sha256")
         }),
     }
+
+
+def should_defer_unmatched_profile_answer_to_llm(
+    facts: list[dict], profile_answer: dict[str, object], *, requested_categories=None,
+) -> bool:
+    """Delegate ambiguous matching when provenance-backed candidates exist.
+
+    A failed nearest-fact match is not evidence that the named profile is empty.
+    Let the primary cognitive response reason over the already-injected, sourced
+    profile context; keep deterministic projection for confident matches and
+    genuinely empty scopes.
+    """
+    status = str(profile_answer.get("match_status") or "")
+    if profile_answer.get("status") != "empty" or status in {
+        "no_facts_in_requested_scope", "not_applicable",
+    } or status.startswith("fact_match_unavailable:"):
+        if status.startswith("fact_match_unavailable:"):
+            pass
+        else:
+            return False
+    selected_categories = (
+        {str(value) for value in requested_categories}
+        if requested_categories is not None else None
+    )
+    return any(
+        isinstance(item, dict)
+        and isinstance(item.get("value"), str)
+        and item.get("category") in {"preference", "dislike", "interest", "characteristic"}
+        and (selected_categories is None or item.get("category") in selected_categories)
+        for item in (facts if isinstance(facts, list) else [])
+    )
 
 
 def has_explicit_profile_learning_opt_out(user_text: str) -> bool:

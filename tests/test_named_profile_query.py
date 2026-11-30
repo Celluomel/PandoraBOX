@@ -12,6 +12,7 @@ from cognition.profile_flow import (
     classify_memory_profile_intents,
     is_explicit_named_profile_query,
     render_explicit_profile_facts,
+    should_defer_unmatched_profile_answer_to_llm,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
 
@@ -70,10 +71,13 @@ class _ProfileScopeEmbedder:
             for category, examples in _PROFILE_FACT_SCOPE_EXAMPLES.items()
             for example in examples
         }
+        from cognition.profile_flow import _PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES
         rows = []
         for text in texts:
             if text in category_examples:
                 row = category_examples[text]
+            elif text in _PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES:
+                row = category_vectors["preference"]
             elif text in _PROFILE_LOOKUP_EXAMPLES:
                 row = np.array([1.0, 0.0, 0.0, 0.0])
             elif text in _HISTORY_RECALL_EXAMPLES:
@@ -163,6 +167,17 @@ def test_profile_fact_scope_is_semantic_and_uncertainty_includes_all():
     assert uncertain["status"] == "uncertain_includes_all"
 
 
+def test_communication_style_queries_resolve_to_preference_scope_across_languages():
+    for query in (
+        "What communication style have I asked you to use?",
+        "Quelles préférences de communication t’ai-je demandé de respecter dans tes réponses ?",
+        "¿Qué preferencias de comunicación te he pedido que sigas en tus respuestas?",
+    ):
+        result = classify_profile_fact_scope(query, embedder=_ProfileScopeEmbedder())
+        assert result["scope"] == "preference"
+        assert result["status"] == "classified"
+
+
 def test_profile_renderer_includes_all_categories_when_scope_is_uncertain():
     rendered = render_explicit_profile_facts(
         [
@@ -210,40 +225,47 @@ class _ProfileSubjectAndShapeEmbedder:
                 rows[offset] = np.asarray(vector, dtype=float)
                 offset += 1
 
-        assign(_PROFILE_LOOKUP_EXAMPLES, [1, 0, 0, 0])
-        assign(_HISTORY_RECALL_EXAMPLES, [0, 1, 0, 0])
-        assign(_GENERAL_MEMORY_PROFILE_EXAMPLES, [.5, .5, 0, 0])
-        assign(_LAST_USER_QUESTION_EXAMPLES, [0, 1, 0, 0])
-        assign(_OTHER_HISTORY_RECALL_EXAMPLES, [0, 1, 0, 0])
-        for examples in _PROFILE_FACT_SCOPE_EXAMPLES.values():
-            assign(examples, [0, 0, 0, 0])
-        for examples in (
-            _USER_UNCERTAINTY_EXAMPLES, _NO_EXPLICIT_UNCERTAINTY_EXAMPLES,
-            _CONTINUING_COMMITMENT_EXAMPLES, _NO_CONTINUING_COMMITMENT_EXAMPLES,
-        ):
-            assign(examples, [0, 0, 0, 0])
-        for examples in _COMMUNICATIVE_POSTURE_EXAMPLES.values():
-            assign(examples, [0, 0, 0, 0])
-        for examples in (
-            _RESPONSE_FORMAT_REVISION_EXAMPLES, _RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
-            _FUTURE_RESPONSE_STYLE_EXAMPLES,
-        ):
-            assign(examples, [0, 0, 0, 0])
-        for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values():
-            assign(examples, [0, 0, 0, 0])
-        assign(_PROFILE_SUBJECT_USER_EXAMPLES, [0, 0, 1, 0])
-        assign(_PROFILE_SUBJECT_ASSISTANT_EXAMPLES, [0, 0, -1, 0])
-        assign(_PROFILE_BROAD_QUERY_EXAMPLES, [0, 0, 0, 1])
-        assign(_PROFILE_SPECIFIC_QUERY_EXAMPLES, [0, 0, 0, -1])
-        for query_index, text in enumerate(texts[offset:]):
+        if len(texts) > 100:  # prototype build; cached calls contain only query rows
+            # Natural profile queries carry overlapping profile, subject and
+            # specific-fact signals; keep those signals geometrically compatible.
+            assign(_PROFILE_LOOKUP_EXAMPLES, [1, 0, 1, 1])
+            assign(_HISTORY_RECALL_EXAMPLES, [0, 1, 0, 0])
+            assign(_GENERAL_MEMORY_PROFILE_EXAMPLES, [.5, .5, 0, 0])
+            assign(_LAST_USER_QUESTION_EXAMPLES, [0, 1, 0, 0])
+            assign(_OTHER_HISTORY_RECALL_EXAMPLES, [0, 1, 0, 0])
+            for examples in _PROFILE_FACT_SCOPE_EXAMPLES.values():
+                assign(examples, [0, 0, 0, 0])
+            for examples in (
+                _USER_UNCERTAINTY_EXAMPLES, _NO_EXPLICIT_UNCERTAINTY_EXAMPLES,
+                _CONTINUING_COMMITMENT_EXAMPLES, _NO_CONTINUING_COMMITMENT_EXAMPLES,
+            ):
+                assign(examples, [0, 0, 0, 0])
+            for examples in _COMMUNICATIVE_POSTURE_EXAMPLES.values():
+                assign(examples, [0, 0, 0, 0])
+            for examples in (
+                _RESPONSE_FORMAT_REVISION_EXAMPLES, _RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
+                _FUTURE_RESPONSE_STYLE_EXAMPLES,
+            ):
+                assign(examples, [0, 0, 0, 0])
+            for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values():
+                assign(examples, [0, 0, 0, 0])
+            assign(_PROFILE_SUBJECT_USER_EXAMPLES, [0, 0, 1, 1])
+            assign(_PROFILE_SUBJECT_ASSISTANT_EXAMPLES, [0, 0, -1, -.2])
+            assign(_PROFILE_BROAD_QUERY_EXAMPLES, [0, 0, 0, 1])
+            assign(_PROFILE_SPECIFIC_QUERY_EXAMPLES, [0, 0, 1, 1])
+        # The router caches centroids and later calls the embedder with only
+        # the user query; recognize sentinels in either batch shape.
+        for query_index, text in enumerate(texts):
             if text == "USER_PROFILE_QUERY":
-                rows[offset + query_index] = np.asarray([2.0, 0.0, 2.0, 1.0])
+                rows[query_index] = np.asarray([2.0, 0.0, 2.0, 2.0])
+            elif text == "COMMUNICATION_PREFERENCE_QUERY":
+                rows[query_index] = np.asarray([2.0, 0.0, 2.0, 2.0])
             elif text == "ASSISTANT_PERSONALITY_QUERY":
-                rows[offset + query_index] = np.asarray([2.0, 0.0, -2.0, -1.0])
+                rows[query_index] = np.asarray([2.0, 0.0, -2.0, -2.0])
             elif text == "BROAD_PROFILE_SHAPE_QUERY":
-                rows[offset + query_index] = np.asarray([0.0, 0.0, 0.0, 1.0])
+                rows[query_index] = np.asarray([0.0, 0.0, 0.0, 1.0])
             elif text == "SPECIFIC_PROFILE_SHAPE_QUERY":
-                rows[offset + query_index] = np.asarray([0.0, 0.0, 0.0, -1.0])
+                rows[query_index] = np.asarray([0.0, 0.0, 1.0, 1.0])
         return [row.tolist() for row in rows], self.embedding_space_id
 
 
@@ -266,19 +288,43 @@ def test_profile_route_resolves_who_the_profile_question_is_about():
     assert specific["profile_query_shape"]["shape"] == "specific_fact"
 
 
+def test_communication_preference_recall_routes_to_user_profile_not_assistant_self():
+    result = classify_memory_profile_intent(
+        "COMMUNICATION_PREFERENCE_QUERY", embedder=_ProfileSubjectAndShapeEmbedder(),
+    )
+
+    assert result["intent"] == "profile_lookup"
+    assert result["profile_subject"]["subject"] == "user"
+    assert is_explicit_named_profile_query(
+        "COMMUNICATION_PREFERENCE_QUERY", intent_result=result,
+    )
+    assert result["profile_query_shape"]["shape"] == "specific_fact"
+
+
 class _ProfileFactMatchEmbedder:
     embedding_space_id = "test:profile-fact-match:text-embedding-nomic-embed-text-v1.5"
 
     def encode_interactive_with_metadata(self, texts):
         import numpy as np
-        if texts[0] == "saved language preference":
-            rows = [[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
-        else:
-            rows = [[0.0, -1.0], [1.0, 0.0], [0.0, 1.0]]
-        return np.asarray(rows[:len(texts)], dtype=float).tolist(), self.embedding_space_id
+        query_is_match = texts[0] in {
+            "saved language preference",
+            "What communication style have I asked you to use?",
+        }
+        rows = [[1.0, 0.0] if query_is_match else [0.0, -1.0]]
+        rows.extend(
+            [1.0, 0.0] if "concise reports in French" in text else [0.0, 1.0]
+            for text in texts[1:]
+        )
+        return np.asarray(rows, dtype=float).tolist(), self.embedding_space_id
 
 
 def test_specific_profile_question_requires_a_semantically_matching_sourced_fact():
+    class _AmbiguousEmbedder:
+        embedding_space_id = "test:ambiguous:text-embedding-nomic-embed-text-v1.5"
+
+        def encode_interactive_with_metadata(self, texts):
+            return [[1.0, 0.0] for _ in texts], self.embedding_space_id
+
     facts = [
         {"category": "preference", "value": "concise reports in French", "source_sha256": "a"},
         {"category": "interest", "value": "robotics", "source_sha256": "b"},
@@ -295,16 +341,68 @@ def test_specific_profile_question_requires_a_semantically_matching_sourced_fact
         facts, "saved language preference", query_shape="uncertain",
         embedder=_ProfileFactMatchEmbedder(),
     )
+    communication_style = render_explicit_profile_facts(
+        facts[:1], "What communication style have I asked you to use?",
+        query_shape="specific_fact", embedder=_ProfileFactMatchEmbedder(),
+    )
+    ambiguous_preferences = render_explicit_profile_facts(
+        [
+            {"category": "preference", "value": "concise status reports in French", "source_sha256": "a"},
+            {"category": "preference", "value": "a short answer", "source_sha256": "c"},
+        ],
+        "What communication style have I asked you to use?",
+        requested_categories=["preference"],
+        query_shape="specific_fact", embedder=_AmbiguousEmbedder(),
+        response_language="en",
+    )
+    forced_french = render_explicit_profile_facts(
+        facts[:1], "What communication style have I asked you to use?",
+        query_shape="specific_fact", embedder=_ProfileFactMatchEmbedder(),
+        response_language="fr",
+    )
 
     assert matched["match_status"] == "matched_provenanced_fact"
     assert matched["fact_count"] == 1
     assert matched["selected_refs"] == ["a"]
-    assert unmatched["match_status"] == "no_confident_provenanced_fact_match"
-    assert unmatched["fact_count"] == 0
-    assert unmatched["selected_refs"] == []
+    assert unmatched["match_status"] == "ambiguous_provenanced_candidates"
+    assert unmatched["status"] == "rendered_ambiguous_provenanced_candidates"
+    assert unmatched["fact_count"] == 2
+    assert "favorite fictional planet" not in unmatched["answer"]
+    assert "concise reports in French" in unmatched["answer"]
     assert uncertain_shape["match_status"] == "matched_provenanced_fact"
     assert uncertain_shape["fact_count"] == 1
     assert uncertain_shape["selected_refs"] == ["a"]
+    assert communication_style["match_status"] == "matched_provenanced_fact"
+    assert communication_style["selected_refs"] == ["a"]
+    assert ambiguous_preferences["match_status"] == "ambiguous_provenanced_candidates"
+    assert ambiguous_preferences["status"] == "rendered_ambiguous_provenanced_candidates"
+    assert "cannot confidently isolate" in ambiguous_preferences["answer"]
+    assert "concise status reports in French" in ambiguous_preferences["answer"]
+    assert "a short answer" in ambiguous_preferences["answer"]
+    assert "empathetic" not in ambiguous_preferences["answer"]
+    assert forced_french["answer"].startswith("Dans le profil utilisateur nommé")
+    assert "préférence" in forced_french["answer"]
+
+
+def test_ambiguous_profile_delegation_helper_only_accepts_empty_candidate_states():
+    facts = [
+        {"category": "preference", "value": "concise status reports in French", "source_sha256": "a"},
+        {"category": "interest", "value": "robotics", "source_sha256": "b"},
+    ]
+    ambiguous = {
+        "status": "empty",
+        "match_status": "no_confident_provenanced_fact_match",
+    }
+    no_match = {"status": "empty", "match_status": "no_facts_in_requested_scope"}
+
+    assert should_defer_unmatched_profile_answer_to_llm(
+        facts, ambiguous, requested_categories=["preference"],
+    )
+    assert not should_defer_unmatched_profile_answer_to_llm(
+        facts, ambiguous, requested_categories=["dislike"],
+    )
+    assert not should_defer_unmatched_profile_answer_to_llm(facts[:0], ambiguous)
+    assert not should_defer_unmatched_profile_answer_to_llm(facts, no_match)
 
 
 def test_profile_audit_receipts_expose_route_and_match_without_profile_values():
@@ -321,6 +419,13 @@ def test_profile_audit_receipts_expose_route_and_match_without_profile_values():
             "broad_similarity": 0.61, "specific_similarity": 0.80,
             "margin": 0.19,
         },
+        "profile_fact_scope": {
+            "scope": "preference", "status": "classified",
+            "top_similarity": 0.79, "margin": 0.08,
+            "scores": {"preference": 0.79, "interest": 0.71, "private_text": "omit"},
+            "score_semantics": "uncalibrated Nomic cosine similarity; not a probability",
+            "query": "private user text",
+        },
     })
     selection = audit_safe_turn_summary({
         "type": "named_profile_fact_selection_receipt",
@@ -329,6 +434,10 @@ def test_profile_audit_receipts_expose_route_and_match_without_profile_values():
         "fact_count": 1,
         "selected_fact_count": 1,
         "source_ref_count": 1,
+        "profile_fact_scope": {
+            "scope": "preference", "status": "classified",
+            "scores": {"preference": 0.79},
+        },
         "match_similarity": 0.77,
         "match_margin": 0.15,
         "fact_refs": ["private-source-reference"],
@@ -337,8 +446,13 @@ def test_profile_audit_receipts_expose_route_and_match_without_profile_values():
 
     assert intent["profile_subject"] == "assistant"
     assert intent["profile_query_shape"] == "specific_fact"
+    assert intent["profile_fact_scope"]["scope"] == "preference"
+    assert intent["profile_fact_scope"]["scores"] == {"preference": 0.79, "interest": 0.71}
     assert selection["match_status"] == "matched_provenanced_fact"
+    assert selection["profile_fact_scope"]["scope"] == "preference"
     assert selection["selected_fact_count"] == 1
+    assert "private_text" not in str(intent)
+    assert "private user text" not in str(intent)
     assert "private_text" not in str(intent)
     assert "private-source-reference" not in str(selection)
     assert "private profile value" not in str(selection)

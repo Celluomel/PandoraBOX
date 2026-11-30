@@ -517,7 +517,10 @@ class UserManager:
                     f"legacy_unverified_entries={provenance_summary['legacy_unverified_entries']} "
                     f"({counts_text}). These counts describe this UserManager profile only. "
                     "Only provenance-backed user statements below are usable as profile facts; "
-                    "legacy entries without a user source receipt are excluded.",
+                    "legacy entries without a user source receipt are excluded. When asked "
+                    "about a preference, answer only from these statements; distinguish a "
+                    "saved setting from a per-turn communication style, and state uncertainty "
+                    "if the question does not identify one entry clearly.",
                 ]
                 if profile.notes.strip():
                     parts.append(

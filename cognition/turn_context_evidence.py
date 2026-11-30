@@ -49,6 +49,43 @@ def _sha256(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
+def _safe_profile_fact_scope(value: Any) -> dict[str, Any] | None:
+    """Keep the semantic profile-category decision without query/profile text."""
+    if not isinstance(value, dict):
+        return None
+    scope = str(value.get("scope") or "")
+    if scope not in {"all", "preference", "dislike", "interest", "characteristic"}:
+        scope = "all"
+    status = str(value.get("status") or "")
+    if status not in {
+        "classified", "uncertain_includes_all", "router_unavailable_includes_all",
+        "not_applicable", "unavailable",
+    }:
+        status = "unavailable"
+    receipt: dict[str, Any] = {"scope": scope, "status": status}
+    for key in ("top_similarity", "margin"):
+        number = value.get(key)
+        if isinstance(number, (int, float)) and not isinstance(number, bool):
+            numeric = float(number)
+            if math.isfinite(numeric):
+                receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+    scores = value.get("scores")
+    if isinstance(scores, dict):
+        safe_scores = {}
+        for key, number in scores.items():
+            if key not in {"preference", "dislike", "interest", "characteristic"}:
+                continue
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    safe_scores[key] = round(max(-2.0, min(2.0, numeric)), 4)
+        if safe_scores:
+            receipt["scores"] = safe_scores
+    if "not a probability" in str(value.get("score_semantics") or ""):
+        receipt["score_semantics"] = "uncalibrated Nomic cosine score; not a probability"
+    return receipt
+
+
 def deterministic_reasoning_dependencies(
     *,
     selected: bool,
@@ -1394,6 +1431,9 @@ def audit_safe_turn_summary(
                     numeric = float(number)
                     if math.isfinite(numeric):
                         receipt[target_key] = round(max(-2.0, min(2.0, numeric)), 4)
+        safe_scope = _safe_profile_fact_scope(value.get("profile_fact_scope"))
+        if safe_scope is not None:
+            receipt["profile_fact_scope"] = safe_scope
         semantic_act = value.get("semantic_turn_kind")
         if isinstance(semantic_act, dict):
             act_status = str(semantic_act.get("status") or "")
@@ -1428,7 +1468,8 @@ def audit_safe_turn_summary(
         if match_status not in {
             "not_applicable", "matched_provenanced_fact",
             "no_confident_provenanced_fact_match", "no_facts_in_requested_scope",
-            "unverified",
+            "ambiguous_provenanced_candidates",
+            "ambiguous_provenanced_candidates_delegated", "unverified",
         } and not match_status.startswith("fact_match_unavailable:"):
             match_status = "unverified"
         receipt = {
@@ -1437,7 +1478,10 @@ def audit_safe_turn_summary(
             "query_shape": query_shape,
             "match_status": match_status,
         }
-        for key in ("fact_count", "selected_fact_count", "source_ref_count"):
+        safe_scope = _safe_profile_fact_scope(value.get("profile_fact_scope"))
+        if safe_scope is not None:
+            receipt["profile_fact_scope"] = safe_scope
+        for key in ("fact_count", "selected_fact_count", "source_ref_count", "candidate_fact_count"):
             number = value.get(key)
             if isinstance(number, int) and not isinstance(number, bool):
                 receipt[key] = max(0, min(1000, number))
