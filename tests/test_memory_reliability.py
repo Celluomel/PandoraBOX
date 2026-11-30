@@ -58,7 +58,7 @@ class _EmotionalState:
     def __init__(self):
         self.influences = []
 
-    def receive_self_influence(self, values):
+    def receive_self_influence(self, values, **_kwargs):
         self.influences.append(values)
 
 
@@ -634,7 +634,7 @@ class MemoryReliabilityTests(unittest.TestCase):
         self.assertIsNone(saved[0]["emotional_valence"])
         self.assertIsNone(saved[0]["arousal_level"])
 
-    def test_semantic_affect_result_updates_lumina_state_with_source_and_turn(self):
+    def test_semantic_user_affect_does_not_overwrite_lumina_self_affect(self):
         updates = []
 
         class _EmotionalState:
@@ -658,13 +658,10 @@ class MemoryReliabilityTests(unittest.TestCase):
         engine._affect_queue.join()
 
         self.assertEqual(read.source, "multilingual_embedding")
-        self.assertEqual(updates, [(
-            "Negative", None, {
-                "intensity": 0.74,
-                "turn_id": "turn-affect-9",
-                "source": "multilingual_embedding",
-            },
-        )])
+        self.assertEqual(updates, [])
+        self.assertEqual(read.turn_id, "turn-affect-9")
+        self.assertEqual(read.scope, "self")
+        self.assertEqual(engine.get_model("fred").session_valence[-1], 0.0)
 
     def test_semantic_posture_is_separate_from_affect_and_scoped_to_turn(self):
         engine = EmpathyEngine(type("Organism", (), {})(), llm=None)

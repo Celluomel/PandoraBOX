@@ -800,6 +800,7 @@ class EmotionalMemorySystem:
                         perspective="user",
                         confidence=confidence,
                         evidence_source=str(getattr(read, "source", "empathy")),
+                        turn_id=str(getattr(read, "turn_id", "") or ""),
                     )
         except Exception as e:
             logger.debug(f"[EmotionalMemory] record_from_interaction failed: {e}")

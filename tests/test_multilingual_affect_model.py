@@ -124,7 +124,7 @@ class MultilingualAffectModelTests(unittest.TestCase):
         self.assertEqual(engine.get_model("fred").session_valence, [])
         self.assertEqual(updates, [])
 
-    def test_full_affect_path_keeps_question_scope_and_records_only_measured_channels(self):
+    def test_user_affect_stays_user_scoped_and_does_not_mutate_organism_channels(self):
         import tempfile
 
         from types import SimpleNamespace
@@ -155,13 +155,15 @@ class MultilingualAffectModelTests(unittest.TestCase):
                 "fred", "I feel relieved.", turn_id="affect-self-report-2",
             )
             engine._affect_queue.join()
+            before_personal = affect.get_current_values()
             memory.record_from_interaction(
                 "I feel relieved.", "I hear that you feel relieved.",
                 "fred", turn_id="affect-self-report-2",
             )
-            self_trace = next(
+            after_personal = affect.get_current_values()
+            user_trace = next(
                 trace for trace in memory._state.traces
-                if trace.get("perspective") == "organism"
+                if trace.get("perspective") == "user"
             )
 
         self.assertEqual(question.scope, "other")
@@ -174,11 +176,16 @@ class MultilingualAffectModelTests(unittest.TestCase):
         ))
         self.assertEqual(personal.scope, "self")
         self.assertEqual(personal.source, "multilingual_embedding")
-        self.assertEqual(self_trace["turn_id"], "affect-self-report-2")
-        self.assertEqual(self_trace["dominant_emotion"], "warmth")
-        self.assertEqual(self_trace["dominant_emotion_basis"], "turn_scoped_channel_change")
-        self.assertEqual(self_trace["event_channel_changes"]["relief"], 0.0)
-        self.assertGreater(self_trace["event_channel_changes"]["warmth"], 0.0)
+        self.assertEqual(user_trace["turn_id"], "affect-self-report-2")
+        self.assertEqual(user_trace["perspective"], "user")
+        self.assertEqual(user_trace["evidence_source"], "multilingual_embedding")
+        self.assertNotEqual(user_trace["valence"], 0.0)
+        self.assertEqual(before_personal, after_personal)
+        self.assertFalse(any(
+            trace.get("perspective") == "organism"
+            and trace.get("turn_id") == "affect-self-report-2"
+            for trace in memory._state.traces
+        ))
 
     def test_configured_model_id_is_used_by_local_encoder(self):
         captured = []
