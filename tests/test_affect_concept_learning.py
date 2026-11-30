@@ -8,6 +8,7 @@ from cognition.affect_concept_learning import (
     AffectConceptLearner,
     format_learned_affect_context,
 )
+from cognition.affect_composition import affect_profile_change
 from cognition.emotional_state import EmotionalStateManager
 from cognition.phenomenal_binder import PhenomenalBinder
 from core.cognitive_event_bus import CognitiveEventBus, SURPRISE_DETECTED, wire_cognitive_bus
@@ -46,6 +47,8 @@ class AffectConceptLearningTests(unittest.TestCase):
         self.assertEqual(channel["status"], "consolidated")
         self.assertEqual(channel["episodes"], 3)
         self.assertEqual(channel["dimensions"], appraisal)
+        self.assertIn("pattern_strength", channel)
+        self.assertNotIn("value", channel)
 
     def test_contradictory_appraisal_forms_separate_provisional_pattern(self):
         learner = AffectConceptLearner()
@@ -89,14 +92,14 @@ class AffectConceptLearningTests(unittest.TestCase):
                     "contexts": "not-a-list",
                     "sources": None,
                     "episode_ids": {"one"},
-                    "activation": "nan",
+                    "activation": "nan",  # legacy persisted field
                     "status": "provisional",
                 }
             },
         })
         self.assertEqual(learner.concepts["affect_0001"]["episodes"], 1)
         self.assertEqual(learner.concepts["affect_0001"]["contexts"], [])
-        self.assertEqual(learner.concepts["affect_0001"]["activation"], 0.0)
+        self.assertEqual(learner.concepts["affect_0001"]["pattern_strength"], 0.0)
 
     def test_learned_channel_is_exposed_to_self_model_and_survives_reload(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -112,19 +115,20 @@ class AffectConceptLearningTests(unittest.TestCase):
                 ))
             concept_id = results[-1]["learned_affect"]["concept_id"]
             self.assertEqual(results[-1]["learned_affect"]["status"], "channel_learned")
-            self.assertIn(concept_id, manager.get_current_values())
+            self.assertNotIn(concept_id, manager.get_current_values())
             snapshot = manager.get_self_model_snapshot()
-            self.assertIn(concept_id, snapshot["channels"])
+            self.assertNotIn(concept_id, snapshot["channels"])
+            self.assertIn(concept_id, snapshot["learned_channels"])
             self.assertEqual(
-                snapshot["channels"][concept_id]["appraisal_dimensions"], appraisal
+                snapshot["learned_channels"][concept_id]["dimensions"], appraisal
             )
 
             stored = json.loads(path.read_text(encoding="utf-8"))
             self.assertIn(concept_id, stored["learned_affect_concepts"]["concepts"])
             restored = EmotionalStateManager(str(path))
-            self.assertIn(concept_id, restored.get_current_values())
+            self.assertNotIn(concept_id, restored.get_current_values())
             self.assertEqual(
-                restored.get_self_model_snapshot()["channels"][concept_id]["episodes"], 3
+                restored.get_self_model_snapshot()["learned_channels"][concept_id]["episodes"], 3
             )
 
     def test_appraisal_without_episode_context_does_not_create_a_learned_channel(self):
@@ -160,6 +164,7 @@ class AffectConceptLearningTests(unittest.TestCase):
         context = format_learned_affect_context({
             "affect_0001": {
                 "status": "consolidated", "value": 0.7, "episodes": 4,
+                "pattern_strength": 0.7,
                 "dimensions": {"novelty": 0.8, "activation": 0.6},
                 "label": "relief",
             },
@@ -173,6 +178,8 @@ class AffectConceptLearningTests(unittest.TestCase):
             },
         })
         self.assertIn('"affect_0001"', context)
+        self.assertIn('"pattern_strength"', context)
+        self.assertIn('"episodes":4', context)
         self.assertIn('"appraisal_dimensions"', context)
         self.assertNotIn("relief", context)
         self.assertNotIn("untrusted", context)
@@ -183,24 +190,41 @@ class AffectConceptLearningTests(unittest.TestCase):
         tone = binder._derive_qualia_tone(0.1, 0.4, {
             "affect_profile": {
                 "channels": {
+                    "warmth": {"value": 0.4, "baseline": 0.3, "deviation": 0.1},
+                },
+                "learned_channels": {
                     "affect_0042": {
-                        "value": 0.6,
-                        "baseline": 0.0,
-                        "deviation": 0.6,
                         "status": "consolidated",
-                        "appraisal_dimensions": {
-                            "novelty": 0.8,
-                            "agency": -0.3,
-                        },
-                    }
+                        "pattern_strength": 0.6,
+                        "dimensions": {"novelty": 0.8, "agency": -0.3},
+                    },
                 },
                 "valence": 0.1,
                 "arousal": 0.4,
             },
             "energy_mode": "normal",
         })
-        self.assertIn("affect_0042 +0.60", tone)
+        self.assertIn("affect_0042 recurrence-match=0.60", tone)
         self.assertIn("valence=+0.10", tone)
+
+    def test_learned_pattern_strength_never_changes_affect_valence_or_arousal(self):
+        base = {
+            "channels": {"warmth": {"value": 0.4, "baseline": 0.3, "deviation": 0.1}},
+            "valence": 0.2,
+            "arousal": 0.3,
+            "learned_channels": {},
+        }
+        learned = {
+            **base,
+            "learned_channels": {
+                "affect_0001": {
+                    "status": "consolidated",
+                    "pattern_strength": 0.95,
+                    "dimensions": {"goal_progress": 0.04, "tension_reduction": 0.04},
+                }
+            },
+        }
+        self.assertEqual(affect_profile_change(base, learned), 0.95)
 
 
 if __name__ == "__main__":

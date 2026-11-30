@@ -516,15 +516,11 @@ class EmotionalStateManager:
                 for name, emo in self.emotions.items()
             }
             learned_channels = self._affect_concept_learner.active_channels()
-            for name, channel in learned_channels.items():
-                channels[name] = {
-                    **channel,
-                    "deviation": channel["value"],
-                    "appraisal_dimensions": channel["dimensions"],
-                }
             return {
                 "captured_at": time.time(),
                 "channels": channels,
+                # Recurring numeric patterns are kept separate from emotion
+                # channels; their match score is not affect intensity.
                 "learned_channels": learned_channels,
                 "valence": valence,
                 "arousal": arousal,
@@ -709,10 +705,6 @@ class EmotionalStateManager:
                 emo.decay(now)
                 result[name] = round(emo.value, 3)
             learned_decay_changed = self._affect_concept_learner.decay(now)
-            result.update({
-                name: info["value"]
-                for name, info in self._affect_concept_learner.active_channels().items()
-            })
             changes = {
                 name: emo.value - before[name]
                 for name, emo in self.emotions.items()

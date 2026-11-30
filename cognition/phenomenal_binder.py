@@ -188,6 +188,39 @@ class ExperientialMoment:
                         "affect_event_labels (not causal explanations)="
                         + ", ".join(event_labels)
                     )
+        learned = (
+            self.affect_profile.get("learned_channels", {})
+            if isinstance(self.affect_profile, dict) else {}
+        )
+        if isinstance(learned, dict):
+            pattern_notes = []
+            for pattern_id, item in list(learned.items())[:2]:
+                if not isinstance(item, dict) or item.get("status") != "consolidated":
+                    continue
+                try:
+                    strength = float(item.get("pattern_strength", 0.0))
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(strength):
+                    continue
+                dimensions = item.get("dimensions", {})
+                if isinstance(dimensions, dict):
+                    dims = ", ".join(
+                        f"{str(name)[:24]}={float(value):+.2f}"
+                        for name, value in list(dimensions.items())[:3]
+                        if isinstance(value, (int, float)) and math.isfinite(float(value))
+                    )
+                else:
+                    dims = ""
+                pattern_notes.append(
+                    f"{str(pattern_id)[:48]} recurrence match={strength:.2f}"
+                    + (f" [{dims}]" if dims else "")
+                )
+            if pattern_notes:
+                parts.append(
+                    "recurring appraisal patterns (not emotion intensity)="
+                    + "; ".join(pattern_notes)
+                )
         return "[Experiential state derived from active signals: " + "; ".join(parts) + "]"
 
     def to_dict(self) -> Dict:

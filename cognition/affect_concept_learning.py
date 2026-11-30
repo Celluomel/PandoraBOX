@@ -33,7 +33,9 @@ def format_learned_affect_context(channels: Mapping[str, Any], limit: int = 8) -
             if len(dimensions) < 2:
                 continue
             rendered[safe_id] = {
-                "activation": round(AffectConceptLearner._unit(raw.get("value", 0.0)), 3),
+                "pattern_strength": round(
+                    AffectConceptLearner._unit(raw.get("pattern_strength", 0.0)), 3
+                ),
                 "episodes": AffectConceptLearner._count(raw.get("episodes", 0)),
                 "appraisal_dimensions": dimensions,
             }
@@ -70,7 +72,11 @@ class AffectConceptLearner:
                 "contexts": sorted({_safe_id(x, 96) for x in contexts if _safe_id(x, 96)})[-12:],
                 "sources": sorted({_safe_id(x, 80) for x in sources if _safe_id(x, 80)})[-12:],
                 "episode_ids": sorted({_safe_id(x, 128) for x in episode_ids if _safe_id(x, 128)})[-MAX_EPISODE_IDS:],
-                "activation": self._unit(item.get("activation", 0.0)),
+                # Older snapshots called this activation. It is a recurrence /
+                # match score, never emotional intensity or arousal.
+                "pattern_strength": self._unit(
+                    item.get("pattern_strength", item.get("activation", 0.0))
+                ),
                 "last_updated": self._finite(item.get("last_updated", 0.0)),
                 "status": "consolidated" if item.get("status") == "consolidated" else "provisional",
             }
@@ -163,7 +169,10 @@ class AffectConceptLearner:
             concept["contexts"] = sorted(set(concept["contexts"]) | {context_id})[-12:]
             concept["sources"] = sorted(set(concept["sources"]) | {source_id})[-12:]
             concept["episode_ids"] = (concept["episode_ids"] + [episode_id])[-MAX_EPISODE_IDS:]
-            concept["activation"] = self._unit(max(concept["activation"] * 0.65, 1.0 - distance / MATCH_DISTANCE))
+            concept["pattern_strength"] = self._unit(max(
+                concept["pattern_strength"] * 0.65,
+                1.0 - distance / MATCH_DISTANCE,
+            ))
             concept["last_updated"] = self._finite(timestamp)
         else:
             if len(self.concepts) >= MAX_CONCEPTS:
@@ -184,7 +193,7 @@ class AffectConceptLearner:
                 "contexts": [context_id],
                 "sources": [source_id],
                 "episode_ids": [episode_id],
-                "activation": 0.0,
+                "pattern_strength": 0.0,
                 "last_updated": self._finite(timestamp),
                 "status": "provisional",
             }
@@ -193,7 +202,7 @@ class AffectConceptLearner:
 
         if concept["episodes"] >= MIN_EPISODES and len(concept["contexts"]) >= MIN_CONTEXTS:
             concept["status"] = "consolidated"
-            concept["activation"] = max(concept["activation"], 0.25)
+            concept["pattern_strength"] = max(concept["pattern_strength"], 0.25)
             status = "channel_learned"
         else:
             status = "episode_recorded"
@@ -214,9 +223,9 @@ class AffectConceptLearner:
             updated = self._finite(concept.get("last_updated", 0.0))
             if updated > 0 and now > updated:
                 elapsed_hours = (now - updated) / 3600.0
-                old_activation = concept["activation"]
-                concept["activation"] *= 0.5 ** (elapsed_hours / half_life_hours)
-                changed = changed or abs(old_activation - concept["activation"]) >= 0.00005
+                old_strength = concept["pattern_strength"]
+                concept["pattern_strength"] *= 0.5 ** (elapsed_hours / half_life_hours)
+                changed = changed or abs(old_strength - concept["pattern_strength"]) >= 0.00005
                 concept["last_updated"] = now
         return changed
 
@@ -230,7 +239,7 @@ class AffectConceptLearner:
                     "contexts": list(value["contexts"]),
                     "sources": list(value["sources"]),
                     "episode_ids": list(value["episode_ids"]),
-                    "activation": round(value["activation"], 4),
+                    "pattern_strength": round(value["pattern_strength"], 4),
                     "last_updated": value["last_updated"],
                     "status": value["status"],
                 }
@@ -241,8 +250,7 @@ class AffectConceptLearner:
     def active_channels(self) -> dict[str, dict[str, Any]]:
         return {
             key: {
-                "value": round(float(item["activation"]), 4),
-                "baseline": 0.0,
+                "pattern_strength": round(float(item["pattern_strength"]), 4),
                 "status": item["status"],
                 "episodes": item["episodes"],
                 "source_count": len(item["sources"]),

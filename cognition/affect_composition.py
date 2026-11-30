@@ -38,11 +38,40 @@ def affect_channel_deviations(profile: Any) -> dict[str, float]:
 
 
 def affect_profile_change(previous: Any, current: Any) -> float:
-    """Measure the largest change in channel deviations or affect projections."""
+    """Measure affect shifts and learned appraisal-pattern changes separately."""
     before = affect_channel_deviations(previous)
     after = affect_channel_deviations(current)
     changes = [abs(after.get(name, 0.0) - before.get(name, 0.0))
                for name in before.keys() | after.keys()]
+    before_patterns = previous.get("learned_channels", {}) if isinstance(previous, dict) else {}
+    after_patterns = current.get("learned_channels", {}) if isinstance(current, dict) else {}
+    if isinstance(before_patterns, dict) and isinstance(after_patterns, dict):
+        for pattern_id in before_patterns.keys() | after_patterns.keys():
+            old = before_patterns.get(pattern_id, {})
+            new = after_patterns.get(pattern_id, {})
+            if not isinstance(old, dict):
+                old = {}
+            if not isinstance(new, dict):
+                new = {}
+            for key in ("pattern_strength",):
+                try:
+                    left = float(old.get(key, 0.0))
+                    right = float(new.get(key, 0.0))
+                    if math.isfinite(left) and math.isfinite(right):
+                        changes.append(abs(right - left))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            old_dimensions = old.get("dimensions", {})
+            new_dimensions = new.get("dimensions", {})
+            if isinstance(old_dimensions, dict) and isinstance(new_dimensions, dict):
+                for dimension in old_dimensions.keys() | new_dimensions.keys():
+                    try:
+                        left = float(old_dimensions.get(dimension, 0.0))
+                        right = float(new_dimensions.get(dimension, 0.0))
+                        if math.isfinite(left) and math.isfinite(right):
+                            changes.append(abs(right - left))
+                    except (TypeError, ValueError, OverflowError):
+                        continue
     for name in _PROFILE_SCALARS:
         try:
             old = float(previous.get(name)) if isinstance(previous, dict) else math.nan
@@ -82,4 +111,34 @@ def describe_affect_configuration(profile: Any, *, limit: int = 6) -> str:
             projections.append(f"{name}={value:+.2f}" if "valence" in name
                                else f"{name}={value:.2f}")
     suffix = f"; {', '.join(projections)}" if projections else ""
-    return f"affect configuration: {mixture}{suffix}"
+    patterns = profile.get("learned_channels", {})
+    pattern_text = []
+    if isinstance(patterns, dict):
+        for pattern_id, item in list(patterns.items())[:3]:
+            if not isinstance(item, dict) or item.get("status") != "consolidated":
+                continue
+            try:
+                strength = float(item.get("pattern_strength", 0.0))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(strength):
+                continue
+            dims = item.get("dimensions", {})
+            if isinstance(dims, dict):
+                dimensions = ", ".join(
+                    f"{str(name)[:32]}={float(value):+.2f}"
+                    for name, value in list(dims.items())[:4]
+                    if isinstance(value, (int, float)) and math.isfinite(float(value))
+                )
+            else:
+                dimensions = ""
+            pattern_text.append(
+                f"{str(pattern_id)[:48]} recurrence-match={strength:.2f}"
+                + (f" [{dimensions}]" if dimensions else "")
+            )
+    pattern_suffix = (
+        "; recurring appraisal patterns (match score, not emotion intensity): "
+        + "; ".join(pattern_text)
+        if pattern_text else ""
+    )
+    return f"affect configuration: {mixture}{suffix}{pattern_suffix}"
