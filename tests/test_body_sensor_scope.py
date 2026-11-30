@@ -63,6 +63,7 @@ class BodySensorScopeTests(unittest.TestCase):
         self.assertIn("does not mean the path is clear", contract)
         self.assertIn("freshness describes age, not accuracy", contract)
         self.assertIn("not a calibrated probability", contract)
+        self.assertIn("do not convert it to a probability, chance, or percentage", contract)
         self.assertIn("do not convert them into a place name", contract)
         self.assertIn("do not infer that the body is near the user", contract)
 
@@ -216,28 +217,64 @@ class BodySensorScopeTests(unittest.TestCase):
     def test_fresh_composite_record_marks_each_nested_channel_age(self):
         import json
 
-        text = format_current_body_observations(
-            [{
-                "subject": "sensor.ultrasonic",
-                "source": "body_bridge",
-                "observed_at": 100.0,
-                "stale_after_seconds": 15.0,
-                "value": {
-                    "available": True,
-                    "sensors": [
-                        {"id": "front_left", "available": True, "age_ms": 250, "distance_m": 0.8},
-                        {"id": "rear", "available": False, "age_ms": 27751, "distance_m": None, "error": "no_echo"},
-                    ],
-                },
-            }],
-            now=101.0,
-        )
+        record = {
+            "subject": "sensor.ultrasonic",
+            "source": "body_bridge",
+            "observed_at": 100.0,
+            "stale_after_seconds": 15.0,
+            "value": {
+                "available": True,
+                "sensors": [
+                    {"id": "front_left", "available": True, "age_ms": 250, "distance_m": 0.8},
+                    {"id": "rear", "available": False, "age_ms": 27751, "distance_m": None, "error": "no_echo"},
+                ],
+            },
+        }
+        text = format_current_body_observations([record], now=101.0)
         rows = json.loads(text.split("\n", 1)[1])
         channels = {row["id"]: row for row in rows[0]["value"]["sensors"]}
+        rear = channels["rear"]
 
         self.assertEqual(channels["front_left"]["sample_freshness"], "LIVE")
-        self.assertEqual(channels["rear"]["sample_freshness"], "STALE/UNKNOWN")
-        self.assertEqual(channels["rear"]["sample_age_seconds"], 27.751)
+        self.assertEqual(rear["sample_freshness"], "STALE/UNKNOWN")
+        self.assertEqual(rear["sample_age_seconds"], 27.751)
+        self.assertTrue(rear["measurement_value_omitted"])
+        self.assertEqual(set(rear), {
+            "id", "age_ms", "sample_age_seconds", "sample_freshness",
+            "measurement_value_omitted",
+        })
+
+        narrow = format_current_sensor_evidence(record, now=101.0)
+        narrow_payload = json.loads(narrow.split("\n", 1)[1])
+        narrow_rear = narrow_payload["value"]["sensors"][1]
+        self.assertEqual(narrow_rear["sample_freshness"], "STALE/UNKNOWN")
+        self.assertNotIn("no_echo", narrow)
+        self.assertNotIn("distance_m", narrow_rear)
+
+    def test_confidence_scores_are_marked_as_source_scores_not_probabilities(self):
+        import json
+
+        record = {
+            "subject": "sensor.mmwave_radar",
+            "source": "body_bridge",
+            "observed_at": 100.0,
+            "confidence": 0.35,
+            "value": {"targets": [{"id": 1, "confidence": 0.35}]},
+        }
+        text = format_current_body_observations([record], now=101.0)
+        projected = json.loads(text.split("\n", 1)[1])[0]
+
+        semantics = (
+            "source numeric scale preserved; units and calibration not supplied; "
+            "not a percentage or probability"
+        )
+        self.assertNotIn("confidence", projected)
+        self.assertEqual(projected["source_confidence_score"], 0.35)
+        self.assertEqual(projected["confidence_score_semantics"], semantics)
+        target = projected["value"]["targets"][0]
+        self.assertNotIn("confidence", target)
+        self.assertEqual(target["source_confidence_score"], 0.35)
+        self.assertEqual(target["confidence_score_semantics"], semantics)
 
     def test_current_body_intent_suppresses_history_but_explicit_recall_wins(self):
         intent = {"route": True}
@@ -254,14 +291,23 @@ class BodySensorScopeTests(unittest.TestCase):
         ))
 
     def test_broad_projection_compacts_camera_but_keeps_live_sensor_interpretations(self):
+        import json
+
         camera = _observation("camera.yolox")
         camera["value"] = {
             "state": "ready", "frame_id": "frame-1", "captured_at": 100.0,
-            "simulated": False, "detections": [{"label": "tv"}] * 100,
+            "simulated": False,
+            "detections": [{
+                "detection_index": 0, "label": "tv", "confidence": 0.5376,
+                "position_estimate": {
+                    "state": "candidate_unvalidated", "candidate_range_m": 2.0,
+                    "reason": "outside validated support", "debug_blob": "x" * 20000,
+                },
+            }],
             "metric_depth": {"large": "x" * 20000},
             "body_interpretation": {
-                "state": "ready", "summary": "tv, range about 2 m",
-                "facts": ["large detail"], "limits": ["approximate"],
+                "state": "ready", "summary": "tv (54%), range about 2 m",
+                "facts": ["{'label':'tv','confidence':0.5376}"], "limits": ["approximate"],
                 "observed_at": 100.0, "age_seconds": 1.0, "freshness": "live",
             },
         }
@@ -273,12 +319,19 @@ class BodySensorScopeTests(unittest.TestCase):
         }
 
         text = format_current_body_observations([camera, imu], now=101.0)
+        rows = json.loads(text.split("\n", 1)[1])
+        camera_row = rows[0]
 
         self.assertLess(len(text), 3000)
-        self.assertIn('"summary":"tv, range about 2 m"', text)
+        self.assertNotIn("summary", camera_row["value"]["body_interpretation"])
+        self.assertNotIn("facts", camera_row["value"]["body_interpretation"])
+        self.assertNotIn("54%", text)
         self.assertIn('"acceleration_g":[0.0,0.0,1.0]', text)
         self.assertNotIn('"metric_depth"', text)
-        self.assertNotIn('"detections"', text)
+        self.assertIn('"detections"', text)
+        self.assertIn('"source_confidence_score":0.5376', text)
+        self.assertIn('"candidate_range_m":2.0', text)
+        self.assertNotIn("debug_blob", text)
 
 
 if __name__ == "__main__":

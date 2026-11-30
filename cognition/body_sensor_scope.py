@@ -32,6 +32,20 @@ _FIELD_UNIT_SUFFIXES = (
 _EPOCH_TIMESTAMP_FIELDS = frozenset({
     "observed_at", "received_at", "captured_at", "timestamp",
 })
+_NESTED_SAMPLE_ID_FIELDS = frozenset({
+    "id", "name", "channel", "sensor", "sensor_id", "source", "topic",
+})
+_NESTED_SAMPLE_TIME_FIELDS = frozenset({
+    "age_ms", "age_seconds", "observed_at", "received_at", "captured_at",
+    "timestamp", "stale_after_seconds",
+})
+_CAMERA_POSITION_FIELDS = (
+    "state", "range_m", "forward_m", "lateral_m", "vertical_m",
+    "bearing_deg_approx", "candidate_range_m", "candidate_forward_m",
+    "candidate_lateral_m", "candidate_vertical_m", "uncertainty_m_approx",
+    "uncertainty_state", "coordinate_frame", "source", "calibrated_range_m",
+    "calibration_extrapolated", "calibration_rmse_m", "frame_delta_s", "reason",
+)
 
 
 def _normalize_epoch_timestamps(value: Any) -> Any:
@@ -53,6 +67,27 @@ def _normalize_epoch_timestamps(value: Any) -> Any:
                 pass
         normalized[str(key)] = _normalize_epoch_timestamps(item)
     return normalized
+
+
+def _annotate_confidence_score_semantics(value: Any) -> Any:
+    """Project numeric confidence under an unambiguous, unit-preserving name."""
+    if isinstance(value, list):
+        return [_annotate_confidence_score_semantics(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    annotated = {
+        str(key): _annotate_confidence_score_semantics(item)
+        for key, item in value.items()
+    }
+    score = annotated.get("confidence")
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        annotated.pop("confidence", None)
+        annotated["source_confidence_score"] = score
+        annotated["confidence_score_semantics"] = (
+            "source numeric scale preserved; units and calibration not supplied; "
+            "not a percentage or probability"
+        )
+    return annotated
 
 
 def current_sensor_reasoning_contract() -> str:
@@ -78,12 +113,18 @@ def current_body_reasoning_contract() -> str:
         "Interpret every Body observation at the granularity of its measured fields. "
         "A newly received composite sensor record can contain older individual channels; "
         "use each channel's own `sample_age_seconds` and `sample_freshness`, not only "
-        "the enclosing record's timestamp. A channel marked stale/unknown or unavailable "
-        "does not describe the current environment. A no-echo or unavailable range means "
+        "the enclosing record's timestamp. Stale nested measurements are omitted by the "
+        "projection; report only their channel identity and age, not a prior value or status. "
+        "A channel marked stale/unknown or unavailable does not describe the current environment. "
+        "A no-echo or unavailable range means "
         "the sensor did not provide a valid measurement; it does not mean the path is clear, "
         "the region is empty, or an obstacle is absent. Freshness describes age, not accuracy. "
         "A confidence value is source-specific and is not a calibrated probability or a "
         "general reliability guarantee unless its source explicitly defines that meaning. "
+        "A `source_confidence_score` is a source-specific numeric score with its original "
+        "scale preserved; do not convert it to a probability, chance, or percentage. "
+        "Use percent/probability wording only when the evidence explicitly defines a calibrated "
+        "percentage or probability. "
         "Do not describe every returned value as fresh or reliable based on one fresh record; "
         "qualify each conclusion by its own source, channel age, state, and interpretation limits. "
         "Report geographic coordinates as coordinates; do not convert them into a place name "
@@ -113,10 +154,42 @@ def _with_declared_field_units(value: Any) -> Any:
     return annotated
 
 
+def _compact_camera_detections(value: Any) -> list[dict[str, Any]]:
+    """Project detections from typed fields, not free-text summaries/facts."""
+    if not isinstance(value, list):
+        return []
+    projected: list[dict[str, Any]] = []
+    for detection in value:
+        if not isinstance(detection, dict):
+            continue
+        row = {
+            key: detection[key]
+            for key in ("detection_index", "label", "frame_id", "captured_at")
+            if key in detection
+        }
+        position = detection.get("position_estimate")
+        if isinstance(position, dict):
+            row["position_estimate"] = {
+                key: position[key] for key in _CAMERA_POSITION_FIELDS if key in position
+            }
+        association = detection.get("radar_association")
+        if isinstance(association, dict):
+            row["radar_association"] = {
+                key: association[key]
+                for key in ("state", "target_id", "target_index", "reason")
+                if key in association
+            }
+        confidence = detection.get("confidence")
+        if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
+            row["confidence"] = confidence
+        projected.append(row)
+    return projected
+
+
 def _annotate_nested_measurement_freshness(
     value: Any, *, stale_after_seconds: float = _MAX_CURRENT_AGE_SECONDS,
 ) -> Any:
-    """Annotate nested timestamp ages without treating an aggregate as its channels."""
+    """Keep stale channel identity/age, but never project its old measurement."""
     if isinstance(value, list):
         return [
             _annotate_nested_measurement_freshness(
@@ -127,12 +200,6 @@ def _annotate_nested_measurement_freshness(
     if not isinstance(value, dict):
         return value
 
-    annotated = {
-        key: _annotate_nested_measurement_freshness(
-            item, stale_after_seconds=stale_after_seconds,
-        )
-        for key, item in value.items()
-    }
     age_seconds = None
     if "age_ms" in value:
         try:
@@ -150,10 +217,30 @@ def _annotate_nested_measurement_freshness(
             threshold = float(value.get("stale_after_seconds") or stale_after_seconds)
         except (TypeError, ValueError):
             threshold = stale_after_seconds
-        annotated["sample_age_seconds"] = round(age_seconds, 3)
-        annotated["sample_freshness"] = (
-            "LIVE" if age_seconds <= threshold else "STALE/UNKNOWN"
+        freshness = "LIVE" if age_seconds <= threshold else "STALE/UNKNOWN"
+        if freshness != "LIVE":
+            # A recently received aggregate may contain channels whose sample
+            # is old. Keep enough metadata to report which channel is stale and
+            # how old it is; omit the previous reading/status so it cannot be
+            # mistaken for a current environmental measurement.
+            annotated = {
+                key: item for key, item in value.items()
+                if key in _NESTED_SAMPLE_ID_FIELDS | _NESTED_SAMPLE_TIME_FIELDS
+            }
+            annotated["sample_age_seconds"] = round(age_seconds, 3)
+            annotated["sample_freshness"] = freshness
+            annotated["measurement_value_omitted"] = True
+            return annotated
+
+    annotated = {
+        key: _annotate_nested_measurement_freshness(
+            item, stale_after_seconds=stale_after_seconds,
         )
+        for key, item in value.items()
+    }
+    if age_seconds is not None:
+        annotated["sample_age_seconds"] = round(age_seconds, 3)
+        annotated["sample_freshness"] = freshness
     return annotated
 
 
@@ -169,14 +256,22 @@ def _compact_observation_value(
         if isinstance(interpretation, dict):
             compact_interpretation = {
                 key: interpretation[key]
-                for key in ("state", "summary", "limits", "observed_at", "age_seconds", "freshness")
+                for key in (
+                    "state", "modality", "interpretation_source", "limits",
+                    "observed_at", "age_seconds", "freshness",
+                )
                 if key in interpretation
             }
         return {
             key: value[key]
             for key in ("state", "frame_id", "captured_at", "simulated")
             if key in value
-        } | ({"body_interpretation": compact_interpretation} if compact_interpretation else {})
+        } | (
+            {"body_interpretation": compact_interpretation}
+            if compact_interpretation else {}
+        ) | {
+            "detections": _compact_camera_detections(value.get("detections")),
+        }
     if subject == "body.runtime":
         return {
             key: value[key]
@@ -333,7 +428,7 @@ def format_current_sensor_evidence(record: dict[str, Any], *, now: float | None 
         received_at = 0.0
     age = max(0.0, captured_at - observed_at) if observed_at else None
     freshness = "LIVE" if age is not None and age <= _MAX_CURRENT_AGE_SECONDS else "STALE/UNKNOWN"
-    payload = _normalize_epoch_timestamps({
+    payload = _annotate_confidence_score_semantics(_normalize_epoch_timestamps({
         "subject": record.get("subject"),
         "value": _annotate_nested_measurement_freshness(
             _with_declared_field_units(record.get("value")),
@@ -349,7 +444,7 @@ def format_current_sensor_evidence(record: dict[str, Any], *, now: float | None 
         "freshness": freshness,
         "confidence": record.get("confidence"),
         "provenance": record.get("provenance"),
-    })
+    }))
     return (
         "BODY SENSOR EVIDENCE (one semantically selected typed record; raw source data):\n"
         + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -397,7 +492,7 @@ def format_current_body_observations(
                 "exclusion_reason": "sample exceeds the current-observation age limit",
             })
             continue
-        rows.append(_normalize_epoch_timestamps({
+        rows.append(_annotate_confidence_score_semantics(_normalize_epoch_timestamps({
             "subject": record.get("subject"),
             "value": _compact_observation_value(
                 subject,
@@ -412,7 +507,7 @@ def format_current_body_observations(
             "freshness": "LIVE",
             "confidence": record.get("confidence"),
             "provenance": record.get("provenance"),
-        }))
+        })))
     return (
         "CURRENT BODY OBSERVATIONS (fresh sensor, camera, runtime, and power measurements; stale records appear as source/age status only and never include their old values; no actuator inventory or action affordances):\n"
         + json.dumps(rows, ensure_ascii=False, separators=(",", ":"), default=str)
