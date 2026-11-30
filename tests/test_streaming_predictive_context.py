@@ -2,10 +2,65 @@ import sys
 import threading
 import types
 import unittest
+import ast
 from unittest.mock import Mock, patch
+from pathlib import Path
 
 
 class StreamingPredictiveContextTests(unittest.TestCase):
+    def test_streaming_prompt_builder_receives_semantic_turn_kind_explicitly(self):
+        source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        lifecycle = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_stream_with_full_lifecycle"
+        )
+        builder = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_build_prompt_and_cache"
+        )
+        prompt_call = next(
+            node for node in ast.walk(lifecycle)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "to_thread"
+            and any(
+                isinstance(arg, ast.Attribute)
+                and arg.attr == "_build_prompt_and_cache"
+                for arg in node.args
+            )
+        )
+        semantic_keyword = next(
+            keyword for keyword in prompt_call.keywords
+            if keyword.arg == "semantic_turn_kind"
+        )
+        self.assertIsInstance(semantic_keyword.value, ast.Call)
+        self.assertIsInstance(semantic_keyword.value.func, ast.Attribute)
+        self.assertEqual(semantic_keyword.value.func.attr, "get")
+        self.assertEqual(semantic_keyword.value.args[0].value, "semantic_turn_kind")
+        self.assertIn("_memory_profile_intent", {
+            node.id for node in ast.walk(semantic_keyword.value)
+            if isinstance(node, ast.Name)
+        })
+
+        self.assertIn("semantic_turn_kind", {
+            arg.arg for arg in builder.args.args + builder.args.kwonlyargs
+        })
+        predictor_call = next(
+            node for node in ast.walk(builder)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_prepare_predictive_context"
+        )
+        predictor_keyword = next(
+            keyword for keyword in predictor_call.keywords
+            if keyword.arg == "semantic_turn_kind"
+        )
+        self.assertIsInstance(predictor_keyword.value, ast.Name)
+        self.assertEqual(predictor_keyword.value.id, "semantic_turn_kind")
+
     def test_buffered_validation_preserves_provider_finish_but_hides_architecture_reasoning(self):
         from cognition.persona_bridge import PersonaBridge
 
@@ -184,6 +239,33 @@ class StreamingPredictiveContextTests(unittest.TestCase):
         pcm.predict_and_advise.assert_not_called()
         wsdm.record_context.assert_not_called()
 
+    def test_current_observation_skips_predictive_models_by_scope(self):
+        from cognition.cognitive_organism import CognitiveOrganism
+
+        pcm = Mock()
+        wsdm = Mock()
+        organism = CognitiveOrganism.__new__(CognitiveOrganism)
+        organism._loop = types.SimpleNamespace(
+            _consequence_model=pcm,
+            _world_self_dynamics=wsdm,
+        )
+        organism.ai_system = types.SimpleNamespace(_interaction_count=4)
+
+        result = organism.prepare_response_context(
+            "Quelles sont les données actuelles de l’IMU ?", turn_id="imu-turn",
+            semantic_turn_kind={
+                "status": "classified", "kind": "current_observation",
+                "source": "body_observation_intent_route",
+            },
+        )
+
+        self.assertEqual(result["pcm_status"], "skipped_current_observation_scope")
+        self.assertEqual(result["wsdm_status"], "skipped_current_observation_scope")
+        self.assertEqual(result["prospective_status"], "skipped_current_observation_scope")
+        pcm.classify.assert_not_called()
+        pcm.record_action.assert_not_called()
+        wsdm.record_context.assert_not_called()
+
     def test_persona_bridge_traces_pre_llm_predictive_modules(self):
         from cognition.persona_bridge import PersonaBridge
 
@@ -284,6 +366,49 @@ class StreamingPredictiveContextTests(unittest.TestCase):
         self.assertEqual(stage["status"], "completed")
         self.assertEqual(stage["consumes"][0]["stage"], "world_self_dynamics_model")
         self.assertEqual(stage["consumes"][0]["fingerprint"], "wsdm-input-ref")
+
+    def test_missing_wsdm_transition_is_expected_after_explicit_scope_skip(self):
+        from cognition.persona_bridge import PersonaBridge
+
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._turn_trace_lock = threading.Lock()
+        bridge._last_turn_trace = {"turn_id": "observation-turn", "stages": {
+            "world_self_dynamics_model": {
+                "status": "skipped_current_observation_scope",
+                "output_fingerprint": "wsdm-skip-ref",
+            },
+        }}
+
+        failed = bridge._record_world_self_dynamics_outcome({
+            "status": "no_matching_pending_turn", "persisted": False,
+            "turn_id": "observation-turn",
+        }, "observation-turn")
+
+        self.assertFalse(failed)
+        stage = bridge._last_turn_trace["stages"]["world_self_dynamics_outcome"]
+        self.assertEqual(stage["status"], "skipped_no_prediction_for_turn")
+        self.assertEqual(stage["consumes"][0]["fingerprint"], "wsdm-skip-ref")
+
+    def test_missing_wsdm_transition_fails_if_prediction_was_prepared(self):
+        from cognition.persona_bridge import PersonaBridge
+
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._turn_trace_lock = threading.Lock()
+        bridge._last_turn_trace = {"turn_id": "decision-turn", "stages": {
+            "world_self_dynamics_model": {
+                "status": "prepared", "output_fingerprint": "wsdm-prediction-ref",
+            },
+        }}
+
+        failed = bridge._record_world_self_dynamics_outcome({
+            "status": "no_matching_pending_turn", "persisted": False,
+            "turn_id": "decision-turn",
+        }, "decision-turn")
+
+        self.assertTrue(failed)
+        stage = bridge._last_turn_trace["stages"]["world_self_dynamics_outcome"]
+        self.assertEqual(stage["status"], "failed")
+        self.assertEqual(stage["consumes"][0]["fingerprint"], "wsdm-prediction-ref")
 
     def test_missing_predictive_modules_are_traced_as_skipped(self):
         from cognition.persona_bridge import PersonaBridge

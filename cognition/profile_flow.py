@@ -183,6 +183,17 @@ _OTHER_HISTORY_RECALL_EXAMPLES = (
     "Qual premissa pedi que você não assumisse?",
     "Welche Annahme sollte ich dich vermeiden lassen?",
 )
+_CURRENT_OBSERVATION_QUERY_EXAMPLES = (
+    "What are the latest live sensor readings from the robot right now?",
+    "What is the robot's current IMU state and measurements?",
+    "Show the latest measurements currently reported by the Body sensors.",
+    "Peux-tu me donner les données actuelles du Body ?",
+    "Et plus précisément, quelles sont les données actuelles de l’IMU ?",
+    "Quelles sont les dernières mesures réellement rapportées par l’IMU du Body ?",
+    "Wie lauten die aktuellen Messwerte der Körpersensoren?",
+    "¿Cuáles son las lecturas actuales de los sensores del robot?",
+)
+_HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN = 0.015
 _GENERAL_MEMORY_PROFILE_EXAMPLES = (
     "Explain conceptually how a user profile can be built from conversation exchanges.",
     "Describe the general process by which a system learns a user profile from dialogue.",
@@ -467,6 +478,7 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
 def _semantic_retrieval_supports_history_route(
     intent: str, turn_kind: dict[str, Any],
     profile_score: float, history_score: float, general_score: float,
+    current_observation_score: float = 0.0,
 ) -> bool:
     """Use an independently classified retrieval act to resolve near-boundary history intent."""
     return bool(
@@ -477,6 +489,8 @@ def _semantic_retrieval_supports_history_route(
         and float(history_score) >= 0.63
         and float(history_score) - float(profile_score) >= 0.04
         and float(history_score) - float(general_score) >= 0.04
+        and float(history_score) - float(current_observation_score)
+        >= _HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN
     )
 
 
@@ -586,6 +600,7 @@ def _resolve_memory_profile_centroid_route(
     general_score: float,
     *,
     last_user_question_recall: bool = False,
+    current_observation_score: float | None = None,
 ) -> tuple[str, str, str]:
     """Resolve profile/history/general intent from measured Nomic centroids."""
     if last_user_question_recall:
@@ -603,6 +618,15 @@ def _resolve_memory_profile_centroid_route(
         and profile_history_margin <= -_HISTORY_RECALL_MIN_PROFILE_MARGIN
         and history_general_margin >= _HISTORY_RECALL_MIN_GENERAL_MARGIN
     ):
+        if (
+            current_observation_score is not None
+            and history_score - float(current_observation_score)
+            < _HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN
+        ):
+            return (
+                "intent_uncertain", "uncertain",
+                "history_recall_competes_with_current_observation",
+            )
         return "history_recall", "history_recall", "memory_profile_centroid_thresholds"
     return "intent_uncertain", "uncertain", "memory_profile_centroid_thresholds"
 
@@ -665,6 +689,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 *_PROFILE_SUBJECT_ASSISTANT_EXAMPLES,
                 *_PROFILE_BROAD_QUERY_EXAMPLES,
                 *_PROFILE_SPECIFIC_QUERY_EXAMPLES,
+                *_CURRENT_OBSERVATION_QUERY_EXAMPLES,
                 *(texts[index] for index in active_indices),
             ])
             import numpy as np
@@ -696,6 +721,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             profile_subject_assistant_count = len(_PROFILE_SUBJECT_ASSISTANT_EXAMPLES)
             profile_broad_query_count = len(_PROFILE_BROAD_QUERY_EXAMPLES)
             profile_specific_query_count = len(_PROFILE_SPECIFIC_QUERY_EXAMPLES)
+            current_observation_query_count = len(_CURRENT_OBSERVATION_QUERY_EXAMPLES)
             expected_rows = (
                 prototype_count + category_example_count + uncertainty_positive_count
                 + uncertainty_negative_count + commitment_positive_count
@@ -704,6 +730,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + future_response_style_count + semantic_turn_kind_count
                 + profile_subject_user_count + profile_subject_assistant_count
                 + profile_broad_query_count + profile_specific_query_count
+                + current_observation_query_count
                 + len(active_indices)
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
@@ -806,6 +833,14 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 profile_broad_end:profile_broad_end + profile_specific_query_count
             ].mean(axis=0)
             profile_specific_query /= max(float(np.linalg.norm(profile_specific_query)), 1e-12)
+            current_observation_start = profile_broad_end + profile_specific_query_count
+            current_observation_end = current_observation_start + current_observation_query_count
+            current_observation_query = normalized[
+                current_observation_start:current_observation_end
+            ].mean(axis=0)
+            current_observation_query /= max(
+                float(np.linalg.norm(current_observation_query)), 1e-12
+            )
             actual_space = str(space_id)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("memory/profile thresholds require Nomic v1.5")
@@ -819,6 +854,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     future_response_style, semantic_turn_kind_centroids,
                     profile_subject_user, profile_subject_assistant,
                     profile_broad_query, profile_specific_query,
+                    current_observation_query,
                 )
             queries = normalized[
                 prototype_count + category_example_count
@@ -828,7 +864,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + response_acknowledgment_count + future_response_style_count
                 + semantic_turn_kind_count + profile_subject_user_count
                 + profile_subject_assistant_count + profile_broad_query_count
-                + profile_specific_query_count:
+                + profile_specific_query_count + current_observation_query_count:
             ]
         else:
             (profile, history, general, last_user_question, other_history_target,
@@ -838,7 +874,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
              response_acknowledgment, future_response_style,
              semantic_turn_kind_centroids, profile_subject_user,
              profile_subject_assistant, profile_broad_query,
-             profile_specific_query) = cached
+             profile_specific_query, current_observation_query) = cached
             vectors, actual_space = encoder([texts[index] for index in active_indices])
             import numpy as np
             queries = np.asarray(vectors, dtype="float64")
@@ -850,6 +886,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             profile_score = float(query @ profile)
             history_score = float(query @ history)
             general_score = float(query @ general)
+            current_observation_score = float(query @ current_observation_query)
             last_question_score = float(query @ last_user_question)
             other_history_target_score = float(query @ other_history_target)
             last_question_margin = last_question_score - other_history_target_score
@@ -880,6 +917,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             status, intent, route_reason = _resolve_memory_profile_centroid_route(
                 profile_score, history_score, general_score,
                 last_user_question_recall=last_user_question_recall,
+                current_observation_score=current_observation_score,
             )
             category_scores = {
                 category: float(query @ center)
@@ -928,6 +966,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             if _semantic_retrieval_supports_history_route(
                 intent, semantic_turn_kind,
                 profile_score, history_score, general_score,
+                current_observation_score,
             ):
                 status, intent = "history_recall", "history_recall"
                 intent_resolution_reason = "semantic_retrieval_act_and_history_centroid"
@@ -1001,6 +1040,10 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "profile_similarity": round(profile_score, 4),
                 "history_similarity": round(history_score, 4),
                 "general_similarity": round(general_score, 4),
+                "current_observation_similarity": round(current_observation_score, 4),
+                "history_vs_current_observation_margin": round(
+                    history_score - current_observation_score, 4
+                ),
                 "last_user_question_recall": last_user_question_recall,
                 "last_user_question_recall_candidate": last_user_question_recall_candidate,
                 "last_user_question_similarity": round(last_question_score, 4),

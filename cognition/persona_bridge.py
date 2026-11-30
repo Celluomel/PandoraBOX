@@ -1980,9 +1980,24 @@ class PersonaBridge:
         if not isinstance(receipt, dict):
             receipt = {"status": "unreported", "persisted": False}
         status = str(receipt.get("status") or "unreported")
+        prior_trace = getattr(self, "_last_turn_trace", {})
+        if isinstance(prior_trace, dict) and prior_trace.get("turn_id") != turn_id:
+            prior_trace = next((
+                item for item in reversed(getattr(self, "_turn_trace_history", []))
+                if item.get("turn_id") == turn_id
+            ), {})
+        prior_stages = prior_trace.get("stages", {}) if isinstance(prior_trace, dict) else {}
+        model_stage = prior_stages.get("world_self_dynamics_model", {}) if isinstance(prior_stages, dict) else {}
+        model_status = str(model_stage.get("status") or "") if isinstance(model_stage, dict) else ""
+        intentionally_skipped = model_status.startswith("skipped_") or model_status in {
+            "not_applicable", "not_run",
+        }
         stage_status = (
             "completed" if status == "persisted" else
-            "failed" if status in {"failed", "no_matching_pending_turn"} else
+            "failed" if status == "failed" or (
+                status == "no_matching_pending_turn" and not intentionally_skipped
+            ) else
+            "skipped_no_prediction_for_turn" if status == "no_matching_pending_turn" else
             "skipped_unavailable"
         )
         self._record_turn_stage(
@@ -3360,12 +3375,12 @@ class PersonaBridge:
                 )
             else:
                 err = (
-                    "Je ne peux pas répondre sur le Body pour ce tour : le flux qui apporte "
-                    "son contexte et ses mesures a échoué. Aucune donnée live n’a été vérifiée."
+                    "Je ne peux pas vérifier les données du Body pour ce tour : la préparation "
+                    "de la réponse a échoué avant la génération. Aucune donnée live n’a été vérifiée."
                 )
                 err_en = (
-                    "I cannot answer the Body question for this turn: the stream that supplies "
-                    "its context and measurements failed. No live data was verified."
+                    "I cannot verify the Body data for this turn: response preparation failed "
+                    "before generation. No live data was verified."
                 )
             response = err_en if re.search(r"\b(what|which|who|where|when|why|how|is|are|do|does|did|can|could)\b", effective_input, re.I) else err
             self._record_turn_stage(
@@ -4009,6 +4024,36 @@ class PersonaBridge:
             "status": "router_unavailable", "intent": "uncertain",
             "reason_code": "empty_router_result",
         }
+        _body_observation_intent_preflight: dict[str, Any] | None = None
+        _body_current_observation_turn = False
+        if not peer_name:
+            try:
+                from cognition.self_description import classify_body_observation_intent
+                _body_observation_intent_preflight = await asyncio.to_thread(
+                    classify_body_observation_intent, effective_input,
+                )
+                _body_current_observation_turn = bool(
+                    _body_observation_intent_preflight.get("route")
+                )
+                if _body_current_observation_turn:
+                    # A semantic current-observation route is more specific
+                    # than the generic turn-kind estimate. Preserve that scope
+                    # for learning so sensor reports do not become decisions.
+                    _memory_profile_intent = dict(_memory_profile_intent)
+                    _memory_profile_intent["semantic_turn_kind"] = {
+                        "status": "classified",
+                        "kind": "current_observation",
+                        "source": "body_observation_intent_route",
+                        "reason_code": str(
+                            _body_observation_intent_preflight.get("reason_code")
+                            or "semantic_current_observation"
+                        ),
+                    }
+            except Exception as _body_preflight_error:
+                _body_observation_intent_preflight = {
+                    "status": "router_unavailable", "route": False,
+                    "reason_code": type(_body_preflight_error).__name__,
+                }
         _response_format_revision = bool(
             not peer_name
             and _response_revision_exchange
@@ -4619,6 +4664,7 @@ class PersonaBridge:
                 and not _api_route_query
                 and not _internal_cognitive_query
                 and not _deterministic_response
+                and not _body_current_observation_turn
             ):
                 from cognition.goal_means_reasoning import (
                     classify_goal_means_intent, analysis_prompt, parse_analysis,
@@ -4734,6 +4780,18 @@ class PersonaBridge:
                             "Je n’ai pas pu valider les prérequis de cette décision; "
                             "je ne vais donc pas présenter une option comme faisable sans preuve."
                         )
+            elif _body_current_observation_turn:
+                self._record_turn_stage(
+                    "goal_means_semantic_route", "skipped_current_observation_scope",
+                    "Current Body observation requests are reports, not practical choices.",
+                    output={"status": "not_applicable_current_observation"},
+                    consumes=("turn_input",),
+                    turn_id=_audit_turn_id,
+                )
+                self._record_turn_stage(
+                    "goal_means_pre_response_analysis", "skipped_current_observation_scope",
+                    consumes=("goal_means_semantic_route",), turn_id=_audit_turn_id,
+                )
         except Exception as _goal_means_route_error:
             _goal_means_analysis_status = "router_or_analysis_failed"
             _goal_means_gate_failed = True
@@ -4756,6 +4814,7 @@ class PersonaBridge:
             and not (_affect_self_evidence_query or _affect_self_integration_query)
             and _goal_means_analysis is None
             and not _goal_means_gate_failed
+            and not _body_current_observation_turn
         ):
             # Internal/self-report turns can intentionally bypass the
             # goal-means route above. ARE still needs its own explicit route;
@@ -4948,7 +5007,7 @@ class PersonaBridge:
             from cognition.goal_means_reasoning import is_analysis_followup
             with self._reflection_lock:
                 _recent = self._recent_goal_means.get(_cognitive_scope)
-            if _recent and _goal_means_analysis is None:
+            if _recent and _goal_means_analysis is None and not _body_current_observation_turn:
                 _analysis, _created_at, _turns_left = _recent
                 if (
                     time.monotonic() - _created_at <= 300.0
@@ -4970,7 +5029,9 @@ class PersonaBridge:
                         self._recent_goal_means.pop(_cognitive_scope, None)
             if _temporal_analysis is None and _quantitative_analysis is None:
                 logger.debug("[GoalMeans] semantic route status=%s", _goal_means_analysis_status)
-            if _goal_means_analysis is not None:
+            if _body_current_observation_turn:
+                _goal_means_stage_status = "skipped_current_observation_scope"
+            elif _goal_means_analysis is not None:
                 _goal_means_stage_status = (
                     "followup_analysis_loaded" if _goal_means_followup
                     else "validated_before_response"
@@ -5049,7 +5110,7 @@ class PersonaBridge:
         (
             system_prompt, emo_dict, cond_dict, arb_temperature,
             _memory_recall_result, _research_receipt,
-            _affect_review_evidence,
+            _affect_review_evidence, _body_prompt_context,
         ) = await asyncio.to_thread(
             self._build_prompt_and_cache,
             effective_input,
@@ -5070,6 +5131,8 @@ class PersonaBridge:
             affect_self_integration_query=_affect_self_integration_query,
             affect_self_evidence_query=_affect_self_evidence_query,
             affect_self_report_query=_affect_self_report_query,
+            semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+            body_observation_intent=_body_observation_intent_preflight,
         )
         if _explicit_memory_recall and not peer_name:
             _last_user_question_recall = bool(
@@ -6805,6 +6868,24 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _protected_prompt_tail = ""
                 _protected_prompt_sections = []
                 _protected_affect_prompt = ""
+                _body_protected_prompt = ""
+                _body_current_observation_turn = bool(
+                    _body_prompt_context.get("current_observation")
+                )
+                _body_context = str(_body_prompt_context.get("evidence") or "")
+                _body_sensor_scope = _body_prompt_context.get("scope") or {}
+                if _body_current_observation_turn and _body_context:
+                    _body_protected_prompt = (
+                        "CURRENT BODY OBSERVATION ANSWER CONTRACT\n"
+                        "Answer the user's current request as a report of observations, not as an instruction to act. "
+                        "Use the timestamped Body records below as the source for current Body data. "
+                        "For a named sensor, report that sensor's available readings; for a broad request, summarize each available fresh sensor, perception, runtime, and power category. "
+                        "State values directly with their units, source, and age; distinguish unavailable readings from zero and stale readings from live ones. "
+                        "Never narrate a person or robot traveling to a sensor, or claim an action occurred. "
+                        "Do not replace measurements with hardware inventory, historical conversation, or a generic statement that the Body is operational.\n"
+                        + _body_context
+                    )
+                    _protected_prompt_sections.append(_body_protected_prompt)
                 if _architecture_context_query:
                     try:
                         from cognition.self_description import ARCHITECTURE_ANSWER_CONTRACT
@@ -6863,6 +6944,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     turn_id=_audit_turn_id,
                 )
+                if _body_current_observation_turn:
+                    _body_prompt_retained = bool(
+                        _body_protected_prompt
+                        and _body_protected_prompt in system_prompt
+                        and _prompt_budget_receipt.get("protected_tail_preserved") is True
+                    )
+                    self._record_turn_stage(
+                        "body_observation_prompt_delivery",
+                        "retained" if _body_prompt_retained else "missing",
+                        "Verifies that current Body evidence and its answer contract survived final prompt budgeting before provider inference.",
+                        output={
+                            "type": "body_observation_prompt_delivery_receipt",
+                            "evidence_retained": _body_prompt_retained,
+                            "protected_tail_preserved": bool(
+                                _prompt_budget_receipt.get("protected_tail_preserved")
+                            ),
+                            "evidence_chars": len(_body_context),
+                            "final_prompt_chars": len(system_prompt),
+                            "scope": str(_body_sensor_scope.get("status") or "unavailable"),
+                        },
+                        consumes=(
+                            "body_observation_context",
+                            "body_observation_scope",
+                            "prompt_context_budget",
+                            "prompt_assembly",
+                        ),
+                        turn_id=_audit_turn_id,
+                    )
                 if _affect_self_integration_query or _affect_self_evidence_query:
                     _affect_prompt_retained = bool(
                         _protected_affect_prompt
@@ -8202,22 +8311,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                     elif stage_name == "cognitive_post_turn" and isinstance(result, dict):
                         wsdm_receipt = result.get("world_self_dynamics_outcome")
-                        if isinstance(wsdm_receipt, dict):
-                            wsdm_status = str(wsdm_receipt.get("status") or "unreported")
-                            self._record_turn_stage(
-                                "world_self_dynamics_outcome",
-                                "completed" if wsdm_status == "persisted" else
-                                "failed" if wsdm_status == "failed" else
-                                "skipped_no_matching_pending_turn" if wsdm_status == "no_matching_pending_turn" else
-                                "skipped_unavailable",
-                                output={"type": "wsdm_transition_receipt", **wsdm_receipt},
-                                consumes=("world_self_dynamics_model",),
-                                turn_id=_audit_turn_id,
-                            )
-                            if wsdm_status in {"failed", "no_matching_pending_turn"}:
-                                failures.append(RuntimeError(
-                                    f"world/self transition receipt {wsdm_status}"
-                                ))
+                        if self._record_world_self_dynamics_outcome(
+                            wsdm_receipt, _audit_turn_id
+                        ):
+                            failures.append(RuntimeError(
+                                "world/self transition receipt was not persisted"
+                            ))
                         self._record_turn_stage(
                             stage_name, "completed", output=result,
                             consumes=("output_safety",), turn_id=_audit_turn_id,
@@ -8296,6 +8395,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         affect_self_integration_query: bool = False,
         affect_self_evidence_query: bool = False,
         affect_self_report_query: bool = False,
+        semantic_turn_kind: dict[str, Any] | None = None,
+        body_observation_intent: dict[str, Any] | None = None,
     ) -> tuple[str, dict, dict, float | None, dict | None, dict[str, Any], str]:
         """
         Run PandoraBOX's pre-LLM context pipeline and return:
@@ -8311,6 +8412,88 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _affect_review_evidence = ""
         _explicit_named_profile_query = bool(explicit_named_profile_query)
         _semantic_explicit_memory_recall = bool(explicit_memory_recall)
+        _body_observations: list[dict[str, Any]] = []
+        _body_sensor_scope: dict[str, Any] = {"status": "not_evaluated", "selected": []}
+        _body_observation_intent: dict[str, Any] = (
+            dict(body_observation_intent)
+            if isinstance(body_observation_intent, dict)
+            else {"status": "not_evaluated", "route": False}
+        )
+        _body_current_observation_turn = bool(_body_observation_intent.get("route"))
+        if not peer_name:
+            try:
+                _body = getattr(self._organism, "_body_runtime", None) if self._organism else None
+                _snapshot_fn = getattr(_body, "snapshot", None)
+                _snapshot = _snapshot_fn() if callable(_snapshot_fn) else []
+                _body_observations = _snapshot if isinstance(_snapshot, list) else []
+                from cognition.body_sensor_scope import (
+                    select_current_sensor_scope,
+                    should_suppress_history_for_current_observation,
+                )
+                _body_sensor_scope = select_current_sensor_scope(
+                    user_input, _body_observations,
+                )
+                if _body_sensor_scope.get("status") == "specific_sensor_selected":
+                    _body_observation_intent = {
+                        "status": "specific_sensor_intent",
+                        "route": True,
+                        "reason_code": "typed_sensor_scope_selected",
+                        "embedding_space": _body_sensor_scope.get("embedding_space"),
+                    }
+                    _body_current_observation_turn = True
+                elif body_observation_intent is None:
+                    from cognition.self_description import classify_body_observation_intent
+                    _body_observation_intent = classify_body_observation_intent(user_input)
+                    _body_current_observation_turn = bool(
+                        _body_observation_intent.get("route")
+                    )
+                _body_current_observation_turn = should_suppress_history_for_current_observation(
+                    _body_observation_intent,
+                    _body_sensor_scope,
+                    explicit_recall=_semantic_explicit_memory_recall,
+                    explicit_profile_lookup=_explicit_named_profile_query,
+                )
+                self._record_turn_stage(
+                    "body_observation_intent_route",
+                    str(_body_observation_intent.get("status") or "unavailable"),
+                    "Semantic Body-observation intent is resolved before retrieval so current sensor questions do not receive historical conversation candidates.",
+                    output={
+                        "type": "body_observation_intent_receipt",
+                        "route": bool(_body_observation_intent.get("route")),
+                        "memory_suppressed": _body_current_observation_turn,
+                        "specific_sensor": str(_body_sensor_scope.get("status")) == "specific_sensor_selected",
+                        "reason_code": str(
+                            _body_observation_intent.get("reason_code")
+                            or _body_sensor_scope.get("reason_code") or "unavailable"
+                        ),
+                        "embedding_space": _body_observation_intent.get("embedding_space"),
+                        "similarity": _body_observation_intent.get("positive_similarity")
+                            or _body_sensor_scope.get("similarity"),
+                        "margin": _body_observation_intent.get("margin")
+                            or _body_sensor_scope.get("margin"),
+                        "observation_count": len(_body_observations),
+                    },
+                    consumes=("turn_input",),
+                    turn_id=audit_turn_id,
+                )
+            except Exception as _body_route_error:
+                _body_observation_intent = {
+                    "status": "router_unavailable", "route": False,
+                    "reason_code": type(_body_route_error).__name__,
+                }
+                _body_current_observation_turn = False
+                self._record_turn_stage(
+                    "body_observation_intent_route", "failed",
+                    error_type=type(_body_route_error).__name__,
+                    output={
+                        "type": "body_observation_intent_receipt",
+                        "route": False,
+                        "memory_suppressed": False,
+                        "reason_code": type(_body_route_error).__name__,
+                    },
+                    consumes=("turn_input",),
+                    turn_id=audit_turn_id,
+                )
         _api_route_intent = api_route_intent or {"status": "router_unavailable", "route": False}
         _api_route_query = bool(api_route_query)
         _architecture_context_query = bool(architecture_context_query)
@@ -8581,7 +8764,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
 
         predictive_context = self._prepare_predictive_context(
             user_input, user_id, turn_id=audit_turn_id,
-            semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+            semantic_turn_kind=semantic_turn_kind,
         )
 
         # ── Inner Monologue: store context for two-pass use in streaming ─────
@@ -8764,7 +8947,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # The FAISS store and visual session buffer are shared with the
             # human conversation. Peer turns use only their scoped transcript.
             _primary_memory_retrieval = None
-            if not peer_name and not _explicit_named_profile_query:
+            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn:
                 _retrieve_with_receipt = getattr(
                     s.memory_system, "retrieve_memories_with_receipt", None
                 )
@@ -8818,7 +9001,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # entries (see ai_system.py's _extract_and_store_personal_facts)
             # get their own small pool instead, boosted well above regular
             # impact scores so they surface reliably when relevant.
-            if not peer_name:
+            if not peer_name and not _body_current_observation_turn:
                 try:
                     _pfacts = s.memory_system.retrieve_by_tier(
                         _recall_query, tier="personal", limit=5, boost_impact=2.0,
@@ -8833,7 +9016,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # Visual tier — only retrieve visual memories for visual queries.
             # An explicit recall request can concern any domain; treating all
             # recall as visual was injecting irrelevant images into text recall.
-            if not peer_name and not _explicit_named_profile_query and _is_visual:
+            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn and _is_visual:
                 try:
                     _vis = s.memory_system.retrieve_by_tier(
                         _recall_query, tier="visual", limit=3, boost_impact=1.8,
@@ -8857,7 +9040,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     pass
 
             # Event tier (dreams, life events)
-            if not peer_name and not _explicit_named_profile_query and (_is_event or _is_recall_request):
+            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn and (_is_event or _is_recall_request):
                 try:
                     _evts = s.memory_system.retrieve_by_tier(
                         _recall_query, tier="event", limit=2, boost_impact=1.4,
@@ -8883,7 +9066,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # Explicit recall: use the normalized topic for the secondary lane
             # too; searching the full instruction reintroduces current-turn
             # wording and can retrieve records about the request itself.
-            if not peer_name and not _explicit_named_profile_query and _is_recall_request:
+            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn and _is_recall_request:
                 try:
                     _secondary = s.memory_system.retrieve_memories(
                         _recall_query, limit=4, owner_user_id=user_id,
@@ -8906,7 +9089,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
 
             # ── Session visual buffer — always checked on recall/visual queries ──
             # These are guaranteed fresh (written before FAISS async write completes)
-            if not peer_name and not _explicit_named_profile_query and _is_visual and self._session_visuals:
+            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn and _is_visual and self._session_visuals:
                 import time as _tsv
                 _seen_texts = {m.get('text','') for m in memories}
                 for _sv in reversed(self._session_visuals):  # most recent first
@@ -8965,12 +9148,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 (
                     "skipped_by_scope" if peer_name else
                     "skipped_profile_read_turn" if _explicit_named_profile_query else
+                    "skipped_current_observation_scope" if _body_current_observation_turn else
                     "completed"
                 ),
                 (
                     "peer turn uses pair transcript only" if peer_name else
                     "Named-profile fact lookup is authoritative; conversation memories are not candidate sources."
                     if _explicit_named_profile_query else
+                    "Current typed Body evidence is authoritative for this turn; historical memories are not injected."
+                    if _body_current_observation_turn else
                     f"{len(memories)} recalled items"
                 ),
                 output=memory_retrieval_evidence(
@@ -9522,6 +9708,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
             self._record_turn_stage(
                 "memory_prompt_context",
+                "skipped_current_observation_scope" if _body_current_observation_turn else
                 "injected" if top_memories else "injected_archive_only" if _session_archive else "empty",
                 output=memory_prompt_injection_evidence(top_memories),
                 consumes=("memory_retrieval", "session_archive_retrieval") if _session_archive else ("memory_retrieval",),
@@ -9554,7 +9741,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         + _session_archive
                     )
             else:
-                if peer_name:
+                if _body_current_observation_turn:
+                    mem_section = (
+                        "━━ MEMORY SCOPE ━━\n"
+                        "Historical conversation memory was not injected because this turn asks for current Body observations. "
+                        "Use the timestamped current Body evidence below."
+                    )
+                elif peer_name:
                     mem_section = (
                         "━━ MEMORY SCOPE ━━\n"
                         "Cross-conversation human memory was not queried in this peer turn. "
@@ -9880,6 +10073,10 @@ Memory honesty — two distinct cases:
             # operator's camera/face data or private Body telemetry.
             system_prompt, _body_context, _local_camera_grounding = self._append_live_evidence_context(
                 system_prompt, peer_name, audit_turn_id=audit_turn_id,
+                user_input=user_input,
+                body_observations=_body_observations,
+                body_sensor_scope=_body_sensor_scope,
+                body_observation_intent=_body_observation_intent,
             )
 
             system_prompt = self._append_cognitive_prompt_context(
@@ -10297,6 +10494,12 @@ Memory honesty — two distinct cases:
                     ],
                 },
                 _affect_review_evidence,
+                {
+                    "current_observation": bool(_body_current_observation_turn),
+                    "evidence": str(_body_context or ""),
+                    "scope": dict(_body_sensor_scope)
+                    if isinstance(_body_sensor_scope, dict) else {},
+                },
             )
 
         except Exception as e:
@@ -10315,6 +10518,7 @@ Memory honesty — two distinct cases:
                 None,
                 {"attempted": False, "status": "unavailable", "sources": []},
                 "",
+                {"current_observation": False, "evidence": "", "scope": {}},
             )
 
     def _append_cognitive_prompt_context(
@@ -10567,6 +10771,9 @@ Memory honesty — two distinct cases:
 
     def _append_live_evidence_context(
         self, system_prompt: str, peer_name: str = "", *, audit_turn_id: str = "",
+        user_input: str = "", body_observations: list[dict[str, Any]] | None = None,
+        body_sensor_scope: dict[str, Any] | None = None,
+        body_observation_intent: dict[str, Any] | None = None,
     ) -> tuple[str, str, str]:
         """Add live camera/Body evidence only to the human-facing turn scope.
 
@@ -10657,9 +10864,58 @@ Memory honesty — two distinct cases:
         )
         body_context = ""
         body = None
+        resolved_body_observations: list[dict[str, Any]] = (
+            body_observations if isinstance(body_observations, list) else []
+        )
+        resolved_sensor_scope: dict[str, Any] = (
+            body_sensor_scope if isinstance(body_sensor_scope, dict)
+            else {"status": "not_evaluated", "selected": []}
+        )
+        resolved_body_intent: dict[str, Any] = (
+            body_observation_intent if isinstance(body_observation_intent, dict)
+            else {"status": "not_evaluated", "route": False}
+        )
         try:
             body = getattr(self._organism, "_body_runtime", None) if self._organism else None
-            body_context = body.context_for_brain() if body else ""
+            if body is not None:
+                if body_observations is None:
+                    snapshot_fn = getattr(body, "snapshot", None)
+                    snapshot = snapshot_fn() if callable(snapshot_fn) else []
+                    resolved_body_observations = snapshot if isinstance(snapshot, list) else []
+                from cognition.body_sensor_scope import (
+                    format_current_body_observations,
+                    format_current_sensor_evidence,
+                    select_current_sensor_scope,
+                )
+                if body_sensor_scope is None:
+                    resolved_sensor_scope = select_current_sensor_scope(
+                        user_input, resolved_body_observations,
+                    )
+                selected_records = resolved_sensor_scope.get("selected")
+                if (
+                    resolved_sensor_scope.get("status") == "specific_sensor_selected"
+                    and isinstance(selected_records, list) and selected_records
+                ):
+                    body_context = format_current_sensor_evidence(selected_records[0])
+                else:
+                    if body_observation_intent is None:
+                        from cognition.self_description import classify_body_observation_intent
+                        resolved_body_intent = classify_body_observation_intent(user_input)
+                    if resolved_body_intent.get("route") is True:
+                        body_context = format_current_body_observations(resolved_body_observations)
+                        resolved_sensor_scope = {
+                            "status": "current_observation_scope",
+                            "reason_code": str(resolved_body_intent.get("reason_code") or "semantic_current_observation"),
+                            "candidate_count": len(resolved_body_observations),
+                            "selected": [],
+                            "similarity": resolved_body_intent.get("positive_similarity"),
+                            "runner_up_similarity": resolved_body_intent.get("negative_similarity"),
+                            "margin": resolved_body_intent.get("margin"),
+                            "embedding_space": resolved_body_intent.get("embedding_space"),
+                        }
+                    else:
+                        context_fn = getattr(body, "context_for_brain", None)
+                        body_context = context_fn() if callable(context_fn) else ""
             if body_context:
                 system_prompt += (
                     "\n\n━━ CURRENT BODY OBSERVATIONS ━━\n"
@@ -10668,7 +10924,7 @@ Memory honesty — two distinct cases:
                     "Recent Body evidence overrides older connector, memory, and conversation claims only for the same subject and measurement. "
                     "Never describe an action as currently running when this snapshot "
                     "reports a completed plan, terminal state, or no active plan.\n"
-                    "Keep Body evidence categories separate: `sensor.*` is sensor measurement, `camera.*` is camera evidence, `body.runtime` is runtime/power status, and hardware inventory or learned capability history is not a sensor reading. For a sensor question, analyze only relevant sensor records and bridge freshness; omit unrelated capability-ledger entries. If no fresh relevant sensor record exists, say so; context injection alone does not prove live telemetry.\n"
+                    "Keep Body evidence categories separate: `sensor.*` is sensor measurement, `camera.*` is camera evidence, `body.runtime` is runtime/power status, and hardware inventory or learned capability history is not a sensor reading. For a sensor question, analyze only relevant sensor records and bridge freshness; omit unrelated capability-ledger entries. If a separate BODY SENSOR EVIDENCE block names one semantically selected record, answer from that record alone and do not substitute servo inventory, stale history, or another sensor. If no fresh relevant sensor record exists, say so; context injection alone does not prove live telemetry.\n"
                     "When the user asks what you perceive, sense, can physically do, or what your body is doing, "
                     "answer from this evidence first. Distinguish direct current observation, stale observation, "
                     "and unavailable information; never invent a bodily state to fill a gap.\n"
@@ -10677,9 +10933,7 @@ Memory honesty — two distinct cases:
             if body is not None:
                 body_metadata_available = True
                 try:
-                    observations = body.snapshot() if callable(getattr(body, "snapshot", None)) else []
-                    if not isinstance(observations, list):
-                        observations = []
+                    observations = resolved_body_observations
                 except Exception:
                     observations = []
                     body_metadata_available = False
@@ -10743,6 +10997,30 @@ Memory honesty — two distinct cases:
                         stale_count=stale_count,
                         oldest_age_seconds=max(ages) if ages else None,
                         source_kinds=source_kinds,
+                    )
+                    self._record_turn_stage(
+                        "body_observation_scope",
+                        str(body_sensor_scope.get("status") or "unavailable"),
+                        "Semantic scope selection can narrow a sensor-specific query to one fresh typed observation; ambiguous scopes keep the full Body context.",
+                        output={
+                            "type": "body_observation_scope_receipt",
+                            "status": str(resolved_sensor_scope.get("status") or "unavailable"),
+                            "reason_code": str(resolved_sensor_scope.get("reason_code") or "unknown"),
+                            "selected_subject": str(resolved_sensor_scope.get("selected_subject") or ""),
+                            "candidate_count": int(resolved_sensor_scope.get("candidate_count") or 0),
+                            "current_observation_intent": str(resolved_sensor_scope.get("status") or "") == "current_observation_scope",
+                            "similarity": resolved_sensor_scope.get("similarity"),
+                            "runner_up_similarity": resolved_sensor_scope.get("runner_up_similarity"),
+                            "margin": resolved_sensor_scope.get("margin"),
+                            "embedding_space": (
+                                "nomic_v1.5"
+                                if str(resolved_sensor_scope.get("embedding_space") or "").endswith(
+                                    ":text-embedding-nomic-embed-text-v1.5"
+                                ) else "unavailable"
+                            ),
+                        },
+                        consumes=("body_observation_context", "turn_input"),
+                        turn_id=audit_turn_id,
                     )
                     if availability in {"no_current_evidence", "stale_only", "fresh_evidence_not_in_prompt"}:
                         system_prompt += (

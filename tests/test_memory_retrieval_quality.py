@@ -29,6 +29,7 @@ from cognition.profile_flow import (
     classify_memory_profile_intents,
     classify_memory_source_roles,
     _semantic_turn_kind_route,
+    _resolve_memory_profile_centroid_route,
 )
 
 
@@ -92,6 +93,7 @@ class _MemoryProfileRouterEmbedder:
     def encode_interactive_with_metadata(self, texts):
         from cognition.profile_flow import (
             _GENERAL_MEMORY_PROFILE_EXAMPLES,
+            _CURRENT_OBSERVATION_QUERY_EXAMPLES,
             _HISTORY_RECALL_EXAMPLES,
             _LAST_USER_QUESTION_EXAMPLES,
             _OTHER_HISTORY_RECALL_EXAMPLES,
@@ -106,6 +108,10 @@ class _MemoryProfileRouterEmbedder:
             _RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
             _FUTURE_RESPONSE_STYLE_EXAMPLES,
             _SEMANTIC_TURN_KIND_EXAMPLES,
+            _PROFILE_SUBJECT_USER_EXAMPLES,
+            _PROFILE_SUBJECT_ASSISTANT_EXAMPLES,
+            _PROFILE_BROAD_QUERY_EXAMPLES,
+            _PROFILE_SPECIFIC_QUERY_EXAMPLES,
         )
 
         if isinstance(texts, str):
@@ -131,12 +137,24 @@ class _MemoryProfileRouterEmbedder:
         future_style_start = response_ack_start + len(_RESPONSE_ACKNOWLEDGMENT_EXAMPLES)
         semantic_kind_start = future_style_start + len(_FUTURE_RESPONSE_STYLE_EXAMPLES)
         semantic_kind_count = sum(len(items) for items in _SEMANTIC_TURN_KIND_EXAMPLES.values())
-        query_start = semantic_kind_start + semantic_kind_count
         semantic_axis_start = 9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES) + 3
         semantic_kind_axis = {
             kind: semantic_axis_start + offset
             for offset, kind in enumerate(_SEMANTIC_TURN_KIND_EXAMPLES)
         }
+        current_observation_axis = semantic_axis_start + len(semantic_kind_axis)
+        profile_subject_user_start = semantic_kind_start + semantic_kind_count
+        profile_subject_assistant_start = (
+            profile_subject_user_start + len(_PROFILE_SUBJECT_USER_EXAMPLES)
+        )
+        profile_broad_start = (
+            profile_subject_assistant_start + len(_PROFILE_SUBJECT_ASSISTANT_EXAMPLES)
+        )
+        profile_specific_start = profile_broad_start + len(_PROFILE_BROAD_QUERY_EXAMPLES)
+        current_observation_start = (
+            profile_specific_start + len(_PROFILE_SPECIFIC_QUERY_EXAMPLES)
+        )
+        query_start = current_observation_start + len(_CURRENT_OBSERVATION_QUERY_EXAMPLES)
         batch_has_prototypes = len(texts) > query_start
         vectors = []
         for index, text in enumerate(texts):
@@ -156,6 +174,8 @@ class _MemoryProfileRouterEmbedder:
                     row[1] = 1.3
                     row[2] = 0.5
                     row[semantic_kind_axis["topic"]] = 1.2
+                    row.extend([0.0])
+                    row[current_observation_axis] = 1.2
                     vectors.append(row)
                 elif "believe in god" in text.casefold():
                     vectors.append([0.0] * 10 + [1.0] + [0.0] * (len(_COMMUNICATIVE_POSTURE_EXAMPLES) - 2))
@@ -217,7 +237,7 @@ class _MemoryProfileRouterEmbedder:
                     vectors.append([0.0] * 12 + [1.0] + [0.0] * (len(_COMMUNICATIVE_POSTURE_EXAMPLES) - 4))
                 else:
                     vectors.append([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
-                expected_query_width = semantic_axis_start + len(semantic_kind_axis)
+                expected_query_width = current_observation_axis + 1
                 vectors[-1].extend([0.0] * max(0, expected_query_width - len(vectors[-1])))
                 continue
             if index < len(_PROFILE_LOOKUP_EXAMPLES):
@@ -230,6 +250,10 @@ class _MemoryProfileRouterEmbedder:
                 vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
             elif index < prototype_count:
                 vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+            elif current_observation_start <= index < query_start:
+                row = [0.0] * (current_observation_axis + 1)
+                row[current_observation_axis] = 1.0
+                vectors.append(row)
             elif index < uncertainty_positive_start:
                 vectors.append([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
             elif index < uncertainty_negative_start:
@@ -257,15 +281,24 @@ class _MemoryProfileRouterEmbedder:
             elif index < semantic_kind_start:
                 vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [0.0, 0.0, 1.0])
             elif index < query_start:
-                offset = semantic_kind_start
-                for kind, examples in _SEMANTIC_TURN_KIND_EXAMPLES.items():
-                    end = offset + len(examples)
-                    if index < end:
-                        row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
-                        row[semantic_kind_axis[kind]] = 1.0
-                        vectors.append(row)
-                        break
-                    offset = end
+                row = [0.0] * (current_observation_axis + 1)
+                if index < profile_subject_user_start:
+                    offset = semantic_kind_start
+                    for kind, examples in _SEMANTIC_TURN_KIND_EXAMPLES.items():
+                        end = offset + len(examples)
+                        if index < end:
+                            row[semantic_kind_axis[kind]] = 1.0
+                            break
+                        offset = end
+                elif index < profile_subject_assistant_start:
+                    row[0] = 1.0
+                elif index < profile_broad_start:
+                    row[1] = 1.0
+                elif index < profile_specific_start:
+                    row[2] = 1.0
+                else:
+                    row[current_observation_axis] = 1.0
+                vectors.append(row)
             elif "semantic-topic-control" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                 row[semantic_kind_axis["topic"]] = 1.0
@@ -285,11 +318,12 @@ class _MemoryProfileRouterEmbedder:
                 vectors.append([0.0, 0.95, 0.312] + [0.0] * (semantic_axis_start + len(semantic_kind_axis) - 3))
             elif "current-body-data-control" in text.casefold():
                 # A current sensor question is close to the history centroid,
-                # but is independently classified as a topic, not retrieval.
-                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                # but its present-observation scope competes with history recall.
+                row = [0.0] * (current_observation_axis + 1)
                 row[1] = 1.3
                 row[2] = 0.5
                 row[semantic_kind_axis["topic"]] = 1.2
+                row[current_observation_axis] = 1.2
                 vectors.append(row)
             elif "immediate-last-question-control" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
@@ -1004,14 +1038,28 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             ["current-body-data-control"], embedder=_MemoryProfileRouterEmbedder(),
         )[0]
 
-        self.assertEqual(result["intent_candidate"], "history_recall")
-        self.assertEqual(result["semantic_turn_kind"]["kind"], "topic")
+        self.assertNotEqual(result["intent_candidate"], "history_recall")
+        self.assertIn(
+            result["semantic_turn_kind"]["kind"], {"topic", "uncertain"},
+        )
         self.assertEqual(result["intent"], "uncertain")
         self.assertEqual(result["status"], "intent_uncertain")
         self.assertEqual(
             result["intent_resolution_reason"],
-            "rejected_conflicting_semantic_turn_kind",
+            "memory_profile_centroid_thresholds",
         )
+
+    def test_history_route_yields_to_stronger_current_observation_scope(self):
+        status, intent, reason = _resolve_memory_profile_centroid_route(
+            profile_score=0.60,
+            history_score=0.78,
+            general_score=0.68,
+            current_observation_score=0.775,
+        )
+
+        self.assertEqual(status, "intent_uncertain")
+        self.assertEqual(intent, "uncertain")
+        self.assertEqual(reason, "history_recall_competes_with_current_observation")
 
     def test_memory_recall_route_remains_available_for_unambiguous_recall(self):
         result = classify_memory_profile_intents(

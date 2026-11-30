@@ -406,6 +406,10 @@ _PROMPT_PROVENANCE_CENTROIDS_LOCK = Lock()
 # conceptual or hypothetical robot discussion across languages.
 _BODY_OBSERVATION_POSITIVE = (
     "Report what the robot actually sensed or physically did, using its timestamped sensor observations, camera frames, odometry, or telemetry.",
+    "Give me the current data reported by the Body, including fresh sensor measurements and their sources.",
+    "Which real sensor readings are currently arriving from the robot body, and when were they observed?",
+    "Peux-tu me donner les données actuelles du Body à partir des mesures réelles de ses capteurs ?",
+    "Quelles sont les données actuelles des capteurs du Body, avec leur source et leur horodatage ?",
     "What measured path did the robot travel, and what recorded movement evidence supports that trajectory?",
     "Answer from the robot's current or recorded sensor readings, observed motion, position, or physical state.",
     "Décris ce que le robot a réellement perçu ou parcouru à partir de ses mesures horodatées, de son odométrie ou de sa télémétrie.",

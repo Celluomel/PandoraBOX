@@ -1448,6 +1448,23 @@ class CognitiveOrganism:
         interaction_n = int(getattr(getattr(self, "ai_system", None), "_interaction_count", 0) or 0)
         action = None
 
+        if (
+            isinstance(semantic_turn_kind, dict)
+            and semantic_turn_kind.get("status") == "classified"
+            and str(semantic_turn_kind.get("kind") or "").strip().casefold()
+            == "current_observation"
+        ):
+            # A current sensor/perception report has no practical consequence
+            # to predict. Record a deliberate scope skip so post-turn outcome
+            # handling does not mistake the absent pending transition for loss.
+            result.update({
+                "pcm_status": "skipped_current_observation_scope",
+                "wsdm_status": "skipped_current_observation_scope",
+                "prospective_status": "skipped_current_observation_scope",
+                "semantic_turn_kind": "current_observation",
+            })
+            return result
+
         if pcm is not None:
             try:
                 action = pcm.classify(
