@@ -83,6 +83,27 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertLess(state.emotions["warmth"].baseline, 0.60)
             self.assertLess(state.emotions["satisfaction"].baseline, 0.60)
 
+    def test_care_channel_accepts_and_persists_memory_arrival_influence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            before = state.get_current_values()["care"]
+
+            state.receive_self_influence(
+                {"warmth": 0.02, "care": 0.014},
+                source="emotional_memory_user_arrival",
+                turn_id="care-turn-1",
+                cause_context={"source": "recent_user_affect_history"},
+            )
+
+            self.assertGreater(state.get_current_values()["care"], before)
+            receipt = state.get_recent_affect_events(1)[0]
+            self.assertGreater(receipt["changes"]["care"], 0.0)
+            self.assertEqual(receipt["turn_id"], "care-turn-1")
+            self.assertEqual(state.get_snapshot().care, state.get_current_values()["care"])
+            restored = self.make_state(folder)
+            self.assertGreater(restored.get_current_values()["care"], before)
+            self.assertEqual(restored.get_recent_affect_events(1)[0]["turn_id"], "care-turn-1")
+
     def test_legacy_high_baselines_migrate_while_preserving_affect_deviation(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "emotion.json"
@@ -121,7 +142,7 @@ class EmotionalAffectEventTests(unittest.TestCase):
                 "identity_threatened", intensity=0.7, source="self_model"
             )
             modifiers = state.get_response_modifiers()
-            self.assertEqual(len(modifiers["affective_profile"]), 11)
+            self.assertEqual(len(modifiers["affective_profile"]), 12)
             self.assertEqual(
                 modifiers["latest_affect_event"]["event_type"], "identity_threatened"
             )

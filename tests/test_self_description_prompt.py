@@ -1070,7 +1070,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
     def test_affect_review_evidence_keeps_five_event_window_with_full_channel_profile(self):
         import json
 
-        names = [f"channel_{index:02d}" for index in range(11)]
+        names = [f"channel_{index:02d}" for index in range(12)]
         profile = {name: 0.5 for name in names}
         snapshot = {
             "channels": {
@@ -1099,7 +1099,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertLessEqual(len(evidence), 4000)
         payload = json.loads(evidence)
         self.assertEqual(len(payload["recorded_events"]), 5)
-        self.assertEqual(len(payload["channel_values"]), 11)
+        self.assertEqual(len(payload["channel_values"]), 12)
         self.assertEqual(payload["causal_attribution"]["status"], "not_established")
 
     def test_zero_only_affect_event_is_not_reported_as_applied_channel_change(self):

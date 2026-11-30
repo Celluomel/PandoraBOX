@@ -8,7 +8,7 @@ The Problem
 -----------
 Every other module in PandoraBOX produces a signal:
   - GlobalWorkspace      → broadcast items
-  - EmotionalState       → 11 baseline-relative channels, slow mood, and causal receipts
+  - EmotionalState       → 12 baseline-relative channels, slow mood, and causal receipts
   - AttentionSystem      → 4 channel weights
   - PredictiveMind       → error + surprise score
   - PressureSystem       → drive landscape

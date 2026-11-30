@@ -99,7 +99,7 @@ class PhenomenalAffectIntegrationTests(unittest.TestCase):
             )
             prompt = moment.phenomenal_prompt()
 
-        self.assertEqual(len(profile["channels"]), 11)
+        self.assertEqual(len(profile["channels"]), 12)
         self.assertEqual(profile["recent_causes"][-1]["turn_id"], "turn-affect-42")
         self.assertIn("affect_mix=", prompt)
         self.assertIn(

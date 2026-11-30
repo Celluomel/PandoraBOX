@@ -36,7 +36,7 @@ class EmotionalMemoryProfileTests(unittest.TestCase):
         self.assertEqual(trace["turn_id"], "affect-turn-7")
         self.assertEqual(trace["evidence_source"], "turn_scoped_affect_events")
         self.assertEqual(trace["dominant_emotion_basis"], "turn_scoped_channel_change")
-        self.assertEqual(len(trace["affect_profile"]["channels"]), 11)
+        self.assertEqual(len(trace["affect_profile"]["channels"]), 12)
         self.assertEqual(trace["affect_profile"]["recent_causes"][-1]["turn_id"], "affect-turn-7")
         self.assertEqual(trace["affect_profile"]["causal_attribution"]["status"], "not_established")
         source_event = next(

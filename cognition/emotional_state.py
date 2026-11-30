@@ -7,7 +7,7 @@ not interaction count. A difficult conversation colors the next one.
 A long silence creates a different kind of arrival than jumping straight back in.
 
 Architecture:
-  - Eleven emotion channels, each with a current value, a personality-derived
+  - Twelve emotion channels, each with a current value, a personality-derived
     baseline, and a half-life in real hours
   - Decay is computed from actual clock time, so 10 minutes of silence
     produces less decay than 8 hours
@@ -47,6 +47,7 @@ EMOTION_HALFLIFE_HOURS: Dict[str, float] = {
     "relief":       6.0,   # modeled relief appraisal; not proof an obstacle cleared
     "disappointment": 5.0, # unmet goals or negative outcomes
     "anticipation": 3.0,  # expected, high-salience next steps
+    "care": 8.0,          # sustained concern/appraisal of another's welfare
 }
 
 EMOTION_DEFAULT_BASELINES = {
@@ -55,7 +56,7 @@ EMOTION_DEFAULT_BASELINES = {
     # Keep added channels away from the soft-ceiling's near-extreme dead zone:
     # low resting values made positive appraisal updates almost impossible.
     "surprise": 0.20, "sadness": 0.20, "relief": 0.24,
-    "disappointment": 0.20, "anticipation": 0.24,
+    "disappointment": 0.20, "anticipation": 0.24, "care": 0.30,
 }
 
 # Channel semantics shared by the affect manager and the phenomenal binder.
@@ -67,7 +68,7 @@ AFFECT_CHANNEL_DIMENSIONS: Dict[str, Tuple[float, float]] = {
     "frustration": (-0.65, 0.70), "enthusiasm": (0.70, 0.85),
     "surprise": (0.0, 0.95), "sadness": (-0.80, 0.20),
     "relief": (0.65, 0.15), "disappointment": (-0.75, 0.40),
-    "anticipation": (0.0, 0.70),
+    "anticipation": (0.0, 0.70), "care": (0.75, 0.25),
 }
 
 # Affective responses to internal cognitive events. These are small, decaying
@@ -94,7 +95,7 @@ EMOTION_LANGUAGE = {
     "frustration": "frustrated", "enthusiasm": "energized",
     "surprise": "surprised", "sadness": "sad",
     "relief": "relieved", "disappointment": "disappointed",
-    "anticipation": "expectant",
+    "anticipation": "expectant", "care": "caring",
 }
 
 # v78: mood is a separate, much slower clock from any individual emotion —
@@ -115,6 +116,7 @@ BASELINE_WEIGHTS: Dict[str, Dict[str, float]] = {
     "satisfaction": {"pragmatism": 0.5, "confidence": 0.3, "empathy": 0.2},
     "frustration":  {"caution_deliberation": -0.3, "pragmatism": -0.2},
     "enthusiasm":   {"creativity": 0.4, "curiosity": 0.4, "confidence": 0.2},
+    "care":         {"empathy_emotional": 0.65, "empathy": 0.35},
 }
 
 # Floor for baseline values — even the most anxious persona has some floor
@@ -165,6 +167,7 @@ class EmotionalSnapshot:
     relief: float = 0.24
     disappointment: float = 0.20
     anticipation: float = 0.24
+    care: float = 0.30
 
 
 class EmotionalStateManager:
@@ -865,6 +868,7 @@ class EmotionalStateManager:
             relief=vals["relief"],
             disappointment=vals["disappointment"],
             anticipation=vals["anticipation"],
+            care=vals["care"],
         )
 
     def get_trend(self) -> str:
