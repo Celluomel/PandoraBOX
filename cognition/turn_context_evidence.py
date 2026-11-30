@@ -730,6 +730,69 @@ def audit_safe_turn_summary(
             number = value.get(key)
             if isinstance(number, int) and not isinstance(number, bool):
                 receipt[key] = max(0, min(10000, number))
+        raw_patterns = value.get("learned_patterns")
+        safe_patterns: dict[str, Any] = {}
+        if isinstance(raw_patterns, Mapping):
+            for raw_id, raw_pattern in list(raw_patterns.items())[:8]:
+                concept_id = str(raw_id)
+                if not re.fullmatch(r"affect_[a-zA-Z0-9_.:-]{1,40}", concept_id):
+                    continue
+                if not isinstance(raw_pattern, Mapping):
+                    continue
+                pattern: dict[str, Any] = {}
+                episodes = raw_pattern.get("episodes")
+                if isinstance(episodes, int) and not isinstance(episodes, bool):
+                    pattern["episodes"] = max(0, min(1_000_000, episodes))
+                strength = raw_pattern.get("pattern_strength")
+                try:
+                    strength_value = float(strength)
+                except (TypeError, ValueError, OverflowError):
+                    strength_value = float("nan")
+                if math.isfinite(strength_value):
+                    pattern["pattern_strength"] = round(
+                        max(0.0, min(1.0, strength_value)), 3
+                    )
+                dimensions = raw_pattern.get("appraisal_dimensions")
+                safe_dimensions: dict[str, float] = {}
+                if isinstance(dimensions, Mapping):
+                    for raw_name, raw_number in list(dimensions.items())[:16]:
+                        name = str(raw_name).casefold()
+                        if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+                            continue
+                        try:
+                            number = float(raw_number)
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if math.isfinite(number):
+                            safe_dimensions[name] = round(max(-1.0, min(1.0, number)), 4)
+                pattern["appraisal_dimensions"] = dict(sorted(safe_dimensions.items()))
+                raw_refs = raw_pattern.get("measurement_refs")
+                safe_refs: dict[str, str] = {}
+                if isinstance(raw_refs, Mapping):
+                    for raw_name, raw_ref in list(raw_refs.items())[:16]:
+                        name = str(raw_name).casefold()
+                        ref = str(raw_ref or "")
+                        if (
+                            re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name)
+                            and re.fullmatch(r"[a-zA-Z0-9_.:-]{1,96}", ref)
+                        ):
+                            safe_refs[name] = ref
+                pattern["measurement_refs"] = dict(sorted(safe_refs.items()))
+                interpretation = raw_pattern.get("interpretation")
+                if isinstance(interpretation, Mapping):
+                    status = str(interpretation.get("status") or "")
+                    if status in {"hypothesis", "accepted", "rejected", "superseded"}:
+                        pattern["interpretation_status"] = status
+                    source_turn_id = str(interpretation.get("source_turn_id") or "")
+                    if re.fullmatch(r"[a-zA-Z0-9_.:-]{1,96}", source_turn_id):
+                        pattern["interpretation_source_turn_id"] = source_turn_id
+                    review = interpretation.get("review")
+                    if isinstance(review, Mapping):
+                        review_status = str(review.get("status") or "")
+                        if review_status in {"reviewed_advisory", "flagged_advisory", "unavailable_advisory"}:
+                            pattern["interpretation_review_status"] = review_status
+                safe_patterns[concept_id] = pattern
+        receipt["learned_patterns"] = dict(sorted(safe_patterns.items()))
         raw_events = value.get("recorded_events")
         raw_latest = value.get("latest_recorded_event")
         try:
@@ -755,6 +818,20 @@ def audit_safe_turn_summary(
             receipt["context_sha256"] = digest
         return receipt
 
+    if value.get("type") == "affect_self_review_evidence_receipt":
+        receipt = {
+            "type": "affect_self_review_evidence_receipt",
+            "quality": "present",
+            "contains_private_prompt": False,
+        }
+        count = value.get("context_chars")
+        if isinstance(count, int) and not isinstance(count, bool):
+            receipt["context_chars"] = max(0, min(8000, count))
+        digest = str(value.get("context_sha256") or "")
+        if re.fullmatch(r"[a-f0-9]{64}", digest):
+            receipt["context_sha256"] = digest
+        return receipt
+
     if value.get("type") == "semantic_response_review_receipt":
         scope = str(value.get("scope") or "")
         if scope not in {
@@ -772,7 +849,10 @@ def audit_safe_turn_summary(
         }
         count = value.get("reference_evidence_chars")
         if isinstance(count, int) and not isinstance(count, bool):
-            receipt["reference_evidence_chars"] = max(0, min(4000, count))
+            # Affect evidence is an atomic structured receipt, bounded to 8k
+            # chars before review. Keep the audit receipt's count truthful;
+            # clamping it to the old 4k reviewer window hid complete evidence.
+            receipt["reference_evidence_chars"] = max(0, min(8000, count))
         digest = str(value.get("reference_evidence_sha256") or "")
         if re.fullmatch(r"[a-f0-9]{64}", digest):
             receipt["reference_evidence_sha256"] = digest

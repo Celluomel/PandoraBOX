@@ -348,6 +348,47 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.deferred_turns[0][0][2], 'test-user')
             self.assertFalse(api._turn_lock.locked())
 
+    async def test_chat_preserves_complete_affect_review_context_across_sse_handoff(self):
+        evidence = json.dumps({
+            'learned_patterns': [{
+                'appraisal_dimensions': {'before': 0.15, 'reduction': 0.05},
+                'measurement_refs': {'before': 'pressure.level_before'},
+                'provenance': 'x' * 5200,
+            }],
+            'episodes': 45,
+        }, separators=(',', ':'))
+
+        class EvidencePersona(Persona):
+            async def get_response_stream(self, text, **kwargs):
+                self.stream_kwargs = kwargs
+                yield {
+                    '__meta__': True,
+                    'raw': 'The recorded dimensions are 0.15 and 0.05.',
+                    'semantic_validation_post_response': True,
+                    'semantic_validation_context': evidence,
+                    'semantic_validation_evidence_scope': 'affect_self_evidence',
+                }
+
+        self.runtime.persona = EvidencePersona()
+        async with self.client() as client:
+            response = await client.post('/api/interface/chat', json={
+                'text': 'State the measured dimensions in the learned affect pattern.',
+            })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(self.deferred_turns), 1)
+        kwargs = self.deferred_turns[0][1]
+        self.assertEqual(kwargs['semantic_validation_context'], evidence)
+        self.assertGreater(len(kwargs['semantic_validation_context']), 4000)
+        self.assertEqual(kwargs['semantic_validation_evidence_scope'], 'affect_self_evidence')
+
+    def test_post_response_context_handoff_omits_malformed_or_overbound_json(self):
+        valid_overbound = json.dumps({'payload': 'x' * 8100}, separators=(',', ':'))
+        self.assertEqual(api._bounded_post_response_review_context('{broken'), '')
+        self.assertEqual(api._bounded_post_response_review_context(valid_overbound), '')
+        valid = json.dumps({'payload': 'x' * 5200}, separators=(',', ':'))
+        self.assertEqual(api._bounded_post_response_review_context(valid), valid)
+
     async def test_terminal_response_replaces_progressive_prefix_for_clients_and_learning(self):
         class ReplacingPersona(Persona):
             async def get_response_stream(self, text, **kwargs):

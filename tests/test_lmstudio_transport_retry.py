@@ -107,6 +107,31 @@ def test_structured_review_stream_preserves_finish_reason_and_retries_only_trunc
     provider._generate_messages.assert_not_called()
 
 
+def test_structured_auxiliary_can_fail_closed_after_one_truncated_call():
+    provider = LMStudioProvider(model="gemma")
+    provider._generate_messages_stream = Mock(return_value=iter([
+        {"type": "content", "text": '{"result": "partial"'},
+        {"type": "finish", "reason": "length"},
+    ]))
+    provider._generate_messages = Mock(return_value="must not retry unstructured")
+
+    result = LLMManager(provider).generate_bare_result(
+        "optional structured analysis",
+        json_schema={"type": "object"},
+        max_tokens=768,
+        _stream_structured_output=True,
+        _retry_structured_on_length=False,
+        _allow_empty_stream_fallback=False,
+    )
+
+    assert result["status"] == "truncated"
+    assert result["completion_reason"] == "length"
+    assert result["completion_verified"] is False
+    assert result["provider_call_count"] == 1
+    provider._generate_messages_stream.assert_called_once()
+    provider._generate_messages.assert_not_called()
+
+
 def test_lmstudio_timeout_uses_short_connect_and_separate_generation_deadline():
     provider = LMStudioProvider(model="gemma")
     response = Mock(status_code=200)

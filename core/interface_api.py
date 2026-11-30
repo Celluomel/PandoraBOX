@@ -53,6 +53,24 @@ def _local_request(request: Request):
 router = APIRouter(prefix='/api/interface', dependencies=[Depends(_local_request)])
 
 
+def _bounded_post_response_review_context(value: Any) -> str:
+    """Keep affect review evidence intact across the SSE handoff.
+
+    The context is a structured JSON receipt produced for one turn. Truncating
+    it at the streaming boundary can silently remove learned dimensions;
+    preserve the full object within the shared bound or omit it entirely.
+    """
+    try:
+        from cognition.self_description import AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
+        text = str(value or '')
+        parsed = json.loads(text)
+        if isinstance(parsed, dict) and len(text) <= AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS:
+            return text
+    except (ImportError, TypeError, ValueError):
+        pass
+    return ''
+
+
 @router.get('/research/embodied-blueprint', response_class=PlainTextResponse)
 async def embodied_development_blueprint():
     """Expose the versioned embodiment blueprint to the local research loop."""
@@ -2145,9 +2163,8 @@ async def chat(payload: Turn, request: Request):
                             # the deferred local reviewer and never emitted to
                             # the browser/SSE client.
                             review_context = chunk.get('semantic_validation_context')
-                            semantic_validation_context = (
-                                review_context[:4000]
-                                if isinstance(review_context, str) else ""
+                            semantic_validation_context = _bounded_post_response_review_context(
+                                review_context
                             )
                             review_scope = chunk.get('semantic_validation_evidence_scope')
                             semantic_validation_evidence_scope = (

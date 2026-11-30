@@ -18,10 +18,13 @@ MAX_CONCEPTS = 128
 MATCH_DISTANCE = 0.22
 MAX_EPISODE_IDS = 256
 MAX_EPISODE_LEDGER = 64
+MAX_INTERPRETATIONS = 12
 
 
-def format_learned_affect_context(channels: Mapping[str, Any], limit: int = 8) -> str:
-    """Render numeric learned patterns for the model without inventing labels."""
+def format_learned_affect_context(
+    channels: Mapping[str, Any], limit: int = 8, *, include_hypotheses: bool = False,
+) -> str:
+    """Render learned patterns; unaccepted interpretations require explicit context."""
     rendered = {}
     if isinstance(channels, Mapping):
         for channel_id, raw in list(channels.items())[: max(0, min(8, int(limit)))]:
@@ -30,17 +33,54 @@ def format_learned_affect_context(channels: Mapping[str, Any], limit: int = 8) -
             safe_id = _safe_id(channel_id, 48)
             if not safe_id.startswith("affect_"):
                 continue
-            dimensions = AffectConceptLearner._validate_vector(raw.get("dimensions"))
+            # Keep the learner's full-precision centroid in persistent state,
+            # but present the same precision used by the audit-safe receipt.
+            # Extra binary-float digits are not meaningful to the model and
+            # can make a grounded self-report look falsely precise.
+            dimensions = {
+                name: round(value, 4)
+                for name, value in AffectConceptLearner._validate_vector(
+                    raw.get("dimensions")
+                ).items()
+            }
             if len(dimensions) < 2:
                 continue
+            raw_interpretations = raw.get("interpretations", [])
+            interpretation = None
+            if (isinstance(raw_interpretations, (list, tuple)) and raw_interpretations
+                    and isinstance(raw_interpretations[-1], Mapping)):
+                candidate = raw_interpretations[-1]
+                status = candidate.get("status")
+                if status == "accepted" or (include_hypotheses and status == "hypothesis"):
+                    interpretation = candidate
+            safe_interpretation = None
+            if interpretation:
+                text = " ".join(str(interpretation.get("text") or "").split())[:180]
+                quote = " ".join(str(interpretation.get("evidence_quote") or "").split())[:180]
+                if text and quote:
+                    safe_interpretation = {
+                        "text": text,
+                        "language": _safe_id(interpretation.get("language") or "und", 16),
+                        "status": str(interpretation.get("status")),
+                        "evidence_quote": quote,
+                        "source_turn_id": _safe_id(interpretation.get("source_turn_id"), 96),
+                        "review": dict(interpretation["review"])
+                        if isinstance(interpretation.get("review"), Mapping) else None,
+                    }
             rendered[safe_id] = {
                 "pattern_strength": round(
                     AffectConceptLearner._unit(raw.get("pattern_strength", 0.0)), 3
                 ),
                 "episodes": AffectConceptLearner._count(raw.get("episodes", 0)),
                 "appraisal_dimensions": dimensions,
+                "measurement_refs": {
+                    _safe_id(name, 40): _safe_id(ref, 96)
+                    for name, ref in raw.get("measurement_refs", {}).items()
+                    if _safe_id(name, 40) and _safe_id(ref, 96)
+                } if isinstance(raw.get("measurement_refs"), Mapping) else {},
                 "independent_measurements": len(raw.get("measurement_refs", {}))
                 if isinstance(raw.get("measurement_refs"), Mapping) else 0,
+                "interpretation": safe_interpretation,
             }
     return json.dumps(rendered, sort_keys=True, separators=(",", ":")) if rendered else "none"
 
@@ -68,6 +108,7 @@ class AffectConceptLearner:
             episode_ids = item.get("episode_ids", [])
             measurement_refs = item.get("measurement_refs", {})
             episode_ledger = item.get("episode_ledger", [])
+            interpretations = item.get("interpretations", [])
             contexts = contexts if isinstance(contexts, (list, tuple, set)) else []
             sources = sources if isinstance(sources, (list, tuple, set)) else []
             episode_ids = episode_ids if isinstance(episode_ids, (list, tuple, set)) else []
@@ -114,6 +155,9 @@ class AffectConceptLearner:
                 "episode_ids": sorted({_safe_id(x, 128) for x in episode_ids if _safe_id(x, 128)})[-MAX_EPISODE_IDS:],
                 "measurement_refs": safe_refs,
                 "episode_ledger": safe_ledger,
+                "interpretations": self._validate_interpretations(
+                    interpretations, {entry["event_id"] for entry in safe_ledger}
+                ),
                 # Older snapshots called this activation. It is a recurrence /
                 # match score, never emotional intensity or arousal.
                 "pattern_strength": self._unit(
@@ -292,6 +336,211 @@ class AffectConceptLearner:
             "distance": round(distance, 4),
         }
 
+    @classmethod
+    def _validate_interpretations(cls, items: Any, known_event_ids: set[str]) -> list[dict[str, Any]]:
+        """Load bounded interpretation history without trusting persisted prose."""
+        if not isinstance(items, (list, tuple)):
+            return []
+        result = []
+        valid_statuses = {"hypothesis", "accepted", "rejected", "superseded"}
+        for item in items[-MAX_INTERPRETATIONS:]:
+            if not isinstance(item, Mapping):
+                continue
+            # The source ledger is intentionally rolling. Keep the bounded
+            # episode references captured with a validated interpretation
+            # even after those episodes age out of the 64-entry live ledger.
+            evidence_ids = [
+                _safe_id(value, 128) for value in item.get("episode_ids", [])
+                if _safe_id(value, 128)
+            ] if isinstance(item.get("episode_ids"), (list, tuple)) else []
+            evidence_quote = str(item.get("evidence_quote") or "").strip()[:240]
+            text = str(item.get("text") or "").strip()[:180]
+            status = str(item.get("status") or "").casefold()
+            source_turn_id = _safe_id(item.get("source_turn_id"), 96)
+            if (not text or not evidence_quote or not evidence_ids or not source_turn_id
+                    or status not in valid_statuses):
+                continue
+            result.append({
+                "text": text,
+                "language": _safe_id(item.get("language") or "und", 16),
+                "status": status,
+                "source_turn_id": source_turn_id,
+                "evidence_quote": evidence_quote,
+                "episode_ids": list(dict.fromkeys(evidence_ids))[:MAX_EPISODE_LEDGER],
+                "created_at": cls._finite(item.get("created_at", 0.0)),
+                "feedback": cls._validate_interpretation_feedback(item.get("feedback", [])),
+                "review": cls._validate_interpretation_review(item.get("review")),
+            })
+        return result
+
+    @classmethod
+    def _validate_interpretation_review(cls, item: Any) -> dict[str, Any] | None:
+        if not isinstance(item, Mapping):
+            return None
+        status = str(item.get("status") or "").casefold()
+        evidence_support = str(item.get("evidence_support") or "").casefold()
+        causal_assessment = str(item.get("causal_claim_assessment") or "").casefold()
+        turn_id = _safe_id(item.get("source_turn_id"), 96)
+        if status not in {"reviewed_advisory", "flagged_advisory"} or not turn_id:
+            return None
+        allowed_evidence = {"supported", "partially_supported", "unsupported", "insufficient_evidence", "not_assessed"}
+        allowed_causal = {"supported", "unsupported", "not_present", "not_assessed"}
+        return {
+            "status": status,
+            "evidence_support": evidence_support if evidence_support in allowed_evidence else "not_assessed",
+            "causal_claim_assessment": causal_assessment if causal_assessment in allowed_causal else "not_assessed",
+            "source_turn_id": turn_id,
+        }
+
+    @staticmethod
+    def _validate_interpretation_feedback(items: Any) -> list[dict[str, Any]]:
+        if not isinstance(items, (list, tuple)):
+            return []
+        result = []
+        for item in items[-MAX_INTERPRETATIONS:]:
+            if not isinstance(item, Mapping):
+                continue
+            action = str(item.get("action") or "").casefold()
+            quote = str(item.get("evidence_quote") or "").strip()[:240]
+            turn_id = _safe_id(item.get("source_turn_id"), 96)
+            if action not in {"endorse", "revise", "reject"} or not quote or not turn_id:
+                continue
+            result.append({
+                "action": action,
+                "source_turn_id": turn_id,
+                "evidence_quote": quote,
+                "timestamp": AffectConceptLearner._finite(item.get("timestamp", 0.0)),
+            })
+        return result
+
+    def record_interpretation_hypothesis(
+        self, concept_id: str, *, text: str, language: str,
+        evidence_quote: str, episode_ids: list[str], source_turn_id: str,
+        timestamp: float,
+    ) -> dict[str, Any]:
+        """Store a model-generated meaning as a sourced, revisable hypothesis."""
+        key = _safe_id(concept_id, 48)
+        concept = self.concepts.get(key)
+        safe_text = " ".join(str(text or "").split())[:180]
+        quote = " ".join(str(evidence_quote or "").split())[:240]
+        turn_id = _safe_id(source_turn_id, 96)
+        known_events = {entry["event_id"] for entry in concept.get("episode_ledger", [])} if concept else set()
+        evidence = list(dict.fromkeys(
+            _safe_id(value, 128) for value in (episode_ids or [])
+            if _safe_id(value, 128) in known_events
+        ))[:MAX_EPISODE_LEDGER]
+        if not concept or concept.get("status") != "consolidated":
+            return {"status": "channel_not_consolidated"}
+        if not safe_text or not quote or not turn_id or not evidence:
+            return {"status": "insufficient_interpretation_provenance"}
+        interpretations = concept.setdefault("interpretations", [])
+        if any(
+            item.get("status") == "rejected"
+            and str(item.get("text") or "").casefold() == safe_text.casefold()
+            for item in interpretations if isinstance(item, dict)
+        ):
+            return {"status": "previously_rejected_interpretation", "concept_id": key}
+        latest = interpretations[-1] if interpretations else None
+        if (isinstance(latest, dict) and latest.get("text", "").casefold() == safe_text.casefold()
+                and latest.get("status") in {"hypothesis", "accepted"}):
+            return {"status": "duplicate_interpretation", "concept_id": key}
+        if isinstance(latest, dict) and latest.get("status") == "hypothesis":
+            latest["status"] = "superseded"
+        item = {
+            "text": safe_text,
+            "language": _safe_id(language or "und", 16),
+            "status": "hypothesis",
+            "source_turn_id": turn_id,
+            "evidence_quote": quote,
+            "episode_ids": evidence,
+            "created_at": self._finite(timestamp),
+            "feedback": [],
+        }
+        interpretations.append(item)
+        concept["interpretations"] = interpretations[-MAX_INTERPRETATIONS:]
+        return {"status": "hypothesis_recorded", "concept_id": key}
+
+    def apply_interpretation_feedback(
+        self, concept_id: str, *, action: str, text: str = "",
+        evidence_quote: str, user_message: str, source_turn_id: str,
+        timestamp: float,
+    ) -> dict[str, Any]:
+        """Apply an explicitly evidenced human correction without a word list."""
+        key = _safe_id(concept_id, 48)
+        concept = self.concepts.get(key)
+        if not concept or concept.get("status") != "consolidated":
+            return {"status": "channel_not_consolidated"}
+        interpretations = concept.get("interpretations", [])
+        current = interpretations[-1] if interpretations else None
+        if not isinstance(current, dict) or current.get("status") not in {"hypothesis", "accepted"}:
+            return {"status": "no_pending_hypothesis"}
+        action = str(action or "").casefold()
+        if current.get("status") == "accepted" and action == "endorse":
+            return {"status": "interpretation_already_accepted", "concept_id": key}
+        quote = " ".join(str(evidence_quote or "").split())
+        source = " ".join(str(user_message or "").casefold().split())
+        normalized_quote = " ".join(quote.casefold().split())
+        if (action not in {"endorse", "revise", "reject"} or not quote
+                or not normalized_quote or normalized_quote not in source
+                or not _safe_id(source_turn_id, 96)):
+            return {"status": "feedback_not_grounded"}
+        if action == "revise":
+            revised_text = " ".join(str(text or "").split())[:180]
+            if not revised_text:
+                return {"status": "revised_interpretation_missing"}
+            current["status"] = "superseded"
+            concept["interpretations"].append({
+                "text": revised_text,
+                "language": current.get("language", "und"),
+                "status": "hypothesis",
+                "source_turn_id": _safe_id(source_turn_id, 96),
+                "evidence_quote": quote[:240],
+                "episode_ids": list(current.get("episode_ids", [])),
+                "created_at": self._finite(timestamp),
+                "feedback": [],
+            })
+        else:
+            current["status"] = "accepted" if action == "endorse" else "rejected"
+        current.setdefault("feedback", []).append({
+            "action": action,
+            "source_turn_id": _safe_id(source_turn_id, 96),
+            "evidence_quote": quote[:240],
+            "timestamp": self._finite(timestamp),
+        })
+        concept["interpretations"] = concept["interpretations"][-MAX_INTERPRETATIONS:]
+        return {"status": f"interpretation_{action}", "concept_id": key}
+
+    def record_interpretation_review(
+        self, concept_id: str, *, source_turn_id: str, status: str,
+        evidence_support: str = "", causal_claim_assessment: str = "",
+    ) -> dict[str, Any]:
+        """Attach a non-authoritative response-review receipt to its hypotheses."""
+        key = _safe_id(concept_id, 48)
+        turn_id = _safe_id(source_turn_id, 96)
+        concept = self.concepts.get(key)
+        if not concept or not turn_id:
+            return {"status": "source_not_found", "updated": 0}
+        review = self._validate_interpretation_review({
+            "status": status,
+            "evidence_support": evidence_support,
+            "causal_claim_assessment": causal_claim_assessment,
+            "source_turn_id": turn_id,
+        })
+        if not review:
+            return {"status": "invalid_review_receipt", "updated": 0}
+        updated = 0
+        for interpretation in concept.get("interpretations", []):
+            if (isinstance(interpretation, dict)
+                    and interpretation.get("source_turn_id") == turn_id):
+                interpretation["review"] = dict(review)
+                updated += 1
+        return {
+            "status": "review_attached" if updated else "source_turn_not_found",
+            "concept_id": key,
+            "updated": updated,
+            "review": review,
+        }
+
     def decay(self, now: float, half_life_hours: float = 8.0) -> bool:
         now = self._finite(now)
         half_life_hours = max(0.1, self._finite(half_life_hours))
@@ -322,6 +571,7 @@ class AffectConceptLearner:
                     "last_updated": value["last_updated"],
                     "status": value["status"],
                     "quarantine_reason": value.get("quarantine_reason", ""),
+                    "interpretations": list(value.get("interpretations", []))[-MAX_INTERPRETATIONS:],
                 }
                 for key, value in self.concepts.items()
             },
@@ -337,6 +587,7 @@ class AffectConceptLearner:
                 "dimensions": dict(item["centroid"]),
                 "measurement_refs": dict(item.get("measurement_refs", {})),
                 "episode_ledger": list(item.get("episode_ledger", []))[-MAX_EPISODE_LEDGER:],
+                "interpretations": list(item.get("interpretations", []))[-MAX_INTERPRETATIONS:],
             }
             for key, item in self.concepts.items()
             if item["status"] == "consolidated"

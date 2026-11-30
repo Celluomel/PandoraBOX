@@ -590,11 +590,19 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         affect_self_evidence_measured_floor = classify_prompt_source_provenance_intent(
             "What is the current value of your modeled relief, and is a cause recorded?",
             # Live Nomic: positive 0.6874, negative 0.5764, margin 0.1111.
-            # Keep the normalized test vector at those measured similarities.
             embedder=FakeEmbedder([
                 *([0.0] * 12),
                 0.6874, 0.5764,
                 (1.0 - 0.6874**2 - 0.5764**2) ** 0.5,
+            ]),
+        )
+        affect_self_evidence_live_margin = classify_prompt_source_provenance_intent(
+            "Que mesurent les valeurs de ton motif affectif récurrent et quelles conclusions ne permettent-elles pas ?",
+            # Live turn: positive 0.6672, negative 0.5499, margin 0.1173.
+            embedder=FakeEmbedder([
+                *([0.0] * 12),
+                0.6672, 0.5499,
+                (1.0 - 0.6672**2 - 0.5499**2) ** 0.5,
             ]),
         )
         affect_evidence_general_psychology = classify_prompt_source_provenance_intent(
@@ -666,6 +674,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
         self.assertTrue(affect_self_evidence_borderline["affect_self_evidence_route"])
         self.assertTrue(affect_self_evidence_measured_floor["affect_self_evidence_route"])
+        self.assertTrue(affect_self_evidence_live_margin["affect_self_evidence_route"])
+        self.assertEqual(
+            affect_self_evidence_live_margin["affect_self_evidence_status"],
+            "affect_self_evidence_intent",
+        )
         self.assertEqual(
             affect_self_evidence_measured_floor["affect_self_evidence_status"],
             "affect_self_evidence_intent",
@@ -1015,6 +1028,80 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "",
         )
 
+    def test_learned_affect_receipt_above_legacy_limit_remains_complete(self):
+        import json
+
+        learned = {}
+        for index in range(8):
+            concept_id = f"affect_{index + 10:04d}"
+            quote = f"Measured appraisal episode {index}: " + ("q" * 170)
+            learned[concept_id] = {
+                "status": "consolidated",
+                "episodes": 45 + index,
+                "pattern_strength": 0.8,
+                "dimensions": {
+                    "drive_pressure_before": 0.15 + index / 100,
+                    "drive_pressure_reduction": 0.05,
+                },
+                "measurement_refs": {
+                    "drive_pressure_before": "pressure_reservoir.level_before",
+                    "drive_pressure_reduction": "pressure_reservoir.level_delta",
+                },
+                "interpretations": [{
+                    "status": "hypothesis",
+                    "text": "A recurring provisional interpretation " + ("m" * 150),
+                    "language": "en",
+                    "evidence_quote": quote,
+                    "source_turn_id": f"turn-{index}",
+                    "source_episode_ids": [f"episode-{index}-a", f"episode-{index}-b"],
+                }],
+            }
+
+        evidence = affect_self_report_review_evidence(
+            {f"channel_{index}": 0.5 for index in range(12)},
+            current_turn_id="turn-current",
+            learned_channels=learned,
+        )
+        self.assertGreater(len(evidence), 4000)
+        self.assertLessEqual(len(evidence), 8000)
+        payload = json.loads(evidence)
+        self.assertEqual(len(payload["learned_patterns"]), 8)
+        self.assertEqual(
+            payload["learned_patterns"]["affect_0010"]["appraisal_dimensions"][
+                "drive_pressure_before"
+            ],
+            0.15,
+        )
+        self.assertEqual(
+            payload["learned_patterns"]["affect_0010"]["measurement_refs"][
+                "drive_pressure_reduction"
+            ],
+            "pressure_reservoir.level_delta",
+        )
+        self.assertEqual(
+            payload["learned_patterns"]["affect_0010"]["interpretation"]["status"],
+            "hypothesis",
+        )
+
+        from cognition.self_description import affect_self_report_prompt_context
+        context = affect_self_report_prompt_context(
+            {f"channel_{index}": 0.5 for index in range(12)},
+            current_turn_id="turn-current",
+            learned_channels=learned,
+        )
+        typed_payload = context.split("AFFECT DATA (typed snapshot):\n", 1)[1].split(
+            "\nCAUSE REPORT RULE", 1
+        )[0]
+        prompt_payload = json.loads(typed_payload)
+        self.assertEqual(len(prompt_payload["learned_patterns"]), 8)
+        self.assertIsNone(prompt_payload["learned_patterns"]["affect_0010"]["interpretation"])
+        policy = prompt_payload["semantics"]["learned_pattern_policy"]
+        self.assertIn("dimension=value (measurement_ref=...)", policy)
+        self.assertIn("names or references alone are an incomplete answer", policy)
+        self.assertIn("distinct recorded samples", policy)
+        self.assertIn("does not establish continuous duration", policy)
+        self.assertIn("no validated emotional meaning yet", policy)
+
     def test_affect_review_evidence_compacts_zero_deltas_without_losing_event_status(self):
         import json
 
@@ -1196,6 +1283,20 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 "cause_context": {"drive": "coherence"},
             }],
             current_turn_id="turn-current",
+            learned_channels={
+                "affect_0002": {
+                    "status": "consolidated", "episodes": 45,
+                    "pattern_strength": 0.81,
+                    "dimensions": {
+                        "drive_pressure_before": 0.15,
+                        "drive_pressure_reduction": 0.05,
+                    },
+                    "measurement_refs": {
+                        "drive_pressure_before": "pressure_reservoir.level_before",
+                        "drive_pressure_reduction": "pressure_reservoir.level_delta",
+                    },
+                },
+            },
         )
 
         self.assertTrue(context.startswith(
@@ -1211,6 +1312,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(payload["recorded_events"][0]["operation_label"], "drive_satisfied")
         self.assertEqual(payload["recorded_events"][0]["drive_tag"], "coherence")
         self.assertEqual(payload["recorded_events"][0]["causal_status"], "not_established")
+        learned = payload["learned_patterns"]["affect_0002"]
+        self.assertEqual(learned["episodes"], 45)
+        self.assertEqual(learned["appraisal_dimensions"]["drive_pressure_before"], 0.15)
+        self.assertEqual(
+            learned["measurement_refs"]["drive_pressure_reduction"],
+            "pressure_reservoir.level_delta",
+        )
+        self.assertEqual(payload["channel_values"]["relief"], 0.8)
         self.assertIn("not a cause or trigger", payload["semantics"]["drive_tag"])
         self.assertIn("before/after story", payload["semantics"]["interpretation_policy"])
         self.assertNotIn("cause_context", payload["recorded_events"][0])
@@ -1219,6 +1328,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("do not invent a preceding event", context)
         self.assertIn("means no cause is established", context)
         self.assertIn("do not infer one", context)
+        self.assertIn("learned_patterns", context)
+        self.assertIn("use only learned_patterns", context)
+        self.assertIn("dimension=value (measurement_ref=...)", context)
+        self.assertIn("names/references without values are incomplete", context)
 
     def test_affect_evidence_selects_freshest_event_instead_of_stale_latest_hint(self):
         import json

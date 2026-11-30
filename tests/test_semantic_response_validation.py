@@ -16,6 +16,60 @@ SPEC.loader.exec_module(semantic)
 
 
 class SemanticResponseValidationTests(unittest.TestCase):
+    def test_structured_reference_context_is_preserved_as_a_complete_object(self):
+        captured = {}
+        context = json.dumps({
+            "learned_patterns": [{"dimensions": {"before": 0.15, "reduction": 0.05}}],
+            "episodes": 45,
+            "provenance": "p" * 5200,
+        }, separators=(",", ":"))
+
+        def reviewer(prompt, **_kwargs):
+            captured["prompt"] = prompt
+            return json.dumps({
+                "relevant": True,
+                "claim_basis": "factual",
+                "evidence_support": "supported",
+                "contract_compliant": True,
+                "material_issues": [],
+            })
+
+        result = semantic.review_response(
+            reviewer,
+            request="State the measured affect dimensions.",
+            response="The dimensions are 0.15 and 0.05 across 45 episodes.",
+            context=context,
+            preserve_structured_context=True,
+            max_context_chars=8000,
+        )
+
+        self.assertGreater(len(context), semantic.MAX_CONTEXT_CHARS)
+        self.assertEqual(result["status"], "passed")
+        self.assertIn(context, captured["prompt"])
+
+    def test_oversized_structured_reference_context_is_omitted_not_sliced(self):
+        captured = {}
+
+        def reviewer(prompt, **_kwargs):
+            captured["prompt"] = prompt
+            return json.dumps({
+                "relevant": True,
+                "claim_basis": "factual",
+                "evidence_support": "insufficient_evidence",
+                "contract_compliant": True,
+                "material_issues": [],
+            })
+
+        context = json.dumps({"payload": "x" * 8100}, separators=(",", ":"))
+        result = semantic.review_response(
+            reviewer, request="Question", response="Answer", context=context,
+            preserve_structured_context=True, max_context_chars=8000,
+        )
+
+        self.assertEqual(result["status"], "needs_revision")
+        self.assertNotIn(context, captured["prompt"])
+        self.assertIn("No reference context supplied.", captured["prompt"])
+
     def test_reviewer_receipt_distinguishes_supported_answer_from_truth_proof(self):
         captured = {}
         def reviewer(prompt, **kwargs):
@@ -25,6 +79,7 @@ class SemanticResponseValidationTests(unittest.TestCase):
             self.assertEqual(kwargs["temperature"], 0.0)
             self.assertEqual(kwargs["json_schema"], semantic.REVIEW_RESPONSE_SCHEMA)
             self.assertTrue(kwargs["_stream_structured_output"])
+            self.assertFalse(kwargs["_retry_structured_on_length"])
             return json.dumps({
                 "relevant": True,
                 "claim_basis": "factual",

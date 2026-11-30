@@ -52,6 +52,33 @@ logger = logging.getLogger(__name__)
 
 ARE_COOLDOWN_S             = 30  # min seconds between full LLM ARE runs per user
 
+ARE_RESPONSE_SCHEMA = {
+    "name": "abstract_reasoning_result",
+    "strict": True,
+    "schema": {
+        "type": "object",
+        "properties": {
+            "core_concept": {"type": "string"},
+            "components": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
+            "best_analogy_domain": {"type": "string"},
+            "structural_mapping": {"type": "string"},
+            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+            "derived_insight": {"type": "string"},
+            "open_question": {"type": "string"},
+            "causal_antecedent": {"type": "string"},
+            "causal_consequent": {"type": "string"},
+            "prompt_note": {"type": "string"},
+        },
+        "required": [
+            "core_concept", "components", "best_analogy_domain",
+            "structural_mapping", "confidence", "derived_insight",
+            "open_question", "causal_antecedent", "causal_consequent",
+            "prompt_note",
+        ],
+        "additionalProperties": False,
+    },
+}
+
 
 @dataclass
 class ReasoningResult:
@@ -441,8 +468,12 @@ Return only one JSON object with all of these fields:
             generate_result = getattr(self._llm, "generate_bare_result", None)
             if callable(generate_result):
                 completion = generate_result(
-                    prompt, max_tokens=420, temperature=0.35,
+                    prompt, max_tokens=768, temperature=0.35,
                     _allow_interactive_turn=allow_interactive_turn,
+                    _allow_empty_stream_fallback=False,
+                    json_schema=ARE_RESPONSE_SCHEMA,
+                    _stream_structured_output=True,
+                    _retry_structured_on_length=False,
                 )
                 completion = completion if isinstance(completion, dict) else {}
                 completion_status = str(completion.get("status") or "unverified").strip().casefold()

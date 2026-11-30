@@ -2,6 +2,7 @@ import json
 import asyncio
 import threading
 import unittest
+from types import SimpleNamespace
 
 from cognition.persona_bridge import PersonaBridge
 from cognition.self_description import affect_advisory_context
@@ -36,6 +37,47 @@ def _bridge_for_review(manager):
 
 
 class ConversationAuthorityPhase1Tests(unittest.TestCase):
+    def test_affect_review_advisory_is_attached_to_same_turn_hypothesis_without_veto(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "mixed",
+            "evidence_support": "supported",
+            "causal_claim_assessment": "unsupported",
+            "contract_compliant": True,
+            "material_issues": ["The wording implies an unsupported causal relationship."],
+            "repair": "Keep the measured dimensions separate from causal claims.",
+        })
+        bridge = _bridge_for_review(manager)
+        calls = []
+        class AffectState:
+            def get_self_model_snapshot(self, *, event_limit=0):
+                return {"learned_channels": {"affect_0002": {
+                    "interpretations": [{"source_turn_id": "turn-affect-review"}],
+                }}}
+            def record_affect_interpretation_review(self, concept_id, **kwargs):
+                calls.append((concept_id, kwargs))
+                return {"status": "review_attached", "updated": 1}
+        bridge._organism = SimpleNamespace(ai_system=SimpleNamespace(emotional_state=AffectState()))
+        bridge._last_turn_trace = {"turn_id": "turn-affect-review", "stages": {}}
+        original_answer = "This pattern feels like steady pressure."
+
+        result = bridge.run_deferred_semantic_validation(
+            "What does this recurring pattern suggest about your experience?",
+            original_answer, "fred", turn_id="turn-affect-review",
+            reflection_epoch=3, evidence_context="typed affect evidence",
+            evidence_scope="affect_self_evidence",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertEqual(original_answer, "This pattern feels like steady pressure.")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "affect_0002")
+        self.assertEqual(calls[0][1]["status"], "flagged_advisory")
+        self.assertEqual(calls[0][1]["causal_claim_assessment"], "unsupported")
+        review_stage = bridge._last_turn_trace["stages"]["affect_interpretation_review"]
+        self.assertEqual(review_stage["status"], "advisory_attached")
+        self.assertEqual(review_stage["consumes"][0]["stage"], "semantic_answer_validation")
+
     def test_background_learning_is_serialized_without_becoming_a_turn_barrier(self):
         bridge = PersonaBridge.__new__(PersonaBridge)
         events = []
@@ -315,6 +357,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             "relevant": True,
             "claim_basis": "mixed",
             "evidence_support": "unsupported",
+            "causal_claim_assessment": "unsupported",
             "contract_compliant": False,
             "material_issues": ["The claimed emotional cause is not in the recorded events."],
             "repair": "The modeled channels are elevated; no recorded event establishes their cause.",
@@ -322,11 +365,11 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         bridge = _bridge_for_review(manager)
         bridge._last_turn_trace["turn_id"] = "turn-affect-evidence"
         original_answer = "I felt relief because the connection succeeded."
-        evidence = (
-            "AFFECT SELF-REPORT EVIDENCE\n"
-            "Affect channels: relief=0.70, curiosity=0.80\n"
-            "Latest recorded affect-changing appraisal: none recorded."
-        )
+        evidence = json.dumps({
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+            "channel_values": {"relief": 0.70, "curiosity": 0.80},
+            "latest_recorded_event": None,
+        }, separators=(",", ":"))
 
         result = bridge.run_deferred_semantic_validation(
             "How do your modeled affect signals fit together?", original_answer, "fred",
@@ -355,6 +398,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
                 {"stage": "response_finalization", "fingerprint": None},
                 {"stage": "turn_input", "fingerprint": None},
                 {"stage": "affect_self_integration_context", "fingerprint": None},
+                {"stage": "affect_self_review_evidence", "fingerprint": None},
                 {"stage": "affective_state", "fingerprint": None},
             ],
         )
@@ -364,6 +408,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             "relevant": True,
             "claim_basis": "mixed",
             "evidence_support": "unsupported",
+            "causal_claim_assessment": "unsupported",
             "contract_compliant": True,
             "material_issues": ["No event receipt supports the asserted cause."],
             "repair": "The channel levels are recorded; no cause is recorded.",
@@ -371,11 +416,11 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         bridge = _bridge_for_review(manager)
         bridge._last_turn_trace["turn_id"] = "turn-affect-self-report"
         original_answer = "I feel relief because a difficult task just succeeded."
-        evidence = (
-            "AFFECT SELF-REPORT EVIDENCE\n"
-            "Affect channels: relief=0.70, curiosity=0.80\n"
-            "Latest recorded affect-changing appraisal: none recorded."
-        )
+        evidence = json.dumps({
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+            "channel_values": {"relief": 0.70, "curiosity": 0.80},
+            "latest_recorded_event": None,
+        }, separators=(",", ":"))
 
         result = bridge.run_deferred_semantic_validation(
             "Tell me more about your emotions.", original_answer, "fred",
@@ -403,9 +448,73 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
                 {"stage": "response_finalization", "fingerprint": None},
                 {"stage": "turn_input", "fingerprint": None},
                 {"stage": "affect_self_report_context", "fingerprint": None},
+                {"stage": "affect_self_review_evidence", "fingerprint": None},
                 {"stage": "affective_state", "fingerprint": None},
             ],
         )
+
+    def test_affect_review_preserves_complete_evidence_over_legacy_limit(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "mixed",
+            "evidence_support": "supported",
+            "causal_claim_assessment": "none",
+            "contract_compliant": True,
+            "material_issues": [],
+            "repair": "",
+        })
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-large-affect-review"
+        evidence = json.dumps({
+            "learned_patterns": [{"evidence_payload": "x" * 5200}],
+            "episode_count": 45,
+        }, separators=(",", ":"))
+        result = bridge.run_deferred_semantic_validation(
+            "State the measured dimensions in this recurring pattern.",
+            "The measured episodes share two recorded dimensions.", "fred",
+            turn_id="turn-large-affect-review", reflection_epoch=3,
+            evidence_context=evidence, evidence_scope="affect_self_evidence",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertIn(evidence, manager.last_prompt)
+        self.assertIn("episode_count", manager.last_prompt)
+        self.assertIn(
+            "numeric values has a concrete material omission",
+            manager.last_prompt,
+        )
+        summary = bridge._last_turn_trace["stages"][
+            "semantic_answer_validation"
+        ]["output_summary"]
+        self.assertTrue(summary["reference_evidence_available"])
+        self.assertEqual(summary["reference_evidence_chars"], len(evidence))
+
+    def test_affect_review_does_not_send_partial_evidence_over_bound(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "subjective_or_creative",
+            "evidence_support": "insufficient_evidence",
+            "causal_claim_assessment": "none",
+            "contract_compliant": True,
+            "material_issues": [],
+            "repair": "",
+        })
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-overbound-affect-review"
+        evidence = json.dumps({"oversized_payload": "z" * 8100}, separators=(",", ":"))
+        result = bridge.run_deferred_semantic_validation(
+            "What does the pattern establish?", "The record is uncertain.", "fred",
+            turn_id="turn-overbound-affect-review", reflection_epoch=3,
+            evidence_context=evidence, evidence_scope="affect_self_evidence",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertNotIn(evidence, manager.last_prompt)
+        summary = bridge._last_turn_trace["stages"][
+            "semantic_answer_validation"
+        ]["output_summary"]
+        self.assertFalse(summary["reference_evidence_available"])
+        self.assertEqual(summary["reference_evidence_chars"], 0)
 
 
     def test_post_response_collection_is_scheduled_without_waiting(self):

@@ -64,7 +64,16 @@ def test_abstract_reasoning_gets_all_three_outputs_from_one_llm_call():
     assert "Semantic memory context" in prompt
     assert "World model context" in prompt
     assert "Candidate analogy domains" in prompt
-    assert kwargs["max_tokens"] == 420
+    assert kwargs["max_tokens"] == 768
+    assert kwargs["_retry_structured_on_length"] is False
+    assert kwargs["_allow_empty_stream_fallback"] is False
+    assert kwargs["json_schema"]["strict"] is True
+    assert kwargs["json_schema"]["schema"]["additionalProperties"] is False
+    assert set(kwargs["json_schema"]["schema"]["required"]) == {
+        "core_concept", "components", "best_analogy_domain", "structural_mapping",
+        "confidence", "derived_insight", "open_question", "causal_antecedent",
+        "causal_consequent", "prompt_note",
+    }
     assert result is not None
     assert result.method == "llm"
     assert result.core_concept == "identity continuity"
@@ -316,6 +325,23 @@ def test_short_social_question_does_not_start_an_abstract_reasoning_call():
     assert llm.calls == []
 
 
+def test_explicit_semantic_skip_does_not_trigger_hidden_second_route():
+    llm = _LLM("{}")
+    engine = AbstractReasoningEngine(_Organism(), llm)
+
+    with patch(
+        "cognition.goal_means_reasoning.classify_goal_means_intent",
+        side_effect=AssertionError("an explicit route must be authoritative"),
+    ):
+        result = engine.reason(
+            "user-1", "What does this measured pattern mean?",
+            semantic_gate={"route": "skip", "status": "semantic_non_abstract_or_uncertain"},
+        )
+
+    assert result is None
+    assert llm.calls == []
+
+
 def test_llm_manager_deferred_status_reaches_are_without_a_provider_call():
     from managers.llm_manager import LLMManager
 
@@ -362,13 +388,11 @@ def test_are_explicit_foreground_call_runs_once_during_reserved_chat_turn():
             self.calls = 0
             self.roles = []
 
-        def generate_background_result(self, *_args, **_kwargs):
+        def _generate_messages_stream(self, *_args, **_kwargs):
             self.calls += 1
             self.roles.append(current_llm_call_role.get())
-            return {
-                "text": json.dumps(response), "status": "ok",
-                "completion_verified": True,
-            }
+            yield {"type": "content", "text": json.dumps(response)}
+            yield {"type": "finish", "reason": "stop"}
 
     provider = _Provider()
     llm = LLMManager(provider)
@@ -430,7 +454,7 @@ def test_are_does_not_promote_unverified_provider_fallback_into_cognitive_state(
         result = engine.reason("user-1", "How can identity persist through change?")
 
     assert result is not None and result.method == "unverified"
-    assert result.llm_call_count == 2
+    assert result.llm_call_count == 1
     assert result.reason_code == "provider_completion_unverified"
     assert result.completion_verified is False
     assert result.prompt_fragment == ""

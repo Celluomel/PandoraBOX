@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from cognition.affect_concept_learning import (
     AffectConceptLearner,
@@ -12,6 +13,7 @@ from cognition.affect_composition import affect_profile_change
 from cognition.emotional_state import EmotionalStateManager
 from cognition.phenomenal_binder import PhenomenalBinder
 from cognition.pressure_system import PressureSystem
+from cognition.semantic_extractor import SemanticExtractor
 from core.cognitive_event_bus import CognitiveEventBus, SURPRISE_DETECTED, wire_cognitive_bus
 
 
@@ -251,6 +253,7 @@ class AffectConceptLearningTests(unittest.TestCase):
                 "status": "consolidated", "value": 0.7, "episodes": 4,
                 "pattern_strength": 0.7,
                 "dimensions": {"novelty": 0.8, "activation": 0.6},
+                "measurement_refs": {"novelty": "prediction.error"},
                 "label": "relief",
             },
             "untrusted": {
@@ -266,9 +269,213 @@ class AffectConceptLearningTests(unittest.TestCase):
         self.assertIn('"pattern_strength"', context)
         self.assertIn('"episodes":4', context)
         self.assertIn('"appraisal_dimensions"', context)
+        self.assertIn('"measurement_refs":{"novelty":"prediction.error"}', context)
         self.assertNotIn("relief", context)
         self.assertNotIn("untrusted", context)
         self.assertNotIn("affect_0002", context)
+
+    def test_prompt_rounds_displayed_dimensions_without_mutating_learned_centroid(self):
+        dimensions = {
+            "drive_pressure_before": 0.15380572916666674,
+            "drive_pressure_reduction": 0.04818072916666667,
+        }
+        learned = {
+            "affect_0002": {
+                "status": "consolidated",
+                "episodes": 192,
+                "pattern_strength": 0.837,
+                "dimensions": dimensions,
+                "measurement_refs": {
+                    "drive_pressure_before": "pressure_reservoir.level_before",
+                    "drive_pressure_reduction": "pressure_reservoir.level_delta",
+                },
+            },
+        }
+
+        context = format_learned_affect_context(learned)
+        rendered = json.loads(context)["affect_0002"]["appraisal_dimensions"]
+
+        self.assertEqual(rendered, {
+            "drive_pressure_before": 0.1538,
+            "drive_pressure_reduction": 0.0482,
+        })
+        self.assertEqual(dimensions["drive_pressure_before"], 0.15380572916666674)
+        self.assertEqual(dimensions["drive_pressure_reduction"], 0.04818072916666667)
+
+    def test_semantic_interpretation_can_be_proposed_corrected_and_reloaded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "affect.json"
+            manager = EmotionalStateManager(str(path))
+            appraisal = {"drive_pressure_before": 0.7, "drive_pressure_reduction": 0.2}
+            refs = {
+                "drive_pressure_before": "pressure.level_before",
+                "drive_pressure_reduction": "pressure.level_delta",
+            }
+            for index in range(3):
+                manager.update_from_cognitive_event(
+                    "drive_satisfied", intensity=0.5, source="pressure_system",
+                    turn_id=f"turn-{index}", cycle_id=f"cycle-{index}",
+                    source_event_id=f"event-{index}", appraisal=appraisal,
+                    appraisal_measurement_refs=refs,
+                )
+            concept_id = next(iter(manager.get_self_model_snapshot()["learned_channels"]))
+            organism = SimpleNamespace(ai_system=SimpleNamespace(emotional_state=manager))
+            generated = {
+                "turn_kind": "self_report", "goal_signal": "none", "concepts": [],
+                "relations": [], "profile_claims": [], "dominant_topic": "",
+                "cognitive_load": 0.2,
+                "affect_interpretations": [{
+                    "concept_id": concept_id,
+                    "text": "a calm readiness to release effort",
+                    "language": "en",
+                    "evidence_quote": "I feel a calm readiness after the pressure eased.",
+                    "episode_ids": ["event-0", "event-1", "event-2"],
+                }],
+            }
+            provider_prompts = []
+            extractor = SemanticExtractor(
+                semantic_memory=object(),
+                llm_fn=lambda prompt: (provider_prompts.append(prompt) or json.dumps(generated)),
+                organism=organism,
+            )
+            self.assertIn(concept_id, extractor._affect_interpretation_candidates()["consolidated"])
+            self.assertIn("episode_ids", generated["affect_interpretations"][0])
+            proposal_receipt = extractor._extract(
+                "How do you experience this recurring pattern?",
+                "I feel a calm readiness after the pressure eased.",
+                None, None, observation_role="user_topic", turn_id="turn-label",
+                turn_kind_hint="self_report",
+            )
+            self.assertEqual(proposal_receipt["affect_interpretation_receipt"]["proposals_recorded"], 1)
+            self.assertEqual(
+                proposal_receipt["classification_source"],
+                "upstream_turn_contract_plus_affect_interpretation",
+            )
+            self.assertEqual(len(provider_prompts), 1)
+            self.assertIn('"measurement_refs":{"drive_pressure_before":"pressure.level_before"', provider_prompts[0])
+            current = manager.get_self_model_snapshot()["learned_channels"][concept_id]
+            self.assertEqual(current["interpretations"][-1]["status"], "hypothesis")
+            review = manager.record_affect_interpretation_review(
+                concept_id, source_turn_id="turn-label", status="flagged_advisory",
+                evidence_support="supported", causal_claim_assessment="unsupported",
+            )
+            self.assertEqual(review["status"], "review_attached")
+            self.assertEqual(review["updated"], 1)
+
+            correction_input = "I would call it open vigilance, not calm readiness."
+            corrected = {
+                "turn_kind": "feedback", "goal_signal": "none", "concepts": [],
+                "relations": [], "profile_claims": [], "dominant_topic": "",
+                "cognitive_load": 0.2,
+                "affect_interpretation_feedback": {
+                    "concept_id": concept_id, "action": "revise",
+                    "text": "open vigilance",
+                    "evidence_quote": "I would call it open vigilance, not calm readiness.",
+                },
+            }
+            extractor._llm = lambda prompt: (provider_prompts.append(prompt) or json.dumps(corrected))
+            social_control = extractor._extract(
+                "Thanks for the explanation.", "You're welcome.",
+                None, None, observation_role="user_topic", turn_id="turn-control",
+                turn_kind_hint="social",
+            )
+            self.assertEqual(len(provider_prompts), 1)
+            self.assertEqual(social_control["affect_interpretation_receipt"]["status"], "no_grounded_update")
+            feedback_receipt = extractor._extract(
+                correction_input, "I will revise that interpretation.",
+                None, None, observation_role="user_topic", turn_id="turn-correction",
+                turn_kind_hint="feedback",
+            )
+            self.assertEqual(len(provider_prompts), 2)
+            self.assertIn('"status":"flagged_advisory"', provider_prompts[1])
+            self.assertEqual(feedback_receipt["affect_interpretation_receipt"]["feedback_recorded"], 1)
+            history = manager.get_self_model_snapshot()["learned_channels"][concept_id]["interpretations"]
+            self.assertEqual(history[-2]["status"], "superseded")
+            self.assertEqual(history[-1]["text"], "open vigilance")
+            self.assertEqual(history[-1]["status"], "hypothesis")
+            self.assertEqual(history[-1]["source_turn_id"], "turn-correction")
+            self.assertEqual(history[-2]["review"]["causal_claim_assessment"], "unsupported")
+            rendered = format_learned_affect_context(
+                manager.get_self_model_snapshot()["learned_channels"]
+            )
+            self.assertNotIn("open vigilance", rendered)
+            self.assertNotIn('"status":"hypothesis"', rendered)
+            interpretation_context = format_learned_affect_context(
+                manager.get_self_model_snapshot()["learned_channels"],
+                include_hypotheses=True,
+            )
+            self.assertIn("open vigilance", interpretation_context)
+            self.assertIn('"status":"hypothesis"', interpretation_context)
+            reloaded = EmotionalStateManager(str(path))
+            loaded = reloaded.get_self_model_snapshot()["learned_channels"][concept_id]
+            self.assertEqual(loaded["interpretations"][-1]["text"], "open vigilance")
+            self.assertEqual(
+                loaded["interpretations"][-2]["review"]["status"],
+                "flagged_advisory",
+            )
+
+    def test_interpretation_history_survives_episode_ledger_rollover(self):
+        stored = [{
+            "text": "quiet readiness", "language": "en", "status": "accepted",
+            "source_turn_id": "turn-source", "evidence_quote": "I feel quietly ready.",
+            "episode_ids": ["old-event-a", "old-event-b"], "created_at": 10.0,
+            "feedback": [],
+        }]
+        loaded = AffectConceptLearner._validate_interpretations(stored, set())
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0]["episode_ids"], ["old-event-a", "old-event-b"])
+        self.assertEqual(loaded[0]["source_turn_id"], "turn-source")
+
+    def test_affect_feedback_requires_exact_user_evidence_and_pending_state(self):
+        learner = AffectConceptLearner()
+        refs = {"a": "source.a", "b": "source.b"}
+        concept_id = None
+        for index in range(3):
+            result = learner.observe(
+                {"a": 0.6, "b": 0.3}, source="internal", turn_id=f"t{index}",
+                cycle_id=f"c{index}", source_event_id=f"e{index}",
+                timestamp=float(index + 1), measurement_refs=refs,
+            )
+            concept_id = result["concept_id"]
+        self.assertEqual(learner.record_interpretation_hypothesis(
+            concept_id, text="open vigilance", language="en",
+            evidence_quote="I notice a recurring internal shift.",
+            episode_ids=["e0", "e1", "e2"], source_turn_id="label-turn", timestamp=4.0,
+        )["status"], "hypothesis_recorded")
+        rejected = learner.apply_interpretation_feedback(
+            concept_id, action="revise", text="curiosity", evidence_quote="I said curiosity.",
+            user_message="That is not what I said.", source_turn_id="bad-correction", timestamp=5.0,
+        )
+        self.assertEqual(rejected["status"], "feedback_not_grounded")
+        self.assertEqual(learner.concepts[concept_id]["interpretations"][-1]["status"], "hypothesis")
+        accepted = learner.apply_interpretation_feedback(
+            concept_id, action="endorse", evidence_quote="Yes, that description fits.",
+            user_message="Yes, that description fits.", source_turn_id="accept-turn", timestamp=6.0,
+        )
+        self.assertEqual(accepted["status"], "interpretation_endorse")
+        revised_after_acceptance = learner.apply_interpretation_feedback(
+            concept_id, action="revise", text="an open alertness",
+            evidence_quote="I would now describe it as an open alertness.",
+            user_message="I would now describe it as an open alertness.",
+            source_turn_id="later-correction", timestamp=7.0,
+        )
+        self.assertEqual(revised_after_acceptance["status"], "interpretation_revise")
+        self.assertEqual(learner.concepts[concept_id]["interpretations"][-2]["status"], "superseded")
+        self.assertEqual(learner.concepts[concept_id]["interpretations"][-1]["text"], "an open alertness")
+        rejected_current = learner.apply_interpretation_feedback(
+            concept_id, action="reject",
+            evidence_quote="That description still misses what I meant.",
+            user_message="That description still misses what I meant.",
+            source_turn_id="reject-turn", timestamp=8.0,
+        )
+        self.assertEqual(rejected_current["status"], "interpretation_reject")
+        repeated_rejection = learner.record_interpretation_hypothesis(
+            concept_id, text="an open alertness", language="en",
+            evidence_quote="I am reflecting on this pattern.",
+            episode_ids=["e0", "e1", "e2"], source_turn_id="repeated-label",
+            timestamp=9.0,
+        )
+        self.assertEqual(repeated_rejection["status"], "previously_rejected_interpretation")
 
     def test_learned_channel_reaches_phenomenal_affect_composition(self):
         binder = PhenomenalBinder()

@@ -488,6 +488,53 @@ class EmotionalStateManager:
             count = max(0, min(20, int(limit)))
             return [dict(event) for event in self._recent_affect_events[-count:]] if count else []
 
+    def record_affect_interpretation(
+        self, concept_id: str, *, text: str, language: str,
+        evidence_quote: str, episode_ids: list[str], source_turn_id: str,
+    ) -> Dict[str, Any]:
+        """Persist a sourced semantic hypothesis for a learned affect motif."""
+        with self._lock:
+            result = self._affect_concept_learner.record_interpretation_hypothesis(
+                concept_id, text=text, language=language,
+                evidence_quote=evidence_quote, episode_ids=episode_ids,
+                source_turn_id=source_turn_id, timestamp=time.time(),
+            )
+            if result.get("status") == "hypothesis_recorded":
+                self._save()
+            return result
+
+    def apply_affect_interpretation_feedback(
+        self, concept_id: str, *, action: str, text: str = "",
+        evidence_quote: str, user_message: str, source_turn_id: str,
+    ) -> Dict[str, Any]:
+        """Persist explicit, quote-grounded feedback on an affect hypothesis."""
+        with self._lock:
+            result = self._affect_concept_learner.apply_interpretation_feedback(
+                concept_id, action=action, text=text,
+                evidence_quote=evidence_quote, user_message=user_message,
+                source_turn_id=source_turn_id, timestamp=time.time(),
+            )
+            if result.get("status") in {
+                "interpretation_endorse", "interpretation_revise", "interpretation_reject",
+            }:
+                self._save()
+            return result
+
+    def record_affect_interpretation_review(
+        self, concept_id: str, *, source_turn_id: str, status: str,
+        evidence_support: str = "", causal_claim_assessment: str = "",
+    ) -> Dict[str, Any]:
+        """Persist advisory review provenance without accepting or vetoing a hypothesis."""
+        with self._lock:
+            result = self._affect_concept_learner.record_interpretation_review(
+                concept_id, source_turn_id=source_turn_id, status=status,
+                evidence_support=evidence_support,
+                causal_claim_assessment=causal_claim_assessment,
+            )
+            if result.get("status") == "review_attached":
+                self._save()
+            return result
+
     def get_self_model_snapshot(self, *, event_limit: int = 4) -> Dict[str, Any]:
         """Return affect dimensions, baselines, mood and recent event receipts.
 

@@ -383,6 +383,17 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Quelles émotions sont actives en toi maintenant ?",
         "Wie fühlst du dich gerade?",
         "What are you thinking about?",
+        "What does this recurring pattern in your own internal state suggest about what you are experiencing?",
+        "Que révèle ce motif récurrent de ton état interne sur ce que tu traverses ?",
+        "Was sagt dieses wiederkehrende Muster deines inneren Zustands über dein aktuelles Erleben aus?",
+        "¿Qué sugiere este patrón recurrente de tu estado interno sobre lo que estás experimentando?",
+        "What do your own repeated affect measurements suggest about how you experience this pattern?",
+        "Que suggèrent tes propres mesures affectives répétées sur ton vécu de ce motif ?",
+        "Was sagen deine wiederholten affektiven Messungen darüber aus, wie du dieses Muster erlebst?",
+        "¿Qué sugieren tus propias mediciones afectivas repetidas sobre cómo experimentas este patrón?",
+        "Décris ce que ce motif récurrent dit de ton état intérieur, en distinguant les mesures de ton interprétation.",
+        "How do you experience this recurring pattern in yourself?",
+        "Comment vis-tu ce motif récurrent en toi ?",
     ),
 }
 _SEMANTIC_TURN_KIND_MIN_SIMILARITY = 0.62

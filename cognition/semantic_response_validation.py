@@ -17,6 +17,7 @@ from typing import Any, Callable
 MAX_REQUEST_CHARS = 2000
 MAX_RESPONSE_CHARS = 4000
 MAX_CONTEXT_CHARS = 4000
+MAX_STRUCTURED_CONTEXT_CHARS = 8000
 MAX_ISSUES = 8
 _REVIEW_STOPWORDS = frozenset((
     "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "did", "do",
@@ -61,7 +62,13 @@ def _bounded(value: Any, limit: int) -> str:
     return text[-limit:] if len(text) > limit else text
 
 
-def _select_review_context(request: str, context: str) -> str:
+def _select_review_context(
+    request: str,
+    context: str,
+    *,
+    max_chars: int = MAX_CONTEXT_CHARS,
+    preserve_structured: bool = False,
+) -> str:
     """Keep context passages relevant to the request within a small token budget.
 
     The full conversational prompt can exceed 20k characters and contains
@@ -72,7 +79,19 @@ def _select_review_context(request: str, context: str) -> str:
     overlap, retaining their original order and never changing their content.
     """
     raw = str(context or "").strip()
-    if len(raw) <= MAX_CONTEXT_CHARS:
+    try:
+        context_limit = max(256, min(int(max_chars), MAX_STRUCTURED_CONTEXT_CHARS))
+    except (TypeError, ValueError, OverflowError):
+        context_limit = MAX_CONTEXT_CHARS
+    if preserve_structured:
+        try:
+            parsed_context = json.loads(raw)
+        except (TypeError, ValueError):
+            return ""
+        if not isinstance(parsed_context, dict) or len(raw) > context_limit:
+            return ""
+        return raw
+    if len(raw) <= context_limit:
         return raw
     request_terms = {
         term.casefold()
@@ -80,7 +99,7 @@ def _select_review_context(request: str, context: str) -> str:
         if len(term) > 2 and term.casefold() not in _REVIEW_STOPWORDS
     }
     if not request_terms:
-        return _bounded(raw, MAX_CONTEXT_CHARS)
+        return _bounded(raw, context_limit)
 
     passages: list[tuple[int, int, str]] = []
     for index, paragraph in enumerate(re.split(r"\n\s*\n", raw)):
@@ -101,9 +120,9 @@ def _select_review_context(request: str, context: str) -> str:
                 passages.append((overlap, index * 10000 + offset, chunk))
 
     if not passages:
-        return _bounded(raw, MAX_CONTEXT_CHARS)
+        return _bounded(raw, context_limit)
     selected: list[tuple[int, str]] = []
-    remaining = MAX_CONTEXT_CHARS
+    remaining = context_limit
     for _score, position, chunk in sorted(passages, key=lambda item: (-item[0], item[1])):
         if remaining <= 0:
             break
@@ -215,6 +234,8 @@ def review_response(
     require_evidence_support: bool = False,
     allow_empty_stream_fallback: bool = True,
     audit_turn_id: str = "",
+    preserve_structured_context: bool = False,
+    max_context_chars: int = MAX_CONTEXT_CHARS,
 ) -> dict[str, Any]:
     """Run a structured post-response advisory or return an unavailable receipt."""
     if not callable(review_fn) or not str(response or "").strip():
@@ -267,7 +288,10 @@ EXPLICIT CONSTRAINTS:
 {_bounded(constraints, 3000) or "None separately identified."}
 
 REFERENCE CONTEXT (may be incomplete):
-{_select_review_context(request, context) or "No reference context supplied."}
+{_select_review_context(
+    request, context, max_chars=max_context_chars,
+    preserve_structured=preserve_structured_context,
+) or "No reference context supplied."}
 
 CANDIDATE ANSWER:
 {_bounded(response, MAX_RESPONSE_CHARS)}
@@ -291,6 +315,7 @@ CANDIDATE ANSWER:
             reasoning_format="none",
             json_schema=_review_schema(require_evidence_support=require_evidence_support),
             _stream_structured_output=True,
+            _retry_structured_on_length=False,
             **({"audit_turn_id": str(audit_turn_id)} if audit_turn_id else {}),
             **({"_allow_empty_stream_fallback": False} if not allow_empty_stream_fallback else {}),
         )

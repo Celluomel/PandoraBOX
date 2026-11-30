@@ -50,6 +50,25 @@ def test_semantic_extractor_prefers_external_history_free_llm():
     assert _resolve_semantic_extractor_llm_fn(SimpleNamespace(), None) is None
 
 
+def test_semantic_learning_only_expands_output_budget_for_affect_schema():
+    class Manager:
+        def __init__(self):
+            self.budgets = []
+
+        def generate_bare_result(self, prompt, **kwargs):
+            self.budgets.append(kwargs["max_tokens"])
+            return {"status": "ok", "text": "{}"}
+
+        def generate_bare(self, prompt):
+            return "unused legacy response"
+
+    manager = Manager()
+    learn = _resolve_semantic_extractor_llm_fn(SimpleNamespace(), manager.generate_bare)
+    learn("ordinary topic extraction")
+    learn('schema contains "affect_interpretations" and provenance fields')
+    assert manager.budgets == [400, 640]
+
+
 def test_semantic_learning_prompt_contains_user_input_but_not_assistant_response():
     prompts = []
     extractor = SemanticExtractor(

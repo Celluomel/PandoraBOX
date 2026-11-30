@@ -145,8 +145,14 @@ def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
         # provider first, yield this worker and let SemanticExtractor reschedule
         # the item. Never sleep/retry in place: a busy provider must not block
         # learning jobs for other turns or the interactive answer path.
+        prompt_text = str(prompt or "")
+        # The affect interpretation extension adds two provenance-bearing
+        # fields to the existing semantic JSON. Give only that rare structured
+        # task enough headroom to finish its object; ordinary post-turn
+        # extraction keeps the lower 400-token budget.
+        semantic_budget = 640 if '"affect_interpretations"' in prompt_text else 400
         result = background_result(
-            str(prompt or ""), max_tokens=400, temperature=0.1,
+            prompt_text, max_tokens=semantic_budget, temperature=0.1,
             _audit_origin="cognition.semantic_extractor._parse",
         )
         if not isinstance(result, dict):
@@ -253,14 +259,24 @@ def _select_affect_self_evidence_route(
     peer_name: str | None,
     affect_integration_selected: bool,
     explicit_memory_recall: bool,
+    affect_evidence_margin: float = 0.0,
+    affect_integration_margin: float = 0.0,
 ) -> bool:
-    """Keep current-state affect reporting distinct from peer/history routes."""
-    return bool(
-        semantic_candidate
-        and not peer_name
-        and not affect_integration_selected
-        and not explicit_memory_recall
-    )
+    """Choose evidence or synthesis from semantic margins, not query wording."""
+    if not semantic_candidate or peer_name or explicit_memory_recall:
+        return False
+    if affect_integration_selected:
+        try:
+            evidence_margin = float(affect_evidence_margin)
+            integration_margin = float(affect_integration_margin)
+        except (TypeError, ValueError):
+            return False
+        # Both routes can appear related to an affect question. Prefer the
+        # typed evidence snapshot only when its measured intent is materially
+        # clearer; otherwise keep the established integration route.
+        if evidence_margin - integration_margin < 0.05:
+            return False
+    return True
 
 
 def _turn_output_evidence(
@@ -3591,10 +3607,19 @@ class PersonaBridge:
             affect_evidence_review = str(evidence_scope or "") in {
                 "affect_self_integration", "affect_self_evidence",
             }
-            bounded_evidence = (
-                str(evidence_context or "")[:4000]
-                if affect_evidence_review else ""
-            )
+            if affect_evidence_review:
+                from cognition.self_description import AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
+                candidate_evidence = str(evidence_context or "")
+                # Preserve the complete structured receipt. Slicing JSON can
+                # silently remove the exact learned dimensions the reviewer
+                # needs; over-bound evidence is marked unavailable instead.
+                bounded_evidence = (
+                    candidate_evidence
+                    if len(candidate_evidence) <= AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
+                    else ""
+                )
+            else:
+                bounded_evidence = ""
             review = review_response(
                 review_fn,
                 request=user_text,
@@ -3610,7 +3635,10 @@ class PersonaBridge:
                     "says causal_attribution.status=not_established and causal_edges=[], then "
                     "any answer claiming that a cause is recorded, or that an event/drive tag "
                     "caused the current profile, is unsupported even if the event itself is real. "
-                    "Do not infer an event or cause from channel levels. "
+                    "Do not infer an event or cause from channel levels. Check completeness against "
+                    "the request: when numeric learned dimensions and measurement references are "
+                    "requested, a response that gives names or references but omits the supplied "
+                    "numeric values has a concrete material omission. Do not fill in missing values. "
                     "This result cannot retract or replace the delivered answer."
                     if affect_evidence_review else
                     "This is an asynchronous quality audit after delivery. No current runtime, "
@@ -3621,6 +3649,11 @@ class PersonaBridge:
                 require_evidence_support=affect_evidence_review,
                 allow_empty_stream_fallback=False,
                 audit_turn_id=turn_id,
+                preserve_structured_context=affect_evidence_review,
+                max_context_chars=(
+                    AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
+                    if affect_evidence_review else 4000
+                ),
             )
             status = str(review.get("status") or "unavailable")
             advisory_status = (
@@ -3668,6 +3701,7 @@ class PersonaBridge:
                             if str(evidence_scope or "") == "affect_self_integration"
                             else "affect_self_report_context"
                         ),
+                        "affect_self_review_evidence",
                         "affective_state",
                     )
                     if affect_evidence_review else
@@ -3678,6 +3712,57 @@ class PersonaBridge:
             self._record_semantic_validation_summary(
                 turn_id, advisory_status, review,
             )
+            affect_interpretation_review = {"status": "not_applicable", "updated": 0}
+            if affect_evidence_review and status in {"passed", "needs_revision"}:
+                try:
+                    affect_state = getattr(
+                        getattr(getattr(self, "_organism", None), "ai_system", None),
+                        "emotional_state", None,
+                    )
+                    snapshot_fn = getattr(affect_state, "get_self_model_snapshot", None)
+                    review_fn = getattr(affect_state, "record_affect_interpretation_review", None)
+                    snapshot = snapshot_fn(event_limit=0) if callable(snapshot_fn) else {}
+                    channels = snapshot.get("learned_channels", {}) if isinstance(snapshot, dict) else {}
+                    if callable(review_fn) and isinstance(channels, dict):
+                        candidate_ids = list(dict.fromkeys(
+                            str(channel_id)
+                            for channel_id, channel in channels.items()
+                            if isinstance(channel, dict)
+                            and any(
+                                isinstance(item, dict)
+                                and item.get("source_turn_id") == str(turn_id)
+                                for item in channel.get("interpretations", [])
+                            )
+                        ))
+                        review_receipts = [
+                            review_fn(
+                                concept_id,
+                                source_turn_id=turn_id,
+                                status=advisory_status,
+                                evidence_support=str(review.get("evidence_support") or ""),
+                                causal_claim_assessment=str(review.get("causal_claim_assessment") or ""),
+                            )
+                            for concept_id in candidate_ids
+                        ]
+                        updated = sum(int(item.get("updated", 0)) for item in review_receipts)
+                        affect_interpretation_review = {
+                            "status": "advisory_attached" if updated else "no_matching_hypothesis",
+                            "updated": updated,
+                            "reviewer_status": advisory_status,
+                        }
+                    else:
+                        affect_interpretation_review = {"status": "unavailable", "updated": 0}
+                except Exception as affect_review_error:
+                    affect_interpretation_review = {
+                        "status": "failed", "updated": 0,
+                        "error_type": type(affect_review_error).__name__,
+                    }
+                self._record_turn_stage(
+                    "affect_interpretation_review", affect_interpretation_review["status"],
+                    output={"type": "affect_interpretation_review_receipt", **affect_interpretation_review},
+                    consumes=("semantic_answer_validation", "affect_self_report_context"),
+                    turn_id=turn_id,
+                )
             # Surface a bounded advisory on the next turn. The reviewer never
             # retracts or replaces delivery, and its evidence judgment remains
             # unverified until checked against the originating source again.
@@ -4102,7 +4187,15 @@ class PersonaBridge:
                 peer_name=peer_name,
                 affect_integration_selected=_affect_self_integration_query,
                 explicit_memory_recall=_explicit_memory_recall,
+                affect_evidence_margin=(
+                    _prompt_source_provenance_intent.get("affect_self_evidence_margin", 0.0)
+                ),
+                affect_integration_margin=(
+                    _prompt_source_provenance_intent.get("affect_self_integration_margin", 0.0)
+                ),
             )
+            if _affect_self_evidence_query:
+                _affect_self_integration_query = False
             _social_affect_status_query = bool(
                 _prompt_source_provenance_intent.get("social_affect_status_route") is True
                 and not peer_name
@@ -4641,6 +4734,55 @@ class PersonaBridge:
                 "Je n’ai pas pu valider les prérequis de cette décision; "
                 "je ne vais donc pas présenter une option comme faisable sans preuve."
             )
+        _are_route_receipt = "goal_means_semantic_route"
+        _are_semantic_route = _goal_means_route
+        if (
+            not isinstance(_are_semantic_route, dict)
+            and not peer_name
+            and not _closed_world_cognitive_report_query
+            and not (_affect_self_evidence_query or _affect_self_integration_query)
+            and _goal_means_analysis is None
+            and not _goal_means_gate_failed
+        ):
+            # Internal/self-report turns can intentionally bypass the
+            # goal-means route above. ARE still needs its own explicit route;
+            # otherwise reason() silently re-runs Nomic with no turn receipt.
+            _are_route_receipt = "abstract_reasoning_semantic_route"
+            try:
+                from cognition.goal_means_reasoning import classify_goal_means_intent
+                _are_semantic_route = await asyncio.to_thread(
+                    classify_goal_means_intent, effective_input,
+                )
+                if not isinstance(_are_semantic_route, dict):
+                    _are_semantic_route = {}
+                _are_abstract_route = _are_semantic_route.get("abstract_reasoning")
+                self._record_turn_stage(
+                    _are_route_receipt,
+                    str(
+                        _are_abstract_route.get("status")
+                        if isinstance(_are_abstract_route, dict) else "unavailable"
+                    ),
+                    output=(
+                        _are_abstract_route
+                        if isinstance(_are_abstract_route, dict)
+                        else {"route": "skip", "status": "unavailable"}
+                    ),
+                    consumes=("turn_input",), turn_id=_audit_turn_id,
+                )
+            except Exception as _are_route_error:
+                _are_semantic_route = {
+                    "abstract_reasoning": {
+                        "route": "skip",
+                        "status": "semantic_router_unavailable",
+                        "reason_code": type(_are_route_error).__name__,
+                    }
+                }
+                self._record_turn_stage(
+                    _are_route_receipt, "unavailable",
+                    error_type=type(_are_route_error).__name__,
+                    output=_are_semantic_route["abstract_reasoning"],
+                    consumes=("turn_input",), turn_id=_audit_turn_id,
+                )
         _temporal_analysis = None
         _temporal_frame = None
         _are_turn_status = "unavailable"
@@ -4657,6 +4799,22 @@ class PersonaBridge:
                     "abstract_reasoning", _are_turn_status,
                     output={"reason_code": "closed_world_report_uses_recorded_evidence"},
                     consumes=("turn_input",), turn_id=_audit_turn_id,
+                )
+            elif _affect_self_evidence_query or _affect_self_integration_query:
+                _are_turn_status = "skipped_shared_affect_snapshot"
+                self._record_turn_stage(
+                    "abstract_reasoning", _are_turn_status,
+                    "The primary response receives the current turn's typed affect snapshot; a second generative analysis is unnecessary.",
+                    output={
+                        "reason_code": "primary_uses_shared_affect_evidence_snapshot",
+                        "evidence_route": (
+                            "affect_self_integration"
+                            if _affect_self_integration_query
+                            else "affect_self_evidence"
+                        ),
+                    },
+                    consumes=("turn_evidence_routing", "turn_input"),
+                    turn_id=_audit_turn_id,
                 )
             elif _goal_means_analysis is not None or _goal_means_gate_failed:
                 _are_turn_status = "skipped_goal_means_pre_response"
@@ -4680,8 +4838,9 @@ class PersonaBridge:
                     dialogue_context=_are_dialogue_context,
                     turn_id=_audit_turn_id,
                     semantic_gate=(
-                        _goal_means_route.get("abstract_reasoning")
-                        if isinstance(_goal_means_route, dict) else None
+                        _are_semantic_route.get("abstract_reasoning")
+                        if isinstance(_are_semantic_route, dict)
+                        else {"route": "skip", "status": "semantic_route_not_recorded"}
                     ),
                 )
                 _are_method = getattr(_are_result, "method", None) if _are_result else None
@@ -4692,7 +4851,7 @@ class PersonaBridge:
                 _are_turn_status = (
                     "completed" if _are_method == "llm"
                     else "deferred" if _are_method == "deferred"
-                    else "failed" if _are_method == "failed"
+                    else "failed" if _are_method in {"failed", "unverified"}
                     else "not_applicable"
                 )
                 _are_pair = getattr(_are_result, "causal_pair", ("", "")) if _are_result else ("", "")
@@ -4702,6 +4861,8 @@ class PersonaBridge:
                         "result_available": _are_method == "llm",
                         "method": _are_method,
                         "reason_code": getattr(_are_result, "reason_code", "") if _are_result else "below_threshold_or_unavailable",
+                        "completion_status": getattr(_are_result, "completion_status", "") if _are_result else "",
+                        "completion_verified": getattr(_are_result, "completion_verified", False) if _are_result else False,
                         "json_parse_mode": getattr(_are_result, "json_parse_mode", "") if _are_result else "",
                         "llm_call_count": getattr(_are_result, "llm_call_count", 0) if _are_result else 0,
                         "abstract_score": getattr(_are_result, "abstract_score", None),
@@ -4715,7 +4876,7 @@ class PersonaBridge:
                         ),
                     },
                     consumes=tuple(
-                        (["goal_means_semantic_route"] if isinstance(_goal_means_route, dict) else [])
+                        [_are_route_receipt]
                         + (["conversation_history"] if _are_current_turn and _are_dialogue_context else [])
                         + ["turn_input"]
                     ),
@@ -8951,7 +9112,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 for name, value in sorted(_affect_profile.items())
             ) or "unavailable"
             _learned_affect_context = format_learned_affect_context(
-                _affect_self_model_snapshot.get("learned_channels", {})
+                _affect_self_model_snapshot.get("learned_channels", {}),
+                include_hypotheses=_affect_self_integration_query,
             )
             _affect_cause_text = (
                 f"{_latest_affect.get('event_type')} from {_latest_affect.get('source')} "
@@ -9503,7 +9665,7 @@ Never refer to yourself as the user or confuse your role with the human's role.
 ━━ CURRENT FUNCTIONAL STATE ━━
 Your internal state registers: {mods['state_description']}.
 Live affect channels (0–1): {_affect_profile_text}
-Recurring learned appraisal patterns (`pattern_strength` is a decayed similarity-to-pattern score; `episodes` is the distinct sourced episode count. The score is not a frequency, affect intensity, energy, or arousal. Dimensions are evidence, not emotion labels): {_learned_affect_context}
+Recurring learned appraisal patterns (`pattern_strength` is a decayed similarity-to-pattern score; `episodes` is the distinct sourced episode count. The score is not a frequency, affect intensity, energy, or arousal. Dimensions and `measurement_refs` are evidence, not emotion labels. These learned patterns are separate from the live affect channels above: when asked about a recurring learned pattern, describe only its supplied episode count, dimensions, and measurement references; never substitute values or labels from the live affect profile. A proposed meaning is only a hypothesis if it is explicitly grounded in those dimensions and linked to an exact response quote and sourced episodes; do not infer causes or subjective experience from correlation alone. Call it provisional unless the user has explicitly accepted it, and revise or reject it when they correct it. Do not transfer the user's affect to Lumina or present a learned appraisal pattern as a directly measured feeling): {_learned_affect_context}
 Latest modeled affect-update receipt (internal appraisal, not independent proof of an outcome): {_affect_cause_text}
 {still_carry}
 These are operational affect states produced by the cognitive harness. When asked, you may describe a modeled feeling in first-person language, grounded in the live channels. An affect-update receipt records an internal appraisal and channel delta; its producer is the updating component, not an independent witness to an external event. Do not infer goal success, a cleared obstacle, a personal relationship, or an unrecorded cause from channel values or update labels. Do not invent bodily sensations or claim that this establishes human-like subjective experience. Let the state influence ordinary responses without announcing it unnecessarily.
@@ -9942,6 +10104,7 @@ Memory honesty — two distinct cases:
                         _recent_affect_events,
                         _affect_report_latest_event,
                         current_turn_id=audit_turn_id,
+                        learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
                     )
                     _affect_context_mode = "typed_evidence_snapshot"
                 else:
@@ -9954,6 +10117,7 @@ Memory honesty — two distinct cases:
                         self_model_snapshot=_affect_self_model_snapshot,
                         historical_traces=_historical_self_affect_traces,
                         current_turn_id=audit_turn_id,
+                        learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
                     )
                     _affect_context_mode = "integrated_narrative_evidence"
                 system_prompt += "\n\n" + _affect_prompt_context
@@ -9976,6 +10140,7 @@ Memory honesty — two distinct cases:
                                 _recent_affect_events,
                                 _affect_report_latest_event,
                                 current_turn_id=audit_turn_id,
+                                learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
                             ),
                             "channel_count": len(_affect_profile) if isinstance(_affect_profile, dict) else 0,
                             "recent_event_count": len(_recent_affect_events),
@@ -10019,12 +10184,14 @@ Memory honesty — two distinct cases:
                     _recent_affect_events,
                     _affect_report_latest_event,
                     current_turn_id=audit_turn_id,
+                    learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
                 )
                 self._record_turn_stage(
                     "affect_self_review_evidence",
                     "prepared" if _affect_review_evidence else "unavailable_over_bound",
                     "Bounded affect evidence serialized from the same prompt snapshot for optional post-response review.",
                     output={
+                        "type": "affect_self_review_evidence_receipt",
                         "context_chars": len(_affect_review_evidence),
                         "context_sha256": hashlib.sha256(
                             _affect_review_evidence.encode("utf-8", errors="replace")

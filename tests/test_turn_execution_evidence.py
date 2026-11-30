@@ -240,6 +240,18 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         True, peer_name=None, affect_integration_selected=True,
         explicit_memory_recall=False,
     )
+    assert _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=True,
+        explicit_memory_recall=False,
+        affect_evidence_margin=0.1173,
+        affect_integration_margin=0.0508,
+    )
+    assert not _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=True,
+        explicit_memory_recall=False,
+        affect_evidence_margin=0.08,
+        affect_integration_margin=0.07,
+    )
 
     response = _body_observation_unavailable_response(
         "Quel trajet le Body a-t-il réellement parcouru ?", "auto",
@@ -886,6 +898,27 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
         "recent_event_count": 2,
         "historical_self_affect_trace_count": 1,
         "context_sha256": "a" * 64,
+        "learned_patterns": {
+            "affect_0002": {
+                "episodes": 45,
+                "pattern_strength": 0.81,
+                "appraisal_dimensions": {
+                    "drive_pressure_before": 0.15,
+                    "drive_pressure_reduction": 0.05,
+                },
+                "measurement_refs": {
+                    "drive_pressure_before": "pressure_reservoir.level_before",
+                    "drive_pressure_reduction": "pressure_reservoir.level_delta",
+                },
+                "interpretation": {
+                    "status": "hypothesis",
+                    "source_turn_id": "turn-affect-1",
+                    "review": {"status": "flagged_advisory"},
+                    "text": "private interpretation must not be copied",
+                },
+            },
+            "not-an-affect-id": {"episodes": 999},
+        },
         "recorded_events": [{
             "event_type": "memory_intrusion",
             "source": "memory_intrusion_system",
@@ -932,7 +965,40 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
     assert receipt["recorded_events"][0]["cause_context"] == {"drive": "curiosity"}
     assert receipt["latest_recorded_event"]["changes"] == {"curiosity": 0.022}
     assert receipt["latest_recorded_event"]["current_turn_link"] == "no_turn_id_recorded"
+    assert receipt["learned_patterns"]["affect_0002"] == {
+        "episodes": 45,
+        "pattern_strength": 0.81,
+        "appraisal_dimensions": {
+            "drive_pressure_before": 0.15,
+            "drive_pressure_reduction": 0.05,
+        },
+        "measurement_refs": {
+            "drive_pressure_before": "pressure_reservoir.level_before",
+            "drive_pressure_reduction": "pressure_reservoir.level_delta",
+        },
+        "interpretation_status": "hypothesis",
+        "interpretation_source_turn_id": "turn-affect-1",
+        "interpretation_review_status": "flagged_advisory",
+    }
+    assert "not-an-affect-id" not in receipt["learned_patterns"]
     assert "must not be copied" not in repr(receipt)
+
+
+def test_affect_review_evidence_receipt_exposes_bounded_length_and_hash():
+    receipt = audit_safe_turn_summary({
+        "type": "affect_self_review_evidence_receipt",
+        "context_chars": 5265,
+        "context_sha256": "b" * 64,
+        "contains_private_prompt": False,
+        "private": "do not expose",
+    })
+    assert receipt == {
+        "type": "affect_self_review_evidence_receipt",
+        "quality": "present",
+        "contains_private_prompt": False,
+        "context_chars": 5265,
+        "context_sha256": "b" * 64,
+    }
 
 
 def test_affect_review_evidence_crosses_prompt_worker_boundary_explicitly():
@@ -1641,7 +1707,7 @@ def test_post_response_affect_review_receipt_is_redacted_but_auditable():
         "live_facts_verified": False,
         "response_replaced": False,
         "reference_evidence_available": True,
-        "reference_evidence_chars": 387,
+        "reference_evidence_chars": 5265,
         "reference_evidence_sha256": "a" * 64,
         "reviewer_status": "needs_revision",
         "provider_status": "ok",
@@ -1659,7 +1725,7 @@ def test_post_response_affect_review_receipt_is_redacted_but_auditable():
 
     assert receipt["scope"] == "post_response_affect_evidence_advisory"
     assert receipt["reference_evidence_available"] is True
-    assert receipt["reference_evidence_chars"] == 387
+    assert receipt["reference_evidence_chars"] == 5265
     assert receipt["reference_evidence_sha256"] == "a" * 64
     assert receipt["reviewer_status"] == "needs_revision"
     assert receipt["provider_status"] == "ok"

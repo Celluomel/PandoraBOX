@@ -840,6 +840,7 @@ class LLMManager:
         allow_interactive_turn = bool(kwargs.pop("_allow_interactive_turn", False))
         allow_empty_stream_fallback = bool(kwargs.pop("_allow_empty_stream_fallback", True))
         stream_structured_output = bool(kwargs.pop("_stream_structured_output", False))
+        retry_structured_on_length = bool(kwargs.pop("_retry_structured_on_length", True))
         audit_origin = str(kwargs.pop("_audit_origin", current_llm_call_origin.get()) or "")
         audit_execution_id = str(kwargs.pop(
             "_audit_execution_id", current_llm_call_execution_id.get(),
@@ -944,7 +945,10 @@ class LLMManager:
                 try:
                     provider_call_count += 1
                     text, finish_reason = _collect_structured(kwargs)
-                    if finish_reason in {"length", "max_tokens", "max_output_tokens"}:
+                    if (
+                        retry_structured_on_length
+                        and finish_reason in {"length", "max_tokens", "max_output_tokens"}
+                    ):
                         retry_kwargs = dict(kwargs)
                         current_limit = max(64, int(kwargs.get("max_tokens", 1000)))
                         retry_limit = min(2048, current_limit * 2)
@@ -954,11 +958,15 @@ class LLMManager:
                             retry_text, retry_reason = _collect_structured(retry_kwargs)
                             if retry_text.strip() or not text.strip():
                                 text, finish_reason = retry_text, retry_reason
+                    truncated = finish_reason in {"length", "max_tokens", "max_output_tokens"}
                     completion = {
-                        "status": "ok" if str(text).strip() else "empty",
-                        "reason": "",
+                        "status": (
+                            "truncated" if str(text).strip() and truncated
+                            else "ok" if str(text).strip() else "empty"
+                        ),
+                        "reason": "output_token_limit_reached" if truncated else "",
                         "completion_reason": finish_reason or "unknown",
-                        "completion_verified": bool(finish_reason),
+                        "completion_verified": bool(finish_reason) and not truncated,
                     }
                 except Exception as stream_error:
                     logger.warning(

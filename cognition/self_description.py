@@ -32,6 +32,7 @@ from cognition.affect_composition import describe_affect_configuration
 logger = logging.getLogger(__name__)
 
 AFFECT_SELF_REPORT_PROMPT_MARKER = "━━ AFFECT SELF-REPORT EVIDENCE ━━"
+AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS = 8000
 
 
 # Semantic examples define an intent boundary, not trigger phrases. Nomic's
@@ -368,6 +369,11 @@ _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "Cuéntame más sobre tus emociones actuales y qué datos las respaldan.",
     "Descreva os sinais afetivos modelados em você agora, quais registros sustentam essa descrição e o que é apenas interpretação.",
     "Conte-me mais sobre seus sentimentos atuais e quais dados sustentam essa descrição.",
+    "What do the measured values in your recurring affect pattern quantify, which records support them, and what cannot be inferred from them?",
+    "Que mesurent les valeurs de ton motif affectif récurrent, quelles observations les étayent et quelles conclusions ne permettent-elles pas ?",
+    "Welche Messwerte deines wiederkehrenden Affektmusters liegen vor, worauf beziehen sie sich, und was lässt sich daraus nicht folgern?",
+    "¿Qué miden los valores de tu patrón afectivo recurrente, qué registros los respaldan y qué no permiten concluir?",
+    "O que medem os valores do teu padrão afetivo recorrente, quais registos os sustentam e que conclusões não permitem tirar?",
 )
 _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "What emotions do people commonly experience, and how are they defined in psychology?",
@@ -1082,11 +1088,11 @@ def classify_prompt_source_provenance_intent(
             float(query @ example) for example in affect_evidence_negative
         )
         affect_evidence_margin = affect_evidence_positive_score - affect_evidence_negative_score
-        # Live Nomic scores include a concise current-value request at 0.6874
-        # vs 0.5764 (+0.1111). The direct prompt-source control remains below
-        # this floor (0.6393), while social and general-psychology controls have
-        # negative affect-evidence margins. Keep the positive floor at 0.68.
-        if affect_evidence_positive_score >= 0.68 and affect_evidence_margin >= 0.03:
+        # A live measurement question scored 0.6672 versus a 0.5499 negative
+        # match: its strong +0.1173 margin was rejected only by the former
+        # 0.68 absolute floor. Keep a semantic margin requirement and a
+        # conservative 0.65 floor; negative controls remain separated.
+        if affect_evidence_positive_score >= 0.65 and affect_evidence_margin >= 0.03:
             affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent", True
         elif affect_evidence_positive_score < 0.62 or affect_evidence_margin < 0.0:
             affect_evidence_status, affect_evidence_route = "not_affect_self_evidence_intent", False
@@ -1707,6 +1713,8 @@ def affect_self_report_value_receipt(
     latest_event: Any = None,
     *,
     current_turn_id: str | None = None,
+    learned_channels: Any = None,
+    include_hypotheses: bool = True,
 ) -> dict[str, Any]:
     """Return the exact bounded numeric evidence used by an affect self-report.
 
@@ -1782,6 +1790,15 @@ def affect_self_report_value_receipt(
         ),
         default=None,
     )
+    try:
+        from cognition.affect_concept_learning import format_learned_affect_context
+        learned_text = format_learned_affect_context(
+            learned_channels if isinstance(learned_channels, dict) else {},
+            include_hypotheses=include_hypotheses,
+        )
+        learned_patterns = json.loads(learned_text) if learned_text != "none" else {}
+    except (ImportError, TypeError, ValueError):
+        learned_patterns = {}
     return {
         "channel_values": dict(sorted(channel_values.items())[:64]),
         "channel_baselines": dict(sorted(baseline_values.items())[:64]),
@@ -1789,6 +1806,7 @@ def affect_self_report_value_receipt(
         "slow_mood": _bounded_pair("mood"),
         "recorded_events": safe_events,
         "latest_recorded_event": dict(freshest_event) if freshest_event else None,
+        "learned_patterns": learned_patterns,
     }
 
 
@@ -1799,7 +1817,9 @@ def affect_self_report_review_evidence(
     latest_event: Any = None,
     *,
     current_turn_id: str | None = None,
-    max_chars: int = 4000,
+    learned_channels: Any = None,
+    max_chars: int = AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS,
+    include_hypotheses: bool = True,
 ) -> str:
     """Serialize compact, complete affect receipts for post-response review.
 
@@ -1808,12 +1828,17 @@ def affect_self_report_review_evidence(
     """
     receipt = affect_self_report_value_receipt(
         profile, self_model_snapshot, recent_events, latest_event,
-        current_turn_id=current_turn_id,
+        current_turn_id=current_turn_id, learned_channels=learned_channels,
+        include_hypotheses=include_hypotheses,
     )
     evidence = {
         "source": "EmotionalStateManager modeled affect snapshot",
         "semantics": {
             "channels": "coexisting modeled values, not causes",
+            "learned_patterns": (
+                "consolidated recurring appraisal dimensions across distinct sourced episodes; "
+                "separate from current live channel values and not emotion labels"
+            ),
             "changes": "applied channel deltas only",
             "turn_link": "software association, not user causation",
             "cause_context": "a trigger only when explicitly recorded; otherwise unknown",
@@ -1900,9 +1925,9 @@ def affect_self_report_review_evidence(
         evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
     try:
-        limit = max(256, min(int(max_chars), 4000))
+        limit = max(256, min(int(max_chars), AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS))
     except (TypeError, ValueError, OverflowError):
-        limit = 3600
+        limit = AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
     return serialized if len(serialized) <= limit else ""
 
 
@@ -1913,11 +1938,13 @@ def affect_self_report_prompt_context(
     latest_event: Any = None,
     *,
     current_turn_id: str | None = None,
+    learned_channels: Any = None,
 ) -> str:
     """Present the current affect snapshot as typed data plus its inference limits."""
     serialized = affect_self_report_review_evidence(
         profile, self_model_snapshot, recent_events, latest_event,
-        current_turn_id=current_turn_id,
+        current_turn_id=current_turn_id, learned_channels=learned_channels,
+        include_hypotheses=False,
     )
     try:
         evidence = json.loads(serialized)
@@ -1943,6 +1970,20 @@ def affect_self_report_prompt_context(
     semantics["interpretation_policy"] = (
         "describe concurrent modeled signals only; do not turn the profile into a "
         "before/after story, event narrative, motive, or interpersonal relationship"
+    )
+    semantics["learned_pattern_policy"] = (
+        "when the question asks about a recurring learned pattern, use only learned_patterns "
+        "for its episode count and dimensions. If dimensions are requested, report every one "
+        "as `dimension=value (measurement_ref=...)`, copying the supplied numeric value and "
+        "its reference; names or references alone are an incomplete answer. If a requested "
+        "value is absent, say it is unavailable rather than infer it. `episodes` counts distinct recorded "
+        "samples; it does not establish continuous duration, uninterrupted persistence, or a "
+        "feeling present between samples. Do not substitute live channel_values. "
+        "Only an explicitly accepted interpretation is established. Unaccepted hypotheses are "
+        "omitted from this measurement snapshot; do not recreate or repeat them as conclusions. "
+        "If no accepted interpretation is supplied, say the measurements have no validated "
+        "emotional meaning yet. Do not infer an event, cause, continuous duration, or subjective "
+        "human emotion. A flagged review is an unresolved concern, not a source of truth."
     )
 
     def _model_event(event: Any) -> dict[str, Any] | None:
@@ -1991,7 +2032,17 @@ def affect_self_report_prompt_context(
         "operation is evidence of a model update, not a lived or external episode.\n"
         "Use the user's language. Separate measurements from interpretation. A baseline offset is not change over time. "
         "Event labels, deltas, and drive tags do not explain the overall profile. `causal_edges=[]` means no cause "
-        "is established; do not infer one. Keep any labeled interpretation non-causal and tied to measured channels."
+        "is established; do not infer one. Keep any labeled interpretation non-causal and tied to measured channels. "
+        "For a question about a recurring learned pattern, answer from `learned_patterns` only; "
+        "when dimensions are requested, give each as `dimension=value (measurement_ref=...)` "
+        "using the supplied numeric value and source reference; names/references without values "
+        "are incomplete. Say when a value is absent. Separate measurements from any provisional "
+        "meaning and never blend in the live profile. Do not supply an unrequested interpretation; "
+        "an unaccepted hypothesis is not established and must not be repeated as a finding. If no "
+        "accepted interpretation exists, say no emotional meaning has been validated. An episode "
+        "count is a count of distinct samples, not evidence of continuous duration or experience "
+        "between samples. "
+        "If a prior review receipt is flagged, mention the interpretation is under review and compare it to the measurements; do not silently accept or discard it."
     )
 
 
@@ -2025,6 +2076,7 @@ def affect_self_report_context(
     self_model_snapshot: Any = None,
     historical_traces: Any = None,
     current_turn_id: str | None = None,
+    learned_channels: Any = None,
 ) -> str:
     """Format the live affect snapshot with source and similarly named-drive limits."""
     values = profile if isinstance(profile, dict) else {}
@@ -2192,6 +2244,15 @@ def affect_self_report_context(
             f"{'; no trigger recorded' if event.get('cause_attribution') == 'no_cause_recorded' else ''}"
         )
     recent_text = "\n".join(event_lines) if event_lines else ""
+    try:
+        from cognition.affect_concept_learning import format_learned_affect_context
+        learned_text = format_learned_affect_context(
+            learned_channels if isinstance(learned_channels, dict) else {},
+            include_hypotheses=integration_mode,
+        )
+    except (ImportError, TypeError, ValueError):
+        learned_text = "none"
+    learned_text = learned_text if learned_text != "none" else "unavailable"
     drive_tags = sorted({
         str(event.get("cause_context", {}).get("drive") or "").strip().casefold()
         for event in safe_events
@@ -2343,6 +2404,8 @@ def affect_self_report_context(
         f"Affect channels: {channel_text}\n"
         f"Channel baselines and deviations: {channel_baseline_text}\n"
         f"{describe_affect_configuration(snapshot) if snapshot_channels else ''}\n"
+        "LEARNED RECURRING APPRAISAL PATTERNS (distinct from live affect):\n"
+        f"{learned_text}\n"
         f"Immediate affect projection: {instant_text}\n"
         f"Slow mood: {mood_text}\n"
         f"{state_description_line}"
@@ -2350,6 +2413,7 @@ def affect_self_report_context(
         f"{history_text + chr(10) if history_text else ''}"
         f"{recent_text + chr(10) if recent_text else ''}"
         + interpretation_rule
+        + "\nWhen asked about a recurring learned pattern, use only the LEARNED RECURRING APPRAISAL PATTERNS block for its episode count and dimensions. Do not substitute current live channel values. Keep any meaning as an explicitly provisional, non-causal interpretation grounded in those measures; an unavailable block means no learned pattern can be reported."
     )
 
 
