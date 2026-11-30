@@ -8580,7 +8580,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
 
         predictive_context = self._prepare_predictive_context(
-            user_input, user_id, turn_id=audit_turn_id
+            user_input, user_id, turn_id=audit_turn_id,
+            semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
         )
 
         # ── Inner Monologue: store context for two-pass use in streaming ─────
@@ -10880,7 +10881,8 @@ Memory honesty — two distinct cases:
         return system_prompt, body_context, camera_context
 
     def _prepare_predictive_context(
-        self, user_input: str, user_id: str, *, turn_id: str = ""
+        self, user_input: str, user_id: str, *, turn_id: str = "",
+        semantic_turn_kind: dict[str, Any] | None = None,
     ) -> str:
         """Run and trace the pre-LLM predictive models on the active stream path."""
         organism = self._organism
@@ -10895,7 +10897,10 @@ Memory honesty — two distinct cases:
             return ""
 
         try:
-            predictive = prepare(user_input, user_id=user_id, turn_id=turn_id) or {}
+            predictive = prepare(
+                user_input, user_id=user_id, turn_id=turn_id,
+                semantic_turn_kind=semantic_turn_kind,
+            ) or {}
             for stage, key in (
                 ("predictive_consequence_model", "pcm_status"),
                 ("world_self_dynamics_model", "wsdm_status"),
@@ -10904,6 +10909,15 @@ Memory honesty — two distinct cases:
                 stage_output = {
                     "status": str(predictive.get(key) or "unavailable"),
                     "action_type": predictive.get("action_type"),
+                    "semantic_turn_kind": (
+                        {
+                            "status": semantic_turn_kind.get("status"),
+                            "kind": semantic_turn_kind.get("kind"),
+                            "source": semantic_turn_kind.get("source"),
+                            "embedding_space": semantic_turn_kind.get("embedding_space"),
+                        }
+                        if isinstance(semantic_turn_kind, dict) else None
+                    ),
                 }
                 if stage == "predictive_consequence_model":
                     stage_output["advisory"] = str(predictive.get("pcm_advisory") or "")

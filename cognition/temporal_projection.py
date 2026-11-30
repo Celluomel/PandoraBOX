@@ -149,9 +149,10 @@ class ProjectionResult:
     projected_at_cycle:  int
     timestamp:           float
     paths:               List[PathProjection]
-    preferred_path:      str     # archetype name of selected path
-    preferred_action:    str     # primary action type of preferred path
+    preferred_path:      Optional[str]  # absent when aspiration alignment is unknown
+    preferred_action:    Optional[str]  # absent when aspiration alignment is unknown
     rationale:           str     # why this path was selected
+    domain_action_classification: Dict[str, Any] = field(default_factory=dict)
 
 
 class TemporalProjection:
@@ -289,6 +290,12 @@ class TemporalProjection:
                     "domain":    d,
                     "preferred": r.preferred_path,
                     "action":    r.preferred_action,
+                    "domain_action_classification": {
+                        "status": r.domain_action_classification.get("status", "legacy_unavailable"),
+                        "action_type": r.domain_action_classification.get("action_type"),
+                        "embedding_space": r.domain_action_classification.get("embedding_space"),
+                        "reason_code": r.domain_action_classification.get("reason_code"),
+                    },
                 }
                 for d, r in active_snapshot.items()
             ],
@@ -392,10 +399,11 @@ class TemporalProjection:
             cog_now   = pcm_state[0]
 
             # Infer relevant action types from aspiration domain
-            domain_action = self._infer_action_type(
+            domain_action_classification = self._classify_action_type(
                 getattr(aspiration, 'description', '')
                 + " " + getattr(aspiration, 'domain', '')
             )
+            domain_action = domain_action_classification.get("action_type")
 
             paths = []
             for archetype_name, action_weights in PATH_ARCHETYPES.items():
@@ -405,15 +413,23 @@ class TemporalProjection:
                 )
                 paths.append(path)
 
-            # Select preferred: best efficiency that doesn't cross critical
-            viable = [p for p in paths if not p.crosses_critical]
-            if not viable:
-                # All paths cross critical — pick least bad
-                viable = sorted(paths, key=lambda p: p.min_energy_predicted, reverse=True)
+            if domain_action is None:
+                # Costs can still be compared, but progress/alignment cannot.
+                # Do not turn an unknown semantic domain into a preferred plan.
+                preferred = None
+                rationale = (
+                    "No preferred path selected: aspiration action domain was "
+                    "uncertain or unavailable, so path-to-goal alignment is unknown."
+                )
+            else:
+                # Select preferred: best efficiency that doesn't cross critical
+                viable = [p for p in paths if not p.crosses_critical]
+                if not viable:
+                    # All paths cross critical — pick least bad
+                    viable = sorted(paths, key=lambda p: p.min_energy_predicted, reverse=True)
 
-            preferred = max(viable, key=lambda p: p.efficiency)
-
-            rationale = self._build_rationale(preferred, paths, cog_now)
+                preferred = max(viable, key=lambda p: p.efficiency)
+                rationale = self._build_rationale(preferred, paths, cog_now)
 
             return ProjectionResult(
                 aspiration_domain  = getattr(aspiration, 'domain', 'unknown'),
@@ -421,9 +437,13 @@ class TemporalProjection:
                 projected_at_cycle = slow_cycle,
                 timestamp          = time.time(),
                 paths              = paths,
-                preferred_path     = preferred.archetype,
-                preferred_action   = preferred.action_sequence[0] if preferred.action_sequence else domain_action,
+                preferred_path     = preferred.archetype if preferred else None,
+                preferred_action   = (
+                    preferred.action_sequence[0]
+                    if preferred and preferred.action_sequence else domain_action
+                ),
                 rationale          = rationale,
+                domain_action_classification = domain_action_classification,
             )
 
         except Exception as e:
@@ -434,7 +454,7 @@ class TemporalProjection:
         self,
         archetype:      str,
         action_weights: Dict[str, float],
-        domain_action:  str,
+        domain_action:  Optional[str],
         pcm:            Any,
         initial_state:  List[float],
         aspiration:     Any,
@@ -511,7 +531,7 @@ class TemporalProjection:
     def _sample_action(
         self,
         weights:       Dict[str, float],
-        domain_action: str,
+        domain_action: Optional[str],
         step:          int,
     ) -> str:
         """Sample action type from archetype weights, favouring domain on even steps."""
@@ -522,18 +542,14 @@ class TemporalProjection:
         idx = step % len(sorted_actions)
         return sorted_actions[idx][0]
 
-    def _infer_action_type(self, text: str) -> str:
-        """Classify aspiration description into primary action type."""
-        from cognition.predictive_consequence_model import ACTION_KEYWORDS
-        text_lower = text.lower()
-        scores: Dict[str, int] = {}
-        for action_type, keywords in ACTION_KEYWORDS.items():
-            hits = sum(1 for kw in keywords if kw in text_lower)
-            if hits:
-                scores[action_type] = hits
-        if not scores:
-            return "analytical"
-        return max(scores, key=scores.get)
+    def _infer_action_type(self, text: str) -> Optional[str]:
+        """Compatibility accessor; uncertain semantic classification returns None."""
+        return self._classify_action_type(text).get("action_type")
+
+    def _classify_action_type(self, text: str) -> Dict[str, Any]:
+        """Return semantic evidence for an aspiration's action domain."""
+        from cognition.action_semantics import classify_cognitive_action
+        return classify_cognitive_action(text)
 
     def _build_rationale(
         self,

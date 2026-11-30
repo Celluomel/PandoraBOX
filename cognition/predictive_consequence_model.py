@@ -71,14 +71,10 @@ Three components:
 
 Action type classification
 ───────────────────────────
-Inferred from user input without LLM call (fast, keyword-based):
-    philosophical:  abstract concepts, meaning, consciousness, existence
-    technical:      code, implementation, architecture, debugging
-    emotional:      personal situation, feelings, relationships
-    creative:       writing, art, metaphor, story, imagine
-    social:         casual, greeting, check-in, personal exchange
-    analytical:     analysis, compare, evaluate, research, explain
-    deep_reasoning: multi-step argument, reasoning chain, complex logic
+Uses the turn's semantic act when available. Legacy callers without that
+receipt use cached cross-lingual embedding prototypes and abstain if the
+embedding service or semantic margin is insufficient. There is no lexical
+fallback: an unknown action type must not silently become social.
 
 State context
 ──────────────
@@ -120,43 +116,6 @@ MIN_SIMILAR_FOR_PREDICT = 8      # minimum similar records to trust prediction
 K_NEAREST               = 5      # k-nearest-neighbours for prediction
 RECENCY_HALF_LIFE       = 50     # records (not time) for recency weight decay
 SAVE_PATH               = "data/persona/consequence_model.json"
-
-# ── Action type keywords ──────────────────────────────────────────────────────
-ACTION_KEYWORDS: Dict[str, List[str]] = {
-    "philosophical":  [
-        "consciousness", "meaning", "existence", "reality", "truth", "ethics",
-        "free will", "identity", "purpose", "mind", "metaphysics", "philosophy",
-        "what is", "what does it mean", "why do we",
-    ],
-    "technical":     [
-        "code", "implement", "function", "class", "debug", "error", "algorithm",
-        "architecture", "system", "database", "api", "script", "program",
-        "build", "deploy", "configure",
-    ],
-    "emotional":     [
-        "feel", "feeling", "worried", "anxious", "sad", "happy", "upset",
-        "relationship", "friend", "family", "hurt", "scared", "lonely",
-        "struggling", "difficult time", "going through",
-    ],
-    "creative":      [
-        "write", "story", "poem", "imagine", "create", "art", "metaphor",
-        "describe", "paint", "narrative", "fiction", "character", "scene",
-    ],
-    "social":        [
-        "how are you", "what's up", "hello", "hi there", "good morning",
-        "how's", "what do you think about", "your opinion", "do you like",
-    ],
-    "analytical":    [
-        "analyze", "compare", "evaluate", "research", "explain", "why",
-        "how does", "what causes", "effects of", "difference between",
-        "pros and cons", "review",
-    ],
-    "deep_reasoning": [
-        "step by step", "reason through", "argument for", "prove that",
-        "demonstrate", "derive", "logical", "inference", "therefore",
-        "because", "given that", "it follows",
-    ],
-}
 
 # ── State fields tracked ──────────────────────────────────────────────────────
 STATE_FIELDS = [
@@ -526,6 +485,7 @@ class PredictiveConsequenceModel:
         user_input:    str,
         current_state: List[float],
         turn_id: str = "",
+        semantic_turn_kind: Optional[Dict[str, Any]] = None,
     ) -> str:
         """
         Classify the action type from user_input, predict consequences,
@@ -543,7 +503,15 @@ class PredictiveConsequenceModel:
         """
         print(f"###PCM_DEBUG### predict_and_advise ENTRY user_input={user_input[:40]!r}", flush=True)
         try:
-            action_type = self._classify_action(user_input)
+            action_type = self.classify(
+                user_input, semantic_turn_kind=semantic_turn_kind,
+            )
+            if not action_type:
+                logger.info(
+                    "[ConsequenceModel] prediction skipped: no classified action "
+                    "type for this turn"
+                )
+                return ""
             result      = self._predict(action_type, current_state)
             print(f"###PCM_DEBUG### classified={action_type} result_is_none={result is None}", flush=True)
 
@@ -605,7 +573,7 @@ class PredictiveConsequenceModel:
             # Bug fix (v59): this was logger.debug(), which is invisible at
             # the INFO level this deployment actually runs at. Every one of
             # my instrumented logs above sits INSIDE this try block, so if
-            # _classify_action() or _predict() throws before reaching them,
+            # semantic classification or _predict() throws before reaching them,
             # NONE of that diagnostic logging ever fires — indistinguishable
             # from "this code path never runs at all". Given zero
             # [Calibration]/[ConsequenceModel] lines showed up across a run
@@ -626,9 +594,27 @@ class PredictiveConsequenceModel:
         """Direct prediction for a given action type and state."""
         return self._predict(action_type, current_state)
 
-    def classify(self, user_input: str) -> str:
-        """Classify user input into an action type."""
-        return self._classify_action(user_input)
+    def classify(
+        self,
+        user_input: str,
+        semantic_turn_kind: Optional[Dict[str, Any]] = None,
+    ) -> Optional[str]:
+        """Use the turn's semantic act; otherwise use cross-lingual embeddings."""
+        if isinstance(semantic_turn_kind, dict):
+            if semantic_turn_kind.get("status") != "classified":
+                return None
+            kind = str(semantic_turn_kind.get("kind") or "").strip().casefold()
+            if kind == "social":
+                return "social"
+            if kind == "self_report":
+                return "emotional"
+            if kind in {"topic", "retrieval", "decision", "feedback"}:
+                return "analytical"
+            # Instruction is a speech act, not enough evidence to decide
+            # whether the request is technical, creative, or another category.
+            return None
+        from cognition.action_semantics import classify_cognitive_action
+        return classify_cognitive_action(user_input).get("action_type")
 
     def read_state(self) -> List[float]:
         """Read current organism state as a 5-dim vector."""
@@ -668,19 +654,6 @@ class PredictiveConsequenceModel:
         }
 
     # ── Classification ────────────────────────────────────────────────────────
-
-    def _classify_action(self, user_input: str) -> str:
-        """Fast keyword-based classification. No LLM call."""
-        text   = user_input.lower()
-        scores: Dict[str, int] = {}
-        for action_type, keywords in ACTION_KEYWORDS.items():
-            hits = sum(1 for kw in keywords if kw in text)
-            if hits:
-                scores[action_type] = hits
-
-        if not scores:
-            return "social"   # default: low-cost conversational
-        return max(scores, key=scores.get)
 
     # ── Prediction ────────────────────────────────────────────────────────────
 

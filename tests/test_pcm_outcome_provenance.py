@@ -24,6 +24,31 @@ class PCMOutcomeProvenanceTests(unittest.TestCase):
         model._calibration_engine = None
         return model
 
+    def test_semantic_turn_kind_drives_pcm_category_without_lexical_matching(self):
+        model = PredictiveConsequenceModel.__new__(PredictiveConsequenceModel)
+
+        self.assertEqual(model.classify(
+            "quelles sont les données actuelles du Body",
+            semantic_turn_kind={"status": "classified", "kind": "topic"},
+        ), "analytical")
+        self.assertEqual(model.classify(
+            "How are you?",
+            semantic_turn_kind={"status": "classified", "kind": "social"},
+        ), "social")
+        self.assertEqual(model.classify(
+            "How are you feeling?",
+            semantic_turn_kind={"status": "classified", "kind": "self_report"},
+        ), "emotional")
+        self.assertIsNone(model.classify(
+            "données actuelles du Body",
+            semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        ))
+
+    def test_legacy_action_classifier_abstains_instead_of_defaulting_to_social(self):
+        model = PredictiveConsequenceModel.__new__(PredictiveConsequenceModel)
+
+        self.assertIsNone(model.classify("données actuelles du Body"))
+
     def test_unattributed_positive_label_is_stored_as_unrated(self):
         model = self._model()
 

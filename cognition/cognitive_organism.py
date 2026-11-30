@@ -1420,6 +1420,7 @@ class CognitiveOrganism:
 
     def prepare_response_context(
         self, user_input: str, user_id: str = "default", turn_id: str = "",
+        semantic_turn_kind: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """Run pre-generation predictive stages for a streamed chat turn.
 
@@ -1445,11 +1446,18 @@ class CognitiveOrganism:
             pcm = getattr(loop, "_consequence_model", None) if loop else None
             wsdm = getattr(loop, "_world_self_dynamics", None) if loop else None
         interaction_n = int(getattr(getattr(self, "ai_system", None), "_interaction_count", 0) or 0)
-        action = "analytical"
+        action = None
 
         if pcm is not None:
             try:
-                action = pcm.classify(user_input)
+                action = pcm.classify(
+                    user_input, semantic_turn_kind=semantic_turn_kind,
+                )
+                if not action:
+                    result["pcm_status"] = "skipped_unclassified_turn"
+                    result["prospective_status"] = "skipped_unclassified_turn"
+                    result["wsdm_status"] = "skipped_unclassified_turn"
+                    return result
                 state_before = pcm.read_state()
                 pcm.record_action(
                     action, state_before, interaction_n=interaction_n,
@@ -1458,7 +1466,10 @@ class CognitiveOrganism:
                 result["action_type"] = action
                 result["pcm_status"] = "prepared"
                 result["pcm_advisory"] = str(
-                    pcm.predict_and_advise(user_input, state_before, turn_id=turn_id) or ""
+                    pcm.predict_and_advise(
+                        user_input, state_before, turn_id=turn_id,
+                        semantic_turn_kind=semantic_turn_kind,
+                    ) or ""
                 )
             except Exception as exc:
                 result["pcm_status"] = "failed"
@@ -1488,8 +1499,13 @@ class CognitiveOrganism:
 
         if wsdm is not None:
             try:
-                if result["action_type"] is None and pcm is not None:
-                    action = pcm.classify(user_input)
+                if not action and pcm is not None:
+                    action = pcm.classify(
+                        user_input, semantic_turn_kind=semantic_turn_kind,
+                    )
+                if not action:
+                    result["wsdm_status"] = "skipped_unclassified_turn"
+                    return result
                 wsdm.record_context(
                     action_type=action,
                     user_id=user_id,
@@ -1537,41 +1553,37 @@ class CognitiveOrganism:
                 _state_now = pcm.read_state()
                 _action    = pcm.classify(user_input)
                 print(f"###PCM_DEBUG### action={_action} state={_state_now}", flush=True)
-                pcm.record_action(
-                    _action, _state_now,
-                    getattr(self.ai_system, '_interaction_count', 0),
-                    turn_id=str(kwargs.get('turn_id') or ''),
-                )
-                print("###PCM_DEBUG### calling predict_and_advise", flush=True)
-                _pcm_advisory = pcm.predict_and_advise(
-                    user_input, _state_now,
-                    turn_id=str(kwargs.get('turn_id') or ''),
-                )
-                print(f"###PCM_DEBUG### predict_and_advise returned: {_pcm_advisory!r}", flush=True)
-
-                # Priority 1 (cognitive synthesis audit): prospective
-                # deliberation — predict BEFORE responding, over multiple
-                # candidate framings, not just evaluate the chosen one
-                # after the fact. Distinct question from predict_and_advise()
-                # above: that asks "is this choice risky", this asks "was
-                # there a better choice available". Runs the SAME cheap
-                # k-NN prediction machinery CounterfactualSimulator uses
-                # retroactively — no extra LLM calls, no response drafting.
-                try:
-                    from cognition.prospective_deliberation import deliberate
-                    _wsdm_for_delib = getattr(loop, '_world_self_dynamics', None)
-                    _uid_for_delib  = getattr(self, '_current_user_id', 'default')
-                    _delib = deliberate(
-                        pcm, _wsdm_for_delib, _action, _state_now,
-                        user_id=_uid_for_delib,
+                if _action:
+                    pcm.record_action(
+                        _action, _state_now,
+                        getattr(self.ai_system, '_interaction_count', 0),
+                        turn_id=str(kwargs.get('turn_id') or ''),
                     )
-                    if _delib and _delib.advisory:
-                        _pcm_advisory = (
-                            (_pcm_advisory + " " if _pcm_advisory else "")
-                            + _delib.advisory
+                    print("###PCM_DEBUG### calling predict_and_advise", flush=True)
+                    _pcm_advisory = pcm.predict_and_advise(
+                        user_input, _state_now,
+                        turn_id=str(kwargs.get('turn_id') or ''),
+                    )
+                    print(f"###PCM_DEBUG### predict_and_advise returned: {_pcm_advisory!r}", flush=True)
+                    try:
+                        from cognition.prospective_deliberation import deliberate
+                        _wsdm_for_delib = getattr(loop, '_world_self_dynamics', None)
+                        _uid_for_delib  = getattr(self, '_current_user_id', 'default')
+                        _delib = deliberate(
+                            pcm, _wsdm_for_delib, _action, _state_now,
+                            user_id=_uid_for_delib,
                         )
-                except Exception as _delib_e:
-                    logger.debug(f"[CognitiveOrganism] deliberation error: {_delib_e}")
+                        if _delib and _delib.advisory:
+                            _pcm_advisory = (
+                                (_pcm_advisory + " " if _pcm_advisory else "")
+                                + _delib.advisory
+                            )
+                    except Exception as _delib_e:
+                        logger.debug(f"[CognitiveOrganism] deliberation error: {_delib_e}")
+                else:
+                    logger.info(
+                        "[CognitiveOrganism] PCM/WSDM skipped: action category was not established"
+                    )
             else:
                 print("###PCM_DEBUG### pcm is falsy, skipping", flush=True)
                 # Bug fix (v59): this branch had NO logging at all — an
@@ -1602,19 +1614,15 @@ class CognitiveOrganism:
         try:
             loop  = getattr(self, '_loop', None)
             wsdm  = getattr(loop, '_world_self_dynamics', None) if loop else None
-            if wsdm:
+            if wsdm and locals().get("_action"):
                 _uid = getattr(self, '_current_user_id', 'default')
                 wsdm.record_context(
-                    _action if '_action' in dir() else
-                        wsdm._organism and
-                        __import__('cognition.predictive_consequence_model',
-                                   fromlist=['ACTION_KEYWORDS']) and
-                        'analytical',
+                    _action,
                     user_id = _uid,
                     interaction_n = getattr(self.ai_system, '_interaction_count', 0),
                 )
                 _wsdm_narrative = wsdm.narrative_summary(
-                    _action if '_action' in dir() else 'analytical', _uid
+                    _action, _uid
                 )
         except Exception:
             pass

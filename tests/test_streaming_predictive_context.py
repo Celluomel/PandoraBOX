@@ -115,6 +115,10 @@ class StreamingPredictiveContextTests(unittest.TestCase):
             result = organism.prepare_response_context(
                 "Which option is more reliable?", user_id="lumina_peer_flux",
                 turn_id="turn-123",
+                semantic_turn_kind={
+                    "status": "classified", "kind": "decision",
+                    "source": "cross_lingual_semantic_centroid",
+                },
             )
         finally:
             if original is None:
@@ -129,6 +133,10 @@ class StreamingPredictiveContextTests(unittest.TestCase):
         pcm.predict_and_advise.assert_called_once_with(
             "Which option is more reliable?", [0.7, 0.8, 0.6],
             turn_id="turn-123",
+            semantic_turn_kind={
+                "status": "classified", "kind": "decision",
+                "source": "cross_lingual_semantic_centroid",
+            },
         )
         wsdm.record_context.assert_called_once_with(
             action_type="reasoning",
@@ -150,6 +158,31 @@ class StreamingPredictiveContextTests(unittest.TestCase):
         self.assertIn("Consider the uncertainty.", result["pcm_advisory"])
         self.assertIn("Compare alternatives", result["pcm_advisory"])
         self.assertEqual(result["wsdm_narrative"], "Prior reasoning outcomes are mixed.")
+
+    def test_uncertain_semantic_turn_does_not_create_predictive_transition(self):
+        from cognition.cognitive_organism import CognitiveOrganism
+
+        pcm = Mock()
+        pcm.classify.return_value = None
+        wsdm = Mock()
+        organism = CognitiveOrganism.__new__(CognitiveOrganism)
+        organism._loop = types.SimpleNamespace(
+            _consequence_model=pcm,
+            _world_self_dynamics=wsdm,
+        )
+        organism.ai_system = types.SimpleNamespace(_interaction_count=1)
+
+        result = organism.prepare_response_context(
+            "données actuelles du Body", turn_id="body-turn",
+            semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        )
+
+        self.assertEqual(result["pcm_status"], "skipped_unclassified_turn")
+        self.assertEqual(result["wsdm_status"], "skipped_unclassified_turn")
+        self.assertEqual(result["prospective_status"], "skipped_unclassified_turn")
+        pcm.record_action.assert_not_called()
+        pcm.predict_and_advise.assert_not_called()
+        wsdm.record_context.assert_not_called()
 
     def test_persona_bridge_traces_pre_llm_predictive_modules(self):
         from cognition.persona_bridge import PersonaBridge
@@ -174,13 +207,23 @@ class StreamingPredictiveContextTests(unittest.TestCase):
         }))
 
         context = bridge._prepare_predictive_context(
-            "peer turn", "lumina_peer_flux", turn_id="turn-123"
+            "peer turn", "lumina_peer_flux", turn_id="turn-123",
+            semantic_turn_kind={
+                "status": "classified", "kind": "topic",
+                "source": "cross_lingual_semantic_centroid",
+                "embedding_space": "nomic_v1.5",
+            },
         )
 
         self.assertIn("Use cautious inference.", context)
         self.assertIn("Recent outcomes vary.", context)
         bridge._organism.prepare_response_context.assert_called_once_with(
-            "peer turn", user_id="lumina_peer_flux", turn_id="turn-123"
+            "peer turn", user_id="lumina_peer_flux", turn_id="turn-123",
+            semantic_turn_kind={
+                "status": "classified", "kind": "topic",
+                "source": "cross_lingual_semantic_centroid",
+                "embedding_space": "nomic_v1.5",
+            },
         )
         self.assertEqual(
             bridge._last_turn_trace["stages"]["predictive_consequence_model"]["status"],
