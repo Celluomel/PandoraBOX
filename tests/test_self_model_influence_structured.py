@@ -6,9 +6,11 @@ from cognition.self_model_influence import SelfModelInfluence
 class _Receiver:
     def __init__(self):
         self.received = []
+        self.metadata = []
 
-    def receive_self_influence(self, value):
+    def receive_self_influence(self, value, **metadata):
         self.received.append(dict(value))
+        self.metadata.append(metadata)
 
 
 def test_attention_influence_uses_numeric_measurements():
@@ -60,6 +62,12 @@ def test_goal_and_emotion_influence_use_structured_state_not_descriptions():
     assert ecology.received == [goal_biases]
     assert affect_nudges == {"satisfaction": 0.0075, "anxiety": -0.005}
     assert affect.received == [affect_nudges]
+    assert affect.metadata == [{
+        "source": "self_model_influence",
+        "turn_id": "",
+        "cycle_id": "",
+        "cause_context": {"source": "self_model_coherence", "trend": "integrating"},
+    }]
 
 
 def test_memory_bias_passes_full_state_as_semantic_context_without_word_selection():

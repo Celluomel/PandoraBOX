@@ -907,7 +907,14 @@ class EmotionalStateManager:
         emo.last_updated_ts = time.time()
 
     def receive_self_influence(
-        self, nudges: Dict[str, float], source: str = "self_model_influence",
+        self,
+        nudges: Dict[str, float],
+        source: str = "self_model_influence",
+        *,
+        turn_id: str = "",
+        cycle_id: str = "",
+        source_event_id: str = "",
+        cause_context: Optional[Dict[str, Any]] = None,
     ) -> None:
         """
         Apply self-model-derived emotion nudges as transient one-turn shifts.
@@ -938,7 +945,9 @@ class EmotionalStateManager:
             }
             if any(abs(change) >= 0.0001 for change in changes.values()):
                 self._append_affect_event(
-                    "self_influence", source, 1.0, changes,
+                    "self_influence", source, 1.0, changes, cause_context,
+                    turn_id=turn_id, cycle_id=cycle_id,
+                    source_event_id=source_event_id,
                 )
                 self._record_snapshot()
                 self._save()
@@ -970,7 +979,9 @@ class EmotionalStateManager:
                 safe_changes[name] = round(max(-1.0, min(1.0, delta)), 4)
         safe_context = {}
         for key, value in (cause_context or {}).items():
-            if key not in {"drive", "valence", "arousal", "feedback", "gap_hours", "source"}:
+            if key not in {
+                "drive", "valence", "arousal", "feedback", "gap_hours", "source", "trend",
+            }:
                 continue
             candidate = str(value).strip().casefold()
             max_length = 80 if key == "source" else 32

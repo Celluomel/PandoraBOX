@@ -205,7 +205,7 @@ class SelfModelInfluence:
     # result.prediction_bias   → pass to predictive_mind
     """
 
-    def apply(self, organism: Any) -> InfluenceResult:
+    def apply(self, organism: Any, *, turn_id: str = "", cycle_id: str = "") -> InfluenceResult:
         """
         Read SelfModelMoment and apply causal influence to all downstream
         subsystems.  Strength is now a four-component composite (Point 2),
@@ -319,7 +319,7 @@ class SelfModelInfluence:
 
         # 3. ── Emotional baseline nudges ──────────────────────────────────
         result.emotion_nudges = self._apply_emotion_nudges(
-            organism, trend, strength
+            organism, trend, strength, turn_id=turn_id, cycle_id=cycle_id,
         )
 
         # 4. ── Prediction prior bias ──────────────────────────────────────
@@ -436,6 +436,9 @@ class SelfModelInfluence:
         organism: Any,
         trend:    str,
         strength: float,
+        *,
+        turn_id: str = "",
+        cycle_id: str = "",
     ) -> Dict[str, float]:
         """Apply a bounded coherence effect without reparsing affect text."""
         emo_state = getattr(organism, "emotional_state", None)
@@ -451,7 +454,11 @@ class SelfModelInfluence:
 
         if nudges:
             try:
-                emo_state.receive_self_influence(nudges)
+                emo_state.receive_self_influence(
+                    nudges, source="self_model_influence",
+                    turn_id=turn_id, cycle_id=cycle_id,
+                    cause_context={"source": "self_model_coherence", "trend": trend},
+                )
             except Exception as e:
                 logger.debug(f"[SelfModelInfluence] emotional_state hook failed: {e}")
 

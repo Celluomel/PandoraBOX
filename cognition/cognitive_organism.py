@@ -642,7 +642,8 @@ class CognitiveOrganism:
         """
         # 1. Pre-interaction setup
         self._current_user_id = user_id   # used by WorldModel + prompt building
-        self._pre_interaction(user_input)
+        turn_id = str(kwargs.get("turn_id") or "")
+        self._pre_interaction(user_input, turn_id=turn_id)
 
         # 2. Compute full internal state
         cycle_data = self._update_cycle(user_input)
@@ -699,7 +700,9 @@ class CognitiveOrganism:
 
     # ── Pipeline stages ───────────────────────────────────────────────────────
 
-    def _pre_interaction(self, user_input: str, *, mark_user_active: bool = True) -> None:
+    def _pre_interaction(
+        self, user_input: str, *, mark_user_active: bool = True, turn_id: str = "",
+    ) -> None:
         """Regenerate energy and collect background thoughts."""
         self.energy.regenerate()
         if mark_user_active:
@@ -708,7 +711,7 @@ class CognitiveOrganism:
 
         # ── v37: Self-model causal influence ─────────────────────────────
         try:
-            result = self._self_influence.apply(self)
+            result = self._self_influence.apply(self, turn_id=turn_id)
             self._last_influence_result = result
             if result.influence_strength > 0.1:
                 logger.debug(
@@ -724,7 +727,7 @@ class CognitiveOrganism:
         if mark_user_active:
             try:
                 _uid = getattr(self, '_current_user_id', 'default')
-                self.emotional_memory.on_user_arrival(_uid)
+                self.emotional_memory.on_user_arrival(_uid, turn_id=turn_id)
             except Exception:
                 pass
 

@@ -529,7 +529,7 @@ class EmotionalMemorySystem:
         except Exception as e:
             logger.debug(f"[EmotionalMemory] Apply failed: {e}")
 
-    def on_user_arrival(self, user_id: str) -> None:
+    def on_user_arrival(self, user_id: str, *, turn_id: str = "") -> None:
         """
         Called when a specific user begins an interaction.
         Checks their recent emotional history and applies compensatory
@@ -569,7 +569,12 @@ class EmotionalMemorySystem:
                 )
                 if emo_state and hasattr(emo_state, "receive_self_influence"):
                     strength = min(0.035, 0.035 * confidence_weight / len(user_traces))
-                    emo_state.receive_self_influence({"warmth": strength, "care": strength * 0.7})
+                    emo_state.receive_self_influence(
+                        {"warmth": strength, "care": strength * 0.7},
+                        source="emotional_memory_user_arrival",
+                        turn_id=turn_id,
+                        cause_context={"source": "recent_user_affect_history"},
+                    )
                     logger.debug(
                         f"[EmotionalMemory] Compensatory warmth primed for {user_id} "
                         f"(avg_valence={avg_valence:.2f})"

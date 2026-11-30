@@ -8115,6 +8115,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             try:
                 self._organism._pre_interaction(
                     user_input, mark_user_active=mark_user_active,
+                    turn_id=audit_turn_id,
                 )
                 self._record_turn_stage("organism_pre_interaction", "completed")
             except Exception as exc:

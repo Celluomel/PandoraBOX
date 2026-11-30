@@ -170,6 +170,32 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertEqual(receipt["source"], "emotional_state_regulator")
             self.assertLess(receipt["changes"]["warmth"], 0)
 
+    def test_pre_response_self_influence_keeps_turn_and_appraisal_provenance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "emotion.json"
+            state = EmotionalStateManager(str(path))
+            state.receive_self_influence(
+                {"satisfaction": 0.025, "anxiety": -0.01},
+                source="self_model_influence",
+                turn_id="turn-affect-provenance-1",
+                cause_context={"source": "self_model_coherence", "trend": "integrating"},
+            )
+
+            receipt = state.get_recent_affect_events(1)[0]
+            self.assertEqual(receipt["turn_id"], "turn-affect-provenance-1")
+            self.assertIsNone(receipt["cycle_id"])
+            self.assertIsNone(receipt["source_event_id"])
+            self.assertEqual(
+                receipt["cause_context"],
+                {"source": "self_model_coherence", "trend": "integrating"},
+            )
+            self.assertAlmostEqual(receipt["changes"]["satisfaction"], 0.0181, places=4)
+
+            reloaded = EmotionalStateManager(str(path))
+            persisted = reloaded.get_recent_affect_events(1)[0]
+            self.assertEqual(persisted["turn_id"], "turn-affect-provenance-1")
+            self.assertEqual(persisted["cause_context"]["trend"], "integrating")
+
     def test_personality_baseline_recalibration_has_a_separate_receipt(self):
         personality = NS(to_dict=lambda: {
             "curiosity": 0.95, "creativity": 0.90, "confidence": 0.80,
