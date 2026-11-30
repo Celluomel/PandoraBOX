@@ -1451,10 +1451,15 @@ class CognitiveOrganism:
             try:
                 action = pcm.classify(user_input)
                 state_before = pcm.read_state()
-                pcm.record_action(action, state_before, interaction_n=interaction_n)
+                pcm.record_action(
+                    action, state_before, interaction_n=interaction_n,
+                    turn_id=turn_id,
+                )
                 result["action_type"] = action
                 result["pcm_status"] = "prepared"
-                result["pcm_advisory"] = str(pcm.predict_and_advise(user_input, state_before) or "")
+                result["pcm_advisory"] = str(
+                    pcm.predict_and_advise(user_input, state_before, turn_id=turn_id) or ""
+                )
             except Exception as exc:
                 result["pcm_status"] = "failed"
                 result["pcm_error"] = str(exc)[:200]
@@ -1534,10 +1539,14 @@ class CognitiveOrganism:
                 print(f"###PCM_DEBUG### action={_action} state={_state_now}", flush=True)
                 pcm.record_action(
                     _action, _state_now,
-                    getattr(self.ai_system, '_interaction_count', 0)
+                    getattr(self.ai_system, '_interaction_count', 0),
+                    turn_id=str(kwargs.get('turn_id') or ''),
                 )
                 print("###PCM_DEBUG### calling predict_and_advise", flush=True)
-                _pcm_advisory = pcm.predict_and_advise(user_input, _state_now)
+                _pcm_advisory = pcm.predict_and_advise(
+                    user_input, _state_now,
+                    turn_id=str(kwargs.get('turn_id') or ''),
+                )
                 print(f"###PCM_DEBUG### predict_and_advise returned: {_pcm_advisory!r}", flush=True)
 
                 # Priority 1 (cognitive synthesis audit): prospective
@@ -2190,8 +2199,11 @@ class CognitiveOrganism:
         }
         try:
             pcm = getattr(getattr(self, '_loop', None), '_consequence_model', None)
-            if pcm and pcm._pending is not None:
-                action_type, state_before, _interaction_n = pcm._pending
+            pending_pcm = (
+                pcm.pending_transition(turn_id=turn_id) if pcm else None
+            )
+            if pending_pcm is not None:
+                action_type, state_before, _interaction_n = pending_pcm
                 state_after = pcm.read_state()
                 persisted = pcm.record_outcome(
                     state_after,

@@ -124,6 +124,11 @@ class StreamingPredictiveContextTests(unittest.TestCase):
 
         pcm.record_action.assert_called_once_with(
             "reasoning", [0.7, 0.8, 0.6], interaction_n=12,
+            turn_id="turn-123",
+        )
+        pcm.predict_and_advise.assert_called_once_with(
+            "Which option is more reliable?", [0.7, 0.8, 0.6],
+            turn_id="turn-123",
         )
         wsdm.record_context.assert_called_once_with(
             action_type="reasoning",

@@ -88,7 +88,8 @@ class CalibrationEngine:
 
     def log_prediction(self, module: str, key: str,
                         predicted_confidence: float,
-                        predicted_direction: str = "neutral") -> None:
+                        predicted_direction: str = "neutral",
+                        turn_id: str = "") -> None:
         """
         Record a prediction that will later be resolved against an actual
         outcome. `key` identifies what's being predicted (e.g. action_type)
@@ -96,10 +97,19 @@ class CalibrationEngine:
         the expected outcome sign — resolution checks whether the actual
         outcome's direction matches.
         """
+        turn_id = str(turn_id or "")
         with self._lock:
+            if turn_id and any(
+                entry.get("module") == module
+                and entry.get("key") == key
+                and entry.get("turn_id") == turn_id
+                for entry in self._pending
+            ):
+                return
             self._pending.append({
                 "module": module,
                 "key": key,
+                "turn_id": turn_id,
                 "predicted_confidence": round(float(predicted_confidence), 4),
                 "predicted_direction": predicted_direction,
                 "logged_at": time.time(),
@@ -114,7 +124,8 @@ class CalibrationEngine:
     # ── Resolving a prediction (once outcome is known) ──────────────────────────
 
     def resolve_prediction(self, module: str, key: str,
-                            actual_direction: str) -> Optional[bool]:
+                            actual_direction: str,
+                            turn_id: str = "") -> Optional[bool]:
         """
         Find the most recent matching pending prediction for (module, key)
         and resolve it: was the predicted direction correct?
@@ -122,14 +133,19 @@ class CalibrationEngine:
         prediction was found (nothing to resolve — not an error).
         """
         now = time.time()
+        turn_id = str(turn_id or "")
         with self._lock:
             # Find most recent matching pending entry, prune stale ones along the way
-            match_idx = None
-            for i in range(len(self._pending) - 1, -1, -1):
-                entry = self._pending[i]
+            match = None
+            for entry in reversed(self._pending):
                 age = now - entry["logged_at"]
-                if entry["module"] == module and entry["key"] == key and age <= PENDING_TTL_SECS:
-                    match_idx = i
+                if (
+                    entry["module"] == module
+                    and entry["key"] == key
+                    and (not turn_id or entry.get("turn_id", "") == turn_id)
+                    and age <= PENDING_TTL_SECS
+                ):
+                    match = entry
                     break
 
             # Prune stale entries regardless of whether we found a match
@@ -138,18 +154,19 @@ class CalibrationEngine:
                 if (now - e["logged_at"]) <= PENDING_TTL_SECS
             ]
 
-            if match_idx is None:
+            if match is None:
                 return None
-
-            entry = self._pending.pop(match_idx) if match_idx < len(self._pending) else None
-            # Re-find after prune (indices may have shifted) — safer to re-search
-            if entry is None:
-                for i, e in enumerate(self._pending):
-                    if e["module"] == module and e["key"] == key:
-                        entry = self._pending.pop(i)
-                        break
-            if entry is None:
+            # Remove the matched object itself after pruning; list indexes can
+            # shift when expired predictions precede the live entry.
+            match_index = next(
+                (index for index, candidate in enumerate(self._pending)
+                 if candidate is match),
+                None,
+            )
+            if match_index is None:
                 return None
+            self._pending.pop(match_index)
+            entry = match
 
             was_correct = (entry["predicted_direction"] == actual_direction)
             bin_key = _bin_for(entry["predicted_confidence"])

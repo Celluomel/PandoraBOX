@@ -115,6 +115,7 @@ logger = logging.getLogger(__name__)
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 MAX_RECORDS             = 300    # rolling buffer of consequence records
+MAX_PENDING_TURNS       = 256    # bound in-flight interactive transitions
 MIN_SIMILAR_FOR_PREDICT = 8      # minimum similar records to trust prediction
 K_NEAREST               = 5      # k-nearest-neighbours for prediction
 RECENCY_HALF_LIFE       = 50     # records (not time) for recency weight decay
@@ -221,6 +222,8 @@ class PredictiveConsequenceModel:
         self._records_lock = threading.RLock()
         self._records:    List[ConsequenceRecord] = []
         self._pending:    Optional[Tuple[str, List[float], int]] = None
+        self._pending_by_turn: Dict[str, Tuple[str, List[float], int]] = {}
+        self._pending_turns_in_flight: set[str] = set()
         self._interaction_count = 0
         self._load()
 
@@ -248,9 +251,40 @@ class PredictiveConsequenceModel:
         action_type: str,
         state_before: List[float],
         interaction_n: int = 0,
+        turn_id: str = "",
     ) -> None:
-        """Record the state immediately before an action fires."""
-        self._pending = (action_type, state_before, interaction_n)
+        """Record a pre-action state, isolated by turn when a turn ID exists."""
+        transition = (str(action_type), list(state_before), int(interaction_n))
+        turn_id = str(turn_id or "")
+        with self._records_lock:
+            if not turn_id:
+                self._pending = transition
+                return
+            if turn_id in self._pending_by_turn:
+                # A repeated pre-stage must not replace the original snapshot.
+                return
+            self._pending_by_turn[turn_id] = transition
+            while len(self._pending_by_turn) > MAX_PENDING_TURNS:
+                expired_turn_id = next(iter(self._pending_by_turn))
+                self._pending_by_turn.pop(expired_turn_id, None)
+                self._pending_turns_in_flight.discard(expired_turn_id)
+                logger.warning(
+                    "[ConsequenceModel] evicted oldest unclosed turn transition"
+                )
+
+    def pending_transition(
+        self, turn_id: str = "",
+    ) -> Optional[Tuple[str, List[float], int]]:
+        """Return a copy of the exact pending snapshot for this turn."""
+        with self._records_lock:
+            pending = (
+                self._pending_by_turn.get(str(turn_id))
+                if turn_id else self._pending
+            )
+            if pending is None:
+                return None
+            action_type, state_before, interaction_n = pending
+            return action_type, list(state_before), int(interaction_n)
 
     def record_outcome(
         self,
@@ -263,21 +297,50 @@ class PredictiveConsequenceModel:
         turn_id: str = "",
     ) -> bool:
         """Record the state after action completion and store the record."""
-        if self._pending is None:
-            return False
-        action_type, state_before, interaction_n = self._pending
-        self._pending = None
+        turn_id = str(turn_id or "")
+        if turn_id:
+            with self._records_lock:
+                pending = self._pending_by_turn.get(turn_id)
+                if pending is None or turn_id in self._pending_turns_in_flight:
+                    return False
+                self._pending_turns_in_flight.add(turn_id)
+        else:
+            with self._records_lock:
+                pending = self._pending
+                if pending is None:
+                    return False
+                self._pending = None
 
-        return self.record_observed_transition(
-            action_type, state_before, state_after,
-            interaction_n=interaction_n, outcome=outcome,
-            outcome_source=outcome_source,
-            response_text=response_text,
-            attention_weights_at_turn=attention_weights_at_turn,
-            attention_context_key_at_turn=attention_context_key_at_turn,
-            turn_id=turn_id,
-            resolve_calibration=True,
-        )
+        action_type, state_before, interaction_n = pending
+        try:
+            persisted = self.record_observed_transition(
+                action_type, state_before, state_after,
+                interaction_n=interaction_n, outcome=outcome,
+                outcome_source=outcome_source,
+                response_text=response_text,
+                attention_weights_at_turn=attention_weights_at_turn,
+                attention_context_key_at_turn=attention_context_key_at_turn,
+                turn_id=turn_id,
+                resolve_calibration=True,
+            )
+        except Exception:
+            with self._records_lock:
+                if turn_id:
+                    self._pending_turns_in_flight.discard(turn_id)
+                else:
+                    if self._pending is None:
+                        self._pending = pending
+            raise
+        if turn_id:
+            with self._records_lock:
+                self._pending_turns_in_flight.discard(turn_id)
+                if persisted and self._pending_by_turn.get(turn_id) == pending:
+                    self._pending_by_turn.pop(turn_id, None)
+        elif not persisted:
+            with self._records_lock:
+                if self._pending is None:
+                    self._pending = pending
+        return persisted
 
     def record_observed_transition(
         self,
@@ -359,11 +422,14 @@ class PredictiveConsequenceModel:
                     "negative" if energy_delta < -0.01 else
                     "neutral"
                 )
-                self._calibration_engine.resolve_prediction(
-                    module="pcm",
-                    key=action_type,
-                    actual_direction=actual_direction,
-                )
+                resolve_kwargs = {
+                    "module": "pcm",
+                    "key": action_type,
+                    "actual_direction": actual_direction,
+                }
+                if turn_id:
+                    resolve_kwargs["turn_id"] = turn_id
+                self._calibration_engine.resolve_prediction(**resolve_kwargs)
         except Exception as _cal_e:
             logger.debug(f"[ConsequenceModel] Calibration resolve error: {_cal_e}")
         return True
@@ -459,6 +525,7 @@ class PredictiveConsequenceModel:
         self,
         user_input:    str,
         current_state: List[float],
+        turn_id: str = "",
     ) -> str:
         """
         Classify the action type from user_input, predict consequences,
@@ -506,6 +573,7 @@ class PredictiveConsequenceModel:
                         key=action_type,
                         predicted_confidence=result.confidence,
                         predicted_direction=_predicted_direction,
+                        turn_id=turn_id,
                     )
                     print(f"###PCM_DEBUG### logged pending pcm/{action_type}", flush=True)
                     # Diagnostic (v59): confirm this is actually reached and

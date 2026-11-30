@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from cognition.cognitive_organism import CognitiveOrganism
+from cognition.calibration_engine import CalibrationEngine
 from cognition.predictive_consequence_model import PredictiveConsequenceModel
 from cognition.cognitive_attention_engine import CognitiveAttentionEngine
 
@@ -17,6 +18,8 @@ class PCMOutcomeProvenanceTests(unittest.TestCase):
         model._records_lock = threading.RLock()
         model._records = []
         model._pending = None
+        model._pending_by_turn = {}
+        model._pending_turns_in_flight = set()
         model._save = Mock()
         model._calibration_engine = None
         return model
@@ -49,7 +52,9 @@ class PCMOutcomeProvenanceTests(unittest.TestCase):
 
     def test_record_outcome_persists_turn_correlation_and_reports_save(self):
         model = self._model()
-        model._pending = ("technical", [0.8] * 5, 3)
+        model.record_action(
+            "technical", [0.8] * 5, interaction_n=3, turn_id="turn-pcm-42",
+        )
 
         persisted = model.record_outcome(
             [0.7, 0.75, 0.8, 0.8, 0.7],
@@ -63,6 +68,90 @@ class PCMOutcomeProvenanceTests(unittest.TestCase):
             model._records[0].response_hash,
             model._response_hash("turn-correlated response"),
         )
+
+    def test_overlapping_turn_outcomes_cannot_consume_each_others_snapshots(self):
+        model = self._model()
+        before_a = [0.1, 0.2, 0.3, 0.4, 0.5]
+        before_b = [0.6, 0.7, 0.8, 0.9, 1.0]
+        model.record_action("analytical", before_a, 10, turn_id="turn-a")
+        model.record_action("emotional", before_b, 11, turn_id="turn-b")
+
+        # Complete B before A to exercise out-of-order request completion.
+        self.assertTrue(model.record_outcome(
+            [0.5] * 5, turn_id="turn-b", response_text="reply b",
+        ))
+        self.assertTrue(model.record_outcome(
+            [0.4] * 5, turn_id="turn-a", response_text="reply a",
+        ))
+
+        by_turn = {record.turn_id: record for record in model._records}
+        self.assertEqual(by_turn["turn-a"].action_type, "analytical")
+        self.assertEqual(by_turn["turn-a"].state_before, before_a)
+        self.assertEqual(by_turn["turn-b"].action_type, "emotional")
+        self.assertEqual(by_turn["turn-b"].state_before, before_b)
+        self.assertEqual(model.pending_transition("turn-a"), None)
+        self.assertEqual(model.pending_transition("turn-b"), None)
+
+    def test_turn_id_outcome_never_consumes_legacy_or_other_turn_pending(self):
+        model = self._model()
+        model._pending = ("legacy", [0.1] * 5, 1)
+        model.record_action("technical", [0.2] * 5, 2, turn_id="turn-a")
+
+        self.assertFalse(model.record_outcome([0.3] * 5, turn_id="unknown-turn"))
+        self.assertEqual(model.pending_transition("turn-a")[0], "technical")
+        self.assertEqual(model._pending[0], "legacy")
+
+    def test_failed_turn_persistence_keeps_its_snapshot_for_retry(self):
+        model = self._model()
+        model.record_action("technical", [0.2] * 5, 2, turn_id="turn-a")
+        model._save.return_value = False
+
+        self.assertFalse(model.record_outcome([0.3] * 5, turn_id="turn-a"))
+        self.assertEqual(model.pending_transition("turn-a")[0], "technical")
+
+        model._save.return_value = True
+        self.assertTrue(model.record_outcome([0.3] * 5, turn_id="turn-a"))
+        self.assertIsNone(model.pending_transition("turn-a"))
+
+    def test_calibration_resolves_same_action_type_by_exact_turn(self):
+        engine = CalibrationEngine.__new__(CalibrationEngine)
+        engine._lock = threading.Lock()
+        engine._pending = []
+        engine._bins = {}
+        engine._global_ece = {}
+        engine._save = Mock()
+        engine.log_prediction("pcm", "social", 0.2, "positive", turn_id="turn-a")
+        engine.log_prediction("pcm", "social", 0.8, "negative", turn_id="turn-b")
+
+        self.assertTrue(engine.resolve_prediction(
+            "pcm", "social", "positive", turn_id="turn-a",
+        ))
+        self.assertEqual([item["turn_id"] for item in engine._pending], ["turn-b"])
+        self.assertIsNone(engine.resolve_prediction(
+            "pcm", "social", "positive", turn_id="unknown-turn",
+        ))
+        self.assertTrue(engine.resolve_prediction(
+            "pcm", "social", "negative", turn_id="turn-b",
+        ))
+
+    def test_calibration_removes_exact_object_after_expired_entries_are_pruned(self):
+        engine = CalibrationEngine.__new__(CalibrationEngine)
+        engine._lock = threading.Lock()
+        engine._pending = []
+        engine._bins = {}
+        engine._global_ece = {}
+        engine._save = Mock()
+        engine._pending.append({
+            "module": "pcm", "key": "social", "turn_id": "expired",
+            "predicted_confidence": 0.2, "predicted_direction": "positive",
+            "logged_at": 0,
+        })
+        engine.log_prediction("pcm", "social", 0.8, "negative", turn_id="turn-b")
+
+        self.assertTrue(engine.resolve_prediction(
+            "pcm", "social", "negative", turn_id="turn-b",
+        ))
+        self.assertEqual(engine._pending, [])
 
     def test_failed_persistence_rolls_back_transition_and_reports_failure(self):
         model = self._model()
@@ -85,6 +174,9 @@ class PCMOutcomeProvenanceTests(unittest.TestCase):
         class PCM:
             _pending = ("technical", [0.8] * 5, 2)
             _response_hash = staticmethod(PredictiveConsequenceModel._response_hash)
+
+            def pending_transition(self, turn_id=""):
+                return self._pending if turn_id == "turn-pcm-test" else None
 
             def read_state(self):
                 events.append("read_after")
