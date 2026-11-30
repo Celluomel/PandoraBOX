@@ -296,6 +296,7 @@ def _compact_turn_audit_record(raw: Any) -> dict[str, Any]:
         'age_cycles', 'source_evidence_ref', 'focus_type', 'focus_score',
         'focus_ref', 'context_included', 'state_focus_source',
         'state_focus_updated_at', 'state_focus_age_seconds',
+        'failure_phase', 'error_type',
     }
     for name, value in (raw.get('context_sources') or {}).items():
         if isinstance(value, dict):

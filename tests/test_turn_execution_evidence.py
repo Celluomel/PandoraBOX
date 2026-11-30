@@ -2766,7 +2766,9 @@ def test_exact_filename_recall_result_crosses_prompt_worker_boundary():
     assert isinstance(target, ast.Tuple)
     target_names = [item.id for item in target.elts if isinstance(item, ast.Name)]
     assert "_memory_recall_result" in target_names
-    assert target_names[-2:] == ["_research_receipt", "_affect_review_evidence"]
+    assert target_names[-3:] == [
+        "_research_receipt", "_affect_review_evidence", "_body_prompt_context",
+    ]
 
 
 def test_deferred_profile_and_post_turn_stages_keep_originating_turn_id():

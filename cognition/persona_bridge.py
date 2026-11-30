@@ -1592,6 +1592,7 @@ class PersonaBridge:
             "source_cycle", "age_seconds", "age_cycles", "thread_id",
             "source_evidence_ref", "focus_type", "focus_score", "focus_ref",
             "context_included",
+            "failure_phase", "error_type",
             "context_source_count", "context_source_names",
             "context_source_fields", "context_contributions_included",
             "open_uncertainty_source_count", "uncertainty_synthesis_included",
@@ -1678,7 +1679,7 @@ class PersonaBridge:
             elif key in {
                 "affect_source", "affect_description", "affect_event_type", "affect_event_source",
                 "thread_id", "source_evidence_ref", "focus_type", "focus_ref",
-                "state_focus_source",
+                "state_focus_source", "failure_phase", "error_type",
             }:
                 safe_metadata[key] = str(value or "")[:80]
             elif isinstance(value, bool):
@@ -10840,11 +10841,22 @@ Memory honesty — two distinct cases:
             "\n\n━━ LOCAL CAMERA TRUTH ━━\n"
             "For current questions such as whether you can see the user, use only the Brain-PC camera and face-recognition evidence supplied for this turn. If that evidence is absent, inactive, or stale, say you cannot confirm current visibility. Do not infer current presence from conversation history, Body camera frames, or remembered visual descriptions."
         )
-        camera_context = self._local_camera_prompt_context()
+        camera_context_error = None
+        try:
+            camera_context = self._local_camera_prompt_context()
+        except Exception as exc:
+            # The fixed Brain-PC camera is an independent evidence source. A
+            # camera prompt failure must not prevent the Body adapter from
+            # being queried later in this method.
+            camera_context = ""
+            camera_context_error = type(exc).__name__
         system_prompt += "\n" + camera_context
         self._record_turn_stage(
             "brain_pc_camera_context",
-            "injected" if camera_context else "unavailable",
+            "failed" if camera_context_error else "injected" if camera_context else "unavailable",
+            "Local camera context assembly failed; other evidence sources continue independently."
+            if camera_context_error else "",
+            error_type=camera_context_error or "",
         )
         try:
             from core.state import state as _camera_state
@@ -10861,11 +10873,13 @@ Memory honesty — two distinct cases:
                 "stale" if _frame_age is None or _frame_age > 3.0 else "fresh"
             )
             self._record_turn_context_source(
-                "brain_pc_camera", _camera_status,
+                "brain_pc_camera",
+                "prompt_context_failed" if camera_context_error else _camera_status,
                 turn_id=audit_turn_id,
                 active=_camera_active,
                 frame_age_seconds=_frame_age,
                 face_age_seconds=_face_age,
+                error_type=camera_context_error,
             )
         except Exception:
             self._record_turn_context_source(
@@ -10921,10 +10935,12 @@ Memory honesty — two distinct cases:
             body_observation_intent if isinstance(body_observation_intent, dict)
             else {"status": "not_evaluated", "route": False}
         )
+        body_context_failure_phase = "resolve_adapter"
         try:
             body = getattr(self._organism, "_body_runtime", None) if self._organism else None
             if body is not None:
                 if body_observations is None:
+                    body_context_failure_phase = "snapshot"
                     snapshot_fn = getattr(body, "snapshot", None)
                     snapshot = snapshot_fn() if callable(snapshot_fn) else []
                     resolved_body_observations = snapshot if isinstance(snapshot, list) else []
@@ -10935,6 +10951,7 @@ Memory honesty — two distinct cases:
                     select_current_sensor_scope,
                 )
                 if body_sensor_scope is None:
+                    body_context_failure_phase = "sensor_scope_selection"
                     resolved_sensor_scope = select_current_sensor_scope(
                         user_input, resolved_body_observations,
                     )
@@ -10943,12 +10960,15 @@ Memory honesty — two distinct cases:
                     resolved_sensor_scope.get("status") == "specific_sensor_selected"
                     and isinstance(selected_records, list) and selected_records
                 ):
+                    body_context_failure_phase = "format_selected_sensor"
                     body_context = format_current_sensor_evidence(selected_records[0])
                 else:
                     if body_observation_intent is None:
+                        body_context_failure_phase = "classify_observation_intent"
                         from cognition.self_description import classify_body_observation_intent
                         resolved_body_intent = classify_body_observation_intent(user_input)
                     if resolved_body_intent.get("route") is True:
+                        body_context_failure_phase = "format_body_observations"
                         body_context = format_current_body_observations(resolved_body_observations)
                         resolved_sensor_scope = {
                             "status": "current_observation_scope",
@@ -10961,9 +10981,11 @@ Memory honesty — two distinct cases:
                             "embedding_space": resolved_body_intent.get("embedding_space"),
                         }
                     else:
+                        body_context_failure_phase = "read_body_brain_context"
                         context_fn = getattr(body, "context_for_brain", None)
                         body_context = context_fn() if callable(context_fn) else ""
             if body_context:
+                body_context_failure_phase = "append_body_prompt"
                 system_prompt += (
                     "\n\n━━ CURRENT BODY OBSERVATIONS ━━\n"
                     "This section combines separately sampled Body bridge observations and a Body world-model context; it is not one synchronized snapshot. "
@@ -10980,6 +11002,7 @@ Memory honesty — two distinct cases:
                 )
             if body is not None:
                 body_metadata_available = True
+                body_context_failure_phase = "derive_observation_freshness"
                 try:
                     observations = resolved_body_observations
                 except Exception:
@@ -11096,6 +11119,7 @@ Memory honesty — two distinct cases:
                         consumes=("turn_input",),
                         turn_id=audit_turn_id,
                     )
+                body_context_failure_phase = "workspace_source_metadata"
                 workspace = getattr(self._organism, "workspace", None) if self._organism else None
                 workspace_context = (workspace.get_state().context or {}) if workspace is not None else {}
                 cache = workspace_context.get("latest_body_perceptions") if isinstance(workspace_context, dict) else None
@@ -11186,9 +11210,15 @@ Memory honesty — two distinct cases:
                 current_trace.get("stages", {}).get("body_observation_context", {})
                 if isinstance(current_trace, dict) else {}
             )
-            if current_stage.get("status") not in {"injected", "unavailable"}:
+            body_stage_is_terminal = current_stage.get("status") in {
+                "injected", "unavailable", "no_current_evidence", "stale_only",
+                "fresh_evidence_not_in_prompt", "skipped_by_scope",
+            }
+            failure_phase = str(body_context_failure_phase or "unknown")[:48]
+            if not body_stage_is_terminal:
                 self._record_turn_stage(
-                    "body_observation_context", "failed", str(exc),
+                    "body_observation_context", "failed",
+                    "Body context assembly failed; inspect the typed phase receipt.",
                     output={
                         "type": "current_observation_availability_receipt",
                         "source": "body_runtime",
@@ -11197,12 +11227,35 @@ Memory honesty — two distinct cases:
                         "observation_count": 0,
                         "fresh_count": 0,
                         "stale_count": 0,
+                        "failure_phase": failure_phase,
+                        "exception_type": type(exc).__name__,
                     },
+                    error_type=type(exc).__name__,
                     consumes=("turn_input",), turn_id=audit_turn_id,
                 )
-            self._record_turn_context_source(
-                "body_runtime", "metadata_unavailable", turn_id=audit_turn_id
-            )
+                self._record_turn_context_source(
+                    "body_runtime", "failed", turn_id=audit_turn_id,
+                    failure_phase=failure_phase, error_type=type(exc).__name__,
+                )
+            else:
+                # The Body stage already completed. Do not overwrite its
+                # source status because an unrelated later workspace/camera
+                # metadata operation failed.
+                self._record_turn_stage(
+                    "live_evidence_context_metadata", "failed",
+                    "A downstream evidence-metadata operation failed after Body context status was recorded.",
+                    output={
+                        "type": "live_evidence_context_metadata_failure_receipt",
+                        "failure_phase": failure_phase,
+                        "exception_type": type(exc).__name__,
+                    },
+                    error_type=type(exc).__name__,
+                    consumes=("body_observation_context",), turn_id=audit_turn_id,
+                )
+                self._record_turn_context_source(
+                    "live_evidence_context_metadata", "failed", turn_id=audit_turn_id,
+                    failure_phase=failure_phase, error_type=type(exc).__name__,
+                )
             logger.debug("[BodyRuntime] prompt context unavailable", exc_info=True)
         return system_prompt, body_context, camera_context
 

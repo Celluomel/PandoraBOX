@@ -474,6 +474,18 @@ def audit_safe_turn_summary(
             number = value.get(field_name)
             if isinstance(number, int) and not isinstance(number, bool):
                 receipt[field_name] = max(0, min(100000, number))
+        phase = str(value.get("failure_phase") or "")
+        if phase in {
+            "resolve_adapter", "snapshot", "sensor_scope_selection",
+            "format_selected_sensor", "classify_observation_intent",
+            "format_body_observations", "read_body_brain_context",
+            "append_body_prompt", "derive_observation_freshness",
+            "workspace_source_metadata",
+        }:
+            receipt["failure_phase"] = phase
+        exception_type = str(value.get("exception_type") or "").rsplit(".", 1)[-1]
+        if exception_type and exception_type.replace("_", "").isalnum():
+            receipt["exception_type"] = exception_type[:64]
         return receipt
 
     if value.get("type") == "global_workspace_prompt_receipt":

@@ -584,6 +584,83 @@ class PeerHistoryIsolationTests(unittest.TestCase):
             "no_current_evidence",
         )
 
+    def test_brain_camera_prompt_failure_does_not_skip_body_evidence(self):
+        from cognition.persona_bridge import PersonaBridge
+
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._turn_trace_lock = threading.RLock()
+        bridge._last_turn_trace = {
+            "turn_id": "camera-body-isolation", "stages": {},
+            "context_sources": {}, "stage_events": [],
+        }
+        bridge._turn_trace_history = []
+        bridge._turn_stage_health = {}
+        bridge._pending_vision_context = None
+        bridge._local_camera_prompt_context = Mock(
+            side_effect=RuntimeError("camera prompt unavailable"),
+        )
+        body = Mock()
+        body.snapshot.return_value = []
+        body.context_for_brain.return_value = "Body sensor evidence remains available"
+        bridge._organism = types.SimpleNamespace(_body_runtime=body, workspace=None)
+
+        prompt, body_context, _camera_context = bridge._append_live_evidence_context(
+            "shared prompt", user_input="unrelated question",
+            body_observations=[],
+            body_sensor_scope={"status": "not_selected", "selected": []},
+            body_observation_intent={"route": False, "status": "non_body_observation_intent"},
+            audit_turn_id="camera-body-isolation",
+        )
+
+        self.assertIn("Body sensor evidence remains available", prompt)
+        self.assertEqual(body_context, "Body sensor evidence remains available")
+        self.assertEqual(
+            bridge._last_turn_trace["stages"]["brain_pc_camera_context"]["status"],
+            "failed",
+        )
+        self.assertEqual(
+            bridge._last_turn_trace["stages"]["body_observation_context"]["status"],
+            "no_current_evidence",
+        )
+        body.context_for_brain.assert_called_once_with()
+
+    def test_body_snapshot_failure_has_redacted_phase_and_exception_receipt(self):
+        from cognition.persona_bridge import PersonaBridge
+
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._turn_trace_lock = threading.RLock()
+        bridge._last_turn_trace = {
+            "turn_id": "body-snapshot-failure", "stages": {},
+            "context_sources": {}, "stage_events": [],
+        }
+        bridge._turn_trace_history = []
+        bridge._turn_stage_health = {}
+        bridge._pending_vision_context = None
+        bridge._local_camera_prompt_context = Mock(return_value="")
+        body = Mock()
+        body.snapshot.side_effect = TimeoutError("sensitive transport detail")
+        bridge._organism = types.SimpleNamespace(_body_runtime=body, workspace=None)
+
+        bridge._append_live_evidence_context(
+            "shared prompt", user_input="current Body data",
+            audit_turn_id="body-snapshot-failure",
+        )
+
+        stage = bridge._last_turn_trace["stages"]["body_observation_context"]
+        self.assertEqual(stage["status"], "failed")
+        self.assertEqual(stage["error_type"], "TimeoutError")
+        self.assertEqual(
+            stage["output_summary"]["failure_phase"], "snapshot",
+        )
+        self.assertEqual(
+            stage["output_summary"]["exception_type"], "TimeoutError",
+        )
+        self.assertNotIn("sensitive transport detail", repr(stage["output_summary"]))
+        self.assertEqual(
+            bridge._last_turn_trace["context_sources"]["body_runtime"]["failure_phase"],
+            "snapshot",
+        )
+
     def test_real_persona_stream_wrapper_runs_peer_scope_and_records_policy_trace(self):
         from cognition.persona_bridge import PersonaBridge
 
