@@ -80,27 +80,26 @@ the direct Arduino CLI uploader:
 scripts/deploy_ventuno_sensor_bridge.sh --upload
 ```
 
-The direct upload targets the Ventuno STM32's nonvolatile flash. Do not use
-`arduino-app-cli app start` / App Lab Run as the persistence mechanism: App Lab
-loads its MCU sketch into volatile RAM, so that sketch disappears on a power
-cycle. The Body Linux service starts independently; it does not need a default
-App Lab app. On every `--upload`, the deployment script stops the sensor App Lab
-app, clears it as the default, backs up and syncs App Lab's `sketch.ino` and
-`sketch.yaml` to the exact source being flashed, and verifies both files before
-upload. Backups are kept under `~/ArduinoApps/.backups/pandorabox-body-sensors/`.
-If upload fails, the previous App Lab files are restored. This keeps App Lab
-from running a stale RAM sketch that masks the persistent firmware at boot. To
-clear the default setting manually:
+The direct upload targets the Ventuno STM32's nonvolatile flash. The Ventuno
+also needs the matching sensor App Lab app to start on boot so the Router RPCs
+are registered after restart. App Lab loads its sketch into volatile RAM; to
+prevent it from masking the flash image with a different build, the deployment
+script backs up and syncs App Lab's `sketch.ino` and `sketch.yaml` to the exact
+source being flashed, verifies both files, uploads the firmware, then sets
+`pandorabox-body-sensors` as the App Lab startup app. The Linux App Lab daemon
+stays enabled; only the selected startup sketch matters. Backups are kept under
+`~/ArduinoApps/.backups/pandorabox-body-sensors/`. If upload fails, the previous
+App Lab files are restored and a previously selected sensor-app default is
+restored too. Do not set the default to `none` if the Body needs these RPCs
+after reboot. To inspect the setting:
 
 ```sh
-arduino-app-cli properties set default none
 arduino-app-cli properties get default
 ```
 
 The direct upload deliberately uses `arduino:zephyr:ventunoq` (the Ventuno core's
-nonvolatile flash target), not App Lab's RAM-loaded sketch mode. Keep the
-combined source in this repository and rerun the direct upload whenever it
-changes.
+nonvolatile flash target). The default App Lab startup app must remain aligned
+with that same combined source; rerun the direct upload whenever it changes.
 
 The build stages only the `.ino` before compiling so Arduino CLI does not try
 to resolve the cloud `sketch.yaml` profile on the device. ToF probing stays off

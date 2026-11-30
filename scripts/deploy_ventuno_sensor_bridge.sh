@@ -97,10 +97,6 @@ if [[ "${app_status}" == "missing" ]]; then
   echo "${app_id} is not registered in App Lab; refusing to flash without alignment." >&2
   exit 1
 fi
-if [[ "${app_is_default}" == "true" ]]; then
-  echo "Clearing the App Lab default: its MCU sketch is RAM-loaded and not power-cycle persistent."
-  arduino-app-cli properties set default none
-fi
 if [[ "${app_status}" == "running" ]]; then
   echo "Stopping ${app_id} before persistent MCU upload."
   arduino-app-cli app stop "${app_id}"
@@ -138,6 +134,10 @@ upload_succeeded=0
 cleanup_deploy() {
   if [[ "${app_sync_in_progress}" == "1" && "${upload_succeeded}" != "1" ]]; then
     restore_applab_files
+    if [[ "${app_is_default}" == "true" ]]; then
+      arduino-app-cli properties set default "${app_id}" || \
+        echo "WARNING: failed to restore ${app_id} as the App Lab default." >&2
+    fi
   fi
   rm -rf -- "${build_root}"
 }
@@ -145,6 +145,10 @@ trap cleanup_deploy EXIT
 
 echo "Aligning App Lab sketch and manifest; differing originals are backed up in ${app_backup_dir}."
 app_sync_in_progress=1
+if [[ "${app_is_default}" == "true" ]]; then
+  echo "Temporarily disabling ${app_id} autostart during the persistent firmware upload."
+  arduino-app-cli properties set default none
+fi
 install -m 0664 "${sketch_dir}/ventuno_sensor_bridge.ino" "${app_sketch_dir}/sketch.ino"
 install -m 0664 "${sketch_dir}/sketch.yaml" "${app_sketch_dir}/sketch.yaml"
 if ! cmp -s "${sketch_dir}/ventuno_sensor_bridge.ino" "${app_sketch_dir}/sketch.ino" \
@@ -162,4 +166,15 @@ if ! arduino-cli upload --fqbn "${fqbn}" --port "${upload_address}" \
 fi
 upload_succeeded=1
 app_sync_in_progress=0
+echo "Setting ${app_id} as the App Lab startup app, using the same source just flashed."
+arduino-app-cli properties set default "${app_id}"
+if ! arduino-app-cli app list --format json | python3 -c '
+import json, sys
+apps = json.load(sys.stdin).get("apps", [])
+app = next((item for item in apps if item.get("name") == "pandorabox-body-sensors"), None)
+sys.exit(0 if app and app.get("default") is True else 1)
+'; then
+  echo "Firmware was flashed, but App Lab did not confirm the matching startup app." >&2
+  exit 1
+fi
 echo "Upload complete. Verify body_ultrasonic_read, body_imu_read, body_tof_read, body_ld2450_read, and body_gps_read over the local Router Bridge."
