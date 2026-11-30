@@ -3931,6 +3931,10 @@ class PersonaBridge:
             output={
                 "type": "memory_profile_intent_receipt",
                 "intent": _memory_profile_intent.get("intent"),
+                "intent_candidate": _memory_profile_intent.get("intent_candidate"),
+                "intent_resolution_reason": _memory_profile_intent.get(
+                    "intent_resolution_reason"
+                ),
                 "profile_subject": _memory_profile_intent.get("profile_subject"),
                 "profile_query_shape": _memory_profile_intent.get("profile_query_shape"),
                 "communicative_posture": _memory_profile_intent.get("communicative_posture"),
@@ -3939,6 +3943,10 @@ class PersonaBridge:
                 "last_user_question_recall": bool(
                     _memory_profile_intent.get("last_user_question_recall")
                 ),
+                "last_user_question_recall_candidate": bool(
+                    _memory_profile_intent.get("last_user_question_recall_candidate")
+                ),
+                "reason_code": _memory_profile_intent.get("reason_code"),
                 "response_format_revision": _response_format_revision,
                 "response_format_revision_similarity": _memory_profile_intent.get(
                     "response_format_revision_similarity"

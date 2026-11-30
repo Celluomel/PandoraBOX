@@ -1325,6 +1325,39 @@ def audit_safe_turn_summary(
         intent = str(value.get("intent") or "")[:32]
         if intent in {"profile_lookup", "history_recall", "uncertain"}:
             receipt["intent"] = intent
+        intent_candidate = str(value.get("intent_candidate") or "")[:32]
+        if intent_candidate in {"profile_lookup", "history_recall", "uncertain"}:
+            receipt["intent_candidate"] = intent_candidate
+        resolution_reason = str(value.get("intent_resolution_reason") or "")[:64]
+        if resolution_reason in {
+            "memory_profile_centroid_thresholds",
+            "rejected_conflicting_semantic_turn_kind",
+        }:
+            receipt["intent_resolution_reason"] = resolution_reason
+        for key in (
+            "last_user_question_recall",
+            "last_user_question_recall_candidate",
+        ):
+            if isinstance(value.get(key), bool):
+                receipt[key] = value[key]
+        reason_code = str(value.get("reason_code") or "")[:64]
+        if reason_code in {
+            "semantic_last_user_question_target",
+            "semantic_history_recall_target",
+            "memory_profile_centroid_thresholds",
+            "intent_uncertain",
+        }:
+            receipt["reason_code"] = reason_code
+        for source_key in (
+            "last_user_question_similarity",
+            "other_history_target_similarity",
+            "last_user_question_margin",
+        ):
+            number = value.get(source_key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[source_key] = round(max(-2.0, min(2.0, numeric)), 4)
         profile_subject = value.get("profile_subject")
         if isinstance(profile_subject, dict):
             subject = str(profile_subject.get("subject") or "")

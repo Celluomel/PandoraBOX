@@ -1449,6 +1449,33 @@ def test_memory_profile_intent_receipt_preserves_scores_and_drops_untrusted_text
     assert "private_query" not in repr(receipt)
 
 
+def test_memory_profile_stage_receipt_keeps_arbitration_provenance_safely():
+    receipt = audit_safe_turn_summary({
+        "type": "memory_profile_intent_receipt",
+        "intent": "uncertain",
+        "intent_candidate": "history_recall",
+        "intent_resolution_reason": "rejected_conflicting_semantic_turn_kind",
+        "last_user_question_recall": False,
+        "last_user_question_recall_candidate": True,
+        "reason_code": "semantic_last_user_question_target",
+        "last_user_question_similarity": 0.7231,
+        "other_history_target_similarity": 0.6812,
+        "last_user_question_margin": 0.0419,
+        "private_query_text": "must not be copied into the receipt",
+    })
+
+    assert receipt["intent"] == "uncertain"
+    assert receipt["intent_candidate"] == "history_recall"
+    assert receipt["intent_resolution_reason"] == "rejected_conflicting_semantic_turn_kind"
+    assert receipt["last_user_question_recall"] is False
+    assert receipt["last_user_question_recall_candidate"] is True
+    assert receipt["reason_code"] == "semantic_last_user_question_target"
+    assert receipt["last_user_question_similarity"] == 0.7231
+    assert receipt["other_history_target_similarity"] == 0.6812
+    assert receipt["last_user_question_margin"] == 0.0419
+    assert "private_query_text" not in repr(receipt)
+
+
 def test_response_revision_delivery_receipt_exposes_retention_without_prompt_text():
     receipt = audit_safe_turn_summary({
         "type": "response_format_revision_prompt_delivery_receipt",

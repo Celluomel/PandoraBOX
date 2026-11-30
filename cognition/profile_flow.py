@@ -106,10 +106,25 @@ _LAST_USER_QUESTION_EXAMPLES = (
     "What was the last question I asked you? Quote it exactly from our conversation.",
     "Which question did I ask most recently in this chat?",
     "Repeat my most recent question verbatim, not your previous answer.",
+    "What did I just ask you?",
+    "What was the question I asked you immediately before this one?",
+    "What was the last thing I asked you, right before this message?",
+    "Which question did I ask immediately before this message?",
     "Quelle était la dernière question que je t'ai posée ? Cite-la exactement.",
+    "Quelle était ma question juste avant celle-ci ?",
+    "Quelle question venais-je de te poser avant ce message ?",
+    "Quelle est la question que je viens de te poser ?",
+    "Quelle question t’ai-je posée juste avant celle-ci ?",
     "¿Cuál fue la última pregunta que te hice? Cítala literalmente.",
+    "¿Cuál fue la pregunta que te hice justo antes de esta?",
     "Was war die letzte Frage, die ich dir gestellt habe? Zitiere sie wörtlich.",
+    "Was habe ich dich gerade eben gefragt?",
+    "Was war meine Frage unmittelbar vor dieser Nachricht?",
+    "Welche Frage habe ich dir gerade eben gestellt?",
+    "Was war meine letzte Frage an dich?",
     "Qual foi a última pergunta que fiz? Repita exatamente as minhas palavras.",
+    "Qual foi a última pergunta que fiz a você?",
+    "Qual foi a pergunta que lhe fiz imediatamente antes desta?",
 )
 _OTHER_HISTORY_RECALL_EXAMPLES = (
     "What was my last message? Repeat the whole user message, whether it was a question or not.",
@@ -734,6 +749,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 last_question_score >= _LAST_USER_QUESTION_MIN_SIMILARITY
                 and last_question_margin >= _LAST_USER_QUESTION_MIN_MARGIN
             )
+            last_user_question_recall_candidate = last_user_question_recall
             if last_user_question_recall:
                 status, intent = "history_recall", "history_recall"
             elif profile_score >= 0.63 and margin >= 0.04 and profile_score - general_score >= 0.04:
@@ -788,6 +804,22 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             semantic_turn_kind = _semantic_turn_kind_route(
                 semantic_turn_kind_scores, embedding_space=actual_space,
             )
+            intent_candidate = intent
+            intent_resolution_reason = "memory_profile_centroid_thresholds"
+            # Memory/profile similarity is not a complete speech-act decision.
+            # A social or instructional message can sit close to the historical
+            # recall centroid, so only let a classified retrieval act activate
+            # those routes. This is cross-lingual semantic arbitration, not a
+            # language-specific keyword gate. Unclassified acts retain the
+            # existing conservative centroid behavior.
+            if (
+                intent in {"history_recall", "profile_lookup"}
+                and semantic_turn_kind.get("status") == "classified"
+                and semantic_turn_kind.get("kind") != "retrieval"
+            ):
+                status, intent = "intent_uncertain", "uncertain"
+                last_user_question_recall = False
+                intent_resolution_reason = "rejected_conflicting_semantic_turn_kind"
             profile_subject_user_score = float(query @ profile_subject_user)
             profile_subject_assistant_score = float(query @ profile_subject_assistant)
             profile_subject_margin = profile_subject_user_score - profile_subject_assistant_score
@@ -828,10 +860,13 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             results[index] = {
                 "status": status,
                 "intent": intent,
+                "intent_candidate": intent_candidate,
+                "intent_resolution_reason": intent_resolution_reason,
                 "profile_similarity": round(profile_score, 4),
                 "history_similarity": round(history_score, 4),
                 "general_similarity": round(general_score, 4),
                 "last_user_question_recall": last_user_question_recall,
+                "last_user_question_recall_candidate": last_user_question_recall_candidate,
                 "last_user_question_similarity": round(last_question_score, 4),
                 "other_history_target_similarity": round(other_history_target_score, 4),
                 "last_user_question_margin": round(last_question_margin, 4),

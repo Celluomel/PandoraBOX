@@ -205,6 +205,15 @@ class _MemoryProfileRouterEmbedder:
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                 row[semantic_kind_axis["instruction"]] = 1.0
                 vectors.append(row)
+            elif "social-history-conflict" in text.casefold():
+                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                row[1] = 2 ** -0.5  # history-recall centroid
+                row[semantic_kind_axis["social"]] = 2 ** -0.5
+                vectors.append(row)
+            elif "immediate-last-question-control" in text.casefold():
+                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                row[7] = 1.0  # specific immediate-question target
+                vectors.append(row)
             elif "believe in god" in text.casefold():
                 vectors.append([0.0] * 10 + [1.0] + [0.0] * (len(_COMMUNICATIVE_POSTURE_EXAMPLES) - 2))
             elif "near-history-centroid" in text.casefold():
@@ -760,6 +769,49 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(topic["semantic_turn_kind"]["status"], "classified")
         self.assertEqual(instruction["semantic_turn_kind"]["kind"], "instruction")
         self.assertEqual(instruction["semantic_turn_kind"]["status"], "classified")
+
+    def test_memory_route_yields_to_conflicting_classified_social_turn_kind(self):
+        embedder = _MemoryProfileRouterEmbedder()
+        embedder.embedding_space_id = (
+            "test-memory-profile-router:social-history-conflict:"
+            "text-embedding-nomic-embed-text-v1.5"
+        )
+        result = classify_memory_profile_intents(
+            ["social-history-conflict"], embedder=embedder,
+        )[0]
+
+        self.assertEqual(result["intent_candidate"], "history_recall")
+        self.assertEqual(result["semantic_turn_kind"]["kind"], "social")
+        self.assertEqual(result["semantic_turn_kind"]["status"], "classified")
+        self.assertEqual(result["intent"], "uncertain")
+        self.assertEqual(result["status"], "intent_uncertain")
+        self.assertEqual(
+            result["intent_resolution_reason"],
+            "rejected_conflicting_semantic_turn_kind",
+        )
+        self.assertFalse(result["last_user_question_recall"])
+
+    def test_memory_recall_route_remains_available_for_unambiguous_recall(self):
+        result = classify_memory_profile_intents(
+            ["From previous conversations, what concern did I raise about memory recall?"],
+            embedder=_MemoryProfileRouterEmbedder(),
+        )[0]
+
+        self.assertEqual(result["intent"], "history_recall")
+
+    def test_immediate_previous_question_uses_specific_semantic_target(self):
+        embedder = _MemoryProfileRouterEmbedder()
+        embedder.embedding_space_id = (
+            "test-memory-profile-router:immediate-last-question:"
+            "text-embedding-nomic-embed-text-v1.5"
+        )
+        result = classify_memory_profile_intents(
+            ["immediate-last-question-control"], embedder=embedder,
+        )[0]
+
+        self.assertTrue(result["last_user_question_recall"])
+        self.assertEqual(result["intent"], "history_recall")
+        self.assertEqual(result["reason_code"], "semantic_last_user_question_target")
 
     def test_semantic_historical_intent_abstains_without_a_clear_retrieved_source(self):
         query = "From earlier conversations, what concern did I raise about memory recall?"
