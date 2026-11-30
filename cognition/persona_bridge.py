@@ -3212,16 +3212,52 @@ class PersonaBridge:
         # ordinary conversation fast while preventing the main LLM from merely
         # narrating an action that never reaches the Body.
         _body_turn = None
-        if allow_body_actions and not _peer_scoped_turn:
+        _body_observation_intent_preflight: dict[str, Any] | None = None
+        if not peer_name:
             try:
-                _body_turn = self.handle_body_chat_turn(effective_input, user_id)
-            except Exception as _body_turn_error:
-                logger.warning("[BodyPlan] chat routing failed; refusing narrative execution: %s", _body_turn_error)
-            self._record_turn_stage(
-                "body_action_gate", "checked",
-                output={"action_detected": bool(_body_turn), "allowed": True},
-                consumes=("turn_input",),
-            )
+                from cognition.self_description import classify_body_observation_intent
+                _body_observation_intent_preflight = classify_body_observation_intent(
+                    effective_input,
+                )
+            except Exception as _body_preflight_error:
+                _body_observation_intent_preflight = {
+                    "status": "router_unavailable", "route": False,
+                    "reason_code": type(_body_preflight_error).__name__,
+                }
+        if allow_body_actions and not _peer_scoped_turn:
+            if bool(
+                isinstance(_body_observation_intent_preflight, dict)
+                and _body_observation_intent_preflight.get("route")
+            ):
+                # The same cross-lingual semantic observation route is reused
+                # by the full cognitive turn. A read-only current-data request
+                # cannot approve/issue a physical command, so the action LLM
+                # classifier is unnecessary here.
+                self._record_turn_stage(
+                    "body_action_gate", "skipped_current_observation_scope",
+                    output={
+                        "action_detected": False,
+                        "allowed": True,
+                        "reason_code": str(
+                            _body_observation_intent_preflight.get("reason_code")
+                            or "semantic_current_observation"
+                        ),
+                    },
+                    consumes=("turn_input",),
+                )
+            else:
+                try:
+                    _body_turn = self.handle_body_chat_turn(
+                        effective_input, user_id,
+                        body_observation_intent=_body_observation_intent_preflight,
+                    )
+                except Exception as _body_turn_error:
+                    logger.warning("[BodyPlan] chat routing failed; refusing narrative execution: %s", _body_turn_error)
+                self._record_turn_stage(
+                    "body_action_gate", "checked",
+                    output={"action_detected": bool(_body_turn), "allowed": True},
+                    consumes=("turn_input",),
+                )
         else:
             _reason = "peer turn cannot actuate Body" if _peer_scoped_turn else "disabled by caller policy"
             self._record_turn_stage("body_action_gate", "skipped_by_policy", _reason)
@@ -3300,6 +3336,7 @@ class PersonaBridge:
                     displayed_cognitive_trace=_displayed_trace,
                     input_safety_checked=_input_safety_checked,
                     audit_turn_id=audit_turn_id,
+                    body_observation_intent_preflight=_body_observation_intent_preflight,
                 debug_introspection=debug_introspection,
                 ):
                     if isinstance(chunk, dict) and chunk.get("__meta__"):
@@ -3936,6 +3973,7 @@ class PersonaBridge:
         input_safety_checked: bool = False,
         audit_turn_id: str = "",
         debug_introspection: bool = False,
+        body_observation_intent_preflight: dict[str, Any] | None = None,
     ):
         """
         Streaming path that runs every single lifecycle step from get_response().
@@ -4024,9 +4062,15 @@ class PersonaBridge:
             "status": "router_unavailable", "intent": "uncertain",
             "reason_code": "empty_router_result",
         }
-        _body_observation_intent_preflight: dict[str, Any] | None = None
-        _body_current_observation_turn = False
-        if not peer_name:
+        _body_observation_intent_preflight = (
+            dict(body_observation_intent_preflight)
+            if isinstance(body_observation_intent_preflight, dict) else None
+        )
+        _body_current_observation_turn = bool(
+            _body_observation_intent_preflight
+            and _body_observation_intent_preflight.get("route")
+        )
+        if not peer_name and _body_observation_intent_preflight is None:
             try:
                 from cognition.self_description import classify_body_observation_intent
                 _body_observation_intent_preflight = await asyncio.to_thread(
@@ -10885,6 +10929,7 @@ Memory honesty — two distinct cases:
                     snapshot = snapshot_fn() if callable(snapshot_fn) else []
                     resolved_body_observations = snapshot if isinstance(snapshot, list) else []
                 from cognition.body_sensor_scope import (
+                    current_body_reasoning_contract,
                     format_current_body_observations,
                     format_current_sensor_evidence,
                     select_current_sensor_scope,
@@ -10930,6 +10975,7 @@ Memory honesty — two distinct cases:
                     "When the user asks what you perceive, sense, can physically do, or what your body is doing, "
                     "answer from this evidence first. Distinguish direct current observation, stale observation, "
                     "and unavailable information; never invent a bodily state to fill a gap.\n"
+                    f"{current_body_reasoning_contract()}\n"
                     f"{body_context}"
                 )
             if body is not None:
@@ -13421,7 +13467,10 @@ Memory honesty — two distinct cases:
         state = "live" if available is not False else "unavailable"
         return f"{name} {state}: {detail}{age_text}"
 
-    def handle_body_chat_turn(self, user_input: str, user_id: str = "default") -> dict | None:
+    def handle_body_chat_turn(
+        self, user_input: str, user_id: str = "default", *,
+        body_observation_intent: dict[str, Any] | None = None,
+    ) -> dict | None:
         """Handle only Body-specific turns; return None for normal dialogue."""
         pending = self._pending_body_plans.get(str(user_id))
         bare_body_reference = re.fullmatch(r"[\W_]*(?:the\s+|le\s+|mon\s+|my\s+)?body[\W_]*", str(user_input or "").strip(), re.IGNORECASE)
@@ -13433,6 +13482,14 @@ Memory honesty — two distinct cases:
             }
         if not pending and self._is_developmental_autonomy_audit_request(user_input):
             return self._developmental_autonomy_response()
+        if (
+            isinstance(body_observation_intent, dict)
+            and body_observation_intent.get("route") is True
+        ):
+            # The cross-lingual semantic preflight already established this is
+            # a read-only observation turn. Keep it in the main cognitive
+            # stream without paying for a second LLM action-vs-chat judgment.
+            return None
         if not pending and not self._may_route_to_body(user_input):
             return None
         if (

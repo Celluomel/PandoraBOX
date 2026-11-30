@@ -19,6 +19,15 @@ from typing import Any
 _MIN_SENSOR_SIMILARITY = 0.49
 _MIN_SENSOR_MARGIN = 0.02
 _MAX_CURRENT_AGE_SECONDS = 15.0
+_FIELD_UNIT_SUFFIXES = (
+    ("_dps", "degrees_per_second"),
+    ("_mps", "meters_per_second"),
+    ("_deg", "degrees"),
+    ("_rad", "radians"),
+    ("_mm", "millimeters"),
+    ("_m", "meters"),
+    ("_g", "g"),
+)
 
 
 def current_sensor_reasoning_contract() -> str:
@@ -31,11 +40,96 @@ def current_sensor_reasoning_contract() -> str:
         "speed, or absence of translation. Make those claims only when an explicit, "
         "fresh odometry or position source supports them. Attribute classifications "
         "such as `stationary` to the Body interpretation rather than presenting them "
-        "as direct displacement measurements."
+        "as direct displacement measurements. Preserve each supplied unit exactly; "
+        "do not convert or relabel measurements. In particular, fields ending in "
+        "`_deg` are degrees, `_rad` are radians, `_dps` is degrees per second, "
+        "`_mps` is meters per second, and `_g` is g."
     )
 
 
-def _compact_observation_value(subject: str, value: Any) -> Any:
+def current_body_reasoning_contract() -> str:
+    """Preserve freshness and epistemic limits of composite Body observations."""
+    return (
+        "Interpret every Body observation at the granularity of its measured fields. "
+        "A newly received composite sensor record can contain older individual channels; "
+        "use each channel's own `sample_age_seconds` and `sample_freshness`, not only "
+        "the enclosing record's timestamp. A channel marked stale/unknown or unavailable "
+        "does not describe the current environment. A no-echo or unavailable range means "
+        "the sensor did not provide a valid measurement; it does not mean the path is clear, "
+        "the region is empty, or an obstacle is absent. Freshness describes age, not accuracy. "
+        "A confidence value is source-specific and is not a calibrated probability or a "
+        "general reliability guarantee unless its source explicitly defines that meaning. "
+        "Do not describe every returned value as fresh or reliable based on one fresh record; "
+        "qualify each conclusion by its own source, channel age, state, and interpretation limits. "
+        "Report geographic coordinates as coordinates; do not convert them into a place name "
+        "unless a current geocoding result is explicitly included in the evidence. Do not infer "
+        "that the Body is near the user or use the user's location as a reference unless a "
+        "current user-location observation is explicitly included in the evidence."
+    )
+
+
+def _with_declared_field_units(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    annotated = dict(value)
+    units = {
+        str(key): unit
+        for key in value
+        for suffix, unit in _FIELD_UNIT_SUFFIXES
+        if str(key).endswith(suffix)
+    }
+    if units:
+        annotated["declared_field_units"] = units
+    return annotated
+
+
+def _annotate_nested_measurement_freshness(
+    value: Any, *, stale_after_seconds: float = _MAX_CURRENT_AGE_SECONDS,
+) -> Any:
+    """Annotate nested timestamp ages without treating an aggregate as its channels."""
+    if isinstance(value, list):
+        return [
+            _annotate_nested_measurement_freshness(
+                item, stale_after_seconds=stale_after_seconds,
+            )
+            for item in value
+        ]
+    if not isinstance(value, dict):
+        return value
+
+    annotated = {
+        key: _annotate_nested_measurement_freshness(
+            item, stale_after_seconds=stale_after_seconds,
+        )
+        for key, item in value.items()
+    }
+    age_seconds = None
+    if "age_ms" in value:
+        try:
+            age_seconds = max(0.0, float(value["age_ms"]) / 1000.0)
+        except (TypeError, ValueError):
+            pass
+    elif "age_seconds" in value:
+        try:
+            age_seconds = max(0.0, float(value["age_seconds"]))
+        except (TypeError, ValueError):
+            pass
+
+    if age_seconds is not None:
+        try:
+            threshold = float(value.get("stale_after_seconds") or stale_after_seconds)
+        except (TypeError, ValueError):
+            threshold = stale_after_seconds
+        annotated["sample_age_seconds"] = round(age_seconds, 3)
+        annotated["sample_freshness"] = (
+            "LIVE" if age_seconds <= threshold else "STALE/UNKNOWN"
+        )
+    return annotated
+
+
+def _compact_observation_value(
+    subject: str, value: Any, *, stale_after_seconds: float = _MAX_CURRENT_AGE_SECONDS,
+) -> Any:
     """Keep the Body's interpreted facts while dropping bulky transport detail."""
     if not isinstance(value, dict):
         return value
@@ -65,7 +159,12 @@ def _compact_observation_value(subject: str, value: Any) -> Any:
     transport_fields = {
         "transport", "sequence", "firmware_setup_stage", "firmware_loop_sequence",
     }
-    return {key: item for key, item in value.items() if key not in transport_fields}
+    compacted = _with_declared_field_units({
+        key: item for key, item in value.items() if key not in transport_fields
+    })
+    return _annotate_nested_measurement_freshness(
+        compacted, stale_after_seconds=stale_after_seconds,
+    )
 
 
 def select_current_sensor_scope(
@@ -206,7 +305,12 @@ def format_current_sensor_evidence(record: dict[str, Any], *, now: float | None 
     freshness = "LIVE" if age is not None and age <= _MAX_CURRENT_AGE_SECONDS else "STALE/UNKNOWN"
     payload = {
         "subject": record.get("subject"),
-        "value": record.get("value"),
+        "value": _annotate_nested_measurement_freshness(
+            _with_declared_field_units(record.get("value")),
+            stale_after_seconds=float(
+                record.get("stale_after_seconds") or _MAX_CURRENT_AGE_SECONDS
+            ),
+        ),
         "unit": record.get("unit"),
         "source": record.get("source"),
         "observed_at": record.get("observed_at"),
@@ -257,7 +361,11 @@ def format_current_body_observations(
             continue
         rows.append({
             "subject": record.get("subject"),
-            "value": _compact_observation_value(subject, record.get("value")),
+            "value": _compact_observation_value(
+                subject,
+                record.get("value"),
+                stale_after_seconds=min(stale_after, _MAX_CURRENT_AGE_SECONDS),
+            ),
             "unit": record.get("unit"),
             "source": record.get("source"),
             "observed_at": record.get("observed_at"),

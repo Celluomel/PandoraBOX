@@ -9,6 +9,7 @@ package.__path__ = [str(ROOT / "cognition")]
 sys.modules.setdefault("cognition", package)
 
 from cognition.body_sensor_scope import (
+    current_body_reasoning_contract,
     current_sensor_reasoning_contract,
     format_current_body_observations,
     format_current_sensor_evidence,
@@ -55,12 +56,46 @@ def _observation(subject, observed_at=100.0):
 
 
 class BodySensorScopeTests(unittest.TestCase):
+    def test_composite_sensor_contract_preserves_channel_limits(self):
+        contract = current_body_reasoning_contract().casefold()
+
+        self.assertIn("channel's own `sample_age_seconds`", contract)
+        self.assertIn("does not mean the path is clear", contract)
+        self.assertIn("freshness describes age, not accuracy", contract)
+        self.assertIn("not a calibrated probability", contract)
+        self.assertIn("do not convert them into a place name", contract)
+        self.assertIn("do not infer that the body is near the user", contract)
+
     def test_imu_contract_does_not_claim_translation_from_inertial_samples(self):
         contract = current_sensor_reasoning_contract().casefold()
 
         self.assertIn("not proof of zero translation", contract)
         self.assertIn("cannot establish world position, displacement", contract)
         self.assertIn("fresh odometry or position source", contract)
+
+    def test_selected_imu_evidence_labels_angle_units_from_typed_fields(self):
+        import json
+
+        evidence = format_current_sensor_evidence({
+            "subject": "sensor.imu",
+            "value": {
+                "roll_deg": -1.578,
+                "pitch_deg": 0.1665,
+                "yaw_relative_deg": -4.0363,
+                "angular_velocity_dps": [-0.06, 0.24, -0.24],
+                "acceleration_g": [-0.003, -0.029, 1.029],
+            },
+            "observed_at": 100.0,
+        }, now=101.0)
+        payload = json.loads(evidence.split("\n", 1)[1])
+
+        self.assertEqual(payload["value"]["declared_field_units"], {
+            "roll_deg": "degrees",
+            "pitch_deg": "degrees",
+            "yaw_relative_deg": "degrees",
+            "angular_velocity_dps": "degrees_per_second",
+            "acceleration_g": "g",
+        })
 
     def test_selects_only_the_semantically_matching_fresh_sensor(self):
         result = select_current_sensor_scope(
@@ -133,6 +168,32 @@ class BodySensorScopeTests(unittest.TestCase):
         self.assertNotIn('"subject":"sensor.ultrasonic"', text)
         self.assertNotIn('"subject":"robot.capability_inventory"', text)
         self.assertIn('"freshness":"LIVE"', text)
+
+    def test_fresh_composite_record_marks_each_nested_channel_age(self):
+        import json
+
+        text = format_current_body_observations(
+            [{
+                "subject": "sensor.ultrasonic",
+                "source": "body_bridge",
+                "observed_at": 100.0,
+                "stale_after_seconds": 15.0,
+                "value": {
+                    "available": True,
+                    "sensors": [
+                        {"id": "front_left", "available": True, "age_ms": 250, "distance_m": 0.8},
+                        {"id": "rear", "available": False, "age_ms": 27751, "distance_m": None, "error": "no_echo"},
+                    ],
+                },
+            }],
+            now=101.0,
+        )
+        rows = json.loads(text.split("\n", 1)[1])
+        channels = {row["id"]: row for row in rows[0]["value"]["sensors"]}
+
+        self.assertEqual(channels["front_left"]["sample_freshness"], "LIVE")
+        self.assertEqual(channels["rear"]["sample_freshness"], "STALE/UNKNOWN")
+        self.assertEqual(channels["rear"]["sample_age_seconds"], 27.751)
 
     def test_current_body_intent_suppresses_history_but_explicit_recall_wins(self):
         intent = {"route": True}

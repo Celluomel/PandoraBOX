@@ -95,6 +95,26 @@ class BrainBodyStatusResponseTest(unittest.TestCase):
         # by a classifier or a fixed telemetry string.
         self.assertIsNone(result)
 
+    def test_semantically_routed_sensor_statement_skips_action_llm_classifier(self):
+        from cognition.persona_bridge import PersonaBridge
+
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._pending_body_plans = {}
+        bridge._organism = SimpleNamespace(_body_runtime=SimpleNamespace())
+        bridge._classify_body_chat_turn = lambda *args, **kwargs: self.fail(
+            "semantic current-observation receipt must bypass the action LLM classifier"
+        )
+
+        result = bridge.handle_body_chat_turn(
+            "Données réelles des capteurs.",
+            body_observation_intent={
+                "status": "classified", "route": True,
+                "reason_code": "cross_lingual_semantic_centroid_margin",
+            },
+        )
+
+        self.assertIsNone(result)
+
     def test_gps_localization_question_uses_main_cognitive_turn(self):
         from cognition.persona_bridge import PersonaBridge
 
