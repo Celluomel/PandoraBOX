@@ -10309,6 +10309,8 @@ Memory honesty — two distinct cases:
                     "A bare 'Body' is ambiguous and should receive a brief clarification.\n"
                     f"{_body_context[-20000:]}"
                 )
+                from cognition.body_sensor_scope import current_sensor_reasoning_contract
+                system_prompt += "\n" + current_sensor_reasoning_contract() + "\n"
             system_prompt += (
                 "\n\n━━ FINAL CAMERA SOURCE GROUNDING ━━\n"
                 f"{_local_camera_grounding}\n"

@@ -21,6 +21,20 @@ _MIN_SENSOR_MARGIN = 0.02
 _MAX_CURRENT_AGE_SECONDS = 15.0
 
 
+def current_sensor_reasoning_contract() -> str:
+    """State measurement limits the Brain must preserve when interpreting sensors."""
+    return (
+        "When `sensor.imu` is the evidence, report only the supplied acceleration, "
+        "angular rate, attitude, and Body interpretation. A `stationary` IMU "
+        "interpretation is not proof of zero translation: low acceleration or gyro "
+        "readings alone cannot establish world position, displacement, translational "
+        "speed, or absence of translation. Make those claims only when an explicit, "
+        "fresh odometry or position source supports them. Attribute classifications "
+        "such as `stationary` to the Body interpretation rather than presenting them "
+        "as direct displacement measurements."
+    )
+
+
 def _compact_observation_value(subject: str, value: Any) -> Any:
     """Keep the Body's interpreted facts while dropping bulky transport detail."""
     if not isinstance(value, dict):

@@ -9,6 +9,7 @@ package.__path__ = [str(ROOT / "cognition")]
 sys.modules.setdefault("cognition", package)
 
 from cognition.body_sensor_scope import (
+    current_sensor_reasoning_contract,
     format_current_body_observations,
     format_current_sensor_evidence,
     select_current_sensor_scope,
@@ -54,6 +55,13 @@ def _observation(subject, observed_at=100.0):
 
 
 class BodySensorScopeTests(unittest.TestCase):
+    def test_imu_contract_does_not_claim_translation_from_inertial_samples(self):
+        contract = current_sensor_reasoning_contract().casefold()
+
+        self.assertIn("not proof of zero translation", contract)
+        self.assertIn("cannot establish world position, displacement", contract)
+        self.assertIn("fresh odometry or position source", contract)
+
     def test_selects_only_the_semantically_matching_fresh_sensor(self):
         result = select_current_sensor_scope(
             "current IMU measurements",
