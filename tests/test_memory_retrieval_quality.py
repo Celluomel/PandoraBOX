@@ -19,15 +19,68 @@ from cognition.memory_retrieval import (
     is_explicit_memory_recall_query,
     rank_documents,
     recent_dialogue_last_question_source_result,
+    recent_dialogue_semantic_recall_source_result,
     prior_user_dialogue_messages,
     semantic_user_recall_candidates,
     tokenize,
 )
 from cognition.profile_flow import (
+    classify_exact_value_recall_targets,
     classify_memory_profile_intents,
     classify_memory_source_roles,
     _semantic_turn_kind_route,
 )
+
+
+class _SemanticSourceMatchEmbedder:
+    embedding_space_id = "test-source-match:text-embedding-nomic-embed-text-v1.5"
+
+    def encode_interactive_with_metadata(self, texts):
+        import numpy as np
+        rows = []
+        for text in texts:
+            value = str(text).casefold()
+            if "théière" in value or "imaginary teapot" in value:
+                rows.append([0.0, 1.0])
+            elif (
+                "ambre-loutre-47" in value or "color words" in value
+                or "marqueur synthétique" in value
+                or "quelles explications" in value
+            ):
+                rows.append([1.0, 0.0])
+            elif "merci pour cette synthèse" in value:
+                rows.append([0.0, 1.0])
+            elif "concern about memory recall" in value or "memory recall and how my user profile" in value:
+                rows.append([1.0, 0.0])
+            elif "plusieurs explications restent possibles" in value:
+                rows.append([1.0, 0.0])
+            else:
+                rows.append([0.0, 1.0])
+        return [np.asarray(row, dtype=float).tolist() for row in rows], self.embedding_space_id
+
+
+class _RecallTargetIntentEmbedder:
+    embedding_space_id = "test-recall-target:text-embedding-nomic-embed-text-v1.5"
+
+    def encode_interactive_with_metadata(self, texts):
+        import numpy as np
+        from cognition.profile_flow import (
+            _EXACT_VALUE_RECALL_TARGET_EXAMPLES,
+            _GENERAL_HISTORY_RECALL_TARGET_EXAMPLES,
+        )
+        vectors = []
+        for text in texts:
+            if text in _EXACT_VALUE_RECALL_TARGET_EXAMPLES:
+                vectors.append([1.0, 0.0])
+            elif text in _GENERAL_HISTORY_RECALL_TARGET_EXAMPLES:
+                vectors.append([0.0, 1.0])
+            elif "precise token" in text.casefold() or "marqueur exact" in text.casefold():
+                vectors.append([0.9, 0.1])
+            elif "what concern" in text.casefold() or "quelle préoccupation" in text.casefold():
+                vectors.append([0.1, 0.9])
+            else:
+                vectors.append([0.7, 0.7])
+        return np.asarray(vectors, dtype=float).tolist(), self.embedding_space_id
 
 
 class _MemoryProfileRouterEmbedder:
@@ -383,7 +436,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         result = explicit_recall_source_result(query, [{
             "id": "source-1", "memory_type": "user_message", "relevance": 0.91,
             "text": "User message: I have a concern about memory recall and how my user profile is built from exchanges.",
-        }], explicit_intent=True)
+        }], explicit_intent=True, embedder=_SemanticSourceMatchEmbedder())
 
         self.assertEqual(result["status"], "supported_verbatim_source")
         self.assertEqual(result["relevance"], 0.91)
@@ -420,7 +473,10 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             profile_intent_classifier=classify_fixture_intents)
 
         self.assertEqual([item["id"] for item in candidates], ["source"])
-        answer = explicit_recall_source_result(query, candidates, explicit_intent=True)
+        answer = explicit_recall_source_result(
+            query, candidates, explicit_intent=True,
+            embedder=_SemanticSourceMatchEmbedder(),
+        )
         self.assertEqual(answer["status"], "supported_verbatim_source")
         self.assertEqual(answer["source_type"], "user_message")
         self.assertIn("I worry about whether memory recall works", answer["answer"])
@@ -457,9 +513,107 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
                 "intent": "uncertain",
             } for _ in texts],
         )
-        result = explicit_recall_source_result(query, candidates, explicit_intent=True)
+        result = explicit_recall_source_result(
+            query, candidates, explicit_intent=True,
+            embedder=_SemanticSourceMatchEmbedder(),
+        )
         self.assertEqual(result["status"], "supported_verbatim_source")
         self.assertIn("Plusieurs explications restent possibles", result["answer"])
+
+    def test_semantic_recall_rejects_high_faiss_rank_without_query_source_match(self):
+        query = "Quel était le marqueur synthétique que je viens de te demander de retenir ?"
+        unrelated = {
+            "id": "unrelated", "memory_type": "user_message", "relevance": 0.99,
+            "text": "User message: Merci pour cette synthèse, continuons l’audit.",
+        }
+        marker = {
+            "id": "marker", "memory_type": "user_message", "relevance": 0.75,
+            "text": "User message: Pour le test de rappel immédiat, retiens le marqueur synthétique ambre-loutre-47 pour ma prochaine question.",
+        }
+        scorer = _SemanticSourceMatchEmbedder()
+        self.assertIsNone(explicit_recall_source_result(
+            query, [unrelated], explicit_intent=True, embedder=scorer,
+        ))
+        selected = explicit_recall_source_result(
+            query, [unrelated, marker], explicit_intent=True, embedder=scorer,
+        )
+        self.assertIn("ambre-loutre-47", selected["answer"])
+        self.assertEqual(selected["selection_method"], "nomic_query_source_similarity")
+
+    def test_recent_semantic_recall_selects_relevant_user_turn_and_abstains_without_match(self):
+        history = [
+            {"role": "user", "content": "Pour le test de rappel immédiat, retiens le marqueur synthétique ambre-loutre-47 pour ma prochaine question."},
+            {"role": "assistant", "content": "Je l’ai retenu."},
+            {"role": "user", "content": "Quel était le marqueur synthétique que je viens de te demander de retenir ?"},
+        ]
+        selected = recent_dialogue_semantic_recall_source_result(
+            history[-1]["content"], history, embedder=_SemanticSourceMatchEmbedder(),
+            profile_intent_classifier=lambda texts: [
+                {"status": "intent_uncertain", "intent": "uncertain"}
+                for _ in texts
+            ],
+            exact_value_recall=True,
+        )
+        self.assertIsNotNone(selected)
+        self.assertIn("ambre-loutre-47", selected["answer"])
+        absent = recent_dialogue_semantic_recall_source_result(
+            "Quel est le numéro de série exact de la théière imaginaire que j'aurais mentionnée ?",
+            history,
+            embedder=_SemanticSourceMatchEmbedder(),
+            profile_intent_classifier=lambda texts: [
+                {"status": "intent_uncertain", "intent": "uncertain"}
+                for _ in texts
+            ],
+            exact_value_recall=True,
+        )
+        self.assertIsNone(absent)
+
+    def test_recent_exact_value_recall_ignores_retrieval_questions_and_non_value_neighbors(self):
+        query = "Quel était le marqueur synthétique de ce test ?"
+        history = [
+            {"role": "user", "content": "Pour le test, retiens le marqueur synthétique cobalt-otter-81."},
+            {"role": "assistant", "content": "Je le retiens."},
+            {"role": "user", "content": "Merci pour cette synthèse, continuons l’audit."},
+            {"role": "assistant", "content": "D’accord."},
+            {"role": "user", "content": "Quel était le numéro de série de la théière imaginaire ?"},
+        ]
+
+        def classify(texts):
+            return [
+                {"status": "history_recall", "intent": "history_recall"}
+                if "numéro de série" in text else
+                {"status": "intent_uncertain", "intent": "uncertain"}
+                for text in texts
+            ]
+
+        selected = recent_dialogue_semantic_recall_source_result(
+            query, history, embedder=_SemanticSourceMatchEmbedder(),
+            profile_intent_classifier=classify,
+            exact_value_recall=True,
+        )
+        self.assertIsNotNone(selected)
+        self.assertIn("cobalt-otter-81", selected["answer"])
+
+        absent = recent_dialogue_semantic_recall_source_result(
+            "Quel est le numéro de série exact d’un moulin à vent imaginaire ?",
+            history, embedder=_SemanticSourceMatchEmbedder(),
+            profile_intent_classifier=classify,
+            exact_value_recall=True,
+        )
+        self.assertIsNone(absent)
+
+    def test_recall_target_shape_uses_cached_cross_lingual_semantic_centroids(self):
+        embedder = _RecallTargetIntentEmbedder()
+        values = classify_exact_value_recall_targets([
+            "Quel marqueur exact t’ai-je demandé de retenir ?",
+            "What concern did I raise about memory recall?",
+            "Explain this topic.",
+        ], embedder=embedder)
+        self.assertEqual([item["kind"] for item in values], [
+            "exact_value", "general_history", "uncertain",
+        ])
+        self.assertEqual(values[0]["status"], "classified")
+        self.assertIn("uncalibrated Nomic", values[0]["score_semantics"])
 
     def test_semantic_recall_keeps_ambiguous_fact_but_vetoes_history_request(self):
         query = "What exact audit token did I give you for the short-term recall test?"

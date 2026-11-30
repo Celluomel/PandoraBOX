@@ -869,12 +869,27 @@ def explicit_recall_source_result(
                     return None
                 ranked_sources = [span_winner]
         else:
-            ranked_sources.sort(key=lambda item: item[0], reverse=True)
-            if not ranked_sources or ranked_sources[0][0] < 0.70:
+            source_scores = _semantic_query_source_scores(
+                value, [item[2] for item in ranked_sources], embedder=embedder,
+            )
+            if source_scores is None or len(source_scores) != len(ranked_sources):
                 return None
-            if len(ranked_sources) > 1 and ranked_sources[0][0] - ranked_sources[1][0] < 0.08:
+            ranked_sources = [
+                (relevance, memory, source_text, score)
+                for (relevance, memory, source_text, _), score
+                in zip(ranked_sources, source_scores)
+                if score >= _SEMANTIC_RECALL_SOURCE_SIMILARITY_MIN
+            ]
+            ranked_sources.sort(key=lambda item: (item[3], item[0]), reverse=True)
+            if not ranked_sources:
                 return None
-        relevance, memory, source_text, _semantic_score = ranked_sources[0]
+            if (
+                len(ranked_sources) > 1
+                and ranked_sources[0][3] - ranked_sources[1][3]
+                < _SEMANTIC_RECALL_SOURCE_MARGIN
+            ):
+                return None
+        relevance, memory, source_text, semantic_score = ranked_sources[0]
         excerpt = re.sub(r"\s+", " ", source_text).strip()[:800]
         exact_value = (
             _unique_distinct_value_literal(source_text)
@@ -892,6 +907,10 @@ def explicit_recall_source_result(
             "source_ref": hashlib.sha256(stable_key.encode("utf-8", errors="replace")).hexdigest()[:20],
             "source_type": str(memory.get("memory_type") or "user_message"),
             "relevance": round(relevance, 4),
+            "semantic_similarity": round(float(semantic_score), 4)
+            if semantic_score is not None else None,
+            "selection_method": "nomic_query_source_similarity"
+            if explicit_intent else "legacy_extractive_match",
         }
     if not is_explicit_memory_recall_query(value):
         return None
@@ -1001,6 +1020,8 @@ _DISTINCT_VALUE_LITERAL_RE = re.compile(
 )
 _EXACT_VALUE_SOURCE_SIMILARITY_MIN = 0.58
 _EXACT_VALUE_SOURCE_SEMANTIC_TIE_MARGIN = 0.04
+_SEMANTIC_RECALL_SOURCE_SIMILARITY_MIN = 0.66
+_SEMANTIC_RECALL_SOURCE_MARGIN = 0.01
 
 
 def _unique_distinct_value_literal(source_text: str) -> str | None:
@@ -1181,6 +1202,102 @@ def recent_dialogue_recall_source_result(
         ).hexdigest()[:20],
         "source_type": "recent_user_dialogue",
         "relevance": None,
+    }
+
+
+def recent_dialogue_semantic_recall_source_result(
+    query: str, history: Sequence[dict], *, max_messages: int = 8, embedder=None,
+    profile_intent_classifier=None, exact_value_recall: bool = False,
+) -> dict | None:
+    """Select a recent user source by semantic match and provenance.
+
+    The caller must already have routed the turn as historical recall. This
+    resolver compares the query with bounded role-tagged user turns; it does
+    not assume the nearest turn is relevant and abstains below the Nomic floor
+    or when the strongest sources are tied.
+    """
+    if not isinstance(history, (list, tuple)):
+        return None
+    query_text = str(query or "").strip()
+    if not query_text:
+        return None
+    recent = list(history)[-max(0, int(max_messages)):]
+    normalized_query = " ".join(query_text.casefold().split())
+    if recent and isinstance(recent[-1], dict):
+        last = recent[-1]
+        if (
+            str(last.get("role") or "").casefold().strip() == "user"
+            and " ".join(str(last.get("content") or "").casefold().split())
+            == normalized_query
+        ):
+            recent.pop()
+    sources = []
+    for recency, item in enumerate(reversed(recent)):
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("role") or "").casefold().strip() != "user":
+            continue
+        content = " ".join(str(item.get("content") or "").split()).strip()
+        if content and (
+            not exact_value_recall or _DISTINCT_VALUE_LITERAL_RE.search(content)
+        ):
+            sources.append((recency, content))
+    if not sources:
+        return None
+    # A previous user question can be semantically closer to a new recall
+    # request than the answer-bearing message. Classify source acts separately
+    # from similarity and remove turns that are themselves retrieval requests.
+    # Exact-value requests also require a value-bearing source; a nearby
+    # acknowledgement or another historical question cannot become evidence.
+    if profile_intent_classifier is not None:
+        try:
+            intents = profile_intent_classifier([content for _, content in sources])
+        except Exception:
+            return None
+        if not isinstance(intents, (list, tuple)) or len(intents) != len(sources):
+            return None
+        eligible = []
+        for source, intent in zip(sources, intents):
+            if not isinstance(intent, dict):
+                continue
+            if intent.get("status") == "router_unavailable":
+                continue
+            if intent.get("intent") == "history_recall":
+                continue
+            eligible.append(source)
+        sources = eligible
+        if not sources:
+            return None
+    scores = _semantic_query_source_scores(
+        query_text, [content for _, content in sources], embedder=embedder,
+    )
+    if scores is None or len(scores) != len(sources):
+        return None
+    ranked = sorted(
+        ((float(score), recency, content)
+         for (recency, content), score in zip(sources, scores)),
+        key=lambda item: (item[0], -item[1]), reverse=True,
+    )
+    if not ranked or ranked[0][0] < _SEMANTIC_RECALL_SOURCE_SIMILARITY_MIN:
+        return None
+    if (
+        len(ranked) > 1
+        and ranked[0][0] - ranked[1][0] < _SEMANTIC_RECALL_SOURCE_MARGIN
+    ):
+        return None
+    score, recency, source_text = ranked[0]
+    source_key = hashlib.sha256(source_text.encode("utf-8", errors="replace")).hexdigest()
+    return {
+        "answer": f'User-authored conversation source (verbatim): “{source_text[:800]}”',
+        "status": "supported_recent_dialogue_source",
+        "source_ref": hashlib.sha256(
+            f"recent-user-dialogue:{recency}:{source_key}".encode("utf-8")
+        ).hexdigest()[:20],
+        "source_type": "recent_user_dialogue",
+        "relevance": None,
+        "semantic_similarity": round(score, 4),
+        "candidate_count": len(ranked),
+        "selection_method": "nomic_query_source_similarity",
     }
 
 

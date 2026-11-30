@@ -32,6 +32,32 @@ _PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES = (
     "¿Qué preferencias de comunicación te he pedido que sigas en tus respuestas?",
     "Quais preferências de comunicação pedi que você seguisse nas suas respostas?",
 )
+
+_EXACT_VALUE_RECALL_TARGET_EXAMPLES = (
+    "What exact marker or token did I ask you to retain?",
+    "Which exact identifier or serial number did I mention earlier?",
+    "Retrieve the precise literal code or number that I stated in a previous message.",
+    "What was the exact value I gave you before?",
+    "Quel marqueur ou jeton exact t’ai-je demandé de retenir ?",
+    "Quel numéro ou identifiant précis ai-je mentionné auparavant ?",
+    "Retrouve le code littéral exact que j’ai donné dans un message précédent.",
+    "Quelle valeur exacte t’ai-je fournie avant ?",
+    "¿Qué marcador exacto te pedí que recordaras?",
+    "¿Qué identificador o número exacto mencioné antes?",
+    "Welchen genauen Marker sollte ich mir merken lassen?",
+    "Welche exakte Kennung oder Nummer habe ich zuvor genannt?",
+)
+_GENERAL_HISTORY_RECALL_TARGET_EXAMPLES = (
+    "What concern did I express in an earlier conversation?",
+    "Which topic did we discuss before?",
+    "Summarize what I said about my profile.",
+    "Quelle préoccupation ai-je exprimée dans un échange précédent ?",
+    "Quel sujet avons-nous abordé auparavant ?",
+    "¿Qué preocupación expresé anteriormente?",
+    "Welches Thema haben wir zuvor besprochen?",
+)
+_EXACT_VALUE_RECALL_ROUTER_LOCK = threading.Lock()
+_EXACT_VALUE_RECALL_CENTROIDS: dict[str, tuple[Any, Any]] = {}
 _PROFILE_LOOKUP_EXAMPLES = (
     "What facts and preferences are explicitly stored in the named user profile?",
     "According to the saved user profile, which preferences or characteristics are recorded?",
@@ -114,6 +140,10 @@ _HISTORY_RECALL_EXAMPLES = (
     "¿Qué supuesto te pedí que evitaras?",
     "Qual premissa pedi que você não assumisse?",
     "Welche Annahme sollte ich dich vermeiden lassen?",
+    "What did I ask you to remember about the three color words?",
+    "Quels sont les trois mots de couleur que je t'ai demandé de retenir dans nos échanges ?",
+    "Retrouve dans nos échanges les mots que je t'avais demandé de mémoriser.",
+    "Quel est le numéro exact que j'avais donné pour cet objet dans une conversation précédente ?",
 )
 _LAST_USER_QUESTION_EXAMPLES = (
     "What was the last question I asked you? Quote it exactly from our conversation.",
@@ -250,11 +280,14 @@ _NO_CONTINUING_COMMITMENT_EXAMPLES = (
 # dropped as durable intent.
 _COMMITMENT_MIN_SIMILARITY = 0.66
 _COMMITMENT_MIN_MARGIN = 0.02
-# Historical recall must beat general conversation intent by a material
-# semantic margin. A live affect self-report query was incorrectly intercepted
-# at only +0.0393 over the general centroid; an explicit audit-history query
-# scored +0.0573 with the same Nomic space. These are uncalibrated similarities,
-# so keep ambiguous cases on the normal answer path instead of forcing recall.
+# Historical recall must beat both profile lookup and general conversation
+# intent. Natural retrieval examples improved live French history scores, but
+# one source-absent query still missed the general-intent margin by 0.0047.
+# A separately classified retrieval speech act may resolve that boundary only
+# when the history centroid also leads general intent by at least 0.04. A
+# general profile-concept control remains outside recall (general 0.7409 >
+# history 0.6936). Scores are uncalibrated similarities, not probabilities.
+_HISTORY_RECALL_MIN_PROFILE_MARGIN = 0.04
 _HISTORY_RECALL_MIN_GENERAL_MARGIN = 0.05
 _COMMUNICATIVE_POSTURE_EXAMPLES = {
     "exploring": (
@@ -365,6 +398,10 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Que t’ai-je demandé tout à l’heure ?",
         "Was habe ich dich zuvor gefragt?",
         "What did you say about causal evidence earlier?",
+    "What did I ask you to remember about the three color words?",
+    "Quels sont les trois mots de couleur que je t'ai demandé de retenir ?",
+    "Quel est le numéro exact que j'avais donné pour cet objet dans une conversation précédente ?",
+    "Retrouve dans nos échanges l'information précise que je t'avais demandé de mémoriser.",
     ),
     "feedback": (
         "That answer is wrong; check the evidence again.",
@@ -425,6 +462,22 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
         "embedding_space": str(embedding_space or "")[:160],
         "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
     }
+
+
+def _semantic_retrieval_supports_history_route(
+    intent: str, turn_kind: dict[str, Any],
+    profile_score: float, history_score: float, general_score: float,
+) -> bool:
+    """Use an independently classified retrieval act to resolve near-boundary history intent."""
+    return bool(
+        intent == "uncertain"
+        and isinstance(turn_kind, dict)
+        and turn_kind.get("status") == "classified"
+        and turn_kind.get("kind") == "retrieval"
+        and float(history_score) >= 0.63
+        and float(history_score) - float(profile_score) >= 0.04
+        and float(history_score) - float(general_score) >= 0.04
+    )
 
 
 _RESPONSE_FORMAT_REVISION_EXAMPLES = (
@@ -525,6 +578,33 @@ _PROFILE_FACT_MATCH_TEXT_TEMPLATES = {
         "Saved user characteristic: {value}.",
     ),
 }
+
+
+def _resolve_memory_profile_centroid_route(
+    profile_score: float,
+    history_score: float,
+    general_score: float,
+    *,
+    last_user_question_recall: bool = False,
+) -> tuple[str, str, str]:
+    """Resolve profile/history/general intent from measured Nomic centroids."""
+    if last_user_question_recall:
+        return "history_recall", "history_recall", "semantic_last_user_question_target"
+    profile_history_margin = float(profile_score) - float(history_score)
+    history_general_margin = float(history_score) - float(general_score)
+    if (
+        profile_score >= 0.63
+        and profile_history_margin >= 0.04
+        and profile_score - general_score >= 0.04
+    ):
+        return "profile_lookup", "profile_lookup", "memory_profile_centroid_thresholds"
+    if (
+        history_score >= 0.63
+        and profile_history_margin <= -_HISTORY_RECALL_MIN_PROFILE_MARGIN
+        and history_general_margin >= _HISTORY_RECALL_MIN_GENERAL_MARGIN
+    ):
+        return "history_recall", "history_recall", "memory_profile_centroid_thresholds"
+    return "intent_uncertain", "uncertain", "memory_profile_centroid_thresholds"
 
 
 def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[str, Any]]:
@@ -797,18 +877,10 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 and last_question_margin >= _LAST_USER_QUESTION_MIN_MARGIN
             )
             last_user_question_recall_candidate = last_user_question_recall
-            if last_user_question_recall:
-                status, intent = "history_recall", "history_recall"
-            elif profile_score >= 0.63 and margin >= 0.04 and profile_score - general_score >= 0.04:
-                status, intent = "profile_lookup", "profile_lookup"
-            elif (
-                history_score >= 0.63
-                and margin <= -0.04
-                and history_score - general_score >= _HISTORY_RECALL_MIN_GENERAL_MARGIN
-            ):
-                status, intent = "history_recall", "history_recall"
-            else:
-                status, intent = "intent_uncertain", "uncertain"
+            status, intent, route_reason = _resolve_memory_profile_centroid_route(
+                profile_score, history_score, general_score,
+                last_user_question_recall=last_user_question_recall,
+            )
             category_scores = {
                 category: float(query @ center)
                 for category, center in category_centroids.items()
@@ -852,7 +924,13 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 semantic_turn_kind_scores, embedding_space=actual_space,
             )
             intent_candidate = intent
-            intent_resolution_reason = "memory_profile_centroid_thresholds"
+            intent_resolution_reason = route_reason
+            if _semantic_retrieval_supports_history_route(
+                intent, semantic_turn_kind,
+                profile_score, history_score, general_score,
+            ):
+                status, intent = "history_recall", "history_recall"
+                intent_resolution_reason = "semantic_retrieval_act_and_history_centroid"
             # Memory/profile similarity is not a complete speech-act decision.
             # A social or instructional message can sit close to the historical
             # recall centroid, so only let a classified retrieval act activate
@@ -1122,6 +1200,101 @@ def classify_memory_source_roles(user_texts, *, embedder=None) -> list[dict[str,
                 "role": "uncertain",
                 "reason_code": type(exc).__name__,
                 "score_semantics": "unavailable; no source-role claim",
+            }
+    return [item for item in results if item is not None]
+
+
+def classify_exact_value_recall_targets(user_texts, *, embedder=None) -> list[dict[str, Any]]:
+    """Classify exact-value vs general historical recall using Nomic semantics.
+
+    This distinguishes a request for a literal identifier/value from a request
+    for a broader historical statement. It is used to require a value-bearing
+    source for the former; it does not decide which source is true.
+    """
+    texts = [" ".join(str(value or "").split()) for value in user_texts]
+    if not texts:
+        return []
+    results: list[dict[str, Any] | None] = [
+        ({"status": "empty_input", "kind": "uncertain"} if not text else None)
+        for text in texts
+    ]
+    active_indices = [index for index, text in enumerate(texts) if text]
+    if not active_indices:
+        return [item for item in results if item is not None]
+    try:
+        if embedder is None:
+            from utils.shared_embedder import get_quality_embedder
+            embedder = get_quality_embedder()
+        encoder = getattr(embedder, "encode_interactive_with_metadata", None)
+        if not callable(encoder):
+            raise RuntimeError("interactive quality embedding unavailable")
+        space_hint = str(
+            getattr(embedder, "embedding_space_id", "")
+            or getattr(embedder, "model_name", "")
+        )
+        with _EXACT_VALUE_RECALL_ROUTER_LOCK:
+            cached = _EXACT_VALUE_RECALL_CENTROIDS.get(space_hint)
+        if cached is None:
+            vectors, space_id = encoder([
+                *_EXACT_VALUE_RECALL_TARGET_EXAMPLES,
+                *_GENERAL_HISTORY_RECALL_TARGET_EXAMPLES,
+                *(texts[index] for index in active_indices),
+            ])
+            import numpy as np
+            matrix = np.asarray(vectors, dtype="float64")
+            positive_count = len(_EXACT_VALUE_RECALL_TARGET_EXAMPLES)
+            negative_count = len(_GENERAL_HISTORY_RECALL_TARGET_EXAMPLES)
+            expected = positive_count + negative_count + len(active_indices)
+            if matrix.ndim != 2 or matrix.shape[0] != expected or not np.isfinite(matrix).all():
+                raise ValueError("exact-value recall router received invalid embeddings")
+            if not str(space_id).endswith(":text-embedding-nomic-embed-text-v1.5"):
+                raise RuntimeError("exact-value recall thresholds require Nomic v1.5")
+            normalized = matrix / np.maximum(
+                np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12,
+            )
+            positive = normalized[:positive_count].mean(axis=0)
+            positive /= max(float(np.linalg.norm(positive)), 1e-12)
+            negative = normalized[positive_count:positive_count + negative_count].mean(axis=0)
+            negative /= max(float(np.linalg.norm(negative)), 1e-12)
+            cache_key = str(space_id)
+            with _EXACT_VALUE_RECALL_ROUTER_LOCK:
+                _EXACT_VALUE_RECALL_CENTROIDS[cache_key] = (positive, negative)
+            queries = normalized[positive_count + negative_count:]
+            actual_space = cache_key
+        else:
+            positive, negative = cached
+            vectors, actual_space = encoder([texts[index] for index in active_indices])
+            import numpy as np
+            queries = np.asarray(vectors, dtype="float64")
+            if queries.ndim != 2 or queries.shape != (len(active_indices), positive.size) or not np.isfinite(queries).all():
+                raise ValueError("exact-value recall query vector is incompatible")
+            queries /= np.maximum(np.linalg.norm(queries, axis=1, keepdims=True), 1e-12)
+        for index, query in zip(active_indices, queries):
+            exact_score = float(query @ positive)
+            general_score = float(query @ negative)
+            margin = exact_score - general_score
+            if exact_score >= 0.66 and margin >= 0.035:
+                kind, status = "exact_value", "classified"
+            elif general_score >= 0.66 and margin <= -0.035:
+                kind, status = "general_history", "classified"
+            else:
+                kind, status = "uncertain", "uncertain"
+            results[index] = {
+                "status": status,
+                "kind": kind,
+                "exact_value_similarity": round(exact_score, 4),
+                "general_history_similarity": round(general_score, 4),
+                "margin": round(margin, 4),
+                "embedding_space": str(actual_space),
+                "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
+            }
+    except Exception as exc:
+        for index in active_indices:
+            results[index] = {
+                "status": "router_unavailable",
+                "kind": "uncertain",
+                "reason_code": type(exc).__name__,
+                "score_semantics": "unavailable; no exact-value intent inferred",
             }
     return [item for item in results if item is not None]
 

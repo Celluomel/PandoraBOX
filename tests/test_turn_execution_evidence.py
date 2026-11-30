@@ -224,31 +224,49 @@ def test_body_source_gate_blocks_only_clear_data_dependent_turns_without_fresh_s
 
 
 def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
+    self_report = {"status": "classified", "kind": "self_report"}
+    non_self_report = {"status": "classified", "kind": "instruction"}
     assert _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
+        semantic_turn_kind=self_report,
+    )
+    assert not _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind=non_self_report,
+    )
+    assert not _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={"status": "uncertain", "kind": "self_report"},
     )
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=True,
+        semantic_turn_kind=self_report,
     )
     assert not _select_affect_self_evidence_route(
         True, peer_name="Flux", affect_integration_selected=False,
         explicit_memory_recall=False,
+        semantic_turn_kind=self_report,
     )
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=True,
         explicit_memory_recall=False,
+        semantic_turn_kind=self_report,
     )
     assert _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=True,
         explicit_memory_recall=False,
+        semantic_turn_kind=self_report,
         affect_evidence_margin=0.1173,
         affect_integration_margin=0.0508,
     )
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=True,
         explicit_memory_recall=False,
+        semantic_turn_kind=self_report,
         affect_evidence_margin=0.08,
         affect_integration_margin=0.07,
     )
@@ -2851,6 +2869,43 @@ def test_turn_classification_snapshot_crosses_prompt_worker_boundary():
         argument.arg for argument in prompt_builder.args.args
     }
     assert set(expected).issubset(builder_parameters)
+
+
+def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    names = {
+        node.id for node in ast.walk(stream)
+        if isinstance(node, ast.Name)
+    }
+    assert "_explicit_memory_recall" in names
+    assert "_semantic_explicit_memory_recall" not in names
+    local_profile_router_imports = [
+        alias.asname or alias.name
+        for node in ast.walk(stream)
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "cognition.profile_flow"
+        for alias in node.names
+        if alias.name == "classify_memory_profile_intents"
+    ]
+    assert "classify_memory_profile_intents" not in local_profile_router_imports
+    assert "_classify_recent_source_intents" in local_profile_router_imports
+    semantic_source_calls = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "recent_dialogue_semantic_recall_source_result"
+    ]
+    assert len(semantic_source_calls) == 1
 
 
 def test_architecture_claim_check_is_reported_as_scoped_not_general_validation():

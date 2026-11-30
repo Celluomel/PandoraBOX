@@ -10,11 +10,55 @@ from cognition.profile_flow import (
     classify_profile_fact_scope,
     classify_memory_profile_intent,
     classify_memory_profile_intents,
+    _resolve_memory_profile_centroid_route,
+    _semantic_retrieval_supports_history_route,
     is_explicit_named_profile_query,
     render_explicit_profile_facts,
     should_defer_unmatched_profile_answer_to_llm,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
+
+
+def test_live_memory_recall_margin_routes_french_request_even_without_source():
+    # Captured from Nomic v1.5 after adding natural retrieval examples: the
+    # positive query and source-absent query both route by speech act; source
+    # availability is decided downstream by retrieval.
+    assert _resolve_memory_profile_centroid_route(
+        0.6249, 0.6999, 0.5705,
+    ) == ("history_recall", "history_recall", "memory_profile_centroid_thresholds")
+    assert _resolve_memory_profile_centroid_route(
+        0.6220, 0.6841, 0.6154,
+    ) == ("history_recall", "history_recall", "memory_profile_centroid_thresholds")
+
+
+def test_memory_recall_margin_keeps_general_profile_question_out_of_recall():
+    # Live general-concept control scores general above history, so the
+    # threshold change must not turn a conceptual question into retrieval.
+    assert _resolve_memory_profile_centroid_route(
+        0.6632, 0.6936, 0.7409,
+    ) == ("intent_uncertain", "uncertain", "memory_profile_centroid_thresholds")
+    assert _resolve_memory_profile_centroid_route(
+        0.70, 0.62, 0.55,
+    )[1] == "profile_lookup"
+
+
+def test_confident_semantic_retrieval_act_resolves_history_margin_boundary():
+    retrieval = {"status": "classified", "kind": "retrieval"}
+    # Live Nomic scores for the exact source-absent French prompt: the history
+    # centroid leads profile, but misses the conservative general margin by
+    # 0.0047; the independent retrieval-act centroid is clear.
+    assert _semantic_retrieval_supports_history_route(
+        "uncertain", retrieval, 0.6685, 0.7450, 0.6997,
+    )
+    assert not _semantic_retrieval_supports_history_route(
+        "uncertain", retrieval, 0.66, 0.74, 0.73,
+    )
+    # A conceptual profile question is not a retrieval act and general intent
+    # leads historical recall, so it stays out of the memory route.
+    assert not _semantic_retrieval_supports_history_route(
+        "uncertain", {"status": "uncertain", "kind": "uncertain"},
+        0.6632, 0.7098, 0.7409,
+    )
 
 
 class _ProfileIntentEmbedder:
@@ -39,6 +83,8 @@ class _ProfileIntentEmbedder:
                 "conversation memory", "conversations précédentes", "auparavant dans nos échanges",
                 "previously say", "earlier statement", "préoccupation avais-je exprimée",
                 "précédemment sur le rappel", "rappelle-moi ce que j'avais dit",
+                "three color words", "mots de couleur", "mémoriser",
+                "numéro exact", "detail i asked you to remember",
             )):
                 rows.append([0.0, 1.0, 0.0, 0.0])
             elif "explain conceptually how a user profile" in normalized or \
@@ -49,7 +95,9 @@ class _ProfileIntentEmbedder:
                     "profil se construit à partir de nos échanges" in normalized:
                 rows.append([0.6, 0.6, 0.0, 0.0])
             elif "explain how user profiles are built" in normalized:
-                rows.append([0.6, 0.6, 0.0, 0.0])
+                # This is a topical question, not a retrieval act. Keep its
+                # fixture embedding outside the history/retrieval direction.
+                rows.append([0.0, 0.0, 0.0, 1.0])
             elif "what do you like about your own personality" in normalized:
                 rows.append([1.0, 0.0, -1.0, 0.0])
             else:

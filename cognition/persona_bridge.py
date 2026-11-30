@@ -42,6 +42,7 @@ from cognition.memory_retrieval import (
     is_supported_user_recall_result,
     is_exact_value_recall_query,
     recent_dialogue_recall_source_result,
+    recent_dialogue_semantic_recall_source_result,
     recent_dialogue_message_source_result,
     recent_dialogue_last_question_source_result,
     prior_user_dialogue_messages,
@@ -259,11 +260,22 @@ def _select_affect_self_evidence_route(
     peer_name: str | None,
     affect_integration_selected: bool,
     explicit_memory_recall: bool,
+    semantic_turn_kind: dict[str, Any] | None = None,
     affect_evidence_margin: float = 0.0,
     affect_integration_margin: float = 0.0,
 ) -> bool:
     """Choose evidence or synthesis from semantic margins, not query wording."""
     if not semantic_candidate or peer_name or explicit_memory_recall:
+        return False
+    # This route injects the private affect state and can schedule an extra
+    # semantic review. Require the independent turn-act classifier to agree
+    # that the user is asking for a self-report; semantic topic similarity by
+    # itself also matched unrelated memory/audit instructions in live traffic.
+    if not (
+        isinstance(semantic_turn_kind, dict)
+        and semantic_turn_kind.get("status") == "classified"
+        and str(semantic_turn_kind.get("kind") or "").strip().casefold() == "self_report"
+    ):
         return False
     if affect_integration_selected:
         try:
@@ -4187,6 +4199,7 @@ class PersonaBridge:
                 peer_name=peer_name,
                 affect_integration_selected=_affect_self_integration_query,
                 explicit_memory_recall=_explicit_memory_recall,
+                semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                 affect_evidence_margin=(
                     _prompt_source_provenance_intent.get("affect_self_evidence_margin", 0.0)
                 ),
@@ -5075,6 +5088,45 @@ class PersonaBridge:
                 _recent_recall_result = recent_dialogue_recall_source_result(
                     effective_input, _history_for_anchor,
                 )
+                if _recent_recall_result is None and _explicit_memory_recall:
+                    try:
+                        from utils.shared_embedder import get_quality_embedder
+                        from cognition.profile_flow import (
+                            classify_exact_value_recall_targets,
+                            classify_memory_profile_intents as _classify_recent_source_intents,
+                        )
+                        _recall_embedder = get_quality_embedder()
+                        _recall_target = classify_exact_value_recall_targets(
+                            [effective_input], embedder=_recall_embedder,
+                        )[0]
+                        _exact_value_recall = bool(
+                            _recall_target.get("status") == "classified"
+                            and _recall_target.get("kind") == "exact_value"
+                        )
+                        self._record_turn_stage(
+                            "memory_recall_target_shape",
+                            str(_recall_target.get("kind") or "uncertain"),
+                            output=_recall_target,
+                            consumes=("turn_input",),
+                            turn_id=_audit_turn_id,
+                        )
+                        _recent_recall_result = recent_dialogue_semantic_recall_source_result(
+                            effective_input,
+                            _history_for_anchor,
+                            max_messages=8,
+                            embedder=_recall_embedder,
+                            profile_intent_classifier=lambda texts: (
+                                _classify_recent_source_intents(
+                                    texts, embedder=_recall_embedder,
+                                )
+                            ),
+                            exact_value_recall=_exact_value_recall,
+                        )
+                    except Exception:
+                        logger.debug(
+                            "Semantic recent-dialogue source selection unavailable",
+                            exc_info=True,
+                        )
                 if _recent_recall_result is None:
                     _recent_recall_result = recent_dialogue_message_source_result(
                         effective_input, _history_for_anchor,
@@ -5092,10 +5144,22 @@ class PersonaBridge:
                         "source_ref": _recent_recall_result.get("source_ref"),
                         "source_type": _recent_recall_result.get("source_type"),
                         "status": _recent_recall_result.get("status"),
+                        "selection_method": _recent_recall_result.get("selection_method"),
+                        "semantic_similarity": _recent_recall_result.get("semantic_similarity"),
+                        "candidate_count": _recent_recall_result.get("candidate_count"),
                     },
                     consumes=("conversation_history", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
+            elif (
+                isinstance(_memory_recall_result, dict)
+                and str(_memory_recall_result.get("status") or "").startswith("abstained_")
+            ):
+                # A completed source search with no semantically relevant
+                # user-authored source is already a grounded result. Do not
+                # discard that abstention and ask Gemma to improvise from
+                # neighboring conversation turns.
+                _conversation_recall_delegated = False
             elif not is_supported_user_recall_result(_memory_recall_result):
                 _prior_dialogue_sources = prior_user_dialogue_messages(
                     _history_for_anchor, effective_input, max_messages=8,
@@ -5692,6 +5756,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "source_ref": _memory_recall_result.get("source_ref"),
                     "source_type": _memory_recall_result.get("source_type"),
                     "relevance": _memory_recall_result.get("relevance"),
+                    "semantic_similarity": _memory_recall_result.get("semantic_similarity"),
+                    "selection_method": _memory_recall_result.get("selection_method"),
                     "status": _memory_recall_result.get("status"),
                     "answer_sha256": hashlib.sha256(
                         _deterministic_response.encode("utf-8", errors="replace")
@@ -8873,8 +8939,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 _memory_recall_result = exact_filename_recall_result(user_input, memories)
                 if _memory_recall_result is None:
+                    _recall_embedder = None
+                    if _semantic_explicit_memory_recall:
+                        try:
+                            from utils.shared_embedder import get_quality_embedder
+                            _recall_embedder = get_quality_embedder()
+                        except Exception:
+                            logger.debug(
+                                "Semantic memory source scorer unavailable",
+                                exc_info=True,
+                            )
                     _memory_recall_result = explicit_recall_source_result(
-                        user_input, memories, explicit_intent=_semantic_explicit_memory_recall,
+                        user_input, memories,
+                        explicit_intent=_semantic_explicit_memory_recall,
+                        embedder=_recall_embedder,
                     )
                 if _memory_recall_result is None:
                     _memory_recall_result = explicit_recall_abstention_result(
