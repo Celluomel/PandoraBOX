@@ -403,6 +403,7 @@ class EmotionalStateManager:
         cycle_id: str = "",
         source_event_id: str = "",
         appraisal: Optional[Dict[str, Any]] = None,
+        appraisal_measurement_refs: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Apply a persistent, intensity-scaled affective response to an
         internal event and retain its causal trace for introspection.
@@ -475,6 +476,7 @@ class EmotionalStateManager:
                     cycle_id=cycle_id,
                     source_event_id=source_event_id,
                     timestamp=now,
+                    measurement_refs=appraisal_measurement_refs,
                 )
                 result["learned_affect"] = learned
                 result["learned_channels"] = self._affect_concept_learner.active_channels()

@@ -1879,10 +1879,6 @@ class CognitiveOrganism:
                                 "severity": 1.0 - coherence,
                                 "turn_id": str(turn_id or ""),
                                 "cycle_id": cycle_data.get("cycle_id") if isinstance(cycle_data, dict) else None,
-                                "affect_appraisal": {
-                                    "self_coherence_shift": -min(1.0, max(0.0, 1.0 - coherence)),
-                                    "identity_discrepancy": min(1.0, max(0.0, 1.0 - coherence)),
-                                },
                             }, source="self_concept")
                             self._last_identity_threatened_emit = _now
                     elif isinstance(coherence, (int, float)) and coherence > 0.8:
@@ -1891,10 +1887,6 @@ class CognitiveOrganism:
                             "significance": min(1.0, max(0.0, (coherence - 0.8) / 0.2)),
                             "turn_id": str(turn_id or ""),
                             "cycle_id": cycle_data.get("cycle_id") if isinstance(cycle_data, dict) else None,
-                            "affect_appraisal": {
-                                "self_coherence_shift": min(1.0, max(0.0, (coherence - 0.8) / 0.2)),
-                                "identity_alignment": min(1.0, max(0.0, (coherence - 0.8) / 0.2)),
-                            },
                         }, source="self_concept")
         except Exception:
             pass
@@ -1940,7 +1932,11 @@ class CognitiveOrganism:
                         "cycle_id":    cycle_data.get("cycle_id") if isinstance(cycle_data, dict) else None,
                         "affect_appraisal": {
                             "unexpectedness": min(1.0, max(0.0, result.error_level)),
-                            "activation": min(1.0, max(0.0, result.error_level)),
+                            "prediction_confidence": min(1.0, max(0.0, result.prediction.confidence)),
+                        },
+                        "affect_appraisal_measurement_refs": {
+                            "unexpectedness": "prediction_outcome.error_level",
+                            "prediction_confidence": "prediction.confidence",
                         },
                     }, source="predictive_mind")
         except Exception:

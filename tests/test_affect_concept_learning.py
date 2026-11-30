@@ -11,59 +11,93 @@ from cognition.affect_concept_learning import (
 from cognition.affect_composition import affect_profile_change
 from cognition.emotional_state import EmotionalStateManager
 from cognition.phenomenal_binder import PhenomenalBinder
+from cognition.pressure_system import PressureSystem
 from core.cognitive_event_bus import CognitiveEventBus, SURPRISE_DETECTED, wire_cognitive_bus
 
 
 class AffectConceptLearningTests(unittest.TestCase):
+    def test_pressure_source_emits_distinct_measures_not_duplicated_aliases(self):
+        class Bus:
+            def __init__(self):
+                self.events = []
+
+            def emit(self, event_type, payload, source=""):
+                self.events.append((event_type, dict(payload), source))
+
+        with tempfile.TemporaryDirectory() as folder:
+            organism = type("Organism", (), {})()
+            organism.event_bus = Bus()
+            pressure = PressureSystem(organism, str(Path(folder) / "pressure.json"))
+            pressure.reservoirs["social"].level = 0.8
+            pressure.satiate("social", amount=0.2, turn_id="turn-pressure", cycle_id="cycle-1")
+
+        event_type, payload, _source = organism.event_bus.events[0]
+        appraisal = payload["affect_appraisal"]
+        refs = payload["affect_appraisal_measurement_refs"]
+        self.assertEqual(event_type, "drive_satisfied")
+        self.assertEqual(set(appraisal), set(refs))
+        self.assertEqual(len(set(refs.values())), 2)
+        self.assertEqual(appraisal["drive_pressure_before"], payload["before"])
+        self.assertEqual(appraisal["drive_pressure_reduction"], payload["amount"])
+        self.assertNotEqual(appraisal["drive_pressure_before"], appraisal["drive_pressure_reduction"])
+
     def test_new_channel_requires_repeated_independent_sourced_episodes(self):
         learner = AffectConceptLearner()
-        appraisal = {"goal_progress": 0.7, "tension_reduction": 0.6}
+        appraisal = {"drive_pressure_before": 0.7, "drive_pressure_reduction": 0.2}
+        measurements = {
+            "drive_pressure_before": "pressure_reservoir.level_before",
+            "drive_pressure_reduction": "pressure_reservoir.level_delta",
+        }
 
         first = learner.observe(
             appraisal, source="pressure_system", turn_id="turn-1",
-            source_event_id="event-1", timestamp=100.0,
+            source_event_id="event-1", timestamp=100.0, measurement_refs=measurements,
         )
         self.assertEqual(first["status"], "episode_recorded")
         self.assertEqual(learner.active_channels(), {})
 
         duplicate = learner.observe(
             appraisal, source="pressure_system", turn_id="turn-2",
-            source_event_id="event-1", timestamp=101.0,
+            source_event_id="event-1", timestamp=101.0, measurement_refs=measurements,
         )
         self.assertEqual(duplicate["status"], "duplicate_episode")
         self.assertEqual(learner.concepts[first["concept_id"]]["episodes"], 1)
 
         second = learner.observe(
             appraisal, source="pressure_system", turn_id="turn-2",
-            source_event_id="event-2", timestamp=102.0,
+            source_event_id="event-2", timestamp=102.0, measurement_refs=measurements,
         )
         self.assertEqual(second["status"], "episode_recorded")
         third = learner.observe(
             appraisal, source="pressure_system", turn_id="turn-3",
-            source_event_id="event-3", timestamp=103.0,
+            source_event_id="event-3", timestamp=103.0, measurement_refs=measurements,
         )
         self.assertEqual(third["status"], "channel_learned")
         channel = learner.active_channels()[first["concept_id"]]
         self.assertEqual(channel["status"], "consolidated")
         self.assertEqual(channel["episodes"], 3)
         self.assertEqual(channel["dimensions"], appraisal)
+        self.assertEqual(channel["measurement_refs"], measurements)
+        self.assertEqual(len(channel["episode_ledger"]), 3)
         self.assertIn("pattern_strength", channel)
         self.assertNotIn("value", channel)
 
     def test_contradictory_appraisal_forms_separate_provisional_pattern(self):
         learner = AffectConceptLearner()
-        positive = {"self_coherence_shift": 0.8, "identity_alignment": 0.8}
-        negative = {"self_coherence_shift": -0.8, "identity_discrepancy": 0.8}
+        positive = {"coherence_level": 0.8, "measured_alignment": 0.8}
+        negative = {"coherence_level": 0.2, "measured_alignment": 0.1}
+        measurements = {"coherence_level": "self_model.coherence", "measured_alignment": "self_model.alignment"}
         stable_id = None
         for index in range(3):
             result = learner.observe(
                 positive, source="self_concept", turn_id=f"turn-{index}",
                 source_event_id=f"positive-{index}", timestamp=200.0 + index,
+                measurement_refs=measurements,
             )
             stable_id = result["concept_id"]
         correction = learner.observe(
             negative, source="self_concept", turn_id="turn-negative",
-            source_event_id="negative-1", timestamp=204.0,
+            source_event_id="negative-1", timestamp=204.0, measurement_refs=measurements,
         )
         self.assertNotEqual(correction["concept_id"], stable_id)
         self.assertEqual(correction["concept_status"], "provisional")
@@ -80,6 +114,13 @@ class AffectConceptLearningTests(unittest.TestCase):
             {"a": 0.2, "b": 0.3}, source="test", source_event_id="event-2",
         )
         self.assertEqual(result["status"], "missing_provenance")
+        self.assertEqual(learner.concepts, {})
+
+        result = learner.observe(
+            {"a": 0.2, "b": 0.3}, source="test", turn_id="turn-1",
+            source_event_id="event-3", measurement_refs={"a": "same", "b": "same"},
+        )
+        self.assertEqual(result["status"], "insufficient_independent_measurements")
         self.assertEqual(learner.concepts, {})
 
     def test_malformed_persisted_candidate_does_not_break_base_affect_loading(self):
@@ -100,18 +141,51 @@ class AffectConceptLearningTests(unittest.TestCase):
         self.assertEqual(learner.concepts["affect_0001"]["episodes"], 1)
         self.assertEqual(learner.concepts["affect_0001"]["contexts"], [])
         self.assertEqual(learner.concepts["affect_0001"]["pattern_strength"], 0.0)
+        self.assertEqual(learner.concepts["affect_0001"]["status"], "needs_revalidation")
+        self.assertEqual(learner.active_channels(), {})
+
+    def test_persisted_episode_ledger_is_bounded_to_numeric_provenance(self):
+        refs = {"before": "state.before", "change": "state.change"}
+        learner = AffectConceptLearner({
+            "concepts": {
+                "affect_0008": {
+                    "centroid": {"before": 0.8, "change": 0.2},
+                    "episodes": 3,
+                    "contexts": ["cycle-1", "cycle-2"],
+                    "sources": ["test"],
+                    "episode_ids": ["event-1"],
+                    "measurement_refs": refs,
+                    "episode_ledger": [{
+                        "event_id": "event-1", "turn_id": "turn-1", "cycle_id": "cycle-1",
+                        "source": "test", "timestamp": 1.0,
+                        "vector": {"before": 0.8, "change": 0.2},
+                        "measurement_refs": refs, "free_text": "must not persist",
+                    }],
+                    "pattern_strength": 0.5, "status": "consolidated",
+                }
+            }
+        })
+        stored = learner.snapshot()["concepts"]["affect_0008"]
+        self.assertEqual(stored["status"], "consolidated")
+        self.assertNotIn("free_text", stored["episode_ledger"][0])
+        self.assertEqual(stored["episode_ledger"][0]["measurement_refs"], refs)
 
     def test_learned_channel_is_exposed_to_self_model_and_survives_reload(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "affect.json"
             manager = EmotionalStateManager(str(path))
-            appraisal = {"unexpectedness": 0.8, "activation": 0.75}
+            appraisal = {"unexpectedness": 0.8, "prediction_confidence": 0.75}
+            measurements = {
+                "unexpectedness": "prediction_outcome.error_level",
+                "prediction_confidence": "prediction.confidence",
+            }
             results = []
             for index in range(3):
                 results.append(manager.update_from_cognitive_event(
                     "surprise_detected", intensity=0.7, source="predictive_mind",
                     turn_id=f"turn-{index + 1}", cycle_id=f"cycle-{index + 1}",
                     source_event_id=f"event-{index + 1}", appraisal=appraisal,
+                    appraisal_measurement_refs=measurements,
                 ))
             concept_id = results[-1]["learned_affect"]["concept_id"]
             self.assertEqual(results[-1]["learned_affect"]["status"], "channel_learned")
@@ -120,7 +194,14 @@ class AffectConceptLearningTests(unittest.TestCase):
             self.assertNotIn(concept_id, snapshot["channels"])
             self.assertIn(concept_id, snapshot["learned_channels"])
             self.assertEqual(
-                snapshot["learned_channels"][concept_id]["dimensions"], appraisal
+                    snapshot["learned_channels"][concept_id]["dimensions"], appraisal
+            )
+            self.assertEqual(
+                len(snapshot["learned_channels"][concept_id]["episode_ledger"]), 3
+            )
+            self.assertEqual(
+                snapshot["learned_channels"][concept_id]["episode_ledger"][-1]["event_id"],
+                "event-3",
             )
 
             stored = json.loads(path.read_text(encoding="utf-8"))
@@ -154,7 +235,11 @@ class AffectConceptLearningTests(unittest.TestCase):
                     "error_level": 0.8,
                     "turn_id": f"turn-{index + 1}",
                     "cycle_id": f"cycle-{index + 1}",
-                    "affect_appraisal": {"unexpectedness": 0.8, "activation": 0.7},
+                    "affect_appraisal": {"unexpectedness": 0.8, "prediction_confidence": 0.7},
+                    "affect_appraisal_measurement_refs": {
+                        "unexpectedness": "prediction_outcome.error_level",
+                        "prediction_confidence": "prediction.confidence",
+                    },
                 }, source="predictive_mind")
                 outcomes.append(bus.recent(1)[0].payload["affect_outcome"])
             self.assertEqual(outcomes[-1]["learned_affect"]["status"], "channel_learned")

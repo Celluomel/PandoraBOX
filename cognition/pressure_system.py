@@ -334,8 +334,12 @@ class PressureSystem:
                         # These are outcome measures from this reservoir update,
                         # not an inferred emotion or interpretation of prose.
                         "affect_appraisal": {
-                            "goal_progress": round(min(1.0, max(0.0, before - after)), 4),
-                            "tension_reduction": round(min(1.0, max(0.0, before - after)), 4),
+                            "drive_pressure_before": round(min(1.0, max(0.0, before)), 4),
+                            "drive_pressure_reduction": round(min(1.0, max(0.0, before - after)), 4),
+                        },
+                        "affect_appraisal_measurement_refs": {
+                            "drive_pressure_before": "pressure_reservoir.level_before",
+                            "drive_pressure_reduction": "pressure_reservoir.level_delta",
                         },
                     }
                     bus.emit(DRIVE_SATISFIED, payload, source="pressure_system")
