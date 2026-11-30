@@ -55,6 +55,7 @@ import logging
 import hashlib
 import json
 import copy
+import math
 import time
 from pathlib import Path
 from typing import Optional, Any, Dict
@@ -240,16 +241,17 @@ def _global_workspace_uncertainty_fragment(workspace_state: Any) -> str:
     # When even distinct question text cannot fit, preserve every origin and
     # record count in the prompt. Questions and exact refs remain recoverable
     # from the canonical ledger; no record is resolved or discarded.
-    origin_counts = " | ".join(
-        f"{source}/{module}×{sum(max(1, len(refs)) for refs in questions.values())}"
-        for (source, module), questions in grouped_sources.items()
-    )
-    return (
-        f"[Open Workspace uncertainty: {len(open_sources)} independent records, "
-        f"{question_group_count} questions, {len(grouped_sources)} origins; "
-        "all remain open. Question text and exact refs remain in the canonical ledger and turn receipt.]\n"
+    origin_counts = _compact_workspace_origin_counts(grouped_sources)
+    compact_summary = (
+        f"[Open uncertainty {len(open_sources)} records/{question_group_count} questions/"
+        f"{len(grouped_sources)} origins; all open; question text and refs in canonical ledger.]\n"
         "Origins: " + origin_counts
     )
+    # Keep the shared source map within the category cap even when source names
+    # repeat a module or namespace. If unusually many distinct origins remain,
+    # do not silently slice the list: the existing ledger remains authoritative
+    # and the full inventory stays available through its factual read path.
+    return compact_summary
 
 
 def _compress_workspace_source_refs(refs: list[str]) -> str:
@@ -281,6 +283,88 @@ def _common_workspace_text_prefix(values: list[str]) -> str:
     return prefix
 
 
+def _compact_workspace_origin_counts(
+    grouped_sources: dict[tuple[str, str], dict[str, list[str]]],
+) -> str:
+    """Encode every uncertainty origin once, factoring repeated module/prefix labels."""
+    by_module: dict[str, list[tuple[str, int]]] = {}
+    for (source_type, module), questions in grouped_sources.items():
+        count = sum(max(1, len(refs)) for refs in questions.values())
+        by_module.setdefault(module, []).append((source_type, count))
+
+    rendered_modules: list[str] = []
+    for module, entries in sorted(by_module.items()):
+        entries.sort(key=lambda item: item[0])
+        labels = [source for source, _ in entries]
+        prefix = _common_workspace_text_prefix(labels)
+        if len(entries) > 1 and len(prefix) >= 8:
+            source_list = prefix + "{" + ",".join(
+                f"{source[len(prefix):]}×{count}" for source, count in entries
+            ) + "}"
+        else:
+            source_list = ",".join(
+                f"{source}×{count}" for source, count in entries
+            )
+        rendered_modules.append(f"{module}:{source_list}")
+    return ";".join(rendered_modules)
+
+
+def _workspace_value_glance(value: Any, *, depth: int = 0) -> str:
+    """Give the prompt a bounded, language-neutral structural view of a value."""
+    if value is None or isinstance(value, (bool, int)):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, float):
+        return str(value) if math.isfinite(value) else "nonfinite-number"
+    if isinstance(value, str):
+        compact = " ".join(value.split())
+        if len(compact) > 84:
+            compact = compact[:80].rstrip() + "…"
+        return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, dict):
+        if depth >= 1:
+            return f"object[{len(value)} fields]"
+        parts = [
+            f"{str(key)[:48]}={_workspace_value_glance(item, depth=depth + 1)}"
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))[:3]
+        ]
+        if len(value) > len(parts):
+            parts.append(f"+{len(value) - len(parts)} fields")
+        return "{" + ",".join(parts) + "}"
+    if isinstance(value, (list, tuple, set)):
+        items = list(value)
+        if not items:
+            return "list[0]"
+        samples = ",".join(
+            _workspace_value_glance(item, depth=depth + 1)
+            for item in items[:2]
+        )
+        suffix = f",+{len(items) - 2}" if len(items) > 2 else ""
+        return f"list[{len(items)};{samples}{suffix}]"
+    return f"{type(value).__name__}"
+
+
+def _workspace_context_payload(
+    context_by_source: dict[str, Any], *, include_values: bool,
+) -> str:
+    """Render all source and top-level field names without copying raw payloads."""
+    rows: list[dict[str, Any]] = []
+    for source, fields in sorted(context_by_source.items(), key=lambda pair: str(pair[0])):
+        if not isinstance(fields, dict):
+            continue
+        rendered_fields: dict[str, str] = {}
+        for field_name, value in sorted(fields.items(), key=lambda pair: str(pair[0])):
+            if include_values:
+                rendered_fields[str(field_name)] = _workspace_value_glance(value)
+            else:
+                rendered_fields[str(field_name)] = (
+                    f"{type(value).__name__}[{len(value)}]"
+                    if isinstance(value, (dict, list, tuple, set))
+                    else type(value).__name__
+                )
+        rows.append({"source": str(source), "fields": rendered_fields})
+    return json.dumps(rows, ensure_ascii=False, separators=(",", ":")) if rows else ""
+
+
 def _global_workspace_prompt_fragment(
     workspace_state: Any, *, published_focus: str | None = None,
     include_uncertainties: bool = True,
@@ -308,20 +392,16 @@ def _global_workspace_prompt_fragment(
     fragment = f"[Global workspace] focus: {focus or 'unset'}"
     if uncertainty_fragment:
         fragment += "\n" + uncertainty_fragment
-    if isinstance(context_by_source, dict) and context_by_source:
-        import json
-        source_rows = [
-            {"source": str(source), "contribution": contribution}
-            for source, contribution in sorted(
-                context_by_source.items(), key=lambda pair: str(pair[0])
-            )
-            if isinstance(contribution, dict)
-        ]
-        if source_rows:
-            fragment += "\n[Workspace contributions by source; preserve distinct origins] "
-            fragment += json.dumps(
-                source_rows, ensure_ascii=False, default=str, separators=(",", ":")
-            )
+    context_payload = (
+        _workspace_context_payload(context_by_source, include_values=True)
+        if isinstance(context_by_source, dict) and context_by_source else ""
+    )
+    context_marker = (
+        "[Workspace contributions by source; preserve distinct origins; "
+        "values are bounded structural summaries] "
+    )
+    if context_payload:
+        fragment += "\n" + context_marker + context_payload
     alternatives = ", ".join(
         item.get("label", item.get("name", "?"))
         for item in hypotheses[1:3]
@@ -336,19 +416,56 @@ def _global_workspace_prompt_fragment(
     )
     if policy_bits:
         fragment += f" | executive policy: {policy_bits}"
+
+    hint_fragment = ""
     try:
         winner = hypotheses[0] if hypotheses else None
         hint = (winner or {}).get("prompt_hint") if isinstance(winner, dict) else None
         winner_name = ((winner or {}).get("name") or (winner or {}).get("label")) if isinstance(winner, dict) else None
         if hint and winner_name == focus:
-            fragment += f"\n[What this means right now] {hint}"
+            hint_fragment = f"\n[What this means right now] {hint}"
+            fragment += hint_fragment
     except Exception:
         pass
+
+    # PromptContextBudget drops an entry atomically when it exceeds its
+    # category or total cap. Raw source payloads used to reach tens of
+    # thousands of estimated tokens, which meant the entire Workspace entry
+    # disappeared. Compact the values while preserving every source and field
+    # name, then fall back to value types/counts if needed.
+    try:
+        from cognition.prompt_context_budget import CATEGORY_BUDGETS, CHARS_PER_TOKEN
+        workspace_cap = CATEGORY_BUDGETS.get("global_workspace_context", (220, 4))[0]
+        max_chars = max(220, int(workspace_cap * CHARS_PER_TOKEN) - 24)
+    except Exception:
+        max_chars = 576
+    if len(fragment) > max_chars and context_payload:
+        compact_payload = _workspace_context_payload(context_by_source, include_values=False)
+        uncertainty_prefix = f"\n{uncertainty_fragment}" if uncertainty_fragment else ""
+        fragment = (
+            f"[Global workspace] focus: {focus or 'unset'}"
+            f"{uncertainty_prefix}\n{context_marker}{compact_payload}"
+        )
+        if len(fragment) > max_chars:
+            # Keep source and field names intact; discard lower-priority
+            # hypotheses/policy text before making the shared projection opaque.
+            field_inventory = ";".join(
+                f"{str(source)}:{{{','.join(str(key) for key in sorted(fields, key=str))}}}"
+                for source, fields in sorted(context_by_source.items(), key=lambda pair: str(pair[0]))
+                if isinstance(fields, dict)
+            )
+            fragment = (
+                f"[Global workspace] focus: {focus or 'unset'}"
+                f"{uncertainty_prefix}\n{context_marker}{field_inventory}"
+            )
+        if hint_fragment and len(fragment) + len(hint_fragment) <= max_chars:
+            fragment += hint_fragment
     return fragment
 
 
 def _workspace_context_contribution_receipt(
     context_by_source: Any, prompt_text: str, selection: dict[str, Any],
+    expected_fragment: str = "",
 ) -> dict[str, Any]:
     """Attribute prompt inclusion to the exact source-scoped snapshot used."""
     source_map = context_by_source if isinstance(context_by_source, dict) else {}
@@ -362,10 +479,17 @@ def _workspace_context_contribution_receipt(
         if isinstance(fields, dict) and fields
     }
     text = str(prompt_text or "")
-    marker_present = "[Workspace contributions by source; preserve distinct origins]" in text
+    marker_present = "[Workspace contributions by source; preserve distinct origins;" in text
+    exact_fragment_present = bool(expected_fragment and expected_fragment in text)
+    fields_present = all(
+        str(field) in text
+        for fields in field_map.values() for field in fields
+    )
     included = bool(
         selection.get("selected") and marker_present
         and all(name in text for name in names)
+        and fields_present
+        and (exact_fragment_present if expected_fragment else True)
     )
     return {
         "stage": "global_workspace_context_contributions",
@@ -374,6 +498,11 @@ def _workspace_context_contribution_receipt(
         "context_source_names": names,
         "context_source_fields": field_map,
         "context_contributions_included": included,
+        "context_fields_included": bool(included and fields_present),
+        "context_projection_fingerprint": (
+            hashlib.sha256(expected_fragment.encode("utf-8", errors="replace")).hexdigest()
+            if expected_fragment else ""
+        ),
         "budget_reason": selection.get("reason"),
         "budget_tokens": _safe_profile_count(selection.get("tokens")),
     }
@@ -956,6 +1085,8 @@ class CognitiveOrganism:
         # while the canonical workspace snapshot supplies recent source records.
         # Do not synchronously recompute the attention/arbitration chain here.
         _workspace_context_by_source: dict[str, dict[str, Any]] = {}
+        _gw_frag = ""
+        _published_focus = None
         try:
             _ws_state = _workspace_state_for_prompt(self)
             if _ws_state is not None:
@@ -973,7 +1104,7 @@ class CognitiveOrganism:
                     include_uncertainties=False,
                 )
                 if _gw_frag:
-                    budget.add("cognitive_pressure", "global_workspace", _gw_frag)
+                    budget.add("global_workspace_context", "global_workspace", _gw_frag)
                 _uncertainty_frag = _global_workspace_uncertainty_fragment(_ws_state)
                 if _uncertainty_frag:
                     budget.add(
@@ -1370,10 +1501,10 @@ class CognitiveOrganism:
         budget.save()
         if source_receipts is not None:
             _workspace_selection = budget.selection_receipt(
-                "cognitive_pressure", "global_workspace",
+                "global_workspace_context", "global_workspace",
             )
             source_receipts.append(_workspace_context_contribution_receipt(
-                _workspace_context_by_source, result, _workspace_selection,
+                _workspace_context_by_source, result, _workspace_selection, _gw_frag,
             ))
             workspace_selection = budget.selection_receipt(
                 "epistemic_context", "global_workspace_uncertainty",

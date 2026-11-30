@@ -36,21 +36,25 @@ What this module does
 
 Token budget (conservative — real tokenisation is ~4 chars/token):
 
-    Category            Budget (tokens)   Priority
-    ─────────────────────────────────────────────
-    self_evidence       120               1  (verified claims and epistemic contract)
-    self_state          180               2  (φ, coherence, experiential state)
-    user_model           60               2  (compact inferred interaction model)
-    identity            200               3  (narrative arc, values)
-    cognitive_pressure  100               4  (tensions, energy, homeostasis)
-    attention           80                5  (attention + curiosity)
-    memory_active       150               6  (inner monologue)
-    skills              120               7  (relevant competencies)
-    preferences         80                8  (stable orientations)
-    experimentation     100               9  (active experiment)
-    meta_systems        120              10  (audit, immune, ripple, ethics)
-    ─────────────────────────────────────────────
-    TOTAL HARD CAP      900               (≈ 3600 chars / ~720 words)
+    Category                    Budget (tokens)   Priority
+    ──────────────────────────────────────────────────────
+    factual_telemetry           480               0
+    epistemic_context           240               1  (source-aware open uncertainties)
+    self_evidence               120               1
+    self_correction             120               1
+    self_state                  180               2
+    user_model                   60               2
+    identity                    200               3
+    cognitive_pressure          160               4  (energy and arbitration)
+    global_workspace_context    220               4  (bounded source/field projection)
+    attention                    80               5
+    memory_active               150               6
+    skills                      120               7
+    preferences                  80               8
+    experimentation             100               9
+    meta_systems                120              10
+    ──────────────────────────────────────────────────────
+    TOTAL HARD CAP              900               (≈ 3600 chars / ~720 words)
 
 Usage (in _build_prompt_additions):
     budget = PromptContextBudget()
@@ -99,10 +103,13 @@ CATEGORY_BUDGETS: Dict[str, Tuple[int, int]] = {
     # displaced by unrelated telemetry.
     "self_correction":    (120, 1),
     "identity":           (200, 3),
-    # The former cap routinely discarded arbitration after energy had taken
-    # its share. Keep decision, workspace, and energy hand-offs eligible while
-    # the global 900-token ceiling still bounds total prompt growth.
+    # Keep decision and energy hand-offs eligible without letting them consume
+    # the independent Global Workspace source/field slot below.
     "cognitive_pressure": (160, 4),
+    # Keep the shared source/field projection independent from energy and
+    # arbitration. Its values are structurally compacted before admission;
+    # the 900-token global cap still limits combined prompt growth.
+    "global_workspace_context": (220, 4),
     "attention":          (80,  5),
     "memory_active":      (150, 6),
     "skills":             (120, 7),

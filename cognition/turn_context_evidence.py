@@ -544,6 +544,10 @@ def audit_safe_turn_summary(
             "context_source_names": context_names,
             "context_source_fields": context_fields,
             "context_contributions_included": bool(value.get("context_contributions_included")),
+            "context_fields_included": bool(value.get("context_fields_included")),
+            "context_projection_fingerprint": re.sub(
+                r"[^A-Fa-f0-9]", "", str(value.get("context_projection_fingerprint") or "")
+            )[:64],
             "open_uncertainty_source_count": source_count,
             "uncertainty_synthesis_included": bool(
                 value.get("uncertainty_synthesis_included")

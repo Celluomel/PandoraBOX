@@ -820,6 +820,54 @@ def _should_schedule_semantic_review_post_response(
     )
 
 
+def _body_current_observation_answer_contract(evidence: str) -> str:
+    """Build the single protected evidence block for a current Body report."""
+    from cognition.body_sensor_scope import (
+        current_body_reasoning_contract,
+        current_sensor_reasoning_contract,
+    )
+
+    return (
+        "CURRENT BODY OBSERVATION ANSWER CONTRACT\n"
+        "Answer the user's current request from the timestamped Body records below. "
+        "For a broad request, summarize every relevant fresh sensor, perception, runtime, and power category "
+        "in compact bullets (target at most 180 words); "
+        "for a named subsystem, answer only that subsystem. State measured values with their units, source, "
+        "and age when supplied. Separate measurements from inference, and do not write a closing summary "
+        "that contradicts or overstates the listed measurements. Do not combine separately sampled records "
+        "as one simultaneous state unless their timestamps or frame IDs establish synchronization. "
+        "Do not substitute hardware inventory, historical conversation, or a generic statement that the "
+        "Body is operational for current observations. Omit unrelated categories.\n"
+        + current_body_reasoning_contract()
+        + "\n"
+        + current_sensor_reasoning_contract()
+        + "\n\nTIMESTAMPED BODY EVIDENCE\n"
+        + str(evidence or "")
+    )
+
+
+def _current_observation_output_budget(
+    current_observation: bool, configured_tokens: int,
+    explicit_override: int | None = None,
+) -> int:
+    """Reserve enough single-call output for a concise, complete live snapshot.
+
+    The normal concise budget remains unchanged for all other conversation
+    turns. Current-observation turns can contain several independent sensor
+    channels and may also consume provider tokens on private reasoning.
+    """
+    try:
+        configured = max(64, min(4096, int(
+            explicit_override if explicit_override is not None else configured_tokens
+        )))
+    except (TypeError, ValueError, OverflowError):
+        configured = 2048
+    return (
+        max(configured, 3072)
+        if current_observation and explicit_override is None else configured
+    )
+
+
 def _runtime_execution_evidence_snapshot(trace: Any) -> dict[str, Any]:
     """Build a bounded, turn-specific snapshot for deterministic trace reports."""
     trace = trace if isinstance(trace, dict) else {}
@@ -944,10 +992,18 @@ def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> d
         if isinstance(fields, dict) and fields
     }
     prompt_text = str(prompt_block or "")
-    context_marker_present = "[Workspace contributions by source; preserve distinct origins]" in prompt_text
+    context_marker_present = "[Workspace contributions by source; preserve distinct origins;" in prompt_text
+    context_fields_included = bool(
+        context_marker_present
+        and all(
+            json.dumps(field, ensure_ascii=False)[1:-1] in prompt_text
+            for fields in context_fields.values() for field in fields
+        )
+    )
     context_contributions_included = bool(
         context_sources and context_marker_present
         and all(json.dumps(source, ensure_ascii=False)[1:-1] in prompt_text for source in context_sources)
+        and context_fields_included
     )
     return {
         "open_uncertainty_source_count": len(records),
@@ -966,6 +1022,7 @@ def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> d
         "context_source_names": context_sources,
         "context_source_fields": context_fields,
         "context_contributions_included": context_contributions_included,
+        "context_fields_included": context_fields_included,
     }
 
 
@@ -6917,18 +6974,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _body_current_observation_turn = bool(
                     _body_prompt_context.get("current_observation")
                 )
+                _observation_output_budget = _current_observation_output_budget(
+                    _body_current_observation_turn, _max_tokens,
+                    max_tokens_override,
+                )
+                if _observation_output_budget != _max_tokens:
+                    _max_tokens = _observation_output_budget
+                    generation_controls_for_recovery["max_tokens"] = _max_tokens
                 _body_context = str(_body_prompt_context.get("evidence") or "")
                 _body_sensor_scope = _body_prompt_context.get("scope") or {}
                 if _body_current_observation_turn and _body_context:
-                    _body_protected_prompt = (
-                        "CURRENT BODY OBSERVATION ANSWER CONTRACT\n"
-                        "Answer the user's current request as a report of observations, not as an instruction to act. "
-                        "Use the timestamped Body records below as the source for current Body data. "
-                        "For a named sensor, report that sensor's available readings; for a broad request, summarize each available fresh sensor, perception, runtime, and power category. "
-                        "State values directly with their units, source, and age; distinguish unavailable readings from zero and stale readings from live ones. "
-                        "Never narrate a person or robot traveling to a sensor, or claim an action occurred. "
-                        "Do not replace measurements with hardware inventory, historical conversation, or a generic statement that the Body is operational.\n"
-                        + _body_context
+                    _body_protected_prompt = _body_current_observation_answer_contract(
+                        _body_context,
                     )
                     _protected_prompt_sections.append(_body_protected_prompt)
                 if _architecture_context_query:
@@ -10122,6 +10179,7 @@ Memory honesty — two distinct cases:
                 body_observations=_body_observations,
                 body_sensor_scope=_body_sensor_scope,
                 body_observation_intent=_body_observation_intent,
+                defer_body_context_to_protected_tail=_body_current_observation_turn,
             )
 
             system_prompt = self._append_cognitive_prompt_context(
@@ -10326,7 +10384,7 @@ Memory honesty — two distinct cases:
             # The main Body block may have been clipped by the context cap;
             # this compact tail preserves its latest facts without a question
             # classifier or situation-specific keyword list.
-            if _body_context:
+            if _body_context and not _body_current_observation_turn:
                 system_prompt += (
                     "\n\n━━ FINAL BODY GROUNDING ━━\n"
                     "For physical self-report, use only the timestamped Body evidence below. "
@@ -10821,6 +10879,7 @@ Memory honesty — two distinct cases:
         user_input: str = "", body_observations: list[dict[str, Any]] | None = None,
         body_sensor_scope: dict[str, Any] | None = None,
         body_observation_intent: dict[str, Any] | None = None,
+        defer_body_context_to_protected_tail: bool = False,
     ) -> tuple[str, str, str]:
         """Add live camera/Body evidence only to the human-facing turn scope.
 
@@ -10909,19 +10968,23 @@ Memory honesty — two distinct cases:
             "PC camera from the robot's Body camera. If Body data is missing, stale, or "
             "unavailable, say so plainly and do not invent a scene, pose, movement, or connection."
         )
-        system_prompt += (
-            "\n\n━━ BODY DEVELOPMENT EVIDENCE ━━\n"
-            "When discussing Body development, separate verified current capabilities from proposed work. "
-            "Do not say a plan was executed, a feature exists, a sensor fusion result is validated, or an object has a metric position unless current telemetry or a recorded result proves it. "
-            "Treat each measurement as evidence only for the source, target, place, and time it explicitly describes. "
-            "Do not assign a sensor reading to a named object, person, or event unless the observations provide an explicit association; numerical similarity or proximity alone is not an association. "
-            "A single camera can support approximate metric distance through calibrated monocular MiDaS depth; stereo vision is not required. "
-            "For detected objects, use the timestamp-matched YOLOX box and its calibrated MiDaS estimate, preserving its camera-relative coordinate frame. A synchronized radar association supplies a metric range only for the explicitly matched person detection; never transfer the radar person's range or scale correction to the TV or another box. Other objects use the MiDaS metric fit and its own validation state. "
-            "When person-to-object geometry is supplied, report it as approximate scene geometry. A raw MiDaS map being unavailable on one request is a data-acquisition gap, not proof that monocular distance estimation is impossible. "
-            "Radar tracks are targets, not semantic human classifications; describe a target as a person only when a synchronized camera association supports that label. Never use an unrelated ultrasonic echo as the distance of a named camera object. "
-            "For estimates, retain their timestamp, frame, provenance, confidence, validation range, and uncertainty when supplied. Frame suggestions as recommendations, not completed changes. "
-            "The Brain's existing goal/action planning chain can identify a destination, preserve the user's objective, derive ordered steps and required capabilities, and validate a draft against a timestamped Body snapshot. Report that analysis as a plan and its validation scope; never treat planner feasibility, a proposed method, approval, command delivery, or controller acknowledgement as physical execution. A physical action is complete only when a correlated command result and fresh, non-simulated post-action evidence confirm its effect. If the Body's hardware inventory says an actuator is absent, treat the corresponding physical action as unavailable even if the simulator or planner supports it."
-        )
+        if not (
+            isinstance(body_observation_intent, dict)
+            and body_observation_intent.get("route") is True
+        ):
+            system_prompt += (
+                "\n\n━━ BODY DEVELOPMENT EVIDENCE ━━\n"
+                "When discussing Body development, separate verified current capabilities from proposed work. "
+                "Do not say a plan was executed, a feature exists, a sensor fusion result is validated, or an object has a metric position unless current telemetry or a recorded result proves it. "
+                "Treat each measurement as evidence only for the source, target, place, and time it explicitly describes. "
+                "Do not assign a sensor reading to a named object, person, or event unless the observations provide an explicit association; numerical similarity or proximity alone is not an association. "
+                "A single camera can support approximate metric distance through calibrated monocular MiDaS depth; stereo vision is not required. "
+                "For detected objects, use the timestamp-matched YOLOX box and its calibrated MiDaS estimate, preserving its camera-relative coordinate frame. A synchronized radar association supplies a metric range only for the explicitly matched person detection; never transfer the radar person's range or scale correction to the TV or another box. Other objects use the MiDaS metric fit and its own validation state. "
+                "When person-to-object geometry is supplied, report it as approximate scene geometry. A raw MiDaS map being unavailable on one request is a data-acquisition gap, not proof that monocular distance estimation is impossible. "
+                "Radar tracks are targets, not semantic human classifications; describe a target as a person only when a synchronized camera association supports that label. Never use an unrelated ultrasonic echo as the distance of a named camera object. "
+                "For estimates, retain their timestamp, frame, provenance, confidence, validation range, and uncertainty when supplied. Frame suggestions as recommendations, not completed changes. "
+                "The Brain's existing goal/action planning chain can identify a destination, preserve the user's objective, derive ordered steps and required capabilities, and validate a draft against a timestamped Body snapshot. Report that analysis as a plan and its validation scope; never treat planner feasibility, a proposed method, approval, command delivery, or controller acknowledgement as physical execution. A physical action is complete only when a correlated command result and fresh, non-simulated post-action evidence confirm its effect. If the Body's hardware inventory says an actuator is absent, treat the corresponding physical action as unavailable even if the simulator or planner supports it."
+            )
         body_context = ""
         body = None
         resolved_body_observations: list[dict[str, Any]] = (
@@ -10984,7 +11047,7 @@ Memory honesty — two distinct cases:
                         body_context_failure_phase = "read_body_brain_context"
                         context_fn = getattr(body, "context_for_brain", None)
                         body_context = context_fn() if callable(context_fn) else ""
-            if body_context:
+            if body_context and not defer_body_context_to_protected_tail:
                 body_context_failure_phase = "append_body_prompt"
                 system_prompt += (
                     "\n\n━━ CURRENT BODY OBSERVATIONS ━━\n"

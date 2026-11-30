@@ -166,7 +166,7 @@ class PromptContextInfluenceTests(unittest.TestCase):
             budget.add("self_state", "temporal_frame", "[Current temporal context]")
             budget.add("cognitive_pressure", "energy", "[Energy: 78/100]")
             budget.add("cognitive_pressure", "arbitration", arbitration)
-            budget.add("cognitive_pressure", "global_workspace", "[Workspace focus and alternatives]")
+            budget.add("global_workspace_context", "global_workspace", "[Workspace focus and alternatives]")
             budget.add("attention", "attention", "[Attention focus]")
             budget.add("attention", "curiosity", "[Current interests]")
             budget.add("attention", "attention_focus", "[Primary and secondary cognitive focus]")

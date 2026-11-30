@@ -19,7 +19,7 @@ from cognition.persona_bridge import (
     _workspace_prompt_uncertainty_receipt,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
-from cognition.prompt_context_budget import PromptContextBudget
+from cognition.prompt_context_budget import CATEGORY_BUDGETS, PromptContextBudget
 from core.cognitive_event_bus import (
     CognitiveEventBus,
     CONTRADICTION_DETECTED,
@@ -389,8 +389,8 @@ def test_workspace_prompt_exposes_context_contributions_with_each_origin():
     assert "Workspace contributions by source" in fragment
     assert '"source":"vision"' in fragment
     assert '"source":"radar"' in fragment
-    assert '"label":"chair"' in fragment
-    assert '"range_m":1.8' in fragment
+    assert 'label=\\"chair\\"' in fragment
+    assert "range_m=1.8" in fragment
     receipt = _workspace_prompt_uncertainty_receipt(
         SimpleNamespace(workspace=workspace), fragment,
     )
@@ -400,6 +400,47 @@ def test_workspace_prompt_exposes_context_contributions_with_each_origin():
         "vision": ["nearest_object"],
     }
     assert receipt["context_contributions_included"] is True
+    assert receipt["context_fields_included"] is True
+
+
+def test_large_workspace_context_is_compacted_but_keeps_all_sources_and_fields():
+    workspace = GlobalWorkspace()
+    workspace.update_state(
+        "body_perception",
+        context={
+            "observations": [
+                {"sample": f"fresh sensor record {index} " + ("x" * 180)}
+                for index in range(500)
+            ],
+            "frame_id": "frame-current-42",
+        },
+    )
+    workspace.update_state(
+        "world_model",
+        context={"nearest_object": {"label": "chair", "range_m": 1.8}},
+    )
+    state = workspace.get_state()
+    fragment = _global_workspace_prompt_fragment(state)
+    budget = PromptContextBudget(path="unused-test-workspace-context.json")
+    budget.add("global_workspace_context", "global_workspace", fragment)
+    assembled = budget.assemble()
+    selection = budget.selection_receipt(
+        "global_workspace_context", "global_workspace",
+    )
+    receipt = _workspace_context_contribution_receipt(
+        state.context_by_source, assembled, selection, fragment,
+    )
+
+    assert len(fragment) <= 220 * 4 - 24
+    assert '"source":"body_perception"' in fragment
+    assert '"source":"world_model"' in fragment
+    assert '"observations"' in fragment and '"frame_id"' in fragment
+    assert '"nearest_object"' in fragment
+    assert "list[500;" in fragment
+    assert "x" * 180 not in fragment
+    assert selection["selected"] is True
+    assert receipt["context_contributions_included"] is True
+    assert receipt["context_fields_included"] is True
 
 
 def test_workspace_context_receipt_uses_the_exact_assembled_prompt_snapshot():
@@ -407,10 +448,17 @@ def test_workspace_context_receipt_uses_the_exact_assembled_prompt_snapshot():
         "vision": {"nearest_object": {"label": "chair"}},
         "radar": {"nearest_object": {"range_m": 1.8}},
     }
-    marker = "[Workspace contributions by source; preserve distinct origins]"
+    expected = _global_workspace_prompt_fragment(
+        SimpleNamespace(
+            focus="scene", active_hypotheses=[], executive_policy={},
+            context_by_source=source_map,
+        ),
+        include_uncertainties=False,
+    )
     included = _workspace_context_contribution_receipt(
-        source_map, marker + ' [{"source":"vision"},{"source":"radar"}]',
+        source_map, expected,
         {"selected": True, "reason": "selected", "tokens": 25},
+        expected,
     )
     omitted = _workspace_context_contribution_receipt(
         source_map, "[Global workspace] focus: vision",
@@ -418,6 +466,7 @@ def test_workspace_context_receipt_uses_the_exact_assembled_prompt_snapshot():
     )
 
     assert included["context_contributions_included"] is True
+    assert included["context_fields_included"] is True
     assert included["context_source_names"] == ["radar", "vision"]
     assert included["context_source_fields"] == {
         "radar": ["nearest_object"], "vision": ["nearest_object"],
@@ -557,21 +606,20 @@ def test_uncertainty_synthesis_has_reserved_prompt_budget_ahead_of_pressure_bloc
     budget = PromptContextBudget(path="unused-test-budget.json")
     budget.add("cognitive_pressure", "energy", "e" * 84)  # 21 estimated tokens
     budget.add("cognitive_pressure", "arbitration", "a" * 204)  # 51 tokens
-    budget.add("cognitive_pressure", "global_workspace", "w" * 820)  # 205 tokens
+    budget.add("global_workspace_context", "global_workspace", "w" * 820)  # 205 tokens
     budget.add("epistemic_context", "global_workspace_uncertainty", uncertainty)
 
     assembled = budget.assemble()
     uncertainty_selection = budget.selection_receipt(
         "epistemic_context", "global_workspace_uncertainty",
     )
-    legacy_workspace_selection = budget.selection_receipt(
-        "cognitive_pressure", "global_workspace",
+    workspace_selection = budget.selection_receipt(
+        "global_workspace_context", "global_workspace",
     )
 
     assert uncertainty_selection["selected"] is True
     assert uncertainty in assembled
-    assert legacy_workspace_selection["selected"] is False
-    assert legacy_workspace_selection["reason"] == "category_full"
+    assert workspace_selection["selected"] is True
 
 
 def test_workspace_synthesis_groups_repeated_questions_without_dropping_source_refs():
@@ -644,7 +692,7 @@ def test_large_workspace_uncertainty_compacts_without_resolving_or_hiding_origin
     budget.add("self_correction", "self_correction", "c" * (77 * 4))
     budget.add("identity", "identity", "n" * (181 * 4))
     budget.add("cognitive_pressure", "energy_and_arbitration", "p" * (72 * 4))
-    budget.add("cognitive_pressure", "global_workspace", "w" * (46 * 4))
+    budget.add("global_workspace_context", "global_workspace", "w" * (46 * 4))
     budget.add("attention", "attention", "a" * (77 * 4))
     budget.add("memory_active", "inner_monologue", "m" * (87 * 4))
     budget.add("skills", "skill_registry", "k" * (52 * 4))
@@ -653,7 +701,7 @@ def test_large_workspace_uncertainty_compacts_without_resolving_or_hiding_origin
     uncertainty_receipt = budget.selection_receipt(
         "epistemic_context", "global_workspace_uncertainty",
     )
-    focus_receipt = budget.selection_receipt("cognitive_pressure", "global_workspace")
+    focus_receipt = budget.selection_receipt("global_workspace_context", "global_workspace")
     all_refs = {item["source_ref"] for item in state.uncertainty_sources if item["status"] == "open"}
 
     assert len(state.uncertainty_sources) == 22
@@ -673,6 +721,83 @@ def test_large_workspace_uncertainty_compacts_without_resolving_or_hiding_origin
     assert uncertainty_receipt["reason"] == "budget_ok"
     assert focus_receipt["selected"] is True
     assert budget._total_used <= 900
+
+
+def test_live_scale_uncertainty_origin_inventory_fits_reserved_prompt_category():
+    workspace = GlobalWorkspace()
+    origins = [
+        ("belief_conflict", "liberty_contradiction", 2),
+        ("decision_reasoning_limit", "intention_reasoner", 540),
+        ("user_exchange:conceptual differentiation", "semantic_extractor", 2),
+        ("user_exchange:conceptual_conflict", "semantic_extractor", 1),
+        ("user_exchange:dichotomous choice required for resolution", "semantic_extractor", 1),
+        ("user_exchange:elaboration_query", "semantic_extractor", 1),
+        ("user_exchange:existential/philosophical uncertainty", "semantic_extractor", 2),
+        ("user_exchange:existential/theological uncertainty", "semantic_extractor", 4),
+        ("user_exchange:informational_query", "semantic_extractor", 1),
+        ("user_exchange:methodological query", "semantic_extractor", 1),
+        ("user_exchange:Methodological Questioning", "semantic_extractor", 1),
+        ("user_exchange:methodological uncertainty", "semantic_extractor", 3),
+        ("user_exchange:query about internal state", "semantic_extractor", 1),
+        ("user_exchange:query_about_ongoing_state", "semantic_extractor", 1),
+        ("user_exchange:question about belief state", "semantic_extractor", 1),
+        ("user_exchange:relational uncertainty", "semantic_extractor", 1),
+        ("user_exchange:user_exchange", "semantic_extractor", 5),
+    ]
+    for source_type, module, count in origins:
+        for index in range(count):
+            workspace.record_uncertainty(
+                source_type=source_type,
+                source_module=module,
+                source_ref=f"{module}:{source_type}:{index}",
+                question=(
+                    f"Question variant {index % 10} for {source_type}"
+                    if module == "intention_reasoner"
+                    else f"Current issue: {source_type}"
+                ),
+                salience=0.6,
+            )
+
+    state = workspace.get_state()
+    fragment = _global_workspace_uncertainty_fragment(state)
+    budget = PromptContextBudget(path="unused-test-live-scale-uncertainty.json")
+    # Approximate the measured live turn's coexisting prompt categories.
+    budget.add("self_evidence", "grounded_identity", "i" * (75 * 4))
+    budget.add("user_model", "behavioral_user_model", "u" * (45 * 4))
+    budget.add("identity", "identity", "n" * (187 * 4))
+    budget.add("global_workspace_context", "global_workspace", "w" * (140 * 4))
+    budget.add("cognitive_pressure", "energy", "e" * (21 * 4))
+    budget.add("cognitive_pressure", "arbitration", "a" * (44 * 4))
+    budget.add("cognitive_pressure", "motivational_field", "m" * (16 * 4))
+    budget.add("attention", "attention", "a" * (23 * 4))
+    budget.add("attention", "curiosity", "c" * (43 * 4))
+    budget.add("memory_active", "inner_monologue", "m" * (69 * 4))
+    budget.add("skills", "skill_registry", "k" * (52 * 4))
+    budget.add("meta_systems", "meta_directive", "d" * (36 * 4))
+    budget.add("epistemic_context", "global_workspace_uncertainty", fragment)
+    assembled = budget.assemble()
+    selection = budget.selection_receipt(
+        "epistemic_context", "global_workspace_uncertainty",
+    )
+    workspace_selection = budget.selection_receipt(
+        "global_workspace_context", "global_workspace",
+    )
+
+    assert len(state.uncertainty_sources) == 568
+    assert len(fragment) // 4 <= CATEGORY_BUDGETS["epistemic_context"][0]
+    assert "intention_reasoner:decision_reasoning_limit×540" in fragment
+    assert "semantic_extractor:user_exchange:{" in fragment
+    assert "conceptual differentiation×2" in fragment
+    assert "dichotomous choice required for resolution×1" in fragment
+    assert "liberty_contradiction:belief_conflict×2" in fragment
+    assert "all open" in fragment
+    assert selection["selected"] is True
+    assert workspace_selection["selected"] is True
+    assert budget._total_used <= 900
+    assert fragment in assembled
+    assert len(state.uncertainty_sources) == sum(
+        item[2] for item in origins
+    )
 
 
 def test_workspace_uncertainty_synthesis_survives_full_prompt_budget_pressure():

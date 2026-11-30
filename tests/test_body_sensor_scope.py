@@ -154,7 +154,46 @@ class BodySensorScopeTests(unittest.TestCase):
         self.assertIn('"source":"remote:body:sensor.imu"', text)
         self.assertIn('"freshness":"LIVE"', text)
 
+    def test_absolute_epoch_timestamps_are_projected_as_utc_instants(self):
+        import json
+
+        observed_at = 1796077895.930
+        record = {
+            "subject": "camera.yolox",
+            "source": "body_camera",
+            "observed_at": observed_at,
+            "received_at": observed_at + 0.1,
+            "stale_after_seconds": 15,
+            "value": {
+                "captured_at": observed_at - 0.5,
+                "detections": [{"label": "chair", "confidence": 0.36}],
+            },
+        }
+
+        broad = json.loads(format_current_body_observations(
+            [record], now=observed_at + 1.0,
+        ).split("\n", 1)[1])
+        narrow_text = format_current_sensor_evidence(record, now=observed_at + 1.0)
+        narrow = json.loads(narrow_text.split("\n", 1)[1])
+
+        self.assertEqual(broad[0]["age_seconds"], 1.0)
+        self.assertEqual(broad[0]["observed_at"], "2026-11-30T22:31:35.930Z")
+        self.assertEqual(broad[0]["value"]["captured_at"], "2026-11-30T22:31:35.430Z")
+        self.assertEqual(narrow["received_at"], "2026-11-30T22:31:36.030Z")
+        self.assertNotIn("1796077895.93", format_current_body_observations(
+            [record], now=observed_at + 1.0,
+        ))
+
+    def test_body_contract_distinguishes_absolute_time_from_sample_age(self):
+        contract = current_body_reasoning_contract()
+
+        self.assertIn("UTC instants, not durations", contract)
+        self.assertIn("age_seconds", contract)
+        self.assertIn("distance-estimate uncertainty", contract)
+
     def test_broad_projection_excludes_stale_records_and_keeps_fresh_sources(self):
+        import json
+
         text = format_current_body_observations(
             [
                 _observation("sensor.imu"),
@@ -163,11 +202,16 @@ class BodySensorScopeTests(unittest.TestCase):
             ],
             now=101.0,
         )
+        rows = json.loads(text.split("\n", 1)[1])
+        stale = next(row for row in rows if row.get("subject") == "sensor.ultrasonic")
 
         self.assertIn('"subject":"sensor.imu"', text)
-        self.assertNotIn('"subject":"sensor.ultrasonic"', text)
         self.assertNotIn('"subject":"robot.capability_inventory"', text)
         self.assertIn('"freshness":"LIVE"', text)
+        self.assertEqual(stale["freshness"], "STALE/UNKNOWN")
+        self.assertIsNone(stale["value"])
+        self.assertEqual(stale["age_seconds"], 21.0)
+        self.assertNotIn('"front_left_m":0.8', json.dumps(stale))
 
     def test_fresh_composite_record_marks_each_nested_channel_age(self):
         import json

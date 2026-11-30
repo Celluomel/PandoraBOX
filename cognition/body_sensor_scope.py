@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -28,6 +29,30 @@ _FIELD_UNIT_SUFFIXES = (
     ("_m", "meters"),
     ("_g", "g"),
 )
+_EPOCH_TIMESTAMP_FIELDS = frozenset({
+    "observed_at", "received_at", "captured_at", "timestamp",
+})
+
+
+def _normalize_epoch_timestamps(value: Any) -> Any:
+    """Render absolute epoch values as UTC instants, never bare durations."""
+    if isinstance(value, list):
+        return [_normalize_epoch_timestamps(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    normalized = {}
+    for key, item in value.items():
+        if str(key) in _EPOCH_TIMESTAMP_FIELDS and isinstance(item, (int, float)) and not isinstance(item, bool):
+            try:
+                epoch_seconds = float(item)
+                if math.isfinite(epoch_seconds) and 946684800 <= epoch_seconds < 4102444800:
+                    item = datetime.fromtimestamp(
+                        epoch_seconds, tz=timezone.utc,
+                    ).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            except (OverflowError, OSError, TypeError, ValueError):
+                pass
+        normalized[str(key)] = _normalize_epoch_timestamps(item)
+    return normalized
 
 
 def current_sensor_reasoning_contract() -> str:
@@ -64,7 +89,12 @@ def current_body_reasoning_contract() -> str:
         "Report geographic coordinates as coordinates; do not convert them into a place name "
         "unless a current geocoding result is explicitly included in the evidence. Do not infer "
         "that the Body is near the user or use the user's location as a reference unless a "
-        "current user-location observation is explicitly included in the evidence."
+        "current user-location observation is explicitly included in the evidence. "
+        "Absolute timestamps are UTC instants, not durations: never report an epoch timestamp "
+        "as seconds elapsed. Describe sample age only from an explicit `age_seconds` or "
+        "`sample_age_seconds` field. For low-confidence vision detections, call them candidates "
+        "and keep detection confidence separate from distance-estimate uncertainty; if no "
+        "distance uncertainty was supplied, say that it is unavailable rather than guessing."
     )
 
 
@@ -303,7 +333,7 @@ def format_current_sensor_evidence(record: dict[str, Any], *, now: float | None 
         received_at = 0.0
     age = max(0.0, captured_at - observed_at) if observed_at else None
     freshness = "LIVE" if age is not None and age <= _MAX_CURRENT_AGE_SECONDS else "STALE/UNKNOWN"
-    payload = {
+    payload = _normalize_epoch_timestamps({
         "subject": record.get("subject"),
         "value": _annotate_nested_measurement_freshness(
             _with_declared_field_units(record.get("value")),
@@ -319,7 +349,7 @@ def format_current_sensor_evidence(record: dict[str, Any], *, now: float | None 
         "freshness": freshness,
         "confidence": record.get("confidence"),
         "provenance": record.get("provenance"),
-    }
+    })
     return (
         "BODY SENSOR EVIDENCE (one semantically selected typed record; raw source data):\n"
         + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -329,7 +359,7 @@ def format_current_sensor_evidence(record: dict[str, Any], *, now: float | None 
 def format_current_body_observations(
     observations: list[dict[str, Any]], *, now: float | None = None,
 ) -> str:
-    """Render fresh sensor/perception/runtime evidence for broad current Body queries.
+    """Render fresh evidence plus stale-source status for broad current Body queries.
 
     Hardware inventories and planned/action affordances are intentionally
     omitted here; they are a different evidence domain and remain available
@@ -358,8 +388,16 @@ def format_current_body_observations(
             stale_after = _MAX_CURRENT_AGE_SECONDS
         age = max(0.0, captured_at - observed_at) if observed_at else math.inf
         if not math.isfinite(age) or age > min(stale_after, _MAX_CURRENT_AGE_SECONDS):
+            rows.append({
+                "subject": record.get("subject"),
+                "source": record.get("source"),
+                "age_seconds": round(age, 2) if math.isfinite(age) else None,
+                "freshness": "STALE/UNKNOWN",
+                "value": None,
+                "exclusion_reason": "sample exceeds the current-observation age limit",
+            })
             continue
-        rows.append({
+        rows.append(_normalize_epoch_timestamps({
             "subject": record.get("subject"),
             "value": _compact_observation_value(
                 subject,
@@ -374,8 +412,8 @@ def format_current_body_observations(
             "freshness": "LIVE",
             "confidence": record.get("confidence"),
             "provenance": record.get("provenance"),
-        })
+        }))
     return (
-        "CURRENT BODY OBSERVATIONS (fresh timestamped sensor, camera, runtime, and power records only; no actuator inventory, action affordances, or stale samples):\n"
+        "CURRENT BODY OBSERVATIONS (fresh sensor, camera, runtime, and power measurements; stale records appear as source/age status only and never include their old values; no actuator inventory or action affordances):\n"
         + json.dumps(rows, ensure_ascii=False, separators=(",", ":"), default=str)
     )

@@ -584,6 +584,66 @@ class PeerHistoryIsolationTests(unittest.TestCase):
             "no_current_evidence",
         )
 
+    def test_current_observation_evidence_is_deferred_to_one_protected_prompt_block(self):
+        import time
+        from cognition.persona_bridge import (
+            PersonaBridge,
+            _body_current_observation_answer_contract,
+        )
+
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._turn_trace_lock = threading.RLock()
+        bridge._last_turn_trace = {"turn_id": "body-one-block", "stages": {}}
+        bridge._turn_trace_history = []
+        bridge._turn_stage_health = {}
+        bridge._pending_vision_context = None
+        bridge._local_camera_prompt_context = Mock(return_value="")
+        bridge._organism = types.SimpleNamespace(_body_runtime=Mock(), workspace=None)
+        observations = [{
+            "subject": "sensor.imu",
+            "value": {"roll_deg": -1.5, "pitch_deg": 0.2, "interpretation": "stationary"},
+            "unit": None,
+            "source": "remote:body:imu",
+            "observed_at": time.time(),
+            "stale_after_seconds": 15,
+        }]
+
+        prompt, evidence, _camera = bridge._append_live_evidence_context(
+            "base prompt",
+            user_input="current Body observations",
+            body_observations=observations,
+            body_sensor_scope={"status": "not_selected", "selected": []},
+            body_observation_intent={
+                "status": "body_observation_intent", "route": True,
+            },
+            defer_body_context_to_protected_tail=True,
+            audit_turn_id="body-one-block",
+        )
+        contract = _body_current_observation_answer_contract(evidence)
+
+        self.assertIn('"roll_deg"', evidence)
+        self.assertNotIn("━━ CURRENT BODY OBSERVATIONS ━━", prompt)
+        self.assertNotIn("━━ BODY DEVELOPMENT EVIDENCE ━━", prompt)
+        self.assertEqual(contract.count(evidence), 1)
+        self.assertIn("timestamped Body records", contract)
+        self.assertIn("do not write a closing summary that contradicts", contract)
+        self.assertIn("fields ending in", contract)
+        self.assertEqual(
+            bridge._last_turn_trace["stages"]["body_observation_context"]["status"],
+            "injected",
+        )
+
+    def test_current_observation_gets_single_pass_output_headroom_only_when_not_overridden(self):
+        from cognition.persona_bridge import _current_observation_output_budget
+
+        self.assertEqual(_current_observation_output_budget(True, 2048), 3072)
+        self.assertEqual(_current_observation_output_budget(False, 2048), 2048)
+        self.assertEqual(_current_observation_output_budget(True, 4096), 4096)
+        self.assertEqual(
+            _current_observation_output_budget(True, 2048, explicit_override=768),
+            768,
+        )
+
     def test_brain_camera_prompt_failure_does_not_skip_body_evidence(self):
         from cognition.persona_bridge import PersonaBridge
 
