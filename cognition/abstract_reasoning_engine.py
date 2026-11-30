@@ -45,6 +45,7 @@ import logging
 import re
 import threading
 import time
+from concurrent.futures import Future, TimeoutError
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -138,6 +139,11 @@ class AbstractReasoningEngine:
         self._last_run: Dict[str, float] = {}           # user_id → timestamp
         self._last_input: Dict[str, str] = {}            # prevents cross-topic reuse
         self._last_dialogue_fingerprint: Dict[str, str] = {}
+        # A user turn may be replayed by the streaming/lifecycle layer. Keep
+        # one completed ARE outcome per turn so a failed structured result is
+        # not regenerated repeatedly just because interactive calls bypass
+        # the cross-turn cooldown.
+        self._turn_attempts: Dict[str, Tuple[str, Future]] = {}
 
         # Domain analogy library — pairs (domain, structural pattern)
         # PandoraBOX draws from these when mapping abstract concepts
@@ -161,6 +167,91 @@ class AbstractReasoningEngine:
     # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     def reason(
+        self, user_id: str, user_text: str, *, allow_interactive_turn: bool = False,
+        semantic_gate: Optional[Dict[str, Any]] = None,
+        dialogue_context: Optional[List[Dict[str, str]]] = None,
+        turn_id: str = "",
+    ) -> Optional[ReasoningResult]:
+        """Run ARE at most once for a given immutable conversation turn."""
+        normalized_turn_id = str(turn_id or "").strip()
+        if not normalized_turn_id:
+            return self._reason_once(
+                user_id, user_text,
+                allow_interactive_turn=allow_interactive_turn,
+                semantic_gate=semantic_gate,
+                dialogue_context=dialogue_context,
+                turn_id="",
+            )
+
+        dialogue_fingerprint = self._dialogue_fingerprint(dialogue_context)
+        attempt_fingerprint = hashlib.sha256(json.dumps(
+            [str(user_id), " ".join(str(user_text).casefold().split()), dialogue_fingerprint],
+            ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+
+        with self._lock:
+            existing = self._turn_attempts.get(normalized_turn_id)
+            if existing is not None:
+                existing_fingerprint, shared_result = existing
+                if existing_fingerprint != attempt_fingerprint:
+                    logger.error(
+                        "ARE turn_id reused with different input; suppressing duplicate inference (turn_id=%s)",
+                        normalized_turn_id[:120],
+                    )
+                    return ReasoningResult(
+                        user_id=user_id, method="failed",
+                        reason_code="turn_id_payload_conflict",
+                        source_turn_id=normalized_turn_id,
+                    )
+                owner = False
+            else:
+                shared_result = Future()
+                self._turn_attempts[normalized_turn_id] = (
+                    attempt_fingerprint, shared_result,
+                )
+                owner = True
+
+        if not owner:
+            try:
+                return shared_result.result(timeout=35.0)
+            except TimeoutError:
+                return ReasoningResult(
+                    user_id=user_id, method="deferred",
+                    reason_code="same_turn_analysis_in_progress",
+                    source_turn_id=normalized_turn_id,
+                )
+
+        try:
+            result = self._reason_once(
+                user_id, user_text,
+                allow_interactive_turn=allow_interactive_turn,
+                semantic_gate=semantic_gate,
+                dialogue_context=dialogue_context,
+                turn_id=normalized_turn_id,
+            )
+        except Exception:
+            logger.exception("ARE analysis failed unexpectedly (turn_id=%s)", normalized_turn_id[:120])
+            result = ReasoningResult(
+                user_id=user_id, method="failed",
+                reason_code="reasoning_exception",
+                source_turn_id=normalized_turn_id,
+            )
+        if result is not None:
+            result.source_turn_id = normalized_turn_id
+        shared_result.set_result(result)
+        with self._lock:
+            # Bound memory use without evicting in-flight analyses.
+            while len(self._turn_attempts) > 256:
+                evictable_id = next((
+                    key for key, (_fingerprint, future) in self._turn_attempts.items()
+                    if key != normalized_turn_id and future.done()
+                ), None)
+                if evictable_id is None:
+                    break
+                self._turn_attempts.pop(evictable_id, None)
+        return result
+
+    def _reason_once(
         self, user_id: str, user_text: str, *, allow_interactive_turn: bool = False,
         semantic_gate: Optional[Dict[str, Any]] = None,
         dialogue_context: Optional[List[Dict[str, str]]] = None,

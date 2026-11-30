@@ -1,7 +1,9 @@
 """Abstract reasoning should preserve its result while avoiding serial LLM passes."""
 
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from cognition.abstract_reasoning_engine import AbstractReasoningEngine
@@ -232,6 +234,77 @@ def test_failed_reanalysis_cannot_relabel_previous_same_text_as_current():
     assert retry is not None and retry.method == "deferred"
     assert retry.reason_code == "per_user_cooldown"
     assert engine._cache.get("user-1") is None
+    assert len(llm.calls) == 1
+
+
+def test_failed_interactive_analysis_is_idempotent_within_turn_but_new_turn_can_retry():
+    llm = _LLM("not json")
+    engine = AbstractReasoningEngine(_Organism(), llm)
+    context = [{"role": "user", "content": "Explain how uncertainty changes reasoning."}]
+
+    with patch("core.llm_scheduler.llm_scheduler.is_busy", return_value=False), \
+         patch.object(engine, "_score_abstractness", return_value=0.8):
+        first = engine.reason(
+            "user-1", "Explain how uncertainty changes reasoning.",
+            allow_interactive_turn=True, dialogue_context=context,
+            turn_id="turn-failed-once",
+        )
+        replay = engine.reason(
+            "user-1", "Explain how uncertainty changes reasoning.",
+            allow_interactive_turn=True, dialogue_context=context,
+            turn_id="turn-failed-once",
+        )
+        next_turn = engine.reason(
+            "user-1", "Explain how uncertainty changes reasoning.",
+            allow_interactive_turn=True, dialogue_context=context,
+            turn_id="turn-new-attempt",
+        )
+
+    assert first is not None and first.method == "failed"
+    assert replay is first
+    assert replay.source_turn_id == "turn-failed-once"
+    assert next_turn is not None and next_turn.method == "failed"
+    assert next_turn.source_turn_id == "turn-new-attempt"
+    assert len(llm.calls) == 2
+
+
+def test_concurrent_replays_of_one_turn_share_the_same_are_inference():
+    started = threading.Event()
+    release = threading.Event()
+
+    class _BlockingLLM(_LLM):
+        def generate_bare_result(self, prompt, **kwargs):
+            self.calls.append((prompt, kwargs))
+            started.set()
+            assert release.wait(timeout=2)
+            return {
+                "text": "not json", "status": "truncated",
+                "completion_verified": False, "provider_call_count": 1,
+            }
+
+    llm = _BlockingLLM("unused")
+    engine = AbstractReasoningEngine(_Organism(), llm)
+    args = (
+        "user-1", "Explain how uncertainty changes reasoning.",
+    )
+    kwargs = {
+        "allow_interactive_turn": True,
+        "dialogue_context": [{"role": "user", "content": args[1]}],
+        "turn_id": "turn-concurrent-replay",
+    }
+
+    with patch("core.llm_scheduler.llm_scheduler.is_busy", return_value=False), \
+         patch.object(engine, "_score_abstractness", return_value=0.8), \
+         ThreadPoolExecutor(max_workers=2) as executor:
+        first = executor.submit(engine.reason, *args, **kwargs)
+        assert started.wait(timeout=2)
+        second = executor.submit(engine.reason, *args, **kwargs)
+        release.set()
+        first_result = first.result(timeout=2)
+        second_result = second.result(timeout=2)
+
+    assert first_result is not None and first_result.method == "unverified"
+    assert second_result is first_result
     assert len(llm.calls) == 1
 
 
