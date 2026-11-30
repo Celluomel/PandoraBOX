@@ -4124,6 +4124,8 @@ class PersonaBridge:
             dict(body_observation_intent_preflight)
             if isinstance(body_observation_intent_preflight, dict) else None
         )
+        _body_observation_snapshot_preflight: list[dict[str, Any]] | None = None
+        _body_sensor_scope_preflight: dict[str, Any] | None = None
         _body_current_observation_turn = bool(
             _body_observation_intent_preflight
             and _body_observation_intent_preflight.get("route")
@@ -4156,6 +4158,46 @@ class PersonaBridge:
                     "status": "router_unavailable", "route": False,
                     "reason_code": type(_body_preflight_error).__name__,
                 }
+        # A short follow-up can be semantically specific to one live sensor
+        # even when the broad Body-intent classifier is uncertain. Resolve
+        # that typed scope before goal-means arbitration so a sensor report
+        # cannot be misrouted into a decision gate and replaced by its refusal.
+        if not peer_name and not _body_current_observation_turn:
+            try:
+                _body_runtime_preflight = (
+                    getattr(self._organism, "_body_runtime", None)
+                    if self._organism else None
+                )
+                _body_snapshot_fn = getattr(_body_runtime_preflight, "snapshot", None)
+                if callable(_body_snapshot_fn):
+                    _body_snapshot_result = _body_snapshot_fn()
+                    _body_observation_snapshot_preflight = (
+                        _body_snapshot_result if isinstance(_body_snapshot_result, list) else []
+                    )
+                    from cognition.body_sensor_scope import select_current_sensor_scope
+                    _body_sensor_scope_preflight = select_current_sensor_scope(
+                        effective_input, _body_observation_snapshot_preflight,
+                    )
+                    if _body_sensor_scope_preflight.get("status") == "specific_sensor_selected":
+                        _body_observation_intent_preflight = {
+                            "status": "specific_sensor_intent",
+                            "route": True,
+                            "reason_code": "typed_sensor_scope_selected",
+                            "embedding_space": _body_sensor_scope_preflight.get("embedding_space"),
+                        }
+                        _body_current_observation_turn = True
+                        _memory_profile_intent = dict(_memory_profile_intent)
+                        _memory_profile_intent["semantic_turn_kind"] = {
+                            "status": "classified",
+                            "kind": "current_observation",
+                            "source": "typed_sensor_scope_selected",
+                            "reason_code": "semantic_subject_similarity_margin",
+                        }
+            except Exception as _body_sensor_preflight_error:
+                logger.debug(
+                    "Current sensor-scope preflight unavailable: %s",
+                    type(_body_sensor_preflight_error).__name__,
+                )
         _response_format_revision = bool(
             not peer_name
             and _response_revision_exchange
@@ -5235,6 +5277,8 @@ class PersonaBridge:
             affect_self_report_query=_affect_self_report_query,
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
             body_observation_intent=_body_observation_intent_preflight,
+            body_observation_snapshot_preflight=_body_observation_snapshot_preflight,
+            body_sensor_scope_preflight=_body_sensor_scope_preflight,
         )
         if _explicit_memory_recall and not peer_name:
             _last_user_question_recall = bool(
@@ -8499,6 +8543,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         affect_self_report_query: bool = False,
         semantic_turn_kind: dict[str, Any] | None = None,
         body_observation_intent: dict[str, Any] | None = None,
+        body_observation_snapshot_preflight: list[dict[str, Any]] | None = None,
+        body_sensor_scope_preflight: dict[str, Any] | None = None,
     ) -> tuple[str, dict, dict, float | None, dict | None, dict[str, Any], str]:
         """
         Run PandoraBOX's pre-LLM context pipeline and return:
@@ -8525,15 +8571,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         if not peer_name:
             try:
                 _body = getattr(self._organism, "_body_runtime", None) if self._organism else None
-                _snapshot_fn = getattr(_body, "snapshot", None)
-                _snapshot = _snapshot_fn() if callable(_snapshot_fn) else []
-                _body_observations = _snapshot if isinstance(_snapshot, list) else []
+                if body_observation_snapshot_preflight is not None:
+                    _body_observations = body_observation_snapshot_preflight
+                else:
+                    _snapshot_fn = getattr(_body, "snapshot", None)
+                    _snapshot = _snapshot_fn() if callable(_snapshot_fn) else []
+                    _body_observations = _snapshot if isinstance(_snapshot, list) else []
                 from cognition.body_sensor_scope import (
                     select_current_sensor_scope,
                     should_suppress_history_for_current_observation,
                 )
-                _body_sensor_scope = select_current_sensor_scope(
-                    user_input, _body_observations,
+                _body_sensor_scope = (
+                    body_sensor_scope_preflight
+                    if isinstance(body_sensor_scope_preflight, dict)
+                    else select_current_sensor_scope(user_input, _body_observations)
                 )
                 if _body_sensor_scope.get("status") == "specific_sensor_selected":
                     _body_observation_intent = {

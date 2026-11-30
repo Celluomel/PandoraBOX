@@ -419,6 +419,7 @@ _BODY_OBSERVATION_POSITIVE = (
     "Qual trajeto o robô percorreu de fato segundo as medições com horário e a odometria registrada?",
     "ロボットの時刻付きセンサー記録やオドメトリーによると、実際にどの経路を移動しましたか？",
     "ما المسار الذي قطعه الروبوت فعليًا وفقًا لقياسات المستشعرات المؤرخة وبيانات قياس الحركة المسجلة؟",
+    "Quelles sont les lectures actuelles des capteurs du Body ?",
 )
 _BODY_OBSERVATION_NEGATIVE = (
     "Explain how robot odometry works in general, without reporting this robot's measured state.",
@@ -429,6 +430,9 @@ _BODY_OBSERVATION_NEGATIVE = (
     "Wie kann man einen Roboter grundsätzlich programmieren, ohne nach seinen aktuellen Messwerten zu fragen?",
     "ロボットの経路計画の仕組みを一般論として説明してください。実際の測定結果は求めていません。",
     "اشرح بشكل عام كيف تعمل الملاحة الآلية، دون السؤال عن قياسات روبوت محدد أو حالته الحالية.",
+    "Explain what sensor data means in general, without giving measurements from any particular robot.",
+    "What is a sensor and what does sensor data mean? Explain the concept only.",
+    "Que signifie une mesure de capteur en général ? Explique le concept, pas les relevés d’un robot précis.",
 )
 _BODY_OBSERVATION_CENTROIDS: dict[str, tuple[Any, Any]] = {}
 _BODY_OBSERVATION_CENTROIDS_LOCK = Lock()
@@ -493,7 +497,7 @@ def classify_body_observation_intent(
         positive_score = float(query @ positive)
         negative_score = float(query @ negative)
         margin = positive_score - negative_score
-        if positive_score >= 0.63 and margin >= 0.035:
+        if positive_score >= 0.63 and margin >= 0.025:
             status, route = "body_observation_intent", True
         elif positive_score < 0.58 or margin < 0.0:
             status, route = "non_body_observation_intent", False

@@ -446,7 +446,14 @@ def format_current_sensor_evidence(record: dict[str, Any], *, now: float | None 
         "provenance": record.get("provenance"),
     }))
     return (
-        "BODY SENSOR EVIDENCE (one semantically selected typed record; raw source data):\n"
+        "BODY SENSOR EVIDENCE (one semantically selected typed record; raw source data). "
+        "For a request or follow-up asking for this sensor's current data, report the "
+        "available measured fields from this record immediately. Treat an elliptical "
+        "follow-up that narrows a current Body request as a request to show those values; "
+        "do not answer only with agreement, reassurance, or an offer to analyze them later. "
+        "Do not ask what the user wants done with the readings unless the user asks for an "
+        "action and required details are genuinely missing. If this record has no fresh "
+        "measurement, state that explicitly instead of implying data are available.\n"
         + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     )
 

@@ -31,6 +31,8 @@ class _SensorScopeEmbedder:
             value = str(text)
             if value == "current IMU measurements":
                 rows.append([1.0, 0.0])
+            elif value.casefold() == "oui les données de l’imu":
+                rows.append([1.0, 0.0])
             elif value == "broad sensor question":
                 rows.append([0.71, 0.70])
             elif "subject: sensor.imu." in value:
@@ -111,6 +113,17 @@ class BodySensorScopeTests(unittest.TestCase):
         self.assertEqual([item["subject"] for item in result["selected"]], ["sensor.imu"])
         self.assertGreaterEqual(result["margin"], 0.02)
 
+    def test_elliptical_imu_followup_still_selects_imu_semantically(self):
+        result = select_current_sensor_scope(
+            "oui les données de l’IMU",
+            [_observation("sensor.imu"), _observation("sensor.ultrasonic")],
+            embedder=_SensorScopeEmbedder(),
+            now=101.0,
+        )
+
+        self.assertEqual(result["status"], "specific_sensor_selected")
+        self.assertEqual(result["selected_subject"], "sensor.imu")
+
     def test_ambiguous_scope_keeps_all_body_context_available(self):
         result = select_current_sensor_scope(
             "broad sensor question",
@@ -154,6 +167,14 @@ class BodySensorScopeTests(unittest.TestCase):
         self.assertIn('"roll_deg":-2.4', text)
         self.assertIn('"source":"remote:body:sensor.imu"', text)
         self.assertIn('"freshness":"LIVE"', text)
+
+    def test_selected_sensor_followup_requires_values_not_social_acknowledgement(self):
+        text = format_current_sensor_evidence(_observation("sensor.imu"), now=101.0).casefold()
+
+        self.assertIn("report the available measured fields", text)
+        self.assertIn("treat an elliptical follow-up", text)
+        self.assertIn("do not answer only with agreement", text)
+        self.assertIn('"roll_deg":-2.4', text)
 
     def test_absolute_epoch_timestamps_are_projected_as_utc_instants(self):
         import json
