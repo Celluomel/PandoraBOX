@@ -110,3 +110,11 @@ Live check after reload: PID 7280 is ready; `/next/` returns 200. The affect sel
 Affect subject-boundary correction: user-scoped multilingual classification no longer writes the same valence directly into Lumina’s global affect state. User affect stays in the user model/empathy context; the user trace now persists the exact `turn_id`. Local focused suites pass 181 tests and 41 subtests. The pre-change PID 7280 has not loaded this correction yet; a controlled reload is required. New affect-concept learning is still open.
 
 After `ee0721b`, a controlled audit reload started PID 11912; `/status` is ready, `/next/` is HTTP 200, and ports 8786/8765/8080 are active. This confirms the code is loaded. No live first-person user-affect turn was generated because it would add a personal affect trace; subject-boundary behavior remains locally verified only. Global closure remains 3/10.
+
+### Affect appraisal extensible — 30 novembre 2026
+
+**Chemin et résultat vérifiés localement :** événements internes mesurés (réduction de tension, erreur de prédiction, cohérence/alignement du self-concept) → `CognitiveEventBus` avec `turn_id`, `cycle_id` et event ID → `EmotionalStateManager` → prototypes dimensionnels récurrents → canaux supplémentaires persistés → snapshot du self-model → contexte numérique du prompt et composition de l’ExperientialMoment. Aucun déclenchement par mots d’émotion. Les canaux de base restent compatibles avec l’existant.
+
+**Tests :** cinq suites affect/introspection : **110 tests réussis**, 40 sous-tests, 9 avertissements préexistants. Elles couvrent regroupement/répétition, déduplication, contradiction, provenance, persistance/rechargement, EventBus, exposition au prompt et propagation à la composition phénoménale. `py_compile` et `git diff --check` passent.
+
+**Limite sémantique :** les canaux appris sont des prototypes numériques, pas des sentiments nommés et validés. Ils n’alimentent pas encore valence/arousal ni les décisions comme dimensions autonomes; pas de mécanisme de correction explicite d’un concept par une expérience utilisateur, ni de validation d’un nom sémantique. La piste affect reste ouverte; global toujours **3/10**.

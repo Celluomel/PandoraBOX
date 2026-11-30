@@ -7,8 +7,8 @@ not interaction count. A difficult conversation colors the next one.
 A long silence creates a different kind of arrival than jumping straight back in.
 
 Architecture:
-  - Twelve emotion channels, each with a current value, a personality-derived
-    baseline, and a half-life in real hours
+  - Twelve backward-compatible base emotion channels plus learned appraisal
+    channels, each with a persistent value and a measured decay trajectory
   - Decay is computed from actual clock time, so 10 minutes of silence
     produces less decay than 8 hours
   - Baselines shift slowly when personality evolves (called from ai_system
@@ -27,6 +27,7 @@ import threading
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
+from cognition.affect_concept_learning import AffectConceptLearner
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +190,7 @@ class EmotionalStateManager:
         self._max_history = 50
         self._volatility: float = 0.0     # track emotional volatility
         self._recent_affect_events: list = []
+        self._affect_concept_learner = AffectConceptLearner()
 
         self._init_emotions(personality)
         # v78: slow background mood, separate from the fast emotion mix.
@@ -400,6 +402,7 @@ class EmotionalStateManager:
         turn_id: str = "",
         cycle_id: str = "",
         source_event_id: str = "",
+        appraisal: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Apply a persistent, intensity-scaled affective response to an
         internal event and retain its causal trace for introspection.
@@ -409,7 +412,8 @@ class EmotionalStateManager:
         """
         event_name = str(event_type or "").strip().lower()
         profile = COGNITIVE_AFFECT_IMPACTS.get(event_name)
-        if not profile:
+        has_appraisal = isinstance(appraisal, dict) and len(appraisal) >= 2
+        if not profile and not has_appraisal:
             return {"status": "unmapped_event", "event_type": event_name}
         try:
             scale = float(intensity)
@@ -418,7 +422,7 @@ class EmotionalStateManager:
         if not math.isfinite(scale):
             scale = 0.0
         scale = max(0.0, min(1.0, scale))
-        if scale <= 0.0:
+        if scale <= 0.0 and not has_appraisal:
             return {"status": "no_salience", "event_type": event_name}
 
         # Preserve only the categorical drive identity needed to explain
@@ -448,10 +452,11 @@ class EmotionalStateManager:
                     timestamp=now,
                 )
             changes = {}
-            for emotion_name, weight in profile.items():
-                before = self.emotions[emotion_name].value
-                self._nudge(emotion_name, weight * scale)
-                changes[emotion_name] = round(self.emotions[emotion_name].value - before, 4)
+            if profile and scale > 0.0:
+                for emotion_name, weight in profile.items():
+                    before = self.emotions[emotion_name].value
+                    self._nudge(emotion_name, weight * scale)
+                    changes[emotion_name] = round(self.emotions[emotion_name].value - before, 4)
             self._update_mood(now)
             self._update_volatility()
             self._record_snapshot()
@@ -461,7 +466,20 @@ class EmotionalStateManager:
                 cycle_id=cycle_id, source_event_id=source_event_id,
             )
             self._save()
-            return {"status": "applied", **receipt}
+            result: Dict[str, Any] = {"status": "applied", **receipt}
+            if has_appraisal:
+                learned = self._affect_concept_learner.observe(
+                    appraisal,
+                    source=source or "cognitive_event",
+                    turn_id=turn_id,
+                    cycle_id=cycle_id,
+                    source_event_id=source_event_id,
+                    timestamp=now,
+                )
+                result["learned_affect"] = learned
+                result["learned_channels"] = self._affect_concept_learner.active_channels()
+                self._save()
+            return result
 
     def get_recent_affect_events(self, limit: int = 3) -> list:
         with self._lock:
@@ -488,16 +506,26 @@ class EmotionalStateManager:
                     "time_decay", "baseline_recalibration", "self_influence",
                 }
             ][-limit:] if limit else []
+            channels = {
+                name: {
+                    "value": round(float(values.get(name, emo.value)), 4),
+                    "baseline": round(float(emo.baseline), 4),
+                    "deviation": round(float(values.get(name, emo.value) - emo.baseline), 4),
+                    "status": "base_channel",
+                }
+                for name, emo in self.emotions.items()
+            }
+            learned_channels = self._affect_concept_learner.active_channels()
+            for name, channel in learned_channels.items():
+                channels[name] = {
+                    **channel,
+                    "deviation": channel["value"],
+                    "appraisal_dimensions": channel["dimensions"],
+                }
             return {
                 "captured_at": time.time(),
-                "channels": {
-                    name: {
-                        "value": round(float(values.get(name, emo.value)), 4),
-                        "baseline": round(float(emo.baseline), 4),
-                        "deviation": round(float(values.get(name, emo.value) - emo.baseline), 4),
-                    }
-                    for name, emo in self.emotions.items()
-                },
+                "channels": channels,
+                "learned_channels": learned_channels,
                 "valence": valence,
                 "arousal": arousal,
                 "mood_valence": round(float(self._mood_valence), 4),
@@ -680,6 +708,11 @@ class EmotionalStateManager:
             for name, emo in self.emotions.items():
                 emo.decay(now)
                 result[name] = round(emo.value, 3)
+            learned_decay_changed = self._affect_concept_learner.decay(now)
+            result.update({
+                name: info["value"]
+                for name, info in self._affect_concept_learner.active_channels().items()
+            })
             changes = {
                 name: emo.value - before[name]
                 for name, emo in self.emotions.items()
@@ -689,6 +722,8 @@ class EmotionalStateManager:
                     "time_decay", "elapsed_time", 0.0, changes,
                     timestamp=now,
                 )
+                self._save()
+            elif learned_decay_changed:
                 self._save()
             return result
 
@@ -1073,6 +1108,7 @@ class EmotionalStateManager:
                 },
                 "history": self._history[-20:],   # persist last 20 snapshots
                 "recent_affect_events": self._recent_affect_events[-20:],
+                "learned_affect_concepts": self._affect_concept_learner.snapshot(),
                 "volatility": self._volatility,
                 "mood_valence":       self._mood_valence,
                 "mood_arousal":       self._mood_arousal,
@@ -1103,6 +1139,9 @@ class EmotionalStateManager:
                         emo.baseline = saved_baseline
                     emo.last_updated_ts = float(saved.get("last_updated_ts", time.time()))
             self._history = data.get("history", [])
+            self._affect_concept_learner = AffectConceptLearner(
+                data.get("learned_affect_concepts", {})
+            )
             self._recent_affect_events = data.get("recent_affect_events", [])[-20:]
             self._volatility = float(data.get("volatility", 0.0))
             self._mood_valence      = float(data.get("mood_valence", self._mood_valence))

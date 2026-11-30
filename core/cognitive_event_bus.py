@@ -276,6 +276,7 @@ def wire_cognitive_bus(organism: Any, bus: CognitiveEventBus) -> None:
                 turn_id=str(event.payload.get("turn_id") or ""),
                 cycle_id=str(event.payload.get("cycle_id") or ""),
                 source_event_id=event.event_id,
+                appraisal=event.payload.get("affect_appraisal"),
             )
         except Exception as exc:
             event.payload["affect_outcome"] = {

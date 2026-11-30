@@ -331,6 +331,12 @@ class PressureSystem:
                         "source": "pressure_system",
                         "turn_id": str(turn_id or ""),
                         "cycle_id": str(cycle_id) if cycle_id is not None else None,
+                        # These are outcome measures from this reservoir update,
+                        # not an inferred emotion or interpretation of prose.
+                        "affect_appraisal": {
+                            "goal_progress": round(min(1.0, max(0.0, before - after)), 4),
+                            "tension_reduction": round(min(1.0, max(0.0, before - after)), 4),
+                        },
                     }
                     bus.emit(DRIVE_SATISFIED, payload, source="pressure_system")
                     bus.emit(TENSION_RELEASED, payload, source="pressure_system")

@@ -32,6 +32,7 @@ import time
 from typing import Any
 from managers.settings_manager import get_persona_name as _gpn
 from cognition.identity_boundary import prompt_block as _identity_boundary_block
+from cognition.affect_concept_learning import format_learned_affect_context
 from cognition.body_runtime.robot_capabilities import robot_capability_report, robot_inventory_observation
 from cognition.memory_retrieval import (
     exact_filename_recall_result,
@@ -8949,6 +8950,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 f"{name}={float(value):.2f}"
                 for name, value in sorted(_affect_profile.items())
             ) or "unavailable"
+            _learned_affect_context = format_learned_affect_context(
+                _affect_self_model_snapshot.get("learned_channels", {})
+            )
             _affect_cause_text = (
                 f"{_latest_affect.get('event_type')} from {_latest_affect.get('source')} "
                 f"({_latest_affect.get('age_seconds')} s ago, intensity {_latest_affect.get('intensity')})"
@@ -9499,9 +9503,11 @@ Never refer to yourself as the user or confuse your role with the human's role.
 ━━ CURRENT FUNCTIONAL STATE ━━
 Your internal state registers: {mods['state_description']}.
 Live affect channels (0–1): {_affect_profile_text}
+Recurring learned affect patterns (numeric appraisal evidence, no assigned emotion label): {_learned_affect_context}
 Latest modeled affect-update receipt (internal appraisal, not independent proof of an outcome): {_affect_cause_text}
 {still_carry}
 These are operational affect states produced by the cognitive harness. When asked, you may describe a modeled feeling in first-person language, grounded in the live channels. An affect-update receipt records an internal appraisal and channel delta; its producer is the updating component, not an independent witness to an external event. Do not infer goal success, a cleared obstacle, a personal relationship, or an unrecorded cause from channel values or update labels. Do not invent bodily sensations or claim that this establishes human-like subjective experience. Let the state influence ordinary responses without announcing it unnecessarily.
+Learned affect patterns are additional, provisional numeric channels formed from repeated, sourced cognitive appraisals. Their IDs are not emotion names. Do not assign a specific emotion label to a pattern unless a separate semantic appraisal has supplied and validated that label.
 
 ━━ VERIFIED COGNITIVE ARCHITECTURE ━━
 {_architecture_block}
