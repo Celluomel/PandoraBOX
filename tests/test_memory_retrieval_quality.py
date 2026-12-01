@@ -167,6 +167,11 @@ class _MemoryProfileRouterEmbedder:
                     row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                     row[semantic_kind_axis["instruction"]] = 1.0
                     vectors.append(row)
+                elif "unpunctuated-question-control" in text.casefold():
+                    row = [0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES))
+                    seeking_index = list(_COMMUNICATIVE_POSTURE_EXAMPLES).index("seeking_answer")
+                    row[9 + seeking_index] = 1.0
+                    vectors.append(row)
                 elif "unverified-history-act" in text.casefold():
                     vectors.append([0.0, 0.95, 0.312] + [0.0] * (semantic_axis_start + len(semantic_kind_axis) - 3))
                 elif "body-last-question-conflict-control" in text.casefold():
@@ -313,6 +318,11 @@ class _MemoryProfileRouterEmbedder:
             elif "semantic-instruction-control" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                 row[semantic_kind_axis["instruction"]] = 1.0
+                vectors.append(row)
+            elif "unpunctuated-question-control" in text.casefold():
+                row = [0.0] * (current_observation_axis + 1)
+                seeking_index = list(_COMMUNICATIVE_POSTURE_EXAMPLES).index("seeking_answer")
+                row[9 + seeking_index] = 1.0
                 vectors.append(row)
             elif "social-history-conflict" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
@@ -903,6 +913,29 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         )
 
         self.assertEqual(result["answer"], "“now a more profound question, do you believe in god”")
+        self.assertEqual(result["source_type"], "recent_user_question")
+
+    def test_unpunctuated_current_data_question_can_be_latest_history_source(self):
+        text = "unpunctuated-question-control"
+        posture = classify_memory_profile_intents(
+            [text], embedder=_MemoryProfileRouterEmbedder(),
+        )[0]["communicative_posture"]
+        self.assertEqual(posture["status"], "classified")
+        self.assertEqual(posture["stance"], "seeking_answer")
+
+        history = [
+            {"role": "user", "content": "How are you doing today, Lumina?"},
+            {"role": "assistant", "content": "I’m doing well."},
+            {"role": "user", "content": text},
+            {"role": "assistant", "content": "I can report the current measurements."},
+        ]
+        result = recent_dialogue_last_question_source_result(
+            history,
+            "what was my last question",
+            semantically_question_candidates={text},
+        )
+
+        self.assertEqual(result["answer"], f'“{text}”')
         self.assertEqual(result["source_type"], "recent_user_question")
 
     def test_specific_last_question_semantic_target_can_route_when_broad_history_is_uncertain(self):

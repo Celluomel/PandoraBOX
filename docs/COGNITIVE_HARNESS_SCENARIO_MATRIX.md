@@ -189,3 +189,17 @@ Tests locaux du correctif : **118 réussis** sur quatre suites ciblées, compila
 **État live et Git :** PID **32496** a été lancé avant l’endpoint de fermeture contrôlée et n’a ni jeton de shutdown ni fenêtre normale. La tentative de redémarrage s’est arrêtée sur Win32 31 avant tout signal; le serveur est resté sain, aucun processus n’a été forcé à quitter. Le correctif n’est donc pas chargé ni validé en direct. Le correctif et les rapports sont commités et poussés sur `origin/main` dans le commit `68fc794`; la piste boucle interne reste ouverte jusqu’à la vérification d’un cycle post-rechargement où `stale_goal_threads_deferred` est observé, puis la relecture indépendante du store.
 
 **Progression :** reste **3/10 pistes closes (30 %)**; ce correctif ferme un défaut causal local, pas encore une piste complète.
+
+### Rappel de la dernière question — état de preuve (1 décembre 2026)
+
+| Étape | Preuve / résultat |
+|---|---|
+| Déclencheur | `quelle était ma dernière question`; tour live `0a9168d0-be17-44ff-8f18-e23e9b8186d5` |
+| Routage | `history_recall` effectivement sélectionné sur PID 32496 |
+| Source choisie | Mauvaise : réponse visible « How are you doing today, Lumina? » malgré une question Body française juste avant |
+| Cause locale | Une question non ponctuée non classée `seeking_answer` est ignorée par le sélecteur chronologique |
+| Correctif local | Prototypes sémantiques non ponctués EN/FR/ES/DE; aucune liste lexicale ni réponse codée en dur |
+| Vérification locale | 274 tests + 17 sous-tests passés sur cinq suites; compilation et diff check propres |
+| Vérification live du correctif | En attente : processus actif antérieur au patch; rejeu Nomic et validation de la réponse non effectués |
+| Effet aval | Le mauvais extrait a été livré à l’utilisateur; effet causal de sélection confirmé, correction pas encore chargée |
+| Statut | Ouvert; ne ferme aucune des 10 pistes globales |
