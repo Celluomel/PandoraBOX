@@ -218,3 +218,15 @@ Tests locaux du correctif : **118 réussis** sur quatre suites ciblées, compila
 | Validation code | 274 tests, 17 sous-tests; compilation et diff check réussis. |
 | Limite live | Le serveur Lumina sain (PID 32496) tourne encore avec l’ancien code; cette validation Nomic directe n’est pas un rejeu du pipeline serveur après patch. |
 | Statut | Correctif local prometteur, piste ouverte jusqu’au test post-rechargement et à la vérification de la réponse visible. |
+
+### Revalidation paraphrastique Nomic — 1 décembre 2026
+
+| Étape | Preuve / résultat |
+|---|---|
+| Cas limite après `0424c82` | L’anglais `tell me the current sensor readings` restait incertain à 0.6153; une variante française ne passait pas la marge. |
+| Correctif suivant | Paraphrases sémantiques de demandes actuelles ajoutées pour EN/FR/ES/DE; test unitaire étendu. Aucun dictionnaire ni embranchement par langue en production. |
+| Évaluation réelle | Nomic v1.5 a classé 11 formulations non ponctuées dans EN/FR/ES/DE/PT comme `seeking_answer`. Scores/marges conservés dans le rapport d’état. |
+| Effet aval local | Candidats dérivés du Nomic alimentent le sélecteur; il retourne la dernière question Body au lieu de l’ancienne question sociale. |
+| Tests | 274 réussis, 20 sous-tests; compilation et diff check réussis. |
+| Limite live | Le serveur PID 32496 est antérieur à la correction et reste sain; aucun test post-rechargement ni réponse utilisateur visible ne prouve encore le fix chargé. |
+| Statut | Ouvert; aucun changement au décompte global 3/10. |
