@@ -70,6 +70,75 @@ def test_rejected_proposal_does_not_become_a_persisted_goal(tmp_path):
     assert not persistence_file.exists()
 
 
+def test_selected_proposal_receipt_preserves_semantic_rejection_reason_and_scores(tmp_path):
+    engine = GoalEngine(SimpleNamespace(), persistence_file=str(tmp_path / "goals.json"))
+    diagnostics = {
+        "accepted": False,
+        "good_similarity": 0.41,
+        "noise_similarity": 0.57,
+        "good_noise_margin": -0.16,
+        "score_semantics": "uncalibrated cosine; not probability",
+    }
+    engine._is_valid_goal_topic = lambda _topic: False
+    engine._topic_quality_diagnostics_cache["notice pull toward"] = diagnostics
+
+    result = engine.commit_selected_thought_proposal({
+        "type": "uncertainty",
+        "concept": "notice pull toward",
+        "origin_thought": "thought-noise-1",
+        "concept_source": "structured_topic",
+    }, cycle=4)
+
+    assert result["created"] is False
+    assert result["verified"] is False
+    assert result["reason"] == "low_quality_topic"
+    assert result["quality_diagnostics"] == diagnostics
+    assert not (tmp_path / "goals.json").exists()
+
+
+def test_selected_proposal_receipt_distinguishes_unavailable_quality_from_rejection(tmp_path):
+    engine = GoalEngine(SimpleNamespace(), persistence_file=str(tmp_path / "goals.json"))
+    quality_check_calls = 0
+
+    def quality_unavailable(_topic):
+        nonlocal quality_check_calls
+        quality_check_calls += 1
+        return False
+
+    engine._is_valid_goal_topic = quality_unavailable
+
+    result = engine.commit_selected_thought_proposal({
+        "type": "uncertainty",
+        "concept": "grounded perception",
+        "origin_thought": "thought-unknown-quality",
+        "concept_source": "structured_topic",
+    }, cycle=5)
+
+    assert result["created"] is False
+    assert result["reason"] == "quality_unavailable"
+    assert result["quality_diagnostics"] is None
+    assert quality_check_calls == 1
+    assert not (tmp_path / "goals.json").exists()
+
+
+def test_selected_proposal_receipt_distinguishes_persistence_failure(tmp_path):
+    engine = GoalEngine(SimpleNamespace(), persistence_file=str(tmp_path / "goals.json"))
+    engine._is_valid_goal_topic = lambda _topic: True
+    engine._save_goals = lambda: False
+
+    result = engine.commit_selected_thought_proposal({
+        "type": "uncertainty",
+        "concept": "grounded perception",
+        "origin_thought": "thought-persist-failure",
+        "concept_source": "structured_topic",
+    }, cycle=6)
+
+    assert result["created"] is False
+    assert result["verified"] is False
+    assert result["reason"] == "persistence_write_failed"
+    assert engine.get_goal_by_topic("grounded perception") is None
+
+
 def test_selected_thought_legacy_text_fragment_cannot_become_a_goal(tmp_path):
     persistence_file = tmp_path / "goals.json"
     engine = GoalEngine(SimpleNamespace(), persistence_file=str(persistence_file))

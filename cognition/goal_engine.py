@@ -1277,17 +1277,37 @@ class GoalEngine:
             active = len([g for g in self._goals.values() if g.status == "active"])
             logger.debug(f"Goal update: {active} active, {len(self._goals)} total")
     
-    def add_goal(self, goal: Goal) -> bool:
-        """Add and persist a goal; return True only after the write is confirmed."""
+    def add_goal_with_receipt(self, goal: Goal) -> Dict[str, object]:
+        """Add a goal and preserve the exact admission or persistence outcome."""
         topic = goal.topic.strip().casefold()
 
         if self._is_external_task_topic(topic):
             logger.info("GoalEngine: rejected user-owned task topic %r", goal.topic)
-            return False
+            return {"created": False, "verified": False, "reason": "user_owned_task"}
 
         if not self._is_valid_goal_topic(topic):
-            logger.info("GoalEngine: rejected low-quality topic %r", goal.topic)
-            return False
+            # The admission check has already attempted semantic quality.
+            # Read its cached diagnostics directly; calling the public helper
+            # here would rerun Nomic when quality was unavailable and could
+            # add a second embedding request to a single rejected proposal.
+            with self._lock:
+                cached_diagnostics = self._topic_quality_diagnostics_cache.get(topic)
+            diagnostics = (
+                dict(cached_diagnostics)
+                if isinstance(cached_diagnostics, dict) else None
+            )
+            reason = (
+                "low_quality_topic"
+                if isinstance(diagnostics, dict) and diagnostics.get("accepted") is False
+                else "quality_unavailable"
+            )
+            logger.info("GoalEngine: rejected topic %r (%s)", goal.topic, reason)
+            return {
+                "created": False,
+                "verified": False,
+                "reason": reason,
+                "quality_diagnostics": diagnostics,
+            }
 
         verified, provenance_reason = self.goal_provenance_verdict(goal)
         if not verified:
@@ -1297,7 +1317,11 @@ class GoalEngine:
                 "GoalEngine: rejected goal without executable source evidence (%s)",
                 provenance_reason,
             )
-            return False
+            return {
+                "created": False,
+                "verified": False,
+                "reason": provenance_reason,
+            }
         goal.source_provenance_status = "verified"
         goal.source_provenance_reason = provenance_reason
 
@@ -1308,7 +1332,7 @@ class GoalEngine:
                 f"GoalEngine: topic '{goal.topic}' in cooldown "
                 f"({self.TOPIC_COOLDOWN_SECS}s), skipping"
             )
-            return False
+            return {"created": False, "verified": False, "reason": "topic_cooldown"}
 
         with self._lock:
             # Also reject if we already have this topic (near-duplicate)
@@ -1318,7 +1342,18 @@ class GoalEngine:
             }
             if topic.casefold() in existing_topics:
                 logger.debug(f"GoalEngine: duplicate topic '{goal.topic}'")
-                return False
+                existing = next(
+                    (g for g in self._goals.values()
+                     if g.status in {"active", "dormant"}
+                     and g.topic.casefold() == topic),
+                    None,
+                )
+                return {
+                    "created": False,
+                    "verified": bool(existing),
+                    "reason": "existing_goal",
+                    "id": existing.id if existing else "",
+                }
 
             # Recycle only after all rejection gates pass, so an invalid or
             # duplicate candidate cannot evict a dormant goal from the pool.
@@ -1343,7 +1378,7 @@ class GoalEngine:
                         "GoalEngine: total goal cap (%d) reached; not adding '%s'",
                         self.MAX_TOTAL_GOALS, goal.topic,
                     )
-                    return False
+                    return {"created": False, "verified": False, "reason": "goal_capacity_reached"}
 
             self._goals[goal.id] = goal
             if not self._save_goals():
@@ -1351,7 +1386,7 @@ class GoalEngine:
                 if victim is not None:
                     self._goals[victim.id] = victim
                     self._deleted_goal_ids.discard(victim.id)
-                return False
+                return {"created": False, "verified": False, "reason": "persistence_write_failed"}
             logger.info(f"Added goal: {goal.topic} (origin={goal.origin}, priority={goal.priority:.2f})")
             try:
                 ec = self._economy()
@@ -1359,7 +1394,17 @@ class GoalEngine:
                     ec.record_goal_opened()
             except Exception:
                 pass
-            return True
+            return {
+                "created": True,
+                "verified": True,
+                "reason": "goal_persisted",
+                "id": goal.id,
+            }
+
+    def add_goal(self, goal: Goal) -> bool:
+        """Backward-compatible boolean wrapper around the detailed receipt."""
+        result = self.add_goal_with_receipt(goal)
+        return bool(result.get("created"))
 
     def create_user_requested_goal(
         self,
@@ -1410,13 +1455,20 @@ class GoalEngine:
         # concurrent autonomous cycle cannot obscure which turn wrote it.
         with self._lock:
             before = dict(self._goals)
-            if not self.add_goal(goal):
+            admission = self.add_goal_with_receipt(goal)
+            if not admission.get("created"):
                 self._goals.clear()
                 self._goals.update(before)
                 # If the atomic replace happened but its read-back check
                 # failed, put the prior registry back on disk as well.
-                self._save_goals()
-                return {"created": False, "verified": False, "id": goal_id, "reason": "goal_engine_rejected_or_save_failed"}
+                rollback_persisted = self._save_goals()
+                return {
+                    **admission,
+                    "created": False,
+                    "verified": False,
+                    "id": goal_id,
+                    "rollback_persisted": bool(rollback_persisted),
+                }
             try:
                 payload = json.loads(self._persistence_file.read_text(encoding="utf-8"))
                 record = payload.get("goals", {}).get(goal_id)
@@ -1515,14 +1567,12 @@ class GoalEngine:
         )
 
         with self._lock:
-            if not self.add_goal(goal):
-                existing = self.get_goal_by_topic(concept)
+            admission = self.add_goal_with_receipt(goal)
+            if not admission.get("created"):
                 return {
-                    "created": False,
-                    "verified": bool(existing),
-                    "id": existing.id if existing else goal_id,
+                    **admission,
+                    "id": str(admission.get("id") or goal_id),
                     "topic": concept,
-                    "reason": "existing_goal" if existing else "goal_engine_rejected_or_save_failed",
                 }
             try:
                 payload = json.loads(self._persistence_file.read_text(encoding="utf-8"))
