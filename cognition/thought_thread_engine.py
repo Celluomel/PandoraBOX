@@ -141,6 +141,12 @@ class ThoughtThreadEngine:
         self._lock     = threading.RLock()
         self._persistence_batch_depth = 0
         self._persistence_dirty = False
+        self.last_step_report: Dict[str, Any] = {
+            "goal_snapshot_authoritative": False,
+            "active_goal_seed_count": 0,
+            "active_goal_thread_count": 0,
+            "stale_goal_threads_deferred": 0,
+        }
         self._load_pending_action_receipts()
         self._load()
         logger.info(f"[TTE] Initialised — {len(self._threads)} threads loaded")
@@ -164,6 +170,7 @@ class ThoughtThreadEngine:
                     ):
                         previous_status = t.status.value
                         t.status = ThoughtThreadStatus.ACTIVE
+                        t.current_state.pop("goal_source_sync", None)
                         t.current_state["active_goal_reassertion"] = {
                             "reason": "goal_engine_still_active",
                             "previous_thread_status": previous_status,
@@ -469,13 +476,24 @@ class ThoughtThreadEngine:
         # state into the thread/DTS path instead of requiring a separate
         # high-curiosity topic threshold before the executive pipeline can
         # represent any current goal.
-        for goal_seed in ctx.world_state.get("goal_threads", []):
-            if not isinstance(goal_seed, dict):
-                continue
+        goal_snapshot = ctx.world_state.get("goal_threads")
+        goal_snapshot_authoritative = isinstance(goal_snapshot, list)
+        active_goal_refs: set[str] = set()
+        valid_goal_seeds = []
+        if goal_snapshot_authoritative:
+            for goal_seed in goal_snapshot:
+                if not isinstance(goal_seed, dict):
+                    continue
+                topic = str(goal_seed.get("topic") or "").strip()
+                source_ref = str(goal_seed.get("source_ref") or "").strip()
+                if not topic or not source_ref:
+                    continue
+                active_goal_refs.add(source_ref)
+                valid_goal_seeds.append(goal_seed)
+
+        for goal_seed in valid_goal_seeds:
             topic = str(goal_seed.get("topic") or "").strip()
             source_ref = str(goal_seed.get("source_ref") or "").strip()
-            if not topic or not source_ref:
-                continue
             self.spawn_thread(ctx, {
                 "topic": topic,
                 "goal": str(goal_seed.get("goal") or topic),
@@ -497,6 +515,57 @@ class ThoughtThreadEngine:
                     "source_thought_id": str(goal_seed.get("source_thought_id") or ""),
                 },
             })
+
+        # A GoalEngine-backed thought is an active commitment only while its
+        # authoritative persistent goal is active. Without reconciliation,
+        # threads for completed/abandoned goals stay active forever because
+        # their scheduler tick refreshes last_advanced on every cycle. Only
+        # reconcile when collect_context supplied a valid snapshot; a missing
+        # GoalEngine or failed read must never retire commitments by omission.
+        stale_goal_threads_deferred = 0
+        if goal_snapshot_authoritative:
+            with self._lock:
+                for thread in self._threads.values():
+                    if (
+                        thread.source != "goal_engine"
+                        or thread.status not in (
+                            ThoughtThreadStatus.ACTIVE,
+                            ThoughtThreadStatus.ENGAGED,
+                        )
+                        or thread.source_ref in active_goal_refs
+                    ):
+                        continue
+                    previous_status = thread.status.value
+                    thread.status = ThoughtThreadStatus.DEFERRED
+                    thread.current_state["goal_source_sync"] = {
+                        "reason": "source_goal_not_in_authoritative_active_snapshot",
+                        "previous_status": previous_status,
+                        "reconciled_at": time.time(),
+                    }
+                    stale_goal_threads_deferred += 1
+
+        with self._lock:
+            self.last_step_report = {
+                "goal_snapshot_authoritative": goal_snapshot_authoritative,
+                "active_goal_seed_count": len(active_goal_refs),
+                "active_goal_thread_count": sum(
+                    1 for thread in self._threads.values()
+                    if thread.source == "goal_engine"
+                    and thread.source_ref in active_goal_refs
+                    and thread.status in (
+                        ThoughtThreadStatus.ACTIVE,
+                        ThoughtThreadStatus.ENGAGED,
+                    )
+                ) if goal_snapshot_authoritative else sum(
+                    1 for thread in self._threads.values()
+                    if thread.source == "goal_engine"
+                    and thread.status in (
+                        ThoughtThreadStatus.ACTIVE,
+                        ThoughtThreadStatus.ENGAGED,
+                    )
+                ),
+                "stale_goal_threads_deferred": stale_goal_threads_deferred,
+            }
 
         # ── Spawn from curiosity with Goal Fitness scoring ─────────────────
         # Gemini insight: goal spawning should be weighted by drive alignment

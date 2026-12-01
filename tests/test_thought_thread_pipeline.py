@@ -128,6 +128,9 @@ def test_active_goal_reactivates_its_deferred_thread_and_preserves_receipts(tmp_
         result="recalled one source",
     )
     thread.status = type(thread.status).DEFERRED
+    thread.current_state["goal_source_sync"] = {
+        "reason": "source_goal_not_in_authoritative_active_snapshot"
+    }
     context.world_state["goal_threads"] = [{
         "source_ref": "goal-active-1",
         "topic": "knowledge integration",
@@ -149,7 +152,88 @@ def test_active_goal_reactivates_its_deferred_thread_and_preserves_receipts(tmp_
     assert active[0].current_state["action_receipt_count"] == 1
     assert active[0].current_state["last_action_receipt"]["execution_id"] == "execution-17"
     assert active[0].current_state["active_goal_reassertion"]["previous_thread_status"] == "deferred"
+    assert "goal_source_sync" not in active[0].current_state
     assert active[0].confidence == initial_confidence
+
+
+def test_tte_defers_goal_threads_missing_from_authoritative_active_snapshot(tmp_path):
+    store = tmp_path / "threads.json"
+    engine = ThoughtThreadEngine(str(store))
+    context = TTEContext(energy=80.0)
+    current = engine.spawn_thread(context, {
+        "topic": "current commitment",
+        "goal": "Continue the active goal",
+        "source": "goal_engine",
+        "source_ref": "goal-current",
+    })
+    obsolete = engine.spawn_thread(context, {
+        "topic": "obsolete commitment",
+        "goal": "Do not keep scheduling this completed goal",
+        "source": "goal_engine",
+        "source_ref": "goal-obsolete",
+    })
+    obsolete.status = ThoughtThreadStatus.ENGAGED
+    context.world_state["goal_threads"] = [{
+        "source_ref": "goal-current",
+        "topic": "current commitment",
+        "goal": "Continue the active goal",
+        "priority": 0.8,
+    }]
+
+    active = engine.step(context)
+
+    assert [thread.id for thread in active] == [current.id]
+    assert obsolete.status is ThoughtThreadStatus.DEFERRED
+    assert obsolete.current_state["goal_source_sync"]["reason"] == (
+        "source_goal_not_in_authoritative_active_snapshot"
+    )
+    assert engine.last_step_report == {
+        "goal_snapshot_authoritative": True,
+        "active_goal_seed_count": 1,
+        "active_goal_thread_count": 1,
+        "stale_goal_threads_deferred": 1,
+    }
+
+    restored = ThoughtThreadEngine(str(store))
+    assert restored.get_thread(obsolete.id).status is ThoughtThreadStatus.DEFERRED
+    assert restored.get_thread(current.id).status is ThoughtThreadStatus.ACTIVE
+
+
+def test_tte_does_not_reconcile_goal_threads_when_snapshot_is_unavailable(tmp_path):
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+    context = TTEContext(energy=80.0)
+    thread = engine.spawn_thread(context, {
+        "topic": "temporarily unavailable goal source",
+        "source": "goal_engine",
+        "source_ref": "goal-maybe-active",
+    })
+
+    active = engine.step(context)
+
+    assert active == [thread]
+    assert thread.status is ThoughtThreadStatus.ACTIVE
+    assert "goal_source_sync" not in thread.current_state
+    assert engine.last_step_report["goal_snapshot_authoritative"] is False
+    assert engine.last_step_report["stale_goal_threads_deferred"] == 0
+
+
+def test_tte_empty_authoritative_goal_snapshot_defers_all_goal_threads(tmp_path):
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+    context = TTEContext(energy=80.0)
+    thread = engine.spawn_thread(context, {
+        "topic": "no longer active",
+        "source": "goal_engine",
+        "source_ref": "goal-ended",
+    })
+    context.world_state["goal_threads"] = []
+
+    active = engine.step(context)
+
+    assert active == []
+    assert thread.status is ThoughtThreadStatus.DEFERRED
+    assert engine.last_step_report["goal_snapshot_authoritative"] is True
+    assert engine.last_step_report["active_goal_seed_count"] == 0
+    assert engine.last_step_report["stale_goal_threads_deferred"] == 1
 
 
 def test_cde_passes_new_meta_threads_to_dts_in_same_cycle(tmp_path):

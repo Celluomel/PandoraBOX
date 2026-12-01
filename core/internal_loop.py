@@ -3493,13 +3493,27 @@ class InternalThoughtLoop:
 
                 # 1. TTE step — advance/spawn/prune threads
                 active_threads = self._tte.step(tte_ctx)
+                _tte_step_report = dict(
+                    getattr(self._tte, "last_step_report", {}) or {}
+                )
                 _tte_evidence_ref = self._record_cycle_stage(
                     "thought_thread_engine", "completed", output=active_threads,
                     metrics={
                         "active_thread_count": len(active_threads) if hasattr(active_threads, "__len__") else -1,
-                        "active_goal_seed_count": len(tte_ctx.world_state.get("goal_threads", [])),
+                        "active_goal_seed_count": int(
+                            _tte_step_report.get("active_goal_seed_count", 0) or 0
+                        ),
                         "curiosity_seed_present": bool(tte_ctx.world_state.get("top_curiosity_topic")),
                         "vision_surprise_present": bool(tte_ctx.world_state.get("vision_surprise")),
+                        "goal_snapshot_authoritative": bool(
+                            _tte_step_report.get("goal_snapshot_authoritative", False)
+                        ),
+                        "active_goal_thread_count": int(
+                            _tte_step_report.get("active_goal_thread_count", 0) or 0
+                        ),
+                        "stale_goal_threads_deferred": int(
+                            _tte_step_report.get("stale_goal_threads_deferred", 0) or 0
+                        ),
                     },
                 )
 
