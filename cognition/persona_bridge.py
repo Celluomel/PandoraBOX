@@ -2337,7 +2337,7 @@ class PersonaBridge:
         """Persist only bounded semantic-review fields, never prompt or answer text."""
         review = review if isinstance(review, dict) else {}
         summary: dict[str, Any] = {
-            "status": "source_grounded_exact_match"
+            "status": "selected_recall_source_exact_text_match"
             if status == "passed_source_grounded"
             else "source_gate_abstention"
             if status == "passed_source_abstention"
@@ -2367,7 +2367,7 @@ class PersonaBridge:
             if status == "unavailable_advisory"
             else "review_incomplete",
             "scope": (
-                "deterministic_response_equals_retrieved_user_source"
+                "deterministic_response_equals_selected_recall_source_only"
                 if status in {"passed_source_grounded", "abstained_source_mismatch"}
                 else "deterministic_recall_gate_abstained"
                 if status == "passed_source_abstention"
@@ -2383,6 +2383,10 @@ class PersonaBridge:
             ),
             "stage_status": str(status)[:48],
         }
+        if status in {"passed_source_grounded", "abstained_source_mismatch"}:
+            # Exact text equality proves the selected source was reproduced;
+            # it does not prove retrieval selected the correct source.
+            summary["source_selection_quality"] = "not_assessed_by_exact_text_check"
         if status in {"reviewed_advisory", "flagged_advisory", "unavailable_advisory"}:
             summary["response_replaced"] = False
         if isinstance(review.get("relevant"), bool):
@@ -2766,7 +2770,7 @@ class PersonaBridge:
                     )
                     semantic_summary = {
                         "status": (
-                            "source_grounded_exact_match"
+                            "selected_recall_source_exact_text_match"
                             if validation_status == "passed_source_grounded"
                             else "source_gate_abstention"
                             if validation_status == "passed_source_abstention"
@@ -2789,7 +2793,7 @@ class PersonaBridge:
                             else "review_incomplete"
                         ),
                         "scope": (
-                            "deterministic_response_equals_retrieved_user_source"
+                            "deterministic_response_equals_selected_recall_source_only"
                             if validation_status in {
                                 "passed_source_grounded", "abstained_source_mismatch",
                             }
@@ -2810,7 +2814,8 @@ class PersonaBridge:
                             "contract_compliant", "material_issue_count", "repair_rechecked",
                             "reviewer_status", "reviewer_reason", "repair_reviewer_status",
                             "repair_reviewer_issue_count", "validation_method", "source_ref",
-                            "source_status", "exact_source_match", "exact_result_match",
+                            "source_status", "exact_source_match", "source_selection_quality",
+                            "exact_result_match",
                             "abstention_matches_gate",
                         ):
                             if key in prior_semantic:
@@ -2821,6 +2826,9 @@ class PersonaBridge:
                     if validation_status == "passed_source_grounded":
                         semantic_summary.setdefault("validation_method", "exact_source_text_match")
                         semantic_summary.setdefault("exact_source_match", True)
+                        semantic_summary.setdefault(
+                            "source_selection_quality", "not_assessed_by_exact_text_check",
+                        )
                     elif validation_status == "passed_source_abstention":
                         semantic_summary.setdefault(
                             "validation_method", "deterministic_abstention_result_match",
@@ -2915,7 +2923,7 @@ class PersonaBridge:
                             "repair_rechecked", "reviewer_status", "reviewer_reason",
                             "repair_reviewer_status", "repair_reviewer_issue_count",
                             "validation_method", "source_ref", "source_status",
-                            "exact_source_match", "exact_result_match",
+                            "exact_source_match", "source_selection_quality", "exact_result_match",
                             "abstention_matches_gate",
                         }
                     },
@@ -3005,7 +3013,7 @@ class PersonaBridge:
                         "repair_rechecked", "reviewer_status", "reviewer_reason",
                         "repair_reviewer_status", "repair_reviewer_issue_count",
                         "validation_method", "source_ref", "source_status",
-                        "exact_source_match", "exact_result_match",
+                        "exact_source_match", "source_selection_quality", "exact_result_match",
                         "abstention_matches_gate",
                     }
                 },
@@ -7951,7 +7959,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
             source_check = {
                 "scope": (
-                    "deterministic_response_equals_retrieved_user_source"
+                    "deterministic_response_equals_selected_recall_source_only"
                     if source_supported else "deterministic_recall_gate_abstained"
                 ),
                 "validation_method": (

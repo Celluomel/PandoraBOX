@@ -8018,3 +8018,15 @@ Le contrôle live confirme PID **32496**, audit actif, `ready=true`, `/next/` HT
 **Validation locale :** cinq suites ciblées : **274 tests réussis, 20 sous-tests**, 9 avertissements préexistants; compilation et `git diff --check` propres. Les tests de fixture sont complétés par la sonde Nomic indépendante, qui détecte les cas limites de marge.
 
 **État et progression :** correction locale uniquement, en attente de chargement dans le serveur. PID 32496 est encore l’ancienne version avec route d’arrêt 404; aucun processus n’a été forcé. Progression globale toujours **3/10 pistes closes (30 %)**. La piste restera ouverte jusqu’à la réponse visible et au reçu de la même sélection dans le nouveau processus Lumina.
+
+### Reçu de validation du rappel — portée rendue explicite (1 décembre 2026)
+
+**Constat causal :** le statut `source_grounded_exact_match` ne mesurait que l’égalité exacte entre la réponse et la source de rappel déjà sélectionnée. Il ne validait pas que le sélecteur avait choisi le bon tour chronologique. Le défaut live antérieur (ancienne question citée à la place du dernier message) est donc une erreur de sélection amont; l’étape de validation aval pouvait néanmoins déclarer son contrôle limité comme une validation de source globale.
+
+**Correction locale :** les reçus de tour emploient maintenant `selected_recall_source_exact_text_match`, avec le scope `deterministic_response_equals_selected_recall_source_only` et `source_selection_quality=not_assessed_by_exact_text_check`. Le champ est préservé par le finaliseur de tour, le getter redacted et le compacteur de l’API. Les codes internes d’exécution restent compatibles; le test confirme que le reçu ne prétend pas mesurer la justesse de la sélection.
+
+**Validation locale :** `tests/test_turn_execution_evidence.py` : **115 tests réussis**, 9 avertissements préexistants. `py_compile` et `git diff --check` réussissent. Une première exécution a détecté que le finaliseur/filtre du getter perdait le nouveau champ; ce chemin a été ajouté et la suite complète repasse. Cette validation porte sur la sémantique du reçu, pas sur une réponse conversationnelle live.
+
+**État live :** PID **32496** reste prêt (`/status ready=true`, `/next/` HTTP 200; ports 8080/8765/8786). Son lancement ne possède pas de jeton audit d’arrêt et la console du processus n’est pas joignable. Le script garde-fou a refusé le redémarrage sans terminer le processus; aucun arrêt forcé ni doublon n’a été tenté. Le changement de reçu est local et non chargé dans ce PID. Le prochain chargement devra rejouer le rappel « dernière question » et comparer la source chronologique choisie, la réponse visible et le reçu du même `turn_id`.
+
+**Progression :** reste à **3/10 pistes closes (30 %)**. Ce renommage corrige l’interprétation du niveau de preuve, mais ne ferme pas la piste de rappel conversationnel; l’exercice live après chargement reste obligatoire.
