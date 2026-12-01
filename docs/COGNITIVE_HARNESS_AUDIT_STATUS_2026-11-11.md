@@ -8070,3 +8070,15 @@ Le contrôle live confirme PID **32496**, audit actif, `ready=true`, `/next/` HT
 **État live :** PID `32496` absent lors du contrôle; aucune écoute visible sur `8765`, et une nouvelle lecture `/status` a expiré après 12 s. Aucun processus n’a été démarré. Les deux corrections sont locales et leur effet sur un tour visible n’est pas encore vérifié.
 
 **Progression :** reste **3/10 pistes closes (30 %)**. Le correctif améliore la projection et la narration technique de l’état affectif, sans prouver une affectivité riche, la qualité des interprétations apprises, ni le comportement end-to-end du harnais.
+
+### Reçu live du tour social et contrôle du processus — 1 décembre 2026
+
+**Correction de l’observation précédente :** un contrôle `-CheckOnly` lancé dans une session restreinte a annoncé à tort qu’aucune instance n’écoutait. Le relevé Windows privilégié a confirmé PID `32496`, commande `scripts/audit_llm_calls.py app.py`, profil d’audit présent, et `/status` prêt avec `/next/` HTTP 200. Les ports 8080, 8765 et 8786 appartiennent à ce PID. Le processus a démarré le 1 décembre à 12:44 heure locale; il n’est donc pas exact de conclure que le redémarrage du PC l’a laissé absent.
+
+**Arrêt/redémarrage :** le script a identifié le PID, mais aucun jeton de contrôle gracieux n’est disponible pour ce processus. L’attachement à son wrapper console échoue avec Win32 31; le script n’a arrêté aucun processus et n’a pas lancé de doublon. Le `-CheckOnly` a été renforcé pour tester le bind des ports avant d’annoncer « arrêté » lorsqu’une session ne voit pas un listener. Ce changement protège le contrôle opérationnel; il ne permet pas de fermer cette ancienne instance.
+
+**Scénario social live déjà envoyé, sans rejeu :** le reçu courant `09ec94e4-03d4-4f70-a992-ce548527d71f` correspond au message de 28 caractères `Comment vas-tu aujourd'hui ?`; statut `completed`, chemin `deterministic_reasoning`, intégrité d’ordre/flux `consistent`, durée ~1,5 s. Le rapport du même tour lie `affective_state` → `affect_status_report` → `semantic_answer_validation` → `response_finalization` par fingerprints consommés. La validation sélectionnée est `deterministic_affect_source_projection`, avec `no_subjective_sensation_claim=true`; aucun appel LLM n’apparaît pour ce `turn_id` dans le journal d’appels. La réponse visible elle-même est volontairement omise de l’API de trace et sa sémantique exacte n’a donc pas été relue indépendamment. Le snapshot source montre plusieurs canaux très élevés; cela ne prouve ni une émotion humaine ni que cette intensité soit bien exprimée.
+
+**Effets post-réponse :** le reçu indique deux écritures (`episodic_exchange`, `user_authored_message`) et deux persistées, sans fait personnel ajouté. Aucune relecture indépendante de ces deux entrées n’a encore été faite; l’effet reste confirmé par reçu, pas par vérification de stockage.
+
+**Progression :** reste **3/10 pistes closes (30 %)**. Ce tour fournit une preuve live de routage, d’ordre et d’absence d’appel LLM pour un rapport affectif social, mais pas de qualité linguistique indépendante ni de persistance relue. L’audit principal reste ouvert.

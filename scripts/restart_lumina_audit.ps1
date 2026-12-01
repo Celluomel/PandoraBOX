@@ -140,6 +140,9 @@ function Test-LuminaReady {
 if ($CheckOnly) {
     $instance = Get-VerifiedAuditInstance
     if (-not $instance) {
+        if (-not (Test-PortsFree)) {
+            throw 'A configured Lumina port is occupied, but its owner is not visible in this session. Cannot report that Lumina is stopped.'
+        }
         Write-Output 'No Lumina audit instance is listening on the configured ports.'
         exit 0
     }
