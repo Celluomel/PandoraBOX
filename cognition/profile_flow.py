@@ -1600,13 +1600,18 @@ def should_defer_unmatched_profile_answer_to_llm(
     genuinely empty scopes.
     """
     status = str(profile_answer.get("match_status") or "")
-    if profile_answer.get("status") != "empty" or status in {
-        "no_facts_in_requested_scope", "not_applicable",
-    } or status.startswith("fact_match_unavailable:"):
-        if status.startswith("fact_match_unavailable:"):
-            pass
-        else:
-            return False
+    rendered_status = str(profile_answer.get("status") or "")
+    if status in {"matched_provenanced_fact", "no_facts_in_requested_scope", "not_applicable"}:
+        return False
+    ambiguous = (
+        status in {"ambiguous_provenanced_candidates", "no_confident_provenanced_fact_match"}
+        or status.startswith("fact_match_unavailable:")
+        or rendered_status in {
+            "empty", "rendered_ambiguous_provenanced_candidates",
+        }
+    )
+    if not ambiguous:
+        return False
     selected_categories = (
         {str(value) for value in requested_categories}
         if requested_categories is not None else None

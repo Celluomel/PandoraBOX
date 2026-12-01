@@ -8082,3 +8082,27 @@ Le contrôle live confirme PID **32496**, audit actif, `ready=true`, `/next/` HT
 **Effets post-réponse :** le reçu indique deux écritures (`episodic_exchange`, `user_authored_message`) et deux persistées, sans fait personnel ajouté. Aucune relecture indépendante de ces deux entrées n’a encore été faite; l’effet reste confirmé par reçu, pas par vérification de stockage.
 
 **Progression :** reste **3/10 pistes closes (30 %)**. Ce tour fournit une preuve live de routage, d’ordre et d’absence d’appel LLM pour un rapport affectif social, mais pas de qualité linguistique indépendante ni de persistance relue. L’audit principal reste ouvert.
+
+### Rappel multi-tour et lecture du profil utilisateur — 1 décembre 2026
+
+**Rappel multi-tour live réussi :** après le tour `09ec94e4-03d4-4f70-a992-ce548527d71f`, la question « Rappelle ma question juste avant celle-ci » a produit le rappel exact « Comment vas-tu aujourd'hui ? » dans le tour `90fb0661-5353-4fa2-b32b-10b5963ad8ec`. Le reçu indique `history_recall`, source `supported_recent_dialogue_source`, `exact_source_match=true`, intégrité de flux cohérente, 1,54 s et aucun appel du fournisseur. La source et la réponse ont été relues dans la conversation persistée. Ce scénario confirme le chemin d’historique récent; il ne prouve pas encore le rappel FAISS d’un fait plus ancien.
+
+**Échec de qualité du profil nommé :** le tour `23fe807e-55e9-4653-889d-07c18ed496e5` demandait la langue et le style de réponse explicitement souhaités. Le profil contient quatre préférences sourcées par l’utilisateur, dont deux formulations redondantes de « concise updates in French », « a short answer » et « good ». Le sélecteur a renvoyé quatre candidats sans en sélectionner, puis la réponse visible a énuméré aussi le fait « good » et affirmé ne pas pouvoir isoler une seule préférence. La configuration `RESPONSE_LANGUAGE=en` explique que cette réponse soit en anglais; elle n’explique pas la sélection non pertinente.
+
+**Cause racine vérifiée :** le rejeu Nomic avec les mêmes quatre faits et gabarits a classé `good` à `0.7038`, `a short answer` à `0.6867`, puis les deux préférences françaises à `0.6468` et `0.6200`. La marge live du premier résultat était `0.0171`, inférieure au seuil `0.04`; le rendu a donc marqué la sélection ambiguë. Le défaut d’autorité vient ensuite de `should_defer_unmatched_profile_answer_to_llm`: malgré son contrat et son commentaire, il refusait de déléguer le statut réellement produit `rendered_ambiguous_provenanced_candidates` et ne déléguait que les cas `empty` ou d’embedder indisponible. Le validateur déterministe vérifiait que les faits listés venaient du profil, pas qu’ils répondaient à la question.
+
+**Correction locale :** les candidats profil sourcés et réellement ambigus sont maintenant délégués à la génération principale, où le contexte ne contient que les faits nommés assortis de provenance. Les correspondances uniques, les profils vides et les résumés explicites continuent d’utiliser leur rendu déterministe. Aucun filtre lexical ni réviseur bloquant n’est ajouté; l’ambiguïté n’est plus présentée comme une réponse déterminée.
+
+**Validation locale :** `tests/test_named_profile_query.py` passe (**16 tests, 7 avertissements préexistants**); `py_compile` et `git diff --check` passent. Un nouveau test couvre précisément le statut ambigu réellement produit, le cas sans candidat pertinent et le cas de correspondance unique.
+
+**État live :** le reçu qui a révélé le défaut provient du PID `32496`, actuellement prêt. Le correctif est local et non chargé; le redémarrage gracieux de ce PID demeure impossible avec le contrôle courant (pas de jeton, attachement console Win32 31). La correction doit encore être chargée puis le même scénario rejoué avant toute validation live.
+
+**Progression :** toujours **3/10 pistes closes (30 %)**. Le rappel récent est démontré; le rappel mémoire ancienne/FAISS et le profil utilisateur restent ouverts jusqu’aux tests de réinjection et au rejeu live après chargement du correctif.
+
+### Reprise du correctif profil et contrôle de l’instance — 1 décembre 2026
+
+**Validation locale élargie :** après la correction de délégation d’un profil ambigu vers la génération principale, `tests/test_named_profile_query.py` et `tests/test_turn_execution_evidence.py` passent ensemble : **131 tests**, 9 avertissements préexistants. Le diff des trois fichiers d’audit reste propre (`git diff --check`).
+
+**État d’exécution :** le contrôle élevé du script `scripts/restart_lumina_audit.ps1 -CheckOnly` identifie PID **32496**, `ready=true`, `/next/` HTTP 200, ports 8080/8765/8786. La tentative de redémarrage contrôlé a été refusée sans arrêter le processus : aucun jeton de contrôle exploitable n’est disponible et l’attachement console échoue en Win32 31. Le contrôle depuis une session restreinte ne voit pas le propriétaire et échoue fermé. Aucun second processus n’a été lancé; le correctif profil local n’est toujours pas chargé dans le PID actif.
+
+**Suite immédiate :** conserver ce correctif comme validé localement, puis le rejouer dans un processus d’audit qui a chargé la nouvelle version. L’effet live sur la réponse profil ambiguë et le rappel d’une mémoire ancienne/FAISS restent à prouver. Progression globale inchangée : **3/10 (30 %)**.

@@ -432,7 +432,7 @@ def test_specific_profile_question_requires_a_semantically_matching_sourced_fact
     assert "préférence" in forced_french["answer"]
 
 
-def test_ambiguous_profile_delegation_helper_only_accepts_empty_candidate_states():
+def test_ambiguous_profile_candidates_delegate_to_primary_generation():
     facts = [
         {"category": "preference", "value": "concise status reports in French", "source_sha256": "a"},
         {"category": "interest", "value": "robotics", "source_sha256": "b"},
@@ -441,10 +441,24 @@ def test_ambiguous_profile_delegation_helper_only_accepts_empty_candidate_states
         "status": "empty",
         "match_status": "no_confident_provenanced_fact_match",
     }
+    rendered_ambiguous = {
+        "status": "rendered_ambiguous_provenanced_candidates",
+        "match_status": "ambiguous_provenanced_candidates",
+    }
+    matched = {
+        "status": "rendered_from_provenance_backed_profile",
+        "match_status": "matched_provenanced_fact",
+    }
     no_match = {"status": "empty", "match_status": "no_facts_in_requested_scope"}
 
     assert should_defer_unmatched_profile_answer_to_llm(
         facts, ambiguous, requested_categories=["preference"],
+    )
+    assert should_defer_unmatched_profile_answer_to_llm(
+        facts, rendered_ambiguous, requested_categories=["preference"],
+    )
+    assert not should_defer_unmatched_profile_answer_to_llm(
+        facts, matched, requested_categories=["preference"],
     )
     assert not should_defer_unmatched_profile_answer_to_llm(
         facts, ambiguous, requested_categories=["dislike"],
