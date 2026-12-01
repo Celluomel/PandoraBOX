@@ -167,7 +167,7 @@ class _MemoryProfileRouterEmbedder:
                     row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                     row[semantic_kind_axis["instruction"]] = 1.0
                     vectors.append(row)
-                elif "unpunctuated-question-control" in text.casefold():
+                elif "peux tu me donner les données actuelles du body" in text.casefold():
                     row = [0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES))
                     seeking_index = list(_COMMUNICATIVE_POSTURE_EXAMPLES).index("seeking_answer")
                     row[9 + seeking_index] = 1.0
@@ -319,7 +319,7 @@ class _MemoryProfileRouterEmbedder:
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                 row[semantic_kind_axis["instruction"]] = 1.0
                 vectors.append(row)
-            elif "unpunctuated-question-control" in text.casefold():
+            elif "peux tu me donner les données actuelles du body" in text.casefold():
                 row = [0.0] * (current_observation_axis + 1)
                 seeking_index = list(_COMMUNICATIVE_POSTURE_EXAMPLES).index("seeking_answer")
                 row[9 + seeking_index] = 1.0
@@ -916,12 +916,18 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(result["source_type"], "recent_user_question")
 
     def test_unpunctuated_current_data_question_can_be_latest_history_source(self):
-        text = "unpunctuated-question-control"
-        posture = classify_memory_profile_intents(
+        text = "peux tu me donner les données actuelles du Body"
+        routed = classify_memory_profile_intents(
             [text], embedder=_MemoryProfileRouterEmbedder(),
-        )[0]["communicative_posture"]
+        )
+        posture = routed[0]["communicative_posture"]
         self.assertEqual(posture["status"], "classified")
         self.assertEqual(posture["stance"], "seeking_answer")
+        candidates = {
+            source_text for source_text, result in zip([text], routed)
+            if result.get("communicative_posture", {}).get("status") == "classified"
+            and result["communicative_posture"].get("stance") == "seeking_answer"
+        }
 
         history = [
             {"role": "user", "content": "How are you doing today, Lumina?"},
@@ -932,7 +938,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         result = recent_dialogue_last_question_source_result(
             history,
             "what was my last question",
-            semantically_question_candidates={text},
+            semantically_question_candidates=candidates,
         )
 
         self.assertEqual(result["answer"], f'“{text}”')

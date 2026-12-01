@@ -203,3 +203,18 @@ Tests locaux du correctif : **118 réussis** sur quatre suites ciblées, compila
 | Vérification live du correctif | En attente : processus actif antérieur au patch; rejeu Nomic et validation de la réponse non effectués |
 | Effet aval | Le mauvais extrait a été livré à l’utilisateur; effet causal de sélection confirmé, correction pas encore chargée |
 | Statut | Ouvert; ne ferme aucune des 10 pistes globales |
+
+### Revalidation Nomic du rappel non ponctué — 1 décembre 2026
+
+| Étape | Preuve / résultat |
+|---|---|
+| Cause confirmée | Les exemples ajoutés dans le premier patch n’écartaient pas les postures concurrentes : les deux formulations Body restaient sous la marge sémantique requise. |
+| Correction locale | Exemples sémantiques supplémentaires de demande d’information/mesures en quatre langues; aucune liste lexicale. Test de régression basé sur la formulation française naturelle, avec candidats dérivés du classifieur. |
+| Modèle testé | Nomic v1.5 réel via `http://127.0.0.1:1234/v1`; espace API vérifié. |
+| Entrée `peux tu me donner les données actuelles du Body` | `seeking_answer`, 0.7161, marge 0.0413. |
+| Entrée `quelles sont les données du body` | `seeking_answer`, 0.7190, marge 0.0414. |
+| Entrée `données réelles des capteurs` | `seeking_answer`, 0.6634, marge 0.0439. |
+| Sortie du sélecteur | La liste construite depuis les candidats Nomic fait choisir le dernier message Body dans l’historique de reproduction. |
+| Validation code | 274 tests, 17 sous-tests; compilation et diff check réussis. |
+| Limite live | Le serveur Lumina sain (PID 32496) tourne encore avec l’ancien code; cette validation Nomic directe n’est pas un rejeu du pipeline serveur après patch. |
+| Statut | Correctif local prometteur, piste ouverte jusqu’au test post-rechargement et à la vérification de la réponse visible. |
