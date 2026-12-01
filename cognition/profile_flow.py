@@ -601,9 +601,24 @@ def _resolve_memory_profile_centroid_route(
     *,
     last_user_question_recall: bool = False,
     current_observation_score: float | None = None,
+    last_question_score: float | None = None,
 ) -> tuple[str, str, str]:
     """Resolve profile/history/general intent from measured Nomic centroids."""
     if last_user_question_recall:
+        # The specialized last-question target may resolve an otherwise weak
+        # history-centroid match, but it must not override a competing current
+        # observation route. This keeps live-data questions from becoming
+        # verbatim history lookups when Nomic places them near both targets.
+        if (
+            current_observation_score is not None
+            and last_question_score is not None
+            and float(current_observation_score)
+            >= float(last_question_score) - _HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN
+        ):
+            return (
+                "intent_uncertain", "uncertain",
+                "last_question_recall_competes_with_current_observation",
+            )
         return "history_recall", "history_recall", "semantic_last_user_question_target"
     profile_history_margin = float(profile_score) - float(history_score)
     history_general_margin = float(history_score) - float(general_score)
@@ -918,7 +933,12 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 profile_score, history_score, general_score,
                 last_user_question_recall=last_user_question_recall,
                 current_observation_score=current_observation_score,
+                last_question_score=last_question_score,
             )
+            if route_reason == "last_question_recall_competes_with_current_observation":
+                # Preserve the raw subtype candidate for the receipt, but only
+                # mark it as a resolved recall route when it wins arbitration.
+                last_user_question_recall = False
             category_scores = {
                 category: float(query @ center)
                 for category, center in category_centroids.items()
@@ -975,8 +995,9 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             # recall centroid. Historical retrieval therefore requires an
             # independently classified retrieval act, except for the distinct
             # semantic target that identifies a request for the immediately
-            # preceding user question. An uncertain act must not authorize a
-            # verbatim history answer.
+            # preceding user question. That target still yields when the
+            # current-observation centroid is competitive; an uncertain act
+            # must not authorize a verbatim history answer.
             if intent == "history_recall" and not last_user_question_recall:
                 if (
                     semantic_turn_kind.get("status") == "classified"

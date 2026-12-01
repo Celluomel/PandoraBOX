@@ -116,6 +116,12 @@ Le canal de base `care`, auparavant demandé mais silencieusement ignoré, est m
 
 Live check after reload: PID 7280 is ready; `/next/` returns 200. The affect self-report turn `c5bd9ce8-046c-4ea6-ad9c-40131ade32c0` listed all 12 channels, including `care=0.50`; persisted state matches. Its turn-linked affect event was zero time decay, so this is evidence of loaded/reportable state only, not concept learning. Dynamic appraisal-to-concept learning remains unimplemented and open.
 
+### Current observation vs. historical recall route — 1 December 2026
+
+| Scenario | Required route evidence | Local result | Live status |
+|---|---|---|---|
+| Ask for current sensor/body data; control with a real “what was my last question?” request | Compare the Nomic current-observation score against the specialized last-question target, preserve candidate vs. selected route, prevent history quotes on a contested score, and retain clear historical recall | Corrected the shortcut arbitration; deterministic false-positive control and surrounding memory/sensor suites pass (**190 tests** across four suites). No lexical rules added. | Open. PID 32496 is ready and audit-instrumented, but has no shutdown token; the old shutdown route returns 404. Standalone Nomic probe from this command context returned `URLError`/`QualityEndpointBackoff`, so real scores and post-fix `/next` responses are not verified. See the latest audit-status entry. |
+
 Affect subject-boundary correction: user-scoped multilingual classification no longer writes the same valence directly into Lumina’s global affect state. User affect stays in the user model/empathy context; the user trace now persists the exact `turn_id`. Local focused suites pass 181 tests and 41 subtests. The pre-change PID 7280 has not loaded this correction yet; a controlled reload is required. New affect-concept learning is still open.
 
 After `ee0721b`, a controlled audit reload started PID 11912; `/status` is ready, `/next/` is HTTP 200, and ports 8786/8765/8080 are active. This confirms the code is loaded. No live first-person user-affect turn was generated because it would add a personal affect trace; subject-boundary behavior remains locally verified only. Global closure remains 3/10.

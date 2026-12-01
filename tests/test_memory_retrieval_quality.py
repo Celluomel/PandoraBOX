@@ -169,6 +169,13 @@ class _MemoryProfileRouterEmbedder:
                     vectors.append(row)
                 elif "unverified-history-act" in text.casefold():
                     vectors.append([0.0, 0.95, 0.312] + [0.0] * (semantic_axis_start + len(semantic_kind_axis) - 3))
+                elif "body-last-question-conflict-control" in text.casefold():
+                    row = [0.0] * (current_observation_axis + 1)
+                    row[1] = 0.1
+                    row[2] = 0.1
+                    row[7] = 1.0
+                    row[current_observation_axis] = 1.0
+                    vectors.append(row)
                 elif "current-body-data-control" in text.casefold():
                     row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                     row[1] = 1.3
@@ -324,6 +331,16 @@ class _MemoryProfileRouterEmbedder:
                 row[2] = 0.5
                 row[semantic_kind_axis["topic"]] = 1.2
                 row[current_observation_axis] = 1.2
+                vectors.append(row)
+            elif "body-last-question-conflict-control" in text.casefold():
+                # The last-question subtype can otherwise bypass the broad
+                # history/current-observation comparison. Model that false
+                # positive while keeping its subtype match strong.
+                row = [0.0] * (current_observation_axis + 1)
+                row[1] = 0.1
+                row[2] = 0.1
+                row[7] = 1.0
+                row[current_observation_axis] = 1.0
                 vectors.append(row)
             elif "immediate-last-question-control" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
@@ -1082,6 +1099,22 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertTrue(result["last_user_question_recall"])
         self.assertEqual(result["intent"], "history_recall")
         self.assertEqual(result["reason_code"], "semantic_last_user_question_target")
+
+    def test_last_question_subtype_yields_to_competing_current_observation(self):
+        result = classify_memory_profile_intents(
+            ["body-last-question-conflict-control"],
+            embedder=_MemoryProfileRouterEmbedder(),
+        )[0]
+
+        self.assertTrue(result["last_user_question_recall_candidate"])
+        self.assertFalse(result["last_user_question_recall"])
+        self.assertEqual(result["intent_candidate"], "uncertain")
+        self.assertEqual(result["intent"], "uncertain")
+        self.assertEqual(result["status"], "intent_uncertain")
+        self.assertEqual(
+            result["intent_resolution_reason"],
+            "last_question_recall_competes_with_current_observation",
+        )
 
     def test_semantic_historical_intent_abstains_without_a_clear_retrieved_source(self):
         query = "From earlier conversations, what concern did I raise about memory recall?"
