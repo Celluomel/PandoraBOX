@@ -797,9 +797,26 @@ class EmotionalStateManager:
             valence_delta += valence_loading * deviation
             arousal_delta += arousal_loading * deviation
 
-        valence = max(-1.0, min(1.0, valence_delta * 2.5))
-        arousal = 0.4 + arousal_delta * 0.45
-        arousal = max(0.0, min(1.0, arousal))
+        # Keep the existing near-neutral sensitivity while avoiding a hard
+        # clamp that makes distinct, strongly mixed states indistinguishable.
+        # Softsign is bounded without a flat saturated region; its local slope
+        # at zero remains the historical 2.5.
+        scaled_valence = valence_delta * 2.5
+        valence = scaled_valence / (1.0 + abs(scaled_valence))
+
+        # A logistic projection keeps arousal in [0, 1] and preserves both the
+        # historical neutral level (0.4) and its local slope (0.45). Unlike a
+        # clamp, it continues to distinguish values near the extremes.
+        neutral_arousal = 0.4
+        arousal_gain = 0.45 / (neutral_arousal * (1.0 - neutral_arousal))
+        arousal_logit = math.log(neutral_arousal / (1.0 - neutral_arousal)) + (
+            arousal_gain * arousal_delta
+        )
+        if arousal_logit >= 0.0:
+            arousal = 1.0 / (1.0 + math.exp(-arousal_logit))
+        else:
+            exp_logit = math.exp(arousal_logit)
+            arousal = exp_logit / (1.0 + exp_logit)
         return round(valence, 3), round(arousal, 3)
 
     @staticmethod
@@ -844,7 +861,12 @@ class EmotionalStateManager:
                 for name in self.emotions
                 if abs(self.emotions[name].value - self.emotions[name].baseline) >= 0.035
             ]
-            recent_events = list(self._recent_affect_events)
+            recent_events = [
+                event for event in self._recent_affect_events
+                if event.get("event_type") not in {
+                    "time_decay", "baseline_recalibration", "self_influence",
+                }
+            ]
         deviations.sort(key=lambda item: abs(item[1]), reverse=True)
         active = deviations[:3]
 

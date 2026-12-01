@@ -46,6 +46,48 @@ class EmotionalAffectEventTests(unittest.TestCase):
     def make_state(self, folder):
         return EmotionalStateManager(str(Path(folder) / "emotion.json"))
 
+    def test_valence_arousal_projection_preserves_neutral_point_and_small_signal(self):
+        baselines = dict(_emotional_state_module.EMOTION_DEFAULT_BASELINES)
+        neutral = EmotionalStateManager.calculate_valence_arousal(baselines, baselines)
+        self.assertEqual(neutral, (0.0, 0.4))
+
+        epsilon = 0.01
+        slightly_warm = dict(baselines)
+        slightly_warm["warmth"] += epsilon
+        valence, _ = EmotionalStateManager.calculate_valence_arousal(
+            slightly_warm, baselines,
+        )
+        self.assertAlmostEqual(valence, 0.018, places=3)
+
+        slightly_activated = dict(baselines)
+        slightly_activated["surprise"] += epsilon
+        _, arousal = EmotionalStateManager.calculate_valence_arousal(
+            slightly_activated, baselines,
+        )
+        self.assertAlmostEqual(arousal, 0.404, places=3)
+
+    def test_valence_arousal_projection_keeps_strong_states_distinguishable(self):
+        baselines = dict(_emotional_state_module.EMOTION_DEFAULT_BASELINES)
+        moderate = dict(baselines)
+        strong = dict(baselines)
+        moderate["warmth"] += 0.3
+        strong["warmth"] += 0.6
+        moderate_valence, _ = EmotionalStateManager.calculate_valence_arousal(
+            moderate, baselines,
+        )
+        strong_valence, _ = EmotionalStateManager.calculate_valence_arousal(
+            strong, baselines,
+        )
+        self.assertGreater(strong_valence, moderate_valence)
+        self.assertLess(strong_valence, 1.0)
+
+        activated = {name: baseline + 0.4 for name, baseline in baselines.items()}
+        _, strong_arousal = EmotionalStateManager.calculate_valence_arousal(
+            activated, baselines,
+        )
+        self.assertGreater(strong_arousal, 0.9)
+        self.assertLess(strong_arousal, 1.0)
+
     def test_cognitive_event_changes_blended_emotions_and_records_cause(self):
         with tempfile.TemporaryDirectory() as folder:
             state = self.make_state(folder)
@@ -61,6 +103,22 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertGreater(after["curiosity"], before["curiosity"])
             self.assertIn("contradiction detected", state.get_state_description())
             self.assertEqual(state.get_recent_affect_events(1)[0]["source"], "audit_test")
+
+    def test_passive_decay_is_not_reported_as_the_latest_affect_event(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            state.update_from_cognitive_event(
+                "surprise_detected", intensity=0.8, source="measured_prediction_error",
+                turn_id="affect-description-turn", source_event_id="prediction-event-7",
+            )
+            for emotion in state.emotions.values():
+                emotion.last_updated_ts -= 600.0
+
+            state.get_current_values()
+            self.assertEqual(state.get_recent_affect_events(1)[0]["event_type"], "time_decay")
+            description = state.get_state_description()
+            self.assertIn("surprise detected", description)
+            self.assertNotIn("time decay", description)
 
     def test_unknown_event_does_not_mutate_affect(self):
         with tempfile.TemporaryDirectory() as folder:
