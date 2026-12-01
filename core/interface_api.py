@@ -1,6 +1,8 @@
 """Incremental frontend adapter. Owns no cognitive engines or NiceGUI elements."""
 import asyncio
 import faulthandler
+import hmac
+import os
 from collections import deque
 import json
 import logging
@@ -51,6 +53,40 @@ def _local_request(request: Request):
 
 
 router = APIRouter(prefix='/api/interface', dependencies=[Depends(_local_request)])
+
+
+@router.post('/audit/shutdown')
+async def audit_shutdown(request: Request):
+    """Request a normal ASGI shutdown for the locally controlled audit process.
+
+    Audit launches can be detached from a Windows console, where Ctrl+Break
+    cannot reach Python and would leave the cognitive stores unflushed. Keep
+    this control available only when the audit launcher supplied a secret and
+    the caller is loopback; NiceGUI then runs the regular lifespan shutdown.
+    """
+    expected = os.environ.get('LUMINA_AUDIT_SHUTDOWN_TOKEN', '')
+    supplied = request.headers.get('x-lumina-audit-token', '')
+    peer = request.client.host if request.client else ''
+    try:
+        peer_ip = ipaddress.ip_address(peer)
+        mapped_ip = getattr(peer_ip, 'ipv4_mapped', None)
+        is_loopback = peer_ip.is_loopback or bool(mapped_ip and mapped_ip.is_loopback)
+    except ValueError:
+        is_loopback = False
+    if not expected:
+        raise HTTPException(404, 'Audit shutdown control is disabled.')
+    if not is_loopback or not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(403, 'Local audit control token required.')
+    try:
+        from nicegui.server import Server
+        server = getattr(Server, 'instance', None)
+        if server is None:
+            raise RuntimeError('NiceGUI server instance is unavailable.')
+        asyncio.get_running_loop().call_later(0.25, setattr, server, 'should_exit', True)
+    except Exception as exc:
+        logger.warning('Audit shutdown could not be scheduled: %s', type(exc).__name__)
+        raise HTTPException(503, 'Graceful audit shutdown is unavailable.') from exc
+    return {'ok': True, 'status': 'shutdown_scheduled'}
 
 
 def _bounded_post_response_review_context(value: Any) -> str:

@@ -1441,11 +1441,11 @@ def affect_report_mode(
         return "detailed"
     if semantic_evidence_query:
         return "grounded"
-    # Broad affect/self questions should reach semantic routing and normal
-    # synthesis. A lexical self-affect match alone must not replace them with
-    # a two-channel canned report.
+    # Social status questions need a natural-language synthesis grounded in
+    # the complete affect snapshot. A fixed valence/arousal greeting hides the
+    # learned channels and appraisal context, so do not project it directly.
     if social_status_query or is_social_status_greeting(user_input):
-        return "brief"
+        return "grounded"
     return "none"
 
 

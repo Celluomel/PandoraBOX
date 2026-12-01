@@ -11,6 +11,7 @@ $configPath = Join-Path $repoRoot 'config.json'
 $profilePath = Join-Path $repoRoot 'logs\runtime_python_execution.json'
 $stdoutPath = Join-Path $repoRoot 'logs\lumina_audit_launcher.stdout.log'
 $stderrPath = Join-Path $repoRoot 'logs\lumina_audit_launcher.stderr.log'
+$controlTokenPath = Join-Path $repoRoot 'logs\lumina_audit_control.token'
 
 if (-not (Test-Path -LiteralPath $configPath)) { throw "Missing config: $configPath" }
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
@@ -104,6 +105,18 @@ function Wait-ForPortsFree([int[]]$ProcessIds, [int]$TimeoutSeconds = 45) {
     throw "Graceful shutdown did not release the audit process/ports in ${TimeoutSeconds}s. Remaining PIDs: $($network.OwnerIds -join ', '). No force-kill was attempted."
 }
 
+function New-AuditControlToken {
+    $bytes = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    $token = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+    [IO.File]::WriteAllText($controlTokenPath, $token, [Text.UTF8Encoding]::new($false))
+    $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    & icacls.exe $controlTokenPath /inheritance:r /grant:r "${currentUser}:(R,W)" *> $null
+    if ($LASTEXITCODE -ne 0) { throw 'Could not restrict the audit control token file ACL.' }
+    return $token
+}
+
 function Test-LuminaReady {
     try {
         $status = Invoke-RestMethod -Uri "http://${apiHost}:${apiPort}/status" -TimeoutSec 4
@@ -139,9 +152,30 @@ if ($CheckOnly) {
 # Inspect first. Unknown processes on any configured port are never stopped.
 $instance = Get-VerifiedAuditInstance
 if ($instance) {
-    Write-Output "Gracefully stopping verified Lumina audit PID $($instance.ServerPid), console wrapper $($instance.WrapperPid)."
-    if (-not ('LuminaAuditConsoleControl' -as [type])) {
-        Add-Type @'
+    Write-Output "Gracefully stopping verified Lumina audit PID $($instance.ServerPid)."
+    $controlToken = if (Test-Path -LiteralPath $controlTokenPath) {
+        (Get-Content -LiteralPath $controlTokenPath -Raw).Trim()
+    } else { '' }
+    $shutdownScheduled = $false
+    if ($controlToken) {
+        try {
+            $shutdown = Invoke-RestMethod `
+                -Uri "http://127.0.0.1:${uiPort}/api/interface/audit/shutdown" `
+                -Method Post -Headers @{ 'X-Lumina-Audit-Token' = $controlToken } `
+                -TimeoutSec 5
+            $shutdownScheduled = [bool]$shutdown.ok
+            if (-not $shutdownScheduled) { throw 'Graceful shutdown endpoint returned no confirmation.' }
+            Write-Output 'Graceful shutdown scheduled through the loopback audit control endpoint.'
+        } catch {
+            Write-Warning "Loopback shutdown endpoint unavailable: $($_.Exception.Message)"
+        }
+    }
+    if ($shutdownScheduled) {
+        Wait-ForPortsFree @($instance.ServerPid, $instance.WrapperPid)
+    } else {
+        Write-Output 'Trying the legacy console control path for an older audit process.'
+        if (-not ('LuminaAuditConsoleControl' -as [type])) {
+            Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class LuminaAuditConsoleControl {
@@ -151,18 +185,19 @@ public static class LuminaAuditConsoleControl {
   [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GenerateConsoleCtrlEvent(uint ctrlEvent, uint processGroupId);
 }
 '@
+        }
+        [LuminaAuditConsoleControl]::FreeConsole() | Out-Null
+        if (-not [LuminaAuditConsoleControl]::AttachConsole([uint32]$instance.WrapperPid)) {
+            throw "Cannot attach to verified console wrapper $($instance.WrapperPid) (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())). No process was stopped."
+        }
+        [LuminaAuditConsoleControl]::SetConsoleCtrlHandler([IntPtr]::Zero, $true) | Out-Null
+        $sent = [LuminaAuditConsoleControl]::GenerateConsoleCtrlEvent(1, [uint32]$instance.WrapperPid)
+        [LuminaAuditConsoleControl]::FreeConsole() | Out-Null
+        if (-not $sent) {
+            throw "Ctrl+Break failed for verified wrapper $($instance.WrapperPid) (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())). No force-kill was attempted."
+        }
+        Wait-ForPortsFree @($instance.ServerPid, $instance.WrapperPid)
     }
-    [LuminaAuditConsoleControl]::FreeConsole() | Out-Null
-    if (-not [LuminaAuditConsoleControl]::AttachConsole([uint32]$instance.WrapperPid)) {
-        throw "Cannot attach to verified console wrapper $($instance.WrapperPid) (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())). No process was stopped."
-    }
-    [LuminaAuditConsoleControl]::SetConsoleCtrlHandler([IntPtr]::Zero, $true) | Out-Null
-    $sent = [LuminaAuditConsoleControl]::GenerateConsoleCtrlEvent(1, [uint32]$instance.WrapperPid)
-    [LuminaAuditConsoleControl]::FreeConsole() | Out-Null
-    if (-not $sent) {
-        throw "Ctrl+Break failed for verified wrapper $($instance.WrapperPid) (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())). No force-kill was attempted."
-    }
-    Wait-ForPortsFree @($instance.ServerPid, $instance.WrapperPid)
 } elseif (-not (Test-PortsFree)) {
     throw 'A configured Lumina port remains occupied by an unidentified process; refusing to start a second instance.'
 }
@@ -173,6 +208,7 @@ $env:LUMINA_MODULE_AUDIT_OUTPUT = $profilePath
 $env:LUMINA_SKIP_FRONTEND_BUILD = '1'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
+$env:LUMINA_AUDIT_SHUTDOWN_TOKEN = New-AuditControlToken
 
 Write-Output 'Starting exactly one audit instance through start.bat.'
 $launcher = Start-Process -FilePath $env:ComSpec `

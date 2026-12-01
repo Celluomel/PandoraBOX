@@ -894,9 +894,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(is_self_affect_query("What emotions are common in humans?"))
 
     def test_affect_report_mode_wires_social_and_structured_turns_without_peer_leakage(self):
-        self.assertEqual(affect_report_mode("How are you doing, Lumina?"), "brief")
-        self.assertEqual(affect_report_mode("Comment ça va ?"), "brief")
-        self.assertEqual(affect_report_mode("How are you doing today?", social_status_query=True), "brief")
+        self.assertEqual(affect_report_mode("How are you doing, Lumina?"), "grounded")
+        self.assertEqual(affect_report_mode("Comment ça va ?"), "grounded")
+        self.assertEqual(affect_report_mode("How are you doing today?", social_status_query=True), "grounded")
         self.assertEqual(affect_report_mode(
             "What emotions are active in you now?"
         ), "detailed")

@@ -2,6 +2,7 @@
 import asyncio
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -63,8 +64,56 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         for item in reversed(self.patches):
             item.stop()
 
-    def client(self):
-        return AsyncClient(transport=ASGITransport(app=self.app), base_url='http://localhost')
+    def client(self, remote_addr=('127.0.0.1', 12345)):
+        return AsyncClient(
+            transport=ASGITransport(app=self.app, client=remote_addr),
+            base_url='http://localhost',
+        )
+
+    async def test_audit_shutdown_is_local_token_gated_and_uses_nicegui_lifespan(self):
+        server = SimpleNamespace(should_exit=False)
+        fake_nicegui_server = SimpleNamespace(
+            Server=SimpleNamespace(instance=server),
+        )
+        with patch.dict(os.environ, {'LUMINA_AUDIT_SHUTDOWN_TOKEN': 'audit-secret'}):
+            with patch.dict(sys.modules, {'nicegui.server': fake_nicegui_server}):
+                async with self.client() as client:
+                    denied = await client.post('/api/interface/audit/shutdown')
+                    wrong_token = await client.post(
+                        '/api/interface/audit/shutdown',
+                        headers={'x-lumina-audit-token': 'wrong'},
+                    )
+                async with self.client(('192.168.1.25', 12345)) as remote_client:
+                    remote = await remote_client.post(
+                        '/api/interface/audit/shutdown',
+                        headers={'x-lumina-audit-token': 'audit-secret'},
+                    )
+                async with self.client() as client:
+                    accepted = await client.post(
+                        '/api/interface/audit/shutdown',
+                        headers={'x-lumina-audit-token': 'audit-secret'},
+                    )
+                await asyncio.sleep(0.3)
+
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(wrong_token.status_code, 403)
+        self.assertEqual(remote.status_code, 403)
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.json(), {'ok': True, 'status': 'shutdown_scheduled'})
+        self.assertTrue(server.should_exit)
+
+    async def test_audit_shutdown_is_disabled_without_launcher_secret(self):
+        server = SimpleNamespace(should_exit=False)
+        fake_nicegui_server = SimpleNamespace(Server=SimpleNamespace(instance=server))
+        with patch.dict(os.environ, {'LUMINA_AUDIT_SHUTDOWN_TOKEN': ''}):
+            with patch.dict(sys.modules, {'nicegui.server': fake_nicegui_server}):
+                async with self.client() as client:
+                    response = await client.post(
+                        '/api/interface/audit/shutdown',
+                        headers={'x-lumina-audit-token': 'anything'},
+                    )
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(server.should_exit)
 
     def test_cognitive_trace_returns_planner_snapshot(self):
         snapshot = {'active_goals': [], 'dominant_plan': {'objective': 'Test objective'}}
