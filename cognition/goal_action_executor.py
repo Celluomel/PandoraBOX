@@ -163,31 +163,54 @@ _SELF_QUESTION_FRAMES = [
     "In one sentence, what is the most interesting thing to understand about '{topic}'?",
 ]
 
-_INSIGHT_NLP = None
-_INSIGHT_NLP_ATTEMPTED = False
+def _self_question_quality_status(semantic_validation: Optional[bool]) -> str:
+    """Describe semantic validation without replacing it with language heuristics."""
+    if semantic_validation is True:
+        return "semantic_embedding_passed"
+    if semantic_validation is False:
+        return "semantic_embedding_rejected"
+    return "semantic_validator_unavailable"
 
 
-def _has_grammatical_predicate(text: str) -> Optional[bool]:
-    """Return whether spaCy finds a verb/auxiliary, or None if unavailable."""
-    global _INSIGHT_NLP, _INSIGHT_NLP_ATTEMPTED
-    if not _INSIGHT_NLP_ATTEMPTED:
-        _INSIGHT_NLP_ATTEMPTED = True
-        try:
-            import spacy
-            _INSIGHT_NLP = spacy.load(
-                'en_core_web_sm', disable=['ner', 'parser', 'lemmatizer']
-            )
-            logger.info('[GoalActionExecutor] spaCy POS validator ready')
-        except Exception as exc:
-            logger.debug('[GoalActionExecutor] spaCy POS validator unavailable: %s', exc)
-            _INSIGHT_NLP = False
-    if not _INSIGHT_NLP:
-        return None
-    try:
-        return any(token.pos_ in {'VERB', 'AUX'} for token in _INSIGHT_NLP(text))
-    except Exception as exc:
-        logger.debug('[GoalActionExecutor] spaCy POS validation failed: %s', exc)
-        return None
+def _self_question_belief_provenance(
+    goal: Any,
+    *,
+    execution_id: str,
+    cycle_id: Optional[int],
+    process_instance_id: str,
+    insight: str,
+    quality_status: str,
+) -> Dict[str, Any]:
+    """Bind a generated reflection to its exact goal/action/cycle, not a user fact."""
+    topic = str(getattr(goal, "topic", "") or "").strip()
+    source_execution_id = str(execution_id or "").strip()
+    source_process_instance_id = str(process_instance_id or "").strip()
+    source_goal_id = str(getattr(goal, "id", "") or "").strip()
+    required_receipt = bool(
+        source_execution_id and cycle_id is not None
+        and source_process_instance_id and source_goal_id
+    )
+    return {
+        "derivation_kind": "goal_action_self_question",
+        "epistemic_status": "provisional_generated_insight",
+        "semantic_quality_status": str(quality_status or "semantic_validator_unavailable")[:48],
+        "provenance_status": "complete" if required_receipt else "incomplete",
+        "source_goal_id": source_goal_id,
+        "source_action": ACTION_SELF_QUESTION,
+        "source_action_execution_id": source_execution_id,
+        "source_cycle_id": int(cycle_id) if cycle_id is not None else None,
+        "source_process_instance_id": source_process_instance_id,
+        "source_goal_topic_sha256": hashlib.sha256(
+            topic.casefold().encode("utf-8", errors="replace")
+        ).hexdigest() if topic else "",
+        "source_goal_thought_id": str(
+            getattr(goal, "source_thought_id", "") or ""
+        )[:128],
+        "source_turn_id": str(getattr(goal, "source_turn_id", "") or "")[:128],
+        "source_output_sha256": hashlib.sha256(
+            str(insight or "").encode("utf-8", errors="replace")
+        ).hexdigest() if insight else "",
+    }
 
 
 class GoalActionExecutor:
@@ -2059,51 +2082,15 @@ class GoalActionExecutor:
                 logger.debug(f"[GoalActionExecutor] Embedding gate error (falling back): {_emb_e}")
                 _embedding_valid = None
 
+            _quality_status = _self_question_quality_status(_embedding_valid)
             if _embedding_valid is None:
-                # Prefer grammatical POS evidence when the optional spaCy
-                # model is available; use the lexical list only as a final
-                # fallback for minimal installations or model failures.
-                _nlp_has_verb = _has_grammatical_predicate(insight)
-                if _nlp_has_verb is True:
-                    _embedding_valid = True
-                elif _nlp_has_verb is False:
-                    logger.info(
-                        f"[GoalActionExecutor] ⚠ Insight rejected by POS validator "
-                        f"(has_verb={_nlp_has_verb}): '{insight[:60]}'"
-                    )
-                    self._finalize_async_action(
-                        goal, ACTION_SELF_QUESTION, False,
-                        "insight had no grammatical predicate",
-                        execution_id=execution_id, cycle_id=cycle_id,
-                    )
-                    return
-
-            if _embedding_valid is None:
-                import re as _re
-                _has_verb = bool(_re.search(
-                    r'\b(is|are|was|were|have|has|had|can|will|would|could|should|may|might|'
-                    r'do|does|did|feel|felt|think|thought|know|knew|'
-                    r'believe|understand|learn|grow|explore|seek|find|make|create|'
-                    r'tend|want|need|work|help|allow|enable|support|'
-                    r'require|requires|required|assume|assumes|assumed|'
-                    r'reflect|reflects|notice|notices|see|sees|become|becomes|'
-                    r'remain|remains|represent|represents|express|expresses|'
-                    r'experience|orient|orients|emerge|shape|shapes|define|defines|'
-                    r'mean|means|describe|describes|indicate|indicates|suggest|suggests|'
-                    r'hold|holds|carry|build|builds|draw|draws|move|moves)\b',
-                    insight, _re.IGNORECASE
-                ))
-                if not _has_verb:
-                    logger.info(
-                        f"[GoalActionExecutor] ⚠ Insight rejected by verb-list fallback "
-                        f"(has_verb={_has_verb}): '{insight[:60]}'"
-                    )
-                    self._finalize_async_action(
-                        goal, ACTION_SELF_QUESTION, False,
-                        "insight failed lexical fallback validation",
-                        execution_id=execution_id, cycle_id=cycle_id,
-                    )
-                    return
+                # Keep the generated reflection provisional when semantic
+                # validation is unavailable. Language-specific POS or verb
+                # lists must not decide whether a cognitive output exists.
+                logger.info(
+                    "[GoalActionExecutor] Semantic validator unavailable; "
+                    "preserving self-question output as provisional"
+                )
 
             # Store as a belief in identity
             try:
@@ -2119,20 +2106,43 @@ class GoalActionExecutor:
                 bel['category']    = 'insight'
                 bel['description'] = f"From self-reflection on goal: {topic}"
                 bel['updated_at']  = time.strftime('%Y-%m-%dT%H:%M:%S')
+                loop = getattr(self._o, "_loop", None)
+                process_instance_id = str(
+                    getattr(loop, "_process_instance_id", "") or ""
+                )
+                belief_source = _self_question_belief_provenance(
+                    goal,
+                    execution_id=execution_id,
+                    cycle_id=cycle_id,
+                    process_instance_id=process_instance_id,
+                    insight=insight,
+                    quality_status=_quality_status,
+                )
+                bel.update(belief_source)
                 belief_saved = bool(dal.save_belief(bel))
                 stored_belief = dal.get_belief_by_name(belief_key)
+                belief_source_receipt_persisted = bool(
+                    isinstance(stored_belief, dict)
+                    and all(stored_belief.get(key) == value
+                            for key, value in belief_source.items())
+                )
                 belief_persisted = bool(
                     belief_saved
                     and isinstance(stored_belief, dict)
                     and stored_belief.get("statement") == insight
+                    and belief_source_receipt_persisted
                 )
                 if not belief_persisted:
                     self._finalize_async_action(
                         goal,
                         ACTION_SELF_QUESTION,
                         False,
-                        "candidate insight failed belief persistence read-back",
-                        evidence={"belief_persisted": False},
+                        "candidate insight or causal source receipt failed read-back",
+                        evidence={
+                            "belief_persisted": False,
+                            "belief_source_receipt_persisted": belief_source_receipt_persisted,
+                            "reason_code": "belief_source_receipt_unverified",
+                        },
                         execution_id=execution_id, cycle_id=cycle_id,
                     )
                     return
@@ -2188,6 +2198,12 @@ class GoalActionExecutor:
                 goal, ACTION_SELF_QUESTION, True, insight,
                 evidence={
                     "belief_persisted": True,
+                    "belief_source_receipt_persisted": belief_source_receipt_persisted,
+                    "belief_source_execution_ref": hashlib.sha256(
+                        str(execution_id).encode("utf-8", errors="replace")
+                    ).hexdigest()[:20] if execution_id else "",
+                    "belief_source_cycle_id": int(cycle_id) if cycle_id is not None else -1,
+                    "semantic_quality_status": _quality_status,
                     "thought_stream_recorded": publication["thought_stream_recorded"],
                     "workspace_broadcast": publication["workspace_broadcast"],
                     "thought_id_ref": str(publication.get("thought_id_ref") or "")[:64],

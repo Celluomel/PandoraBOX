@@ -3,8 +3,14 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from cognition.goal_action_executor import GoalActionExecutor
+from cognition.goal_action_executor import (
+    GoalActionExecutor,
+    _self_question_belief_provenance,
+    _self_question_quality_status,
+)
 from cognition.thought_stream import ThoughtStream
+from core.data.access import DataAccess
+from core.data.schemas import make_belief
 
 
 class GoalActionThoughtPublicationTests(unittest.TestCase):
@@ -110,6 +116,75 @@ class GoalActionThoughtPublicationTests(unittest.TestCase):
         self.assertFalse(GoalActionExecutor._persist_goal_action_receipt(
             GoalEngine(), "goal-a", "self_question", "execution-a", 4
         ))
+
+    def test_self_question_belief_persists_exact_action_and_cycle_provenance(self):
+        with tempfile.TemporaryDirectory() as folder:
+            goal = SimpleNamespace(
+                id="goal-audit-1",
+                topic="cognitive architecture",
+                source_thought_id="thought-source-7",
+                source_turn_id="turn-source-9",
+            )
+            insight = "A generated reflection about how I organize reasoning."
+            source = _self_question_belief_provenance(
+                goal,
+                execution_id="act-audit-16305",
+                cycle_id=16305,
+                process_instance_id="34420:instance-audit",
+                insight=insight,
+                quality_status=_self_question_quality_status(None),
+            )
+            belief = make_belief(
+                name="insight_cognitive_architecture",
+                value=0.6,
+                confidence=0.45,
+            )
+            belief.update(source)
+            belief["statement"] = insight
+            belief["category"] = "insight"
+
+            dal = DataAccess(persona_dir=folder)
+            self.assertTrue(dal.save_belief(belief))
+            stored = dal.get_belief_by_name("insight_cognitive_architecture")
+
+            self.assertEqual(stored["statement"], insight)
+            self.assertEqual(stored["epistemic_status"], "provisional_generated_insight")
+            self.assertEqual(stored["semantic_quality_status"], "semantic_validator_unavailable")
+            self.assertEqual(stored["source_action_execution_id"], "act-audit-16305")
+            self.assertEqual(stored["source_cycle_id"], 16305)
+            self.assertEqual(stored["source_process_instance_id"], "34420:instance-audit")
+            self.assertEqual(stored["source_goal_id"], "goal-audit-1")
+            self.assertEqual(stored["source_goal_thought_id"], "thought-source-7")
+            self.assertEqual(stored["source_turn_id"], "turn-source-9")
+            self.assertEqual(stored["provenance_status"], "complete")
+
+    def test_unavailable_semantic_validation_is_reported_not_replaced_by_language_gate(self):
+        self.assertEqual(
+            _self_question_quality_status(None),
+            "semantic_validator_unavailable",
+        )
+        self.assertEqual(
+            _self_question_quality_status(True),
+            "semantic_embedding_passed",
+        )
+        self.assertEqual(
+            _self_question_quality_status(False),
+            "semantic_embedding_rejected",
+        )
+
+    def test_self_question_source_receipt_is_incomplete_without_action_identity(self):
+        source = _self_question_belief_provenance(
+            SimpleNamespace(id="goal-audit-2", topic="audit"),
+            execution_id="",
+            cycle_id=None,
+            process_instance_id="",
+            insight="A provisional reflection.",
+            quality_status="semantic_validator_unavailable",
+        )
+
+        self.assertEqual(source["provenance_status"], "incomplete")
+        self.assertEqual(source["source_action_execution_id"], "")
+        self.assertIsNone(source["source_cycle_id"])
 
 if __name__ == "__main__":
     unittest.main()

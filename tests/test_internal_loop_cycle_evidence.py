@@ -1484,3 +1484,34 @@ def test_goal_proposal_rejection_receipt_keeps_scores_and_drops_topic_text():
     assert detail["accepted"] is False
     assert "topic_text" not in str(summary)
     assert "private topic must not escape" not in str(summary)
+
+
+def test_self_question_cycle_summary_preserves_belief_receipt_and_validation_state():
+    summary = InternalThoughtLoop._evidence_summary({
+        "action": "self_question",
+        "execution_id": "act-audit-16305",
+        "cycle_id": 16305,
+        "belief_persisted": True,
+        "belief_source_receipt_persisted": True,
+        "belief_source_execution_ref": "a" * 20,
+        "belief_source_cycle_id": 16305,
+        "semantic_quality_status": "semantic_validator_unavailable",
+        "prior_memory_context_consumed": False,
+        "completion_verified": True,
+        "generated_chars": 57,
+        "statement": "Private generated text must not be copied into the cycle receipt.",
+    })
+
+    assert summary["action"] == "self_question"
+    assert summary["execution_ref"] == hashlib.sha256(
+        b"act-audit-16305"
+    ).hexdigest()[:20]
+    assert summary["belief_persisted"] is True
+    assert summary["belief_source_receipt_persisted"] is True
+    assert summary["belief_source_execution_ref"] == "a" * 20
+    assert summary["semantic_quality_status"] == "semantic_validator_unavailable"
+    assert summary["prior_memory_context_consumed"] is False
+    assert summary["completion_verified"] is True
+    assert summary["numeric_metrics"]["belief_source_cycle_id"] == 16305
+    assert summary["numeric_metrics"]["generated_chars"] == 57
+    assert "statement" not in summary

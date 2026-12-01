@@ -829,6 +829,9 @@ class InternalThoughtLoop:
                 "outcome_status", "reason_code", "persistence_status", "skipped",
                 "goal_state_persisted", "memory_retrieved", "thought_published",
                 "thought_stream_recorded", "workspace_broadcast",
+                "belief_persisted", "belief_source_receipt_persisted",
+                "prior_memory_context_consumed", "completion_verified",
+                "belief_source_execution_ref", "semantic_quality_status",
                 "thought_id_ref",
                 "source_thought_ref", "persisted_source_thought_ref",
                 "proposal_source_thought_ref", "selected_candidate_ref",
@@ -883,6 +886,7 @@ class InternalThoughtLoop:
                 "goal_persistence_ms", "semantic_scoring_batch_count",
                 "goal_plans_synchronized", "goal_plans_scheduled",
                 "goal_plans_pending",
+                "belief_source_cycle_id", "generated_chars",
             }
             numeric_summary = {
                 key: item for key, item in value.items()
