@@ -1,6 +1,7 @@
 from cognition.conversation_context import (
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
     RECENT_DIALOGUE_INSTRUCTIONS,
+    current_turn_scope_instruction,
     contextual_memory_query,
     previous_assistant_exchange_sources,
     recent_dialogue_anchor,
@@ -150,9 +151,24 @@ def test_continuity_contract_resolves_ordinal_alternatives_semantically():
 
 
 def test_continuity_contract_does_not_treat_a_bare_checkin_as_consent_or_resume():
-    assert "standalone check-in" in RECENT_DIALOGUE_INSTRUCTIONS
-    assert "do not turn it into confirmation, consent" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "A self-contained greeting, check-in" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "Do not turn a check-in into confirmation, consent" in RECENT_DIALOGUE_INSTRUCTIONS
     assert "resume that topic only when the user explicitly refers to it" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "retain the history, but use an older topic only when the current message" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "leave older topics unmentioned" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "not exact phrases or language" in RECENT_DIALOGUE_INSTRUCTIONS
+
+
+def test_social_turn_scope_note_preserves_history_but_limits_current_answer():
+    social = {"status": "classified", "kind": "social"}
+    note = current_turn_scope_instruction(social)
+    assert "Keep the role-tagged conversation history available" in note
+    assert "Do not mention, summarize, or resume an older topic" in note
+    assert "current focus" in note
+    assert current_turn_scope_instruction(social, current_focus_query=True) == ""
+    affect_note = current_turn_scope_instruction(social, affect_status_query=True)
+    assert "current affect evidence" in affect_note
+    assert current_turn_scope_instruction({"status": "uncertain", "kind": "social"}) == ""
 
 
 def test_continuity_contract_expands_last_substantive_turn_and_respects_pending_choice():

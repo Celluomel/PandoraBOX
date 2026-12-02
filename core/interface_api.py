@@ -315,7 +315,7 @@ def _compact_turn_audit_record(raw: Any) -> dict[str, Any]:
             continue
         stages[str(name)[:100]] = {
             key: value[key] for key in (
-                'status', 'at', 'error_type', 'output_fingerprint',
+                'status', 'at', 'error_type', 'diagnostic_ref', 'output_fingerprint',
                 'output_summary', 'output_quality', 'consumes',
             ) if key in value
         }

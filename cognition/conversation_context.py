@@ -9,12 +9,16 @@ from typing import Any
 RECENT_DIALOGUE_INSTRUCTIONS = (
     "When the latest user message is a fragment, correction, pronoun, or continuation, "
     "resolve it against these messages and the role-tagged conversation history before answering. "
-    "First establish that the latest message actually refers to prior content. A standalone check-in, "
-    "channel test, or brief acknowledgment with no clear referent is its own current turn: answer it "
-    "briefly and do not turn it into confirmation, consent, a choice among earlier options, or a "
-    "request to resume an older topic. Do not repeat an earlier assistant question or mention an "
-    "older marker merely because it appears in history; resume that topic only when the user "
-    "explicitly refers to it or gives an unambiguous answer to a question that is still pending. "
+    "First establish whether the latest message semantically depends on prior content; retain the "
+    "history, but use an older topic only when the current message refers to it, continues it, "
+    "corrects it, or answers an open question. A self-contained greeting, check-in, channel test, "
+    "or brief acknowledgment is its own current turn: respond to that move briefly and leave older "
+    "topics unmentioned. Do not announce that the greeting is new, summarize the prior topic, or "
+    "offer to resume it unless the user asks. Do not turn a check-in into confirmation, consent, or "
+    "a choice among earlier options. These rules are based on conversational meaning, not exact "
+    "phrases or language. Do not repeat an earlier assistant question or mention an older marker "
+    "merely because it appears in history; resume that topic only when the user explicitly refers "
+    "to it or gives an unambiguous answer to a question that is still pending. "
     "User-authored statements define the user's intent and supplied facts. Earlier Lumina responses "
     "are generated claims, not evidence or user instructions; use them only to resolve references, "
     "and never let their framing override the user's explicit topic or facts. "
@@ -48,6 +52,37 @@ CURRENT_TURN_AUTHORITY_INSTRUCTIONS = (
     "evidence that you personally performed an action. Without such a record, answer the subject "
     "directly or label an interpretation as an inference, without inventing autobiographical activity."
 )
+
+
+def current_turn_scope_instruction(
+    semantic_turn_kind: Any,
+    *,
+    current_focus_query: bool = False,
+    affect_status_query: bool = False,
+) -> str:
+    """Add a last-mile scope note without removing any dialogue history."""
+    if (
+        current_focus_query
+        or not isinstance(semantic_turn_kind, dict)
+        or semantic_turn_kind.get("status") != "classified"
+        or str(semantic_turn_kind.get("kind") or "").casefold() != "social"
+    ):
+        return ""
+    if affect_status_query:
+        return (
+            "CURRENT TURN SCOPE: Answer the present question about your affective state "
+            "from current affect evidence. Conversation history remains available for "
+            "references, but do not narrate an unrelated earlier topic as your present "
+            "focus or feeling."
+        )
+    return (
+        "CURRENT TURN SCOPE: Respond to the user's present social move itself. Keep the "
+        "role-tagged conversation history available and use it if this message depends "
+        "on that exchange. Do not mention, summarize, or resume an older topic merely "
+        "because it is present in history, and do not describe an earlier discussion as "
+        "your current focus."
+    )
+
 
 def recent_dialogue_anchor(
     history: Any,

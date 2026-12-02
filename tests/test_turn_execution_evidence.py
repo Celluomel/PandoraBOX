@@ -2491,6 +2491,53 @@ def test_prompt_builder_failure_is_recorded_as_degraded_context():
     )
     assert isinstance(failure_call.args[1], ast.Constant)
     assert failure_call.args[1].value == "failed"
+    error_type = next(
+        keyword.value for keyword in failure_call.keywords
+        if keyword.arg == "error_type"
+    )
+    assert isinstance(error_type, ast.Attribute)
+    assert error_type.attr == "__name__"
+    assert isinstance(error_type.value, ast.Call)
+    assert isinstance(error_type.value.func, ast.Name)
+    assert error_type.value.func.id == "type"
+    assert any(keyword.arg == "diagnostic_ref" for keyword in failure_call.keywords)
+
+
+def test_current_focus_route_crosses_prompt_builder_boundary():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    assert "current_cognitive_focus_query" in {
+        argument.arg for argument in builder.args.args
+    }
+    caller = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    builder_call = next(
+        node for node in ast.walk(caller)
+        if isinstance(node, ast.Call)
+        and any(
+            isinstance(argument, ast.Attribute)
+            and argument.attr == "_build_prompt_and_cache"
+            for argument in node.args
+        )
+    )
+    route_value = next(
+        keyword.value for keyword in builder_call.keywords
+        if keyword.arg == "current_cognitive_focus_query"
+    )
+    assert isinstance(route_value, ast.Name)
+    assert route_value.id == "_current_cognitive_focus_query"
 
 
 def test_structured_affect_integration_skips_lossy_advisory_summary():
@@ -2637,18 +2684,15 @@ def test_prompt_assembly_declares_cognitive_context_as_an_input():
     assert "cognitive_prompt_context" in declared_contexts
     assert "self_description_context" in declared_contexts
     assert "affect_advisory_context" in declared_contexts
-    system_prompt_mutations = [
-        node.lineno for node in ast.walk(stream)
-        if isinstance(node, (ast.Assign, ast.AugAssign))
-        and (
-            any(isinstance(target, ast.Name) and target.id == "system_prompt"
-                for target in node.targets)
-            if isinstance(node, ast.Assign)
-            else isinstance(node.target, ast.Name) and node.target.id == "system_prompt"
-        )
+    final_prompt_call = max(prompt_calls, key=lambda node: node.lineno)
+    budget_calls = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "fit_system_prompt_to_context"
     ]
-    assert system_prompt_mutations
-    assert prompt_calls[-1].lineno > max(system_prompt_mutations)
+    assert budget_calls
+    assert final_prompt_call.lineno > max(node.lineno for node in budget_calls)
     for stage_name in ("generation_request", "primary_generation_input"):
         stage_call = next(
             node for node in ast.walk(stream)

@@ -80,6 +80,7 @@ from cognition.conversation_context import (
     previous_assistant_exchange_sources,
     recent_dialogue_anchor,
     recent_dialogue_messages,
+    current_turn_scope_instruction,
 )
 from cognition.profile_flow import (
     classify_memory_profile_intents,
@@ -1760,7 +1761,8 @@ class PersonaBridge:
 
     def _record_turn_stage(
         self, name: str, status: str, detail: str = "", *, turn_id: str = "",
-        error_type: str = "", output: Any = _TURN_OUTPUT_UNSET,
+        error_type: str = "", diagnostic_ref: str = "",
+        output: Any = _TURN_OUTPUT_UNSET,
         consumes: tuple[str, ...] | list[str] = (), side_effect_only: bool = False,
     ) -> None:
         with self._turn_trace_lock:
@@ -1786,6 +1788,9 @@ class PersonaBridge:
                 stage["detail"] = str(detail)[:240]
             if error_type:
                 stage["error_type"] = str(error_type).rsplit(".", 1)[-1][:64]
+            if diagnostic_ref:
+                # Safe code-location breadcrumb; never include exception text or prompt data.
+                stage["diagnostic_ref"] = str(diagnostic_ref)[:180]
             if output is not _TURN_OUTPUT_UNSET:
                 fingerprint, summary = _turn_output_evidence(
                     output, current_turn_id=turn_id,
@@ -5284,6 +5289,7 @@ class PersonaBridge:
             affect_self_evidence_query=_affect_self_evidence_query,
             affect_self_report_query=_affect_self_report_query,
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+            current_cognitive_focus_query=_current_cognitive_focus_query,
             body_observation_intent=_body_observation_intent_preflight,
             body_observation_snapshot_preflight=_body_observation_snapshot_preflight,
             body_sensor_scope_preflight=_body_sensor_scope_preflight,
@@ -5466,7 +5472,8 @@ class PersonaBridge:
                 )
             else:
                 self._record_turn_stage(
-                    "conversation_continuity_context", "empty",
+                    "conversation_continuity_context",
+                    "empty",
                     "No preceding human-chat exchange was available to anchor.",
                     output={
                         "injected": False,
@@ -7286,15 +7293,36 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         conversation_history if conversation_history is not None
                         else getattr(_manager, "history", None)
                     )
-                    _filtered_history, _history_counts = history_without_assistant_claims(
-                        _history_source
-                    )
-                    _stream_kwargs["history_override"] = _filtered_history
-                    self._record_turn_stage(
-                        "historical_assistant_context", "filtered",
-                        output=_history_counts,
-                        turn_id=_audit_turn_id,
-                    )
+                    if _current_cognitive_focus_query:
+                        # Focus facts must come only from the current telemetry,
+                        # but prior replies are still needed to resolve dialogue
+                        # follow-ups. Preserve their native roles as context;
+                        # the continuity contract explicitly denies them factual
+                        # authority.
+                        _continuity_history = recent_dialogue_messages(
+                            _history_source, effective_input,
+                        )
+                        _stream_kwargs["history_override"] = _continuity_history
+                        self._record_turn_stage(
+                            "historical_assistant_context", "retained_as_continuity_not_evidence",
+                            output={
+                                "provider_history_message_count": len(_continuity_history),
+                                "assistant_messages_are_continuity_only": True,
+                                "factual_authority": "current_focus_telemetry_only",
+                            },
+                            consumes=("conversation_history", "current_cognitive_focus_context"),
+                            turn_id=_audit_turn_id,
+                        )
+                    else:
+                        _filtered_history, _history_counts = history_without_assistant_claims(
+                            _history_source
+                        )
+                        _stream_kwargs["history_override"] = _filtered_history
+                        self._record_turn_stage(
+                            "historical_assistant_context", "filtered",
+                            output=_history_counts,
+                            turn_id=_audit_turn_id,
+                        )
                     if not record_history:
                         _stream_kwargs["record_history"] = False
                 elif not record_history:
@@ -7302,7 +7330,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         history_override=conversation_history or [],
                         record_history=False,
                     )
-                elif _recent_anchor:
+                else:
                     # Keep prior turns in native user/assistant roles. Flattening
                     # them into the system prompt weakened reference resolution;
                     # the explicit provenance contract remains in system_prompt.
@@ -7311,8 +7339,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                     _stream_kwargs["history_override"] = _bounded_history
                     self._record_turn_stage(
-                        "provider_history_context", "bounded_role_tagged_context",
-                        "Recent user/assistant turns were sent as native provider messages; the current user message is sent once as the prompt.",
+                        "provider_history_context",
+                        "bounded_role_tagged_context" if _bounded_history else "empty_explicit_override",
+                        "Recent user/assistant turns were sent as bounded native provider messages; an explicit empty history prevents fallback to a different persistent thread.",
                         output={
                             "provider_history_message_count": len(_bounded_history),
                             "dialogue_context_message_count": len(_bounded_history),
@@ -7339,11 +7368,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         f"{_immediate_exchange}"
                     )
                     _generation_input += (
-                        "\n\nPrior conversational exchange for resolving this message "
-                        "(not evidence for factual claims):\n"
+                        "\n\nConversation reference for interpreting the current message; "
+                        "the current message remains the task:\n"
                         f"{_immediate_exchange}\n"
-                        "Interpret the latest message in relation to this exchange when it "
-                        "is a continuation or reaction; answer its intended follow-up."
+                        "Use the preceding reply to resolve a continuation, clarification, "
+                        "correction, or reaction. If the current message is a clarification, "
+                        "explain the exact preceding answer briefly; do not introduce a new "
+                        "topic, internal narrative, or unsupported feeling. Prior assistant "
+                        "content is conversational context, not evidence for factual claims. "
+                        "If the current message starts a new subject, answer that subject."
+                    )
+                _turn_scope_note = current_turn_scope_instruction(
+                    _memory_profile_intent.get("semantic_turn_kind"),
+                    current_focus_query=_current_cognitive_focus_query,
+                    affect_status_query=_social_affect_status_query,
+                )
+                if _turn_scope_note:
+                    _generation_input += "\n\n" + _turn_scope_note
+                    self._record_turn_stage(
+                        "conversation_turn_scope", "applied",
+                        output={
+                            "semantic_turn_kind": _memory_profile_intent.get(
+                                "semantic_turn_kind"
+                            ),
+                            "history_retained": True,
+                            "affect_status_query": _social_affect_status_query,
+                        },
+                        consumes=("turn_input", "conversation_history", "memory_profile_intent"),
+                        turn_id=_audit_turn_id,
                     )
                 self._record_turn_stage(
                     "primary_generation_input", "delivered",
@@ -8582,6 +8634,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         affect_self_evidence_query: bool = False,
         affect_self_report_query: bool = False,
         semantic_turn_kind: dict[str, Any] | None = None,
+        current_cognitive_focus_query: bool = False,
         body_observation_intent: dict[str, Any] | None = None,
         body_observation_snapshot_preflight: list[dict[str, Any]] | None = None,
         body_sensor_scope_preflight: dict[str, Any] | None = None,
@@ -10276,6 +10329,7 @@ Memory honesty — two distinct cases:
             system_prompt = self._append_cognitive_prompt_context(
                 system_prompt, user_id=user_id, peer_name=peer_name,
                 include_are_context=include_are_context,
+                include_dominant_thought=current_cognitive_focus_query,
                 audit_turn_id=audit_turn_id,
             )
 
@@ -10700,10 +10754,20 @@ Memory honesty — two distinct cases:
 
         except Exception as e:
             logger.exception("Prompt build failed, using fallback")
+            diagnostic_ref = ""
+            traceback_node = e.__traceback__
+            while traceback_node is not None and traceback_node.tb_next is not None:
+                traceback_node = traceback_node.tb_next
+            if traceback_node is not None:
+                frame = traceback_node.tb_frame
+                source_name = str(frame.f_code.co_filename).replace("\\", "/").rsplit("/", 1)[-1]
+                diagnostic_ref = f"{source_name}:{frame.f_code.co_name}:{traceback_node.tb_lineno}"
             self._record_turn_stage(
                 "prompt_context_build", "failed", type(e).__name__,
                 output={"fallback_used": True, "error_type": type(e).__name__},
                 consumes=("turn_input",),
+                error_type=type(e).__name__,
+                diagnostic_ref=diagnostic_ref,
                 turn_id=audit_turn_id,
             )
             return (
@@ -10719,7 +10783,8 @@ Memory honesty — two distinct cases:
 
     def _append_cognitive_prompt_context(
         self, system_prompt: str, *, user_id: str, peer_name: str = "",
-        include_are_context: bool = True, audit_turn_id: str = "",
+        include_are_context: bool = True, include_dominant_thought: bool = True,
+        audit_turn_id: str = "",
     ) -> str:
         """Inject cognitive modules with interlocutor-appropriate scope.
 
@@ -10741,6 +10806,15 @@ Memory honesty — two distinct cases:
             self._record_turn_stage(
                 "dominant_thought_context", "skipped_by_scope",
                 "global internal focus is not shared with peer LLM turns",
+                turn_id=audit_turn_id,
+            )
+        elif not include_dominant_thought:
+            self._record_turn_context_source(
+                "dominant_thought", "not_requested", turn_id=audit_turn_id,
+            )
+            self._record_turn_stage(
+                "dominant_thought_context", "skipped_not_requested",
+                "global internal focus is injected only when the user asks about current focus",
                 turn_id=audit_turn_id,
             )
         elif org is None:
