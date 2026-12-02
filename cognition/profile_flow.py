@@ -295,11 +295,13 @@ _COMMITMENT_MIN_MARGIN = 0.02
 # intent. Natural retrieval examples improved live French history scores, but
 # one source-absent query still missed the general-intent margin by 0.0047.
 # A separately classified retrieval speech act may resolve that boundary only
-# when the history centroid also leads general intent by at least 0.04. A
-# general profile-concept control remains outside recall (general 0.7409 >
-# history 0.6936). Scores are uncalibrated similarities, not probabilities.
+# when the history centroid has an independent positive lead of at least 0.02
+# over both profile and general intent. A general profile-concept control
+# remains outside recall (general 0.7409 > history 0.6936). Scores are
+# uncalibrated similarities, not probabilities.
 _HISTORY_RECALL_MIN_PROFILE_MARGIN = 0.04
 _HISTORY_RECALL_MIN_GENERAL_MARGIN = 0.05
+_HISTORY_RECALL_MIN_RETRIEVAL_MARGIN = 0.02
 _COMMUNICATIVE_POSTURE_EXAMPLES = {
     "exploring": (
         "I am thinking aloud and exploring several possibilities without asking for a final answer yet.",
@@ -402,9 +404,15 @@ _COMMUNICATIVE_POSTURE_MIN_MARGIN = 0.025
 _SEMANTIC_TURN_KIND_EXAMPLES = {
     "topic": (
         "Explain why causal evidence matters in a cognitive audit.",
+        "Explain what a dictionary filter is in text processing.",
+        "How are word lists used to classify intent?",
+        "Should dictionaries be used for language-independent intent routing?",
         "Quelles sont les causes de cette variation et que signifie le résultat ?",
+        "Qu’est-ce qu’un filtre de dictionnaire dans le traitement du texte ?",
+        "Comment les listes de mots servent-elles à classifier une intention ?",
         "Erkläre, warum kausale Belege für eine Analyse wichtig sind.",
         "¿Por qué es importante esta evidencia para entender el resultado?",
+        "¿Qué es un filtro de diccionario en el procesamiento de texto?",
         "What does the cognitive harness mean?",
         "Define the main function of the semantic extractor.",
         "What is the relationship between memory and goals?",
@@ -427,9 +435,20 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
     ),
     "retrieval": (
         "What did I ask you in our previous conversation?",
+        "What did I tell you earlier about using dictionaries in Lumina?",
+        "What was my instruction in previous conversations regarding dictionary filters?",
+        "Recall my previous objection to using fixed word lists.",
+        "What did I previously ask you to change about the way you answer questions like this?",
+        "Which requirement did I give you in earlier messages for this project?",
         "Que t’ai-je demandé tout à l’heure ?",
+        "Quelle consigne t’ai-je déjà donnée sur l’utilisation de dictionnaires ?",
+        "Qu’est-ce que je t’ai demandé à plusieurs reprises au sujet des listes de mots ?",
+        "Rappelle ce que je t’avais demandé auparavant concernant ta manière de répondre.",
         "Was habe ich dich zuvor gefragt?",
+        "Was habe ich dir früher über Wörterbuchfilter gesagt?",
         "What did you say about causal evidence earlier?",
+        "¿Qué te pedí antes sobre usar filtros de diccionario?",
+        "¿Qué instrucción te di anteriormente sobre cómo responder?",
     "What did I ask you to remember about the three color words?",
     "Quels sont les trois mots de couleur que je t'ai demandé de retenir ?",
     "Quel est le numéro exact que j'avais donné pour cet objet dans une conversation précédente ?",
@@ -467,6 +486,7 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
 }
 _SEMANTIC_TURN_KIND_MIN_SIMILARITY = 0.62
 _SEMANTIC_TURN_KIND_MIN_MARGIN = 0.03
+_SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN = 0.025
 
 
 def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "") -> dict[str, Any]:
@@ -479,10 +499,14 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
         return {"status": "unavailable", "kind": "uncertain"}
     top_kind, top_score = ranked[0]
     margin = top_score - ranked[1][1]
+    min_margin = (
+        _SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN
+        if top_kind == "retrieval" else _SEMANTIC_TURN_KIND_MIN_MARGIN
+    )
     classified = bool(
         top_kind in _SEMANTIC_TURN_KIND_EXAMPLES
         and top_score >= _SEMANTIC_TURN_KIND_MIN_SIMILARITY
-        and margin >= _SEMANTIC_TURN_KIND_MIN_MARGIN
+        and margin >= min_margin
     )
     return {
         "status": "classified" if classified else "uncertain",
@@ -498,18 +522,17 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
 
 def _semantic_retrieval_supports_history_route(
     intent: str, turn_kind: dict[str, Any],
-    profile_score: float, history_score: float, general_score: float,
+    history_score: float, general_score: float,
     current_observation_score: float = 0.0,
 ) -> bool:
-    """Use an independently classified retrieval act to resolve near-boundary history intent."""
+    """Resolve an ambiguous topic/history split when a separate model detects a retrieval act."""
     return bool(
         intent == "uncertain"
         and isinstance(turn_kind, dict)
         and turn_kind.get("status") == "classified"
         and turn_kind.get("kind") == "retrieval"
-        and float(history_score) >= 0.63
-        and float(history_score) - float(profile_score) >= 0.04
-        and float(history_score) - float(general_score) >= 0.04
+        and float(history_score) >= 0.60
+        and float(history_score) - float(general_score) >= _HISTORY_RECALL_MIN_RETRIEVAL_MARGIN
         and float(history_score) - float(current_observation_score)
         >= _HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN
     )
@@ -1006,7 +1029,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             intent_resolution_reason = route_reason
             if _semantic_retrieval_supports_history_route(
                 intent, semantic_turn_kind,
-                profile_score, history_score, general_score,
+                history_score, general_score,
                 current_observation_score,
             ):
                 status, intent = "history_recall", "history_recall"

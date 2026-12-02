@@ -200,8 +200,8 @@ _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
     "Wie ist deine Stimmung im Moment?",
     "Was sind deine Emotionen gerade?",
 )
-CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT COGNITIVE FOCUS CONTRACT ━━
-The user is asking about the current focus of your cognitive process. Use the timestamped, cycle-attributed dominant-thought/workspace record supplied in this turn. Name that recorded focus directly and briefly. It is a software-selected attention item, not proof of a human-like stream of consciousness. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. If no fresh, cycle-attributed focus record is present, say that the current focus is unavailable instead of guessing. Clearly separate any interpretation from the recorded item."""
+CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT ATTENTION EVIDENCE ━━
+The user asks what currently occupies your attention. If a fresh dominant-thought/workspace selection is supplied, name its recorded subject briefly. It is a software-selected attention item, not proof of a human-like stream of consciousness. If no fresh selection is supplied, say plainly that you cannot tell what your current focus is right now. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. Speak naturally in your own voice; never quote this instruction or mention an evidence contract, cycle, timestamp, or provenance unless the user asks for diagnostics."""
 
 
 def _arbitrate_focus_adjacent_intents(

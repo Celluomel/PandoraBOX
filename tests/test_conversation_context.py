@@ -124,6 +124,25 @@ def test_anchor_omits_a_duplicate_current_user_message():
     assert anchor.count("User:") == 1
 
 
+def test_short_followup_anchor_retains_the_immediate_reply_and_not_an_older_topic():
+    history = [
+        {"role": "user", "content": "hi there"},
+        {"role": "assistant", "content": "Hello! How are things?"},
+        {"role": "user", "content": "what's on your mind"},
+        {"role": "assistant", "content": "I can't confirm a current focus right now."},
+    ]
+    anchor, count = recent_dialogue_anchor(
+        history, "meaning", max_chars=1200, max_messages=2, max_message_chars=800,
+    )
+    assert count == 2
+    assert "what's on your mind" in anchor
+    assert "I can't confirm a current focus right now." in anchor
+    assert "hi there" not in anchor
+
+    messages = recent_dialogue_messages(history, "meaning")
+    assert messages[-2:] == history[-2:]
+
+
 def test_continuity_contract_resolves_ordinal_alternatives_semantically():
     assert "latest explicit set of alternatives" in RECENT_DIALOGUE_INSTRUCTIONS
     assert "do not repeat the immediately previous alternative by default" in RECENT_DIALOGUE_INSTRUCTIONS

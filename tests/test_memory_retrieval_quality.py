@@ -1049,12 +1049,23 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             {"topic": 0.64, "instruction": 0.62},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
+        retrieval_near_boundary = _semantic_turn_kind_route(
+            {"retrieval": 0.7187, "topic": 0.6913, "instruction": 0.60},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
+        retrieval_too_close = _semantic_turn_kind_route(
+            {"retrieval": 0.7187, "topic": 0.6938, "instruction": 0.60},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
 
         self.assertEqual(topic["status"], "classified")
         self.assertEqual(topic["kind"], "topic")
         self.assertIn("not a probability", topic["score_semantics"])
         self.assertEqual(ambiguous["status"], "uncertain")
         self.assertEqual(ambiguous["kind"], "uncertain")
+        self.assertEqual(retrieval_near_boundary["status"], "classified")
+        self.assertEqual(retrieval_near_boundary["kind"], "retrieval")
+        self.assertEqual(retrieval_too_close["status"], "uncertain")
 
     def test_semantic_turn_kind_is_computed_in_the_existing_nomic_batch(self):
         topic, instruction = classify_memory_profile_intents([

@@ -7,6 +7,7 @@ from cognition.profile_flow import (
     _PROFILE_SUBJECT_ASSISTANT_EXAMPLES,
     _PROFILE_BROAD_QUERY_EXAMPLES,
     _PROFILE_SPECIFIC_QUERY_EXAMPLES,
+    _SEMANTIC_TURN_KIND_EXAMPLES,
     classify_profile_fact_scope,
     classify_memory_profile_intent,
     classify_memory_profile_intents,
@@ -45,19 +46,39 @@ def test_memory_recall_margin_keeps_general_profile_question_out_of_recall():
 def test_confident_semantic_retrieval_act_resolves_history_margin_boundary():
     retrieval = {"status": "classified", "kind": "retrieval"}
     # Live Nomic scores for the exact source-absent French prompt: the history
-    # centroid leads profile, but misses the conservative general margin by
-    # 0.0047; the independent retrieval-act centroid is clear.
+    # centroid leads the general centroid; the independent retrieval-act
+    # centroid resolves the close history/profile competition.
     assert _semantic_retrieval_supports_history_route(
-        "uncertain", retrieval, 0.6685, 0.7450, 0.6997,
+        "uncertain", retrieval, 0.7450, 0.6997,
+    )
+    # Live scores from the failed "what did I repeatedly tell you" turn:
+    # an independently classified retrieval act plus a positive 0.0254 lead
+    # is enough to resolve the otherwise uncertain history intent.
+    assert _semantic_retrieval_supports_history_route(
+        "uncertain", retrieval, 0.6442, 0.6188,
+    )
+    # A previous instruction may resemble a profile preference, but an
+    # independent retrieval-act classification should still retrieve dialogue.
+    assert _semantic_retrieval_supports_history_route(
+        "uncertain", retrieval, 0.6319, 0.6007,
+    )
+    assert _semantic_retrieval_supports_history_route(
+        "uncertain", retrieval, 0.6148, 0.5448,
     )
     assert not _semantic_retrieval_supports_history_route(
-        "uncertain", retrieval, 0.66, 0.74, 0.73,
+        "uncertain", retrieval, 0.6442, 0.6500,
+    )
+    assert not _semantic_retrieval_supports_history_route(
+        "uncertain", retrieval, 0.598, 0.5448,
+    )
+    assert not _semantic_retrieval_supports_history_route(
+        "uncertain", retrieval, 0.74, 0.73, 0.80,
     )
     # A conceptual profile question is not a retrieval act and general intent
     # leads historical recall, so it stays out of the memory route.
     assert not _semantic_retrieval_supports_history_route(
         "uncertain", {"status": "uncertain", "kind": "uncertain"},
-        0.6632, 0.7098, 0.7409,
+        0.7098, 0.7409,
     )
 
 
@@ -71,7 +92,9 @@ class _ProfileIntentEmbedder:
         rows = []
         for text in texts:
             normalized = text.casefold()
-            if "explicitly stored in the named user profile" in normalized or \
+            if text in _HISTORY_RECALL_EXAMPLES or text in _SEMANTIC_TURN_KIND_EXAMPLES["retrieval"]:
+                rows.append([0.0, 1.0, 0.0, 0.0])
+            elif "explicitly stored in the named user profile" in normalized or \
                     "facts explicitly recorded in the user profile" in normalized or \
                     "profile facts that were explicitly saved" in normalized or \
                     "named user profile" in normalized or \
