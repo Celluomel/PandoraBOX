@@ -25,6 +25,10 @@ from cognition.persona_bridge import (
     _runtime_execution_evidence_snapshot,
     _turn_output_evidence,
     _workspace_focus_state_provenance,
+    _verified_workspace_focus_candidate,
+    _minimal_current_focus_context_eligible,
+    _current_focus_response,
+    _current_focus_unavailable_response,
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
     _body_observation_unavailable_response,
@@ -47,6 +51,81 @@ def _bridge():
     bridge._turn_trace_history = []
     bridge._turn_stage_health = {}
     return bridge
+
+
+def test_minimal_focus_path_preserves_cognition_but_rejects_competing_routes():
+    assert _minimal_current_focus_context_eligible(current_focus=True) is True
+    assert _minimal_current_focus_context_eligible(current_focus=False) is False
+    for competing_route in (
+        "peer_dialogue", "explicit_memory_recall", "named_profile_query",
+        "workspace_snapshot_query", "api_route_query", "architecture_query",
+        "cognitive_trace_query", "runtime_evidence_query", "factual_plan_query",
+        "body_observation_query", "affect_query", "goal_means_analysis",
+        "quantitative_analysis", "temporal_analysis", "response_revision",
+    ):
+        assert _minimal_current_focus_context_eligible(
+            current_focus=True, **{competing_route: True},
+        ) is False, competing_route
+
+
+def test_pipeline_validator_accepts_provenance_backed_focus_without_prompt_or_generation():
+    bridge = _bridge()
+    turn_id = "turn-evidence-1"
+    bridge._record_turn_stage("turn_input", "received", output={"text": "focus?"}, turn_id=turn_id)
+    bridge._record_turn_stage("readiness", "passed", output={"ready": True}, turn_id=turn_id)
+    bridge._record_turn_stage("input_safety", "passed", output={"safe": True}, turn_id=turn_id)
+    bridge._record_turn_stage(
+        "turn_evidence_routing", "classified", output={"current_focus": True}, turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "prompt_context_build", "skipped_deterministic_focus",
+        output={"reason": "deterministic_current_focus"}, turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "current_cognitive_focus_context", "injected",
+        output={"source_verified": True}, consumes=("turn_evidence_routing",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "current_focus_answer", "rendered_from_source",
+        output={"answer": "My current focus is: integration."},
+        consumes=("current_cognitive_focus_context", "turn_input"), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "deterministic_reasoning", "selected_direct",
+        output={"source_verified": True}, consumes=("current_focus_answer",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "prompt_assembly", "skipped_deterministic_focus",
+        output={"system_prompt_characters": 0}, consumes=("current_focus_answer",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "generation_request", "skipped_deterministic_focus",
+        output={"reason": "deterministic_current_focus"}, consumes=("current_focus_answer",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "primary_generation", "skipped_deterministic", turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "output_safety", "passed", output={"safe": True},
+        consumes=("deterministic_reasoning",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "response_finalization", "completed", output={"final": True},
+        consumes=("output_safety",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "response", "completed", output={"visible": True},
+        consumes=("response_finalization",), turn_id=turn_id,
+    )
+
+    bridge._finish_turn_trace("completed", turn_id)
+
+    integrity = bridge._last_turn_trace["pipeline_integrity"]
+    assert integrity["status"] == "consistent"
+    assert integrity["execution_path"] == "deterministic_focus_projection"
+    assert integrity["missing_core_stages"] == []
+    assert integrity["stage_order_violations"] == []
+    assert integrity["data_flow_issues"] == []
 
 
 def test_response_style_measurement_reports_concise_overrun_without_vetoing():
@@ -93,6 +172,114 @@ def test_workspace_snapshot_without_focus_writer_stays_unattributed():
             {"source": "world_model", "fields": ["context"], "timestamp": 99.0},
         ],
     }, now=100.0) == {}
+
+
+def test_current_focus_can_fall_back_to_fresh_attributed_workspace_state():
+    state = {
+        "focus": "knowledge integration",
+        "updated_by": [{
+            "source": "workspace_competition",
+            "fields": ["focus"],
+            "timestamp": 98.0,
+        }],
+    }
+    organism = SimpleNamespace(
+        workspace=SimpleNamespace(get_state=lambda: state),
+    )
+    candidate = _verified_workspace_focus_candidate(
+        organism,
+        {
+            "status": "injected",
+            "context_included": True,
+            "source_cycle": 42,
+            "age_cycles": 0,
+            "source_evidence_ref": "evidence-42",
+        },
+        now=100.0,
+        max_age_seconds=30.0,
+    )
+
+    assert candidate == {
+        "focus": "knowledge integration",
+        "source_cycle": 42,
+        "age_cycles": 0,
+        "age_seconds": 2.0,
+        "source": "workspace_competition",
+        "updated_at": 98.0,
+        "evidence_ref": "evidence-42",
+    }
+
+
+def test_current_focus_workspace_fallback_rejects_stale_or_unattributed_state():
+    state = {
+        "focus": "stale focus",
+        "updated_by": [{
+            "source": "workspace_competition",
+            "fields": ["focus"],
+            "timestamp": 10.0,
+        }],
+    }
+    organism = SimpleNamespace(workspace=SimpleNamespace(get_state=lambda: state))
+    receipt = {
+        "status": "injected",
+        "context_included": True,
+        "source_cycle": 42,
+        "age_cycles": 0,
+        "focus_ref": "focus-42",
+    }
+    assert _verified_workspace_focus_candidate(
+        organism, receipt, now=100.0, max_age_seconds=30.0,
+    ) == {}
+    receipt["age_cycles"] = 2
+    assert _verified_workspace_focus_candidate(
+        organism, receipt, now=100.0, max_age_seconds=300.0,
+    ) == {}
+
+
+def test_current_focus_unavailable_response_reports_only_the_missing_source():
+    assert _current_focus_unavailable_response("en").startswith(
+        "I can’t confirm my current focus"
+    )
+    assert _current_focus_unavailable_response("fr-FR").startswith(
+        "Je ne peux pas confirmer mon focus actuel"
+    )
+
+
+def test_current_focus_response_projects_only_the_recorded_subject():
+    assert _current_focus_response("social_drive", "en") == (
+        "My current focus is: social_drive."
+    )
+    assert _current_focus_response("développement cognitif", "fr-FR") == (
+        "Mon attention porte actuellement sur : développement cognitif."
+    )
+
+
+def test_current_focus_accepts_fresh_attributed_workspace_snapshot_without_cycle_id():
+    state = {
+        "focus": "knowledge integration",
+        "updated_by": [{
+            "source": "recursive_deliberation",
+            "fields": ["focus"],
+            "timestamp": 99.0,
+        }],
+    }
+    organism = SimpleNamespace(workspace=SimpleNamespace(get_state=lambda: state))
+    candidate = _verified_workspace_focus_candidate(
+        organism,
+        {
+            "status": "injected_snapshot_attributed",
+            "context_included": True,
+            "source_cycle": None,
+            "age_cycles": None,
+        },
+        now=100.0,
+        max_age_seconds=30.0,
+    )
+
+    assert candidate["focus"] == "knowledge integration"
+    assert candidate["source_cycle"] is None
+    assert candidate["source"] == "recursive_deliberation"
+    assert candidate["age_seconds"] == 1.0
 
 
 def test_async_semantic_handoff_failure_is_terminal_and_causally_linked():

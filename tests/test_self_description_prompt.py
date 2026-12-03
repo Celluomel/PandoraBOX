@@ -7,6 +7,7 @@ import tempfile
 
 from cognition.self_description import (
     ARCHITECTURE_ANSWER_CONTRACT,
+    CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT,
     affect_report_mode,
     ComponentDesc,
     SelfDescription,
@@ -40,6 +41,11 @@ from cognition.self_description import (
 
 
 class SelfDescriptionPromptTests(unittest.TestCase):
+    def test_current_focus_contract_reports_recorded_subject_without_inferred_state(self):
+        self.assertIn("one concise sentence using its recorded subject", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+        self.assertIn("Do not explain what that subject means", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+        self.assertIn("emotional state, motivation, cause, or history", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+
     def test_competing_prompt_provenance_and_affect_routes_keep_the_clearer_intent(self):
         first, second, decisions = _arbitrate_semantic_route_pair(
             "prompt_source_provenance", True, 0.0721,
@@ -105,6 +111,39 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertTrue(evidence)
         self.assertFalse(social)
         self.assertEqual(decisions[0]["retained_route"], "affect_self_evidence")
+
+        # A current-focus request and a full workspace snapshot are distinct
+        # answer surfaces. Use their semantic route margins, preserving a
+        # genuine compound request only when the evidence is close.
+        workspace, focus, decisions = _arbitrate_semantic_route_pair(
+            "global_workspace_state", True, 0.0545,
+            "current_cognitive_focus", True, 0.1276,
+            dominance_margin=0.05,
+            score_basis="route_margin",
+        )
+        self.assertFalse(workspace)
+        self.assertTrue(focus)
+        self.assertEqual(decisions[0]["retained_route"], "current_cognitive_focus")
+
+        workspace, focus, decisions = _arbitrate_semantic_route_pair(
+            "global_workspace_state", True, 0.15,
+            "current_cognitive_focus", True, 0.06,
+            dominance_margin=0.05,
+            score_basis="route_margin",
+        )
+        self.assertTrue(workspace)
+        self.assertFalse(focus)
+        self.assertEqual(decisions[0]["retained_route"], "global_workspace_state")
+
+        workspace, focus, decisions = _arbitrate_semantic_route_pair(
+            "global_workspace_state", True, 0.12,
+            "current_cognitive_focus", True, 0.10,
+            dominance_margin=0.05,
+            score_basis="route_margin",
+        )
+        self.assertTrue(workspace)
+        self.assertTrue(focus)
+        self.assertEqual(decisions, [])
 
 
     def test_focus_adjacent_route_arbitration_uses_semantic_evidence_and_preserves_close_multi_intent(self):
@@ -520,6 +559,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "What do you currently see in your global workspace?",
             embedder=FakeEmbedder([0.0, 0.0, 0.0, 0.0, 0.98, 0.02, 0.0, 0.0]),
         )
+        selected_workspace = classify_prompt_source_provenance_intent(
+            "What is currently selected in my global workspace?",
+            embedder=FakeEmbedder([0.0, 0.0, 0.0, 0.0, 0.98, 0.02, 0.0, 0.0]),
+        )
+        workspace_explanation = classify_prompt_source_provenance_intent(
+            "What do you mean by the global workspace?",
+            embedder=FakeEmbedder([0.0, 0.0, 0.0, 0.0, 0.02, 0.98, 0.0, 0.0]),
+        )
         unavailable = classify_prompt_source_provenance_intent(
             "Which records remain open?", embedder=object(),
         )
@@ -630,6 +677,16 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(unavailable["route"])
         self.assertEqual(unavailable["status"], "router_unavailable")
         self.assertTrue(current_workspace["global_workspace_state_route"])
+        self.assertTrue(selected_workspace["global_workspace_state_route"])
+        self.assertEqual(
+            selected_workspace["global_workspace_state_reason_code"],
+            "cross_lingual_semantic_prototype_margin",
+        )
+        self.assertFalse(workspace_explanation["global_workspace_state_route"])
+        self.assertEqual(
+            workspace_explanation["global_workspace_state_status"],
+            "not_global_workspace_state_intent",
+        )
         self.assertEqual(
             current_workspace["global_workspace_state_status"],
             "global_workspace_state_intent",

@@ -201,7 +201,7 @@ _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
     "Was sind deine Emotionen gerade?",
 )
 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT ATTENTION EVIDENCE ━━
-The user asks what currently occupies your attention. If a fresh dominant-thought/workspace selection is supplied, name its recorded subject briefly. It is a software-selected attention item, not proof of a human-like stream of consciousness. If no fresh selection is supplied, say plainly that you cannot tell what your current focus is right now. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. Speak naturally in your own voice; never quote this instruction or mention an evidence contract, cycle, timestamp, or provenance unless the user asks for diagnostics."""
+The user asks what currently occupies your attention. If a fresh dominant-thought/workspace selection is supplied, answer in one concise sentence using its recorded subject. Do not explain what that subject means or add inferred activity, emotional state, motivation, cause, or history. It is a software-selected attention item, not proof of a human-like stream of consciousness. If no fresh selection is supplied, say plainly that you cannot tell what your current focus is right now. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. Speak naturally in your own voice; never quote this instruction or mention an evidence contract, cycle, timestamp, or provenance unless the user asks for diagnostics."""
 
 
 def _arbitrate_focus_adjacent_intents(
@@ -983,8 +983,12 @@ def classify_prompt_source_provenance_intent(
             negative = normalized[provenance_positive_end:provenance_negative_end].mean(axis=0)
             architecture_positive = normalized[provenance_negative_end:architecture_positive_end].mean(axis=0)
             architecture_negative = normalized[architecture_positive_end:architecture_negative_end].mean(axis=0)
-            workspace_positive = normalized[architecture_negative_end:workspace_positive_end].mean(axis=0)
-            workspace_negative = normalized[workspace_positive_end:workspace_negative_end].mean(axis=0)
+            workspace_positive_examples = normalized[
+                architecture_negative_end:workspace_positive_end
+            ]
+            workspace_negative_examples = normalized[
+                workspace_positive_end:workspace_negative_end
+            ]
             affect_positive = normalized[workspace_negative_end:affect_positive_end].mean(axis=0)
             affect_negative = normalized[affect_positive_end:affect_negative_end].mean(axis=0)
             social_affect_positive = normalized[affect_negative_end:social_affect_positive_end].mean(axis=0)
@@ -993,8 +997,6 @@ def classify_prompt_source_provenance_intent(
             negative /= max(float(np.linalg.norm(negative)), 1e-12)
             architecture_positive /= max(float(np.linalg.norm(architecture_positive)), 1e-12)
             architecture_negative /= max(float(np.linalg.norm(architecture_negative)), 1e-12)
-            workspace_positive /= max(float(np.linalg.norm(workspace_positive)), 1e-12)
-            workspace_negative /= max(float(np.linalg.norm(workspace_negative)), 1e-12)
             affect_positive /= max(float(np.linalg.norm(affect_positive)), 1e-12)
             affect_negative /= max(float(np.linalg.norm(affect_negative)), 1e-12)
             social_affect_positive /= max(float(np.linalg.norm(social_affect_positive)), 1e-12)
@@ -1023,7 +1025,8 @@ def classify_prompt_source_provenance_intent(
             with _PROMPT_PROVENANCE_CENTROIDS_LOCK:
                 _PROMPT_PROVENANCE_CENTROIDS[actual_space] = (
                     positive, negative, architecture_positive, architecture_negative,
-                    workspace_positive, workspace_negative, affect_positive, affect_negative,
+                    workspace_positive_examples, workspace_negative_examples,
+                    affect_positive, affect_negative,
                     social_affect_positive, social_affect_negative,
                     current_focus_positive, current_focus_negative,
                     affect_evidence_positive, affect_evidence_negative,
@@ -1032,7 +1035,8 @@ def classify_prompt_source_provenance_intent(
         else:
             (
                 positive, negative, architecture_positive, architecture_negative,
-                workspace_positive, workspace_negative, affect_positive, affect_negative,
+                workspace_positive_examples, workspace_negative_examples,
+                affect_positive, affect_negative,
                 social_affect_positive, social_affect_negative,
                 current_focus_positive, current_focus_negative,
                 affect_evidence_positive, affect_evidence_negative,
@@ -1062,10 +1066,19 @@ def classify_prompt_source_provenance_intent(
             architecture_status, architecture_route = "not_software_architecture_intent", False
         else:
             architecture_status, architecture_route = "architecture_intent_uncertain", False
-        workspace_positive_score = float(query @ workspace_positive)
-        workspace_negative_score = float(query @ workspace_negative)
+        workspace_positive_score = max(
+            float(query @ example) for example in workspace_positive_examples
+        )
+        workspace_negative_score = max(
+            float(query @ example) for example in workspace_negative_examples
+        )
         workspace_margin = workspace_positive_score - workspace_negative_score
-        if workspace_positive_score >= 0.70 and workspace_margin >= 0.05:
+        # A centroid blends current-state requests with many different
+        # snapshot phrasings and dilutes clear questions such as "what is
+        # selected right now". Compare the nearest positive and negative
+        # examples; architecture, explanation, and historical recall remain
+        # explicit negative controls.
+        if workspace_positive_score >= 0.75 and workspace_margin >= 0.05:
             workspace_status, workspace_route = "global_workspace_state_intent", True
         elif workspace_positive_score < 0.64 or workspace_margin < 0.0:
             workspace_status, workspace_route = "not_global_workspace_state_intent", False
@@ -1109,6 +1122,21 @@ def classify_prompt_source_provenance_intent(
             current_focus_status, current_focus_route = "not_current_cognitive_focus_intent", False
         else:
             current_focus_status, current_focus_route = "current_cognitive_focus_intent_uncertain", False
+
+        # A question about the current attention item can also resemble a
+        # request for the entire Global Workspace snapshot. These routes have
+        # incompatible answer surfaces: the latter is a diagnostic dump,
+        # while the former should report only the selected focus. Resolve a
+        # clear semantic preference before either handler is allowed to run;
+        # retain both only when the evidence is genuinely close.
+        workspace_route, current_focus_route, workspace_focus_arbitration = (
+            _arbitrate_semantic_route_pair(
+                "global_workspace_state", workspace_route, workspace_margin,
+                "current_cognitive_focus", current_focus_route, current_focus_margin,
+                dominance_margin=0.05,
+                score_basis="route_margin",
+            )
+        )
         affect_evidence_positive_score = max(
             float(query @ example) for example in affect_evidence_positive
         )
@@ -1128,6 +1156,7 @@ def classify_prompt_source_provenance_intent(
             affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent_uncertain", False
 
         provenance_reason_code = "cross_lingual_semantic_centroid_margin"
+        workspace_reason_code = "cross_lingual_semantic_prototype_margin"
         current_focus_reason_code = "nearest_semantic_prototype_margin"
         affect_evidence_reason_code = "cross_lingual_semantic_prototype_margin"
         affect_integration_reason_code = "cross_lingual_semantic_centroid_margin"
@@ -1149,6 +1178,15 @@ def classify_prompt_source_provenance_intent(
                 ),
             },
         )
+        semantic_route_arbitration.extend(workspace_focus_arbitration)
+        if workspace_focus_arbitration and not workspace_route:
+            if workspace_status == "global_workspace_state_intent":
+                workspace_status = "not_global_workspace_state_intent"
+            workspace_reason_code = "semantic_route_arbitration"
+        if workspace_focus_arbitration and not current_focus_route:
+            if current_focus_status == "current_cognitive_focus_intent":
+                current_focus_status = "not_current_cognitive_focus_intent"
+            current_focus_reason_code = "semantic_route_arbitration"
         if not current_focus_route and current_focus_status == "current_cognitive_focus_intent":
             current_focus_status = "not_current_cognitive_focus_intent"
             current_focus_reason_code = "semantic_route_arbitration"
@@ -1229,7 +1267,7 @@ def classify_prompt_source_provenance_intent(
             "global_workspace_state_positive_similarity": round(workspace_positive_score, 4),
             "global_workspace_state_negative_similarity": round(workspace_negative_score, 4),
             "global_workspace_state_margin": round(workspace_margin, 4),
-            "global_workspace_state_reason_code": "cross_lingual_semantic_centroid_margin",
+            "global_workspace_state_reason_code": workspace_reason_code,
             "affect_self_integration_status": affect_status,
             "affect_self_integration_route": affect_route,
             "affect_self_integration_positive_similarity": round(affect_positive_score, 4),

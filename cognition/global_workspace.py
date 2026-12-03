@@ -96,6 +96,22 @@ HYPOTHESIS_TTL = 180.0  # seconds a hypothesis stays "active" without being re-a
 logger = logging.getLogger(__name__)
 
 
+def workspace_focus_label(candidate: Any) -> str:
+    """Return the readable subject of a selected candidate for Workspace state.
+
+    Candidate names are retained as internal slugs/identifiers in several
+    planners. The structured Workspace focus is user-facing cognitive state,
+    so prefer the explicit topic and display label before that internal name.
+    """
+    if not isinstance(candidate, dict):
+        return ""
+    for key in ("topic", "label", "name"):
+        value = " ".join(str(candidate.get(key) or "").split()).strip()
+        if value:
+            return value[:240]
+    return ""
+
+
 @dataclass
 class WorkspaceState:
     """
@@ -118,6 +134,11 @@ class WorkspaceState:
     # a flattened compatibility projection for older consumers; collisions in
     # that projection must not erase the independent contributions here.
     context_by_source:     Dict[str, Dict[str, Any]] = field(default_factory=dict)
+
+    # Latest writer per structured field. Unlike ``updated_by`` (a bounded
+    # activity log), this survives unrelated high-frequency workspace writes
+    # so consumers can attribute the current value they actually read.
+    field_provenance:      Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     # Reportability / provenance (not requested field-by-field in the spec,
     # but required for "Broadcast Participants" / "Recent Workspace Changes")
@@ -142,6 +163,7 @@ class WorkspaceState:
             "confidence":         round(self.confidence, 4),
             "context":            copy.deepcopy(self.context),
             "context_by_source":  copy.deepcopy(self.context_by_source),
+            "field_provenance":   copy.deepcopy(self.field_provenance),
             "updated_by":         copy.deepcopy(self.updated_by[-10:]),
             "last_updated":       round(self.last_updated, 3),
         }
@@ -313,6 +335,8 @@ class GlobalWorkspace:
         }
         accepted_fields = [key for key in fields if key in writable_fields]
         with self._state_lock:
+            updated_at = round(time.time(), 3)
+            source_name = str(source or "unknown").strip()[:120] or "unknown"
             for key in accepted_fields:
                 value = copy.deepcopy(fields[key])
                 if key == "uncertainty":
@@ -334,15 +358,19 @@ class GlobalWorkspace:
                     self._merge_context_locked(source, value)
                     continue
                 setattr(self._state, key, value)
+                self._state.field_provenance[key] = {
+                    "source": source_name,
+                    "timestamp": updated_at,
+                }
             if not accepted_fields:
                 return copy.deepcopy(self._state)
             self._state.updated_by.append({
-                "source": source,
+                "source": source_name,
                 "fields": accepted_fields,
-                "timestamp": round(time.time(), 3),
+                "timestamp": updated_at,
             })
             self._state.updated_by = self._state.updated_by[-50:]
-            self._state.last_updated = time.time()
+            self._state.last_updated = updated_at
             return copy.deepcopy(self._state)
 
     def merge_context(self, source: str, updates: Dict[str, Any]) -> WorkspaceState:

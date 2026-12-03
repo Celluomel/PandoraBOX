@@ -1,8 +1,65 @@
 from types import SimpleNamespace
 
-from cognition.global_workspace import GlobalWorkspace
+from cognition.global_workspace import GlobalWorkspace, workspace_focus_label
 from cognition.workspace_state_sync import sync_workspace_state
 from cognition.cognitive_organism import _global_workspace_prompt_fragment
+from cognition.workspace_competition import WorkspaceCompetition
+from cognition.persona_bridge import _workspace_focus_state_provenance
+
+
+def test_workspace_focus_uses_readable_topic_before_internal_candidate_name():
+    assert workspace_focus_label({
+        "name": "30ae2b0a",
+        "topic": "knowledge integration",
+        "label": "Goal: knowledge integration",
+    }) == "knowledge integration"
+    assert workspace_focus_label({
+        "name": "internal_slug",
+        "label": "Readable selected thought",
+    }) == "Readable selected thought"
+
+
+def test_workspace_competition_publishes_topic_not_internal_goal_id_as_focus():
+    workspace = GlobalWorkspace()
+    competition = WorkspaceCompetition(global_workspace=workspace)
+
+    competition.compete(
+        goals=[{
+            "id": "30ae2b0a",
+            "name": "30ae2b0a",
+            "topic": "knowledge integration",
+            "priority": 0.95,
+            "energy": 1.0,
+            "status": "active",
+        }],
+        thoughts=[], tensions={}, pressure={}, context={},
+    )
+
+    assert workspace.get_state().focus == "knowledge integration"
+
+
+def test_focus_provenance_survives_more_than_the_bounded_activity_log():
+    workspace = GlobalWorkspace()
+    workspace.update_state("workspace_competition", focus="social_drive")
+    focus_timestamp = workspace.get_state().field_provenance["focus"]["timestamp"]
+
+    for index in range(75):
+        workspace.update_state("high_frequency_module", confidence=index / 100)
+
+    snapshot = workspace.get_state().to_dict()
+    # The public snapshot intentionally trims this diagnostic log to ten rows;
+    # either way, the older focus writer is no longer available there.
+    assert len(snapshot["updated_by"]) == 10
+    assert all("focus" not in item["fields"] for item in snapshot["updated_by"])
+    assert snapshot["field_provenance"]["focus"] == {
+        "source": "workspace_competition",
+        "timestamp": focus_timestamp,
+    }
+    assert _workspace_focus_state_provenance(snapshot, now=focus_timestamp + 2) == {
+        "state_focus_source": "workspace_competition",
+        "state_focus_updated_at": focus_timestamp,
+        "state_focus_age_seconds": 2.0,
+    }
 
 
 def test_workspace_sync_preserves_context_from_independent_modules():

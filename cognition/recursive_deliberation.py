@@ -54,6 +54,7 @@ from __future__ import annotations
 import logging
 import time
 from typing import Any, Dict, List, Optional, Tuple
+from cognition.global_workspace import workspace_focus_label
 
 logger = logging.getLogger(__name__)
 
@@ -473,7 +474,7 @@ def deliberate(
         return None
 
     winner_utility, winner = final_ranked[0]
-    _update_kwargs = {"focus": winner.get("name") or winner.get("label")}
+    _update_kwargs = {"focus": workspace_focus_label(winner)}
     if prev_utility is not None:
         _update_kwargs["uncertainty"] = round(1.0 - prev_utility, 4)
     if winner is synthesis_used:
@@ -504,7 +505,7 @@ def deliberate(
                                            .lower().replace(" ", "_"))), None)
             efficacy_model.record_competition_application(
                 cycle_id=str(cycle_id), candidate=efficacy_candidate,
-                final_focus=winner.get("name") or winner.get("label"),
+                final_focus=workspace_focus_label(winner),
             )
             efficacy_application = getattr(efficacy_model, "last_application", None)
             prediction_recorded = bool(efficacy_model.record_prediction_if_winner(

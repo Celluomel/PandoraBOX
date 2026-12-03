@@ -16,6 +16,7 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime
 from pathlib import Path
 import json
+from cognition.global_workspace import workspace_focus_label
 
 class WorkspaceCompetition:
     """
@@ -525,7 +526,7 @@ class WorkspaceCompetition:
                 self._global_workspace.set_hypotheses("workspace_competition", top_k)
                 self._global_workspace.update_state(
                     "workspace_competition",
-                    focus=winner.get('name'),
+                    focus=workspace_focus_label(winner),
                     uncertainty=1.0 - result['competition']['winning_margin'],
                 )
             except Exception:
