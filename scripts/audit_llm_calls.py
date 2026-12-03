@@ -83,36 +83,71 @@ def _application_submission_site() -> str:
 
 
 def _install_executor_provenance() -> None:
-    """Preserve turn context and submission site across run_in_executor().
+    """Preserve turn context and submission site across executor boundaries.
 
     asyncio.to_thread already copies ContextVars. run_in_executor does not;
-    this diagnostic wrapper makes its provider calls attributable without
+    direct ThreadPoolExecutor.submit() calls also need an explicit site receipt.
+    These diagnostic wrappers make provider calls attributable without
     changing application logic or recording prompt/response contents.
     """
     import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import Context
 
     loop_type = asyncio.BaseEventLoop
     original = loop_type.run_in_executor
-    if getattr(original, _PATCHED, False):
+    if not getattr(original, _PATCHED, False):
+        def wrapped(loop, executor, function, *args):
+            site = _application_submission_site()
+            context = copy_context()
+
+            def invoke():
+                token = _executor_submission_origin.set(site)
+                try:
+                    return function(*args)
+                finally:
+                    _executor_submission_origin.reset(token)
+
+            return original(loop, executor, context.run, invoke)
+
+        wrapped.__name__ = original.__name__
+        wrapped.__doc__ = original.__doc__
+        setattr(wrapped, _PATCHED, True)
+        loop_type.run_in_executor = wrapped
+
+    original_submit = ThreadPoolExecutor.submit
+    if getattr(original_submit, _PATCHED, False):
         return
 
-    def wrapped(loop, executor, function, *args):
+    def submit_with_provenance(executor, function, /, *args, **kwargs):
+        # run_in_executor submits Context.run itself; its wrapper above installs
+        # the origin inside that Context. Wrapping Context.run here would set
+        # the ContextVar outside the copied context and lose it on entry.
+        if (
+            getattr(function, "__name__", "") == "run"
+            and isinstance(getattr(function, "__self__", None), Context)
+        ):
+            return original_submit(executor, function, *args, **kwargs)
+
         site = _application_submission_site()
         context = copy_context()
 
         def invoke():
-            token = _executor_submission_origin.set(site)
-            try:
-                return function(*args)
-            finally:
-                _executor_submission_origin.reset(token)
+            def dispatch():
+                token = _executor_submission_origin.set(site)
+                try:
+                    return function(*args, **kwargs)
+                finally:
+                    _executor_submission_origin.reset(token)
 
-        return original(loop, executor, context.run, invoke)
+            return context.run(dispatch)
 
-    wrapped.__name__ = original.__name__
-    wrapped.__doc__ = original.__doc__
-    setattr(wrapped, _PATCHED, True)
-    loop_type.run_in_executor = wrapped
+        return original_submit(executor, invoke)
+
+    submit_with_provenance.__name__ = original_submit.__name__
+    submit_with_provenance.__doc__ = original_submit.__doc__
+    setattr(submit_with_provenance, _PATCHED, True)
+    ThreadPoolExecutor.submit = submit_with_provenance
 
 
 def _call_metadata(instance: Any, method: str, args: tuple[Any, ...], kwargs: dict[str, Any]):

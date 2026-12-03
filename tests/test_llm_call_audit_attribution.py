@@ -2,6 +2,7 @@
 
 import importlib.util
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 
@@ -120,6 +121,7 @@ def test_interactive_analysis_has_explicit_auxiliary_role_and_origin():
 def test_audit_executor_wrapper_preserves_turn_and_submission_provenance():
     loop_type = asyncio.BaseEventLoop
     original = loop_type.run_in_executor
+    original_submit = ThreadPoolExecutor.submit
     audit._install_executor_provenance()
     observed = []
 
@@ -140,11 +142,39 @@ def test_audit_executor_wrapper_preserves_turn_and_submission_provenance():
         asyncio.run(run_probe())
     finally:
         loop_type.run_in_executor = original
+        ThreadPoolExecutor.submit = original_submit
 
     assert observed == [(
         "turn-executor-parent",
         "test_llm_call_audit_attribution.run_probe",
     )]
+
+
+def test_direct_threadpool_submission_records_application_origin():
+    original_submit = ThreadPoolExecutor.submit
+    audit._install_executor_provenance()
+    origin_token = current_llm_call_origin.set("concurrent.futures.thread.run")
+    role_token = current_llm_call_role.set("foreground_auxiliary")
+    turn_token = current_turn_id.set("turn-direct-executor")
+
+    def provider_probe():
+        return audit._call_metadata(
+            _Provider(), "generate_background_result", ("prompt",), {},
+        )
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            event = executor.submit(provider_probe).result(timeout=2)
+    finally:
+        ThreadPoolExecutor.submit = original_submit
+        current_turn_id.reset(turn_token)
+        current_llm_call_role.reset(role_token)
+        current_llm_call_origin.reset(origin_token)
+
+    assert event["caller"] == "test_llm_call_audit_attribution.test_direct_threadpool_submission_records_application_origin"
+    assert event["executor_submission_origin"] == event["caller"]
+    assert event["caller_file"].endswith("test_llm_call_audit_attribution.py")
+    assert event["turn_id"] == "turn-direct-executor"
 
 
 def test_provider_event_uses_executor_submission_for_generic_worker_origin():
