@@ -40,6 +40,13 @@ _ABSTRACT_REASONING_POSITIVE_EXAMPLES = (
 )
 _ABSTRACT_REASONING_NEGATIVE_EXAMPLES = (
     "What is the current battery level? Report the measured value.",
+    "Which archaeological discoveries were announced this week? Find credible sources and cite them.",
+    "What new findings did researchers report about a named excavation site this month? Provide the published sources.",
+    "Summarize the latest results of a scientific study and identify the paper that reported them.",
+    "What recent evidence has been published about a historical site? Give dates and citations.",
+    "Report the latest factual update on an ongoing research project, using current sources.",
+    "Quelles découvertes archéologiques récentes ont été publiées cette semaine ? Cite les sources.",
+    "Résume les résultats récents d’une étude scientifique et cite l’article qui les rapporte.",
     "Translate this sentence and preserve its meaning.",
     "Summarize the supplied conversation without adding an interpretation.",
     "Hello, how are you doing today?",
