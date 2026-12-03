@@ -1295,6 +1295,38 @@ def classify_memory_profile_intent(user_text: str, *, embedder=None) -> dict[str
     return classify_memory_profile_intents([user_text], embedder=embedder)[0]
 
 
+def warm_memory_profile_router(*, embedder=None) -> dict[str, Any]:
+    """Build the semantic router's prototype centroids before chat is ready.
+
+    The synthetic probe is classified and discarded; it is never supplied to
+    memory learning, conversation history, or user-profile persistence.
+    """
+    if embedder is None:
+        from utils.shared_embedder import get_quality_embedder
+        embedder = get_quality_embedder()
+    cache_hint = str(
+        getattr(embedder, "embedding_space_id", "")
+        or getattr(embedder, "model_name", "")
+    )
+    with _MEMORY_PROFILE_ROUTER_LOCK:
+        already_ready = cache_hint in _MEMORY_PROFILE_ROUTER_CENTROIDS
+    if already_ready:
+        return {"status": "already_warm", "embedding_space": cache_hint}
+
+    result = classify_memory_profile_intent(
+        "Semantic router initialization probe; no user or history content.",
+        embedder=embedder,
+    )
+    with _MEMORY_PROFILE_ROUTER_LOCK:
+        ready = cache_hint in _MEMORY_PROFILE_ROUTER_CENTROIDS
+    return {
+        "status": "warmed" if ready else "unavailable",
+        "embedding_space": cache_hint,
+        "embedding_work": result.get("embedding_work", {}),
+        "reason_code": None if ready else str(result.get("reason_code") or "centroids_not_built"),
+    }
+
+
 def classify_memory_source_roles(user_texts, *, embedder=None) -> list[dict[str, Any]]:
     """Separate historical user statements from requests to retrieve history.
 

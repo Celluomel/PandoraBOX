@@ -361,6 +361,28 @@ class AppState:
         except Exception as _e:
             logger.warning("Home Assistant monitor startup failed (non-fatal): %s", _e)
 
+        # Build the cross-lingual dialogue intent centroids before accepting
+        # turns. Otherwise the first chat after every process restart embeds
+        # hundreds of fixed examples synchronously on the user path.
+        try:
+            from cognition.profile_flow import warm_memory_profile_router
+            _router_warmup = await asyncio.to_thread(warm_memory_profile_router)
+            _work = _router_warmup.get("embedding_work", {})
+            logger.info(
+                "Semantic memory/profile router warmup: %s; endpoint requests=%s inputs=%s",
+                _router_warmup.get("status", "unavailable"),
+                _work.get("endpoint_requests", 0),
+                _work.get("endpoint_inputs", 0),
+            )
+        except Exception as _e:
+            # A semantic prewarm is an optimization, not a startup gate. The
+            # first turn can still initialize the router through its normal
+            # fail-open path if the embedding service is unavailable here.
+            logger.warning(
+                "Semantic memory/profile router warmup unavailable (non-fatal): %s",
+                type(_e).__name__,
+            )
+
         # `ready` gates the Body bridge and must represent the conversational
         # Brain core, not merely successful construction of an LLM wrapper.
         self.ready = bool(

@@ -1,5 +1,6 @@
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import ModuleType
 
@@ -31,6 +32,7 @@ from cognition.profile_flow import (
     _last_question_recall_act_agrees,
     _semantic_turn_kind_route,
     _resolve_memory_profile_centroid_route,
+    warm_memory_profile_router,
 )
 
 
@@ -496,6 +498,44 @@ class _MemorySourceRoleEmbedder:
 
 
 class MemoryRetrievalQualityTests(unittest.TestCase):
+    def test_memory_profile_router_warmup_is_idempotent_and_nonconversational(self):
+        import cognition.profile_flow as profile_flow
+
+        embedder = type("WarmEmbedder", (), {
+            "embedding_space_id": "test-router-warmup:text-embedding-nomic-embed-text-v1.5",
+        })()
+        key = embedder.embedding_space_id
+        profile_flow._MEMORY_PROFILE_ROUTER_CENTROIDS.pop(key, None)
+
+        def fake_classify(text, *, embedder):
+            self.assertEqual(
+                text,
+                "Semantic router initialization probe; no user or history content.",
+            )
+            with profile_flow._MEMORY_PROFILE_ROUTER_LOCK:
+                profile_flow._MEMORY_PROFILE_ROUTER_CENTROIDS[key] = ("test-centroids",)
+            return {
+                "status": "intent_uncertain",
+                "embedding_work": {
+                    "cache_hit_inputs": 0,
+                    "cache_miss_inputs": 381,
+                    "endpoint_requests": 12,
+                    "endpoint_inputs": 381,
+                },
+            }
+
+        try:
+            with patch.object(profile_flow, "classify_memory_profile_intent", side_effect=fake_classify) as classify:
+                warmed = warm_memory_profile_router(embedder=embedder)
+                already_warm = warm_memory_profile_router(embedder=embedder)
+
+            self.assertEqual(warmed["status"], "warmed")
+            self.assertEqual(warmed["embedding_work"]["endpoint_inputs"], 381)
+            self.assertEqual(already_warm["status"], "already_warm")
+            self.assertEqual(classify.call_count, 1)
+        finally:
+            profile_flow._MEMORY_PROFILE_ROUTER_CENTROIDS.pop(key, None)
+
     DOCUMENTS = [
         "The Arduino Q development board was considered for PandoraBOX's future physical body and embodiment, with a movable camera and LiDAR.",
         "The car wash is 150 metres from Fred's home; walking would leave the vehicle behind, so he needs to drive it there.",
