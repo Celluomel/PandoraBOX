@@ -126,6 +126,7 @@ class CognitiveDissonanceEngine:
         self._legacy_invalidated_event_count = 0
         self._last_persistence_status = "not_attempted"
         self._prediction_detector_status = "not_run"
+        self._belief_evidence_detector_status = "not_run"
         self._load_failed = False
         if self._path is None:
             self._last_persistence_status = "disabled_in_memory_only"
@@ -145,6 +146,7 @@ class CognitiveDissonanceEngine:
             "event_store_status": self._last_persistence_status,
             "event_store_event_count": len(self._events),
             "prediction_detector_status": self._prediction_detector_status,
+            "belief_evidence_detector_status": self._belief_evidence_detector_status,
             "identity_action_detector_status": "not_run",
             "legacy_invalidated_event_count": 0,
         }
@@ -623,6 +625,7 @@ class CognitiveDissonanceEngine:
             "event_store_status": self._last_persistence_status,
             "event_store_event_count": len(self._events),
             "prediction_detector_status": self._prediction_detector_status,
+            "belief_evidence_detector_status": self._belief_evidence_detector_status,
             "identity_action_detector_status": str(
                 getattr(self, "_identity_action_detector_status", "unreported")
             ),
@@ -806,14 +809,31 @@ class CognitiveDissonanceEngine:
         return events
 
     def _detect_belief_vs_evidence(self, ctx: CDEContext) -> List[DissonanceEvent]:
-        """Check if causal beliefs in the world model are contradicted by recent evidence."""
+        """Flag low-confidence causal beliefs for review; require attributable evidence for contradictions.
+
+        A sparse action log is not a negative observation of a causal
+        consequent. In particular, literal substring absence from action
+        descriptions cannot establish that an expected outcome failed to
+        occur. The current causal-belief contract has intervention/comparison
+        evidence, but no linked re-observation contract, so stronger beliefs
+        remain pending rather than manufacturing a contradiction.
+        """
         events = []
         causal = ctx.world_model.get("causal_beliefs", [])
-        recent = ctx.recent_actions
+        if not causal:
+            self._belief_evidence_detector_status = "no_causal_beliefs"
+            return events
 
-        for belief in causal[:15]:
-            if not causal_belief_has_intervention_evidence(belief):
-                continue
+        supported = [belief for belief in causal[:15]
+                     if causal_belief_has_intervention_evidence(belief)]
+        if not supported:
+            self._belief_evidence_detector_status = "no_intervention_supported_beliefs"
+            return events
+
+        low_confidence_review_count = 0
+        valid_belief_count = 0
+
+        for belief in supported:
             if isinstance(belief, dict):
                 ant = belief.get("antecedent", "")
                 con = belief.get("consequent", "")
@@ -825,9 +845,11 @@ class CognitiveDissonanceEngine:
 
             if not ant or not con:
                 continue
+            valid_belief_count += 1
 
-            # Low confidence causal belief — flag for review
+            # Low confidence is a review signal, not proof of contradiction.
             if conf < 0.25:
+                low_confidence_review_count += 1
                 events.append(DissonanceEvent(
                     id           = uuid.uuid4().hex[:12],
                     type         = DissonanceEventType.BELIEF_VS_EVIDENCE,
@@ -835,22 +857,12 @@ class CognitiveDissonanceEngine:
                     evidence_ref = con,
                     intensity    = max(0.1, 0.5 - conf),
                 ))
-                continue
-
-            # Recent-evidence contradiction: the antecedent condition showed
-            # up in recent activity but the belief's expected consequent
-            # didn't follow — the belief predicts X→Y, X happened, Y didn't.
-            recent_text = [str(a).lower() for a in recent[-8:]]
-            ant_seen = any(str(ant).lower() in t for t in recent_text)
-            con_seen = any(str(con).lower() in t for t in recent_text)
-            if ant_seen and not con_seen and recent_text:
-                events.append(DissonanceEvent(
-                    id           = uuid.uuid4().hex[:12],
-                    type         = DissonanceEventType.BELIEF_VS_EVIDENCE,
-                    belief_ref   = ant,
-                    evidence_ref = f"expected '{con}' after '{ant}' in recent activity, didn't observe it",
-                    intensity    = max(0.1, min(0.6, 0.4 * conf)),
-                ))
+        if low_confidence_review_count:
+            self._belief_evidence_detector_status = "low_confidence_belief_review"
+        elif valid_belief_count:
+            self._belief_evidence_detector_status = "awaiting_attributable_reobservation"
+        else:
+            self._belief_evidence_detector_status = "supported_beliefs_missing_claim_fields"
         return events[:5]  # cap to avoid event flood
 
     def _detect_prediction_vs_reality(self, ctx: "CDEContext") -> List[DissonanceEvent]:

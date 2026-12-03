@@ -78,7 +78,10 @@ def test_audit_mode_cycle_receipts_persist_and_restore_across_restart(tmp_path):
     output_ref = loop._record_cycle_stage(
         "cognitive_dissonance_engine", "completed",
         output={"event_store_status": "persisted", "event_count": 4},
-        metrics={"prediction_detector_status": "unavailable_no_outcome_results"},
+        metrics={
+            "prediction_detector_status": "unavailable_no_outcome_results",
+            "belief_evidence_detector_status": "awaiting_attributable_reobservation",
+        },
     )
     loop._finish_cycle_evidence("completed")
 
@@ -98,6 +101,7 @@ def test_audit_mode_cycle_receipts_persist_and_restore_across_restart(tmp_path):
     assert snapshot["cycles"] == []
     assert snapshot["historical_cycles"][0]["cycle_id"] == 41
     assert snapshot["historical_cycles"][0]["stages"][0]["metrics"]["prediction_detector_status"] == "unavailable_no_outcome_results"
+    assert snapshot["historical_cycles"][0]["stages"][0]["metrics"]["belief_evidence_detector_status"] == "awaiting_attributable_reobservation"
 
 
 def test_cycle_snapshot_never_labels_previous_process_receipts_as_live():

@@ -20,6 +20,7 @@ def test_repeated_adjacent_topics_remain_associations_not_causal_beliefs(tmp_pat
             user_id="u",
             user_text="camera calibration",
             response="radar distance",
+            learn_semantic_profile=True,
         )
 
     assert model.causal_beliefs == []
@@ -132,6 +133,36 @@ def test_dissonance_engine_uses_intervention_supported_records():
 
     assert len(events) == 1
     assert events[0].belief_ref == "supported belief"
+    assert engine._belief_evidence_detector_status == "low_confidence_belief_review"
+
+
+def test_sparse_action_text_cannot_establish_missing_causal_outcome():
+    engine = CognitiveDissonanceEngine()
+    context = CDEContext(
+        world_model={"causal_beliefs": [{
+            "antecedent": "supported belief",
+            "consequent": "observed outcome",
+            "confidence": 0.9,
+            "evidence_status": "intervention_reported",
+            "evidence_method": "controlled_intervention",
+            "evidence_source": "test",
+            "evidence_ref": "test-2",
+            "evidence_intervention": "condition A",
+            "evidence_comparison": "condition B",
+            "evidence_outcome": "outcome A",
+            "evidence_comparison_outcome": "outcome B",
+        }]},
+        recent_actions=[{"action": "supported belief"}],
+        action_receipts=[{
+            "event_id": "action-1",
+            "action": "supported belief",
+            "success": True,
+            "outcome": "completed",
+        }],
+    )
+
+    assert engine._detect_belief_vs_evidence(context) == []
+    assert engine._belief_evidence_detector_status == "awaiting_attributable_reobservation"
 
 
 def test_status_alone_does_not_make_a_causal_record_usable():

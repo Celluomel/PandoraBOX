@@ -3611,6 +3611,9 @@ class InternalThoughtLoop:
                         "prediction_detector_status": str(
                             _cde_report.get("prediction_detector_status", "unreported")
                         ),
+                        "belief_evidence_detector_status": str(
+                            _cde_report.get("belief_evidence_detector_status", "unreported")
+                        ),
                         "identity_action_detector_status": str(
                             _cde_report.get("identity_action_detector_status", "unreported")
                         ),
