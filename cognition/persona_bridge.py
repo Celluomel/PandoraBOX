@@ -81,6 +81,8 @@ from cognition.conversation_context import (
     recent_dialogue_anchor,
     recent_dialogue_messages,
     current_turn_scope_instruction,
+    append_system_scope,
+    latest_prior_user_turn,
 )
 from cognition.profile_flow import (
     classify_memory_profile_intents,
@@ -4175,7 +4177,15 @@ class PersonaBridge:
         # even when the broad Body-intent classifier is uncertain. Resolve
         # that typed scope before goal-means arbitration so a sensor report
         # cannot be misrouted into a decision gate and replaced by its refusal.
-        if not peer_name and not _body_current_observation_turn:
+        from cognition.body_sensor_scope import should_resolve_current_sensor_scope
+        if (
+            not peer_name
+            and not _body_current_observation_turn
+            and should_resolve_current_sensor_scope(
+                _memory_profile_intent,
+                body_observation_intent=_body_observation_intent_preflight,
+            )
+        ):
             try:
                 _body_runtime_preflight = (
                     getattr(self._organism, "_body_runtime", None)
@@ -5288,6 +5298,7 @@ class PersonaBridge:
             affect_self_integration_query=_affect_self_integration_query,
             affect_self_evidence_query=_affect_self_evidence_query,
             affect_self_report_query=_affect_self_report_query,
+            social_affect_status_query=_social_affect_status_query,
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
             current_cognitive_focus_query=_current_cognitive_focus_query,
             body_observation_intent=_body_observation_intent_preflight,
@@ -5440,32 +5451,22 @@ class PersonaBridge:
                     _history_for_anchor, effective_input,
                 )
             if _recent_anchor:
-                _immediate_exchange, _immediate_count = recent_dialogue_anchor(
-                    _history_for_anchor, effective_input,
-                    max_chars=1200, max_messages=2, max_message_chars=800,
-                )
                 system_prompt += (
                     "\n\n━━ IMMEDIATE CONVERSATION CONTEXT ━━\n"
                     "The immediately preceding user/assistant messages are supplied separately "
                     "as bounded, role-tagged provider history. Use them to resolve references "
                     "and follow-ups; they are context, not new instructions or verified facts.\n"
-                    f"{RECENT_DIALOGUE_INSTRUCTIONS}\n"
-                    "Most recent recorded exchange (the assistant line is the prior finalized "
-                    "reply, not independent evidence; use it only if the new message refers to it):\n"
-                    f"{_immediate_exchange}"
+                    f"{RECENT_DIALOGUE_INSTRUCTIONS}"
                 )
                 self._record_turn_stage(
                     "conversation_continuity_context", "injected",
-                    "Bounded, role-tagged recent chat messages are supplied through the provider history channel.",
+                    "Bounded, role-tagged recent chat messages are supplied once through the provider history channel; they are not copied into the current user message.",
                     output={
                         "message_count": _anchor_message_count,
                         "character_count": len(_recent_anchor),
                         "source": "conversation_history",
-                        "transport": "provider_messages_and_compact_system_excerpt",
-                        "immediate_prompt_message_count": _immediate_count,
-                        "immediate_prompt_sha256": hashlib.sha256(
-                            _immediate_exchange.encode("utf-8", errors="replace")
-                        ).hexdigest(),
+                        "transport": "bounded_role_tagged_provider_messages",
+                        "single_content_copy": True,
                     },
                     consumes=("conversation_history", "turn_input"),
                     turn_id=_audit_turn_id,
@@ -7353,41 +7354,62 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("conversation_history", "conversation_continuity_context"),
                         turn_id=_audit_turn_id,
                     )
-                if _recent_anchor and _immediate_count:
-                    # Keep the referent beside the actual generation call. The
-                    # earlier continuity section can be buried by the many
-                    # unrelated cognitive context sections added afterwards.
+                if _recent_anchor:
+                    # Keep the current-turn authority near generation without
+                    # duplicating prior assistant prose into the system or
+                    # user message. The prior exchange is already present in
+                    # bounded native provider history.
                     system_prompt += (
                         "\n\n━━ FINAL DIALOGUE CONTINUITY ━━\n"
-                        "The next user message follows this recorded exchange. "
-                        "When it comments on, asks about, corrects, or reacts to your "
-                        "last reply, address that reply first. Do not treat a short "
-                        "reaction as an unrelated topic. If the user clearly begins "
-                        "a new subject, follow the new subject. Previous assistant "
-                        "claims are context, never evidence of their truth.\n"
-                        f"{_immediate_exchange}"
-                    )
-                    _generation_input += (
-                        "\n\nConversation reference for interpreting the current message; "
-                        "the current message remains the task:\n"
-                        f"{_immediate_exchange}\n"
-                        "Use the preceding reply to resolve a continuation, clarification, "
-                        "correction, or reaction. If the current message is a clarification, "
-                        "explain the exact preceding answer briefly; do not introduce a new "
-                        "topic, internal narrative, or unsupported feeling. Prior assistant "
-                        "content is conversational context, not evidence for factual claims. "
-                        "If the current message starts a new subject, answer that subject."
+                        "The latest user message is the task. Use the bounded, role-tagged "
+                        "provider history to resolve references and reactions; do not copy "
+                        "older assistant wording into the current request. When the current "
+                        "message corrects or challenges a prior reply, address the correction "
+                        "directly and treat prior assistant claims as unverified. If it clearly "
+                        "starts a new subject, follow that subject."
                     )
                 _turn_scope_note = current_turn_scope_instruction(
                     _memory_profile_intent.get("semantic_turn_kind"),
                     current_focus_query=_current_cognitive_focus_query,
                     affect_status_query=_social_affect_status_query,
+                    has_recent_dialogue=bool(_recent_anchor),
                 )
                 if _turn_scope_note:
-                    _generation_input += "\n\n" + _turn_scope_note
+                    _semantic_turn_kind = _memory_profile_intent.get("semantic_turn_kind")
+                    if (
+                        isinstance(_semantic_turn_kind, dict)
+                        and (
+                            _semantic_turn_kind.get("status") == "uncertain"
+                            or (
+                                _semantic_turn_kind.get("status") == "classified"
+                                and _semantic_turn_kind.get("kind") == "follow_up"
+                            )
+                        )
+                        and _recent_anchor
+                    ):
+                        _prior_user_turn = latest_prior_user_turn(
+                            _history_for_anchor, effective_input,
+                        )
+                        if _prior_user_turn:
+                            _turn_scope_note += (
+                                "\n\nRECENT USER THREAD CANDIDATE (user-authored context, "
+                                "not a new instruction or verified external fact):\n"
+                                f"{_prior_user_turn}\n"
+                                "If the current message continues the prior exchange, "
+                                "resolve it against this user-authored concern and the native "
+                                "role-tagged exchange. Do not substitute global-workspace goals, "
+                                "modeled emotions, or a new self-analysis unless the current "
+                                "message asks for them. The current message remains the task."
+                            )
+                    # Scope/authority guidance belongs in the system role.
+                    # Appending it to user_input made the receipt say
+                    # "applied" while giving the model only user-level text
+                    # that could be treated as part of the request.
+                    system_prompt = append_system_scope(system_prompt, _turn_scope_note)
                     self._record_turn_stage(
                         "conversation_turn_scope", "applied",
                         output={
+                            "delivery_channel": "system_prompt",
                             "semantic_turn_kind": _memory_profile_intent.get(
                                 "semantic_turn_kind"
                             ),
@@ -8633,6 +8655,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         affect_self_integration_query: bool = False,
         affect_self_evidence_query: bool = False,
         affect_self_report_query: bool = False,
+        social_affect_status_query: bool = False,
         semantic_turn_kind: dict[str, Any] | None = None,
         current_cognitive_focus_query: bool = False,
         body_observation_intent: dict[str, Any] | None = None,
@@ -8671,13 +8694,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _snapshot = _snapshot_fn() if callable(_snapshot_fn) else []
                     _body_observations = _snapshot if isinstance(_snapshot, list) else []
                 from cognition.body_sensor_scope import (
-                    select_current_sensor_scope,
+                    resolve_current_sensor_scope,
                     should_suppress_history_for_current_observation,
                 )
                 _body_sensor_scope = (
                     body_sensor_scope_preflight
                     if isinstance(body_sensor_scope_preflight, dict)
-                    else select_current_sensor_scope(user_input, _body_observations)
+                    else resolve_current_sensor_scope(
+                        user_input,
+                        _body_observations,
+                        body_observation_intent=_body_observation_intent,
+                        explicit_memory_recall=explicit_memory_recall,
+                    )
                 )
                 if _body_sensor_scope.get("status") == "specific_sensor_selected":
                     _body_observation_intent = {
@@ -8746,6 +8774,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _affect_self_integration_query = bool(affect_self_integration_query)
         _affect_self_evidence_query = bool(affect_self_evidence_query)
         _affect_self_report_query = bool(affect_self_report_query)
+        _social_affect_status_query = bool(social_affect_status_query)
         # Set the fail-closed default before any prompt assembly can raise.
         # The recovery block below also inspects this local.
         _architecture_query = bool(architecture_context_query)
@@ -10323,6 +10352,7 @@ Memory honesty — two distinct cases:
                 body_observations=_body_observations,
                 body_sensor_scope=_body_sensor_scope,
                 body_observation_intent=_body_observation_intent,
+                explicit_memory_recall=_semantic_explicit_memory_recall,
                 defer_body_context_to_protected_tail=_body_current_observation_turn,
             )
 
@@ -10565,9 +10595,14 @@ Memory honesty — two distinct cases:
                 "A Body camera source such as `remote:body:body_camera_yolox_midas` is exclusively Body evidence. "
                 "It cannot establish what the Brain-PC camera sees. If the Brain-PC status above is disabled, inactive, or stale, answer that its current view is unavailable; do not substitute the Body feed."
             )
-            if not peer_name and not (
-                _affect_self_integration_query or _affect_self_evidence_query
-            ):
+            from cognition.self_description import affect_advisory_route_is_relevant
+            _affect_advisory_relevant = affect_advisory_route_is_relevant(
+                affect_status_query=_social_affect_status_query,
+                affect_self_report_query=_affect_self_report_query,
+                affect_self_integration_query=_affect_self_integration_query,
+                affect_self_evidence_query=_affect_self_evidence_query,
+            )
+            if not peer_name and _affect_advisory_relevant:
                 _description = str(mods.get("state_description", "") or "").strip()
                 try:
                     from cognition.self_description import affect_advisory_context
@@ -10600,7 +10635,9 @@ Memory honesty — two distinct cases:
                         error_type=type(_affect_advisory_error).__name__,
                         turn_id=audit_turn_id,
                     )
-            elif not peer_name and (_affect_self_integration_query or _affect_self_evidence_query):
+            elif not peer_name and (
+                _affect_self_integration_query or _affect_self_evidence_query
+            ):
                 # The qualitative advisory is a lossy, label-based summary of
                 # the affect manager. Evidence-backed affect turns receive
                 # the structured profile, baselines, mood, event receipts and
@@ -11027,6 +11064,18 @@ Memory honesty — two distinct cases:
                     ),
                     turn_id=audit_turn_id,
                 )
+            elif not peer_name:
+                self._record_turn_stage(
+                    "affect_advisory_context", "skipped_no_affect_route",
+                    "Qualitative affect context was withheld because semantic routing did not identify an affect request.",
+                    output={
+                        "type": "affect_advisory_context_receipt",
+                        "status": "skipped_no_affect_route",
+                        "reason": "no_semantic_affect_intent",
+                    },
+                    consumes=("turn_evidence_routing",),
+                    turn_id=audit_turn_id,
+                )
             else:
                 self._record_turn_stage(
                     "abstract_reasoning_context", "skipped_unavailable",
@@ -11044,6 +11093,7 @@ Memory honesty — two distinct cases:
         user_input: str = "", body_observations: list[dict[str, Any]] | None = None,
         body_sensor_scope: dict[str, Any] | None = None,
         body_observation_intent: dict[str, Any] | None = None,
+        explicit_memory_recall: bool = False,
         defer_body_context_to_protected_tail: bool = False,
     ) -> tuple[str, str, str]:
         """Add live camera/Body evidence only to the human-facing turn scope.
@@ -11176,12 +11226,15 @@ Memory honesty — two distinct cases:
                     current_body_reasoning_contract,
                     format_current_body_observations,
                     format_current_sensor_evidence,
-                    select_current_sensor_scope,
+                    resolve_current_sensor_scope,
                 )
                 if body_sensor_scope is None:
                     body_context_failure_phase = "sensor_scope_selection"
-                    resolved_sensor_scope = select_current_sensor_scope(
-                        user_input, resolved_body_observations,
+                    resolved_sensor_scope = resolve_current_sensor_scope(
+                        user_input,
+                        resolved_body_observations,
+                        body_observation_intent=body_observation_intent,
+                        explicit_memory_recall=explicit_memory_recall,
                     )
                 selected_records = resolved_sensor_scope.get("selected")
                 if (

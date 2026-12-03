@@ -1096,6 +1096,35 @@ def _semantic_query_source_scores(
         return None
 
 
+def _prior_history_without_current_user_turn(
+    history: Sequence[dict], current_input: str, *, max_messages: int,
+) -> list[dict]:
+    """Exclude the active user turn even when an empty assistant slot trails it.
+
+    Streaming lifecycle code can append a provisional assistant record before
+    memory-source resolution. The latest user turn is therefore not
+    necessarily the final list item. Inspect only the latest user-authored
+    item; remove it only when its normalized text matches this turn's input.
+    """
+    recent = list(history)[-max(0, int(max_messages)):]
+    normalized_current = " ".join(str(current_input or "").casefold().split())
+    if not normalized_current:
+        return recent
+    for index in range(len(recent) - 1, -1, -1):
+        item = recent[index]
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("role") or "").casefold().strip() != "user":
+            continue
+        normalized_latest_user = " ".join(
+            str(item.get("content") or "").casefold().split()
+        )
+        if normalized_latest_user == normalized_current:
+            del recent[index]
+        break
+    return recent
+
+
 def recent_dialogue_recall_source_result(
     query: str, history: Sequence[dict], *, max_messages: int = 6, embedder=None,
 ) -> dict | None:
@@ -1116,15 +1145,9 @@ def recent_dialogue_recall_source_result(
     if not requested_types or not focus:
         return None
 
-    recent = list(history)[-max(0, int(max_messages)):]
-    normalized_query = " ".join(query_text.casefold().split())
-    if recent and isinstance(recent[-1], dict):
-        last = recent[-1]
-        if (
-            str(last.get("role") or "").casefold().strip() == "user"
-            and " ".join(str(last.get("content") or "").casefold().split()) == normalized_query
-        ):
-            recent.pop()
+    recent = _prior_history_without_current_user_turn(
+        history, query_text, max_messages=max_messages,
+    )
 
     candidates: list[tuple[int, int, str]] = []
     for recency, item in enumerate(reversed(recent)):
@@ -1221,16 +1244,9 @@ def recent_dialogue_semantic_recall_source_result(
     query_text = str(query or "").strip()
     if not query_text:
         return None
-    recent = list(history)[-max(0, int(max_messages)):]
-    normalized_query = " ".join(query_text.casefold().split())
-    if recent and isinstance(recent[-1], dict):
-        last = recent[-1]
-        if (
-            str(last.get("role") or "").casefold().strip() == "user"
-            and " ".join(str(last.get("content") or "").casefold().split())
-            == normalized_query
-        ):
-            recent.pop()
+    recent = _prior_history_without_current_user_turn(
+        history, query_text, max_messages=max_messages,
+    )
     sources = []
     for recency, item in enumerate(reversed(recent)):
         if not isinstance(item, dict):
@@ -1315,15 +1331,9 @@ def recent_dialogue_message_source_result(
         or not isinstance(history, (list, tuple))
     ):
         return None
-    normalized_query = " ".join(str(query or "").casefold().split())
-    recent = list(history)[-max(0, int(max_messages)):]
-    if recent and isinstance(recent[-1], dict):
-        last = recent[-1]
-        if (
-            str(last.get("role") or "").casefold().strip() == "user"
-            and " ".join(str(last.get("content") or "").casefold().split()) == normalized_query
-        ):
-            recent.pop()
+    recent = _prior_history_without_current_user_turn(
+        history, query, max_messages=max_messages,
+    )
     for recency, item in enumerate(reversed(recent)):
         if not isinstance(item, dict) or str(item.get("role") or "").casefold().strip() != "user":
             continue
@@ -1370,15 +1380,9 @@ def prior_user_dialogue_messages(
     limit = max(0, int(max_messages))
     if limit == 0:
         return []
-    recent = list(history)[-limit:]
-    normalized_current = " ".join(str(current_input or "").casefold().split())
-    if recent and isinstance(recent[-1], dict):
-        last = recent[-1]
-        if (
-            str(last.get("role") or "").casefold().strip() == "user"
-            and " ".join(str(last.get("content") or "").casefold().split()) == normalized_current
-        ):
-            recent.pop()
+    recent = _prior_history_without_current_user_turn(
+        history, current_input, max_messages=limit,
+    )
     return [
         {"role": "user", "content": str(item.get("content") or "").strip()[:800]}
         for item in recent
@@ -1402,15 +1406,9 @@ def recent_dialogue_last_question_source_result(
     """
     if not isinstance(history, (list, tuple)):
         return None
-    recent = list(history)[-max(0, int(max_messages)):]
-    normalized_current = " ".join(str(current_input or "").casefold().split())
-    if recent and isinstance(recent[-1], dict):
-        last = recent[-1]
-        if (
-            str(last.get("role") or "").casefold().strip() == "user"
-            and " ".join(str(last.get("content") or "").casefold().split()) == normalized_current
-        ):
-            recent.pop()
+    recent = _prior_history_without_current_user_turn(
+        history, current_input, max_messages=max_messages,
+    )
 
     question_marks = {"?", "？", "؟", "⸮"}
     semantic_questions = {

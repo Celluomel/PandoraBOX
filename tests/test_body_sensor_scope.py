@@ -13,7 +13,9 @@ from cognition.body_sensor_scope import (
     current_sensor_reasoning_contract,
     format_current_body_observations,
     format_current_sensor_evidence,
+    resolve_current_sensor_scope,
     select_current_sensor_scope,
+    should_resolve_current_sensor_scope,
     should_suppress_history_for_current_observation,
 )
 
@@ -58,6 +60,59 @@ def _observation(subject, observed_at=100.0):
 
 
 class BodySensorScopeTests(unittest.TestCase):
+    def test_explicit_history_recall_keeps_authority_over_live_sensor_scope(self):
+        self.assertFalse(should_resolve_current_sensor_scope({
+            "intent": "history_recall",
+        }))
+        self.assertFalse(should_resolve_current_sensor_scope(
+            {"intent": "uncertain"}, explicit_memory_recall=True,
+        ))
+        self.assertFalse(should_resolve_current_sensor_scope(
+            {"intent": "uncertain"},
+            body_observation_intent={"status": "non_body_observation_intent"},
+        ))
+        self.assertTrue(should_resolve_current_sensor_scope({
+            "intent": "uncertain",
+        }, body_observation_intent={"status": "intent_uncertain"}))
+        self.assertTrue(should_resolve_current_sensor_scope({
+            "intent": "uncertain",
+        }))
+        self.assertTrue(should_resolve_current_sensor_scope(None))
+
+    def test_explicit_history_recall_cannot_be_overridden_by_sensor_similarity(self):
+        class MustNotRun:
+            def encode_interactive_with_metadata(self, _texts):
+                raise AssertionError("sensor embedder must not override history recall")
+
+        result = resolve_current_sensor_scope(
+            "current IMU measurements",
+            [_observation("sensor.imu"), _observation("sensor.ultrasonic")],
+            memory_profile_intent={"intent": "history_recall"},
+            embedder=MustNotRun(),
+            now=101.0,
+        )
+
+        self.assertEqual(result["status"], "skipped_competing_history_recall")
+        self.assertEqual(result["reason_code"], "history_recall_has_route_authority")
+        self.assertEqual(result["selected"], [])
+
+    def test_decisive_non_body_route_cannot_be_overridden_by_nearest_sensor(self):
+        class MustNotRun:
+            def encode_interactive_with_metadata(self, _texts):
+                raise AssertionError("a non-Body intent must keep route authority")
+
+        result = resolve_current_sensor_scope(
+            "Which exact question should you use as the continuity test?",
+            [_observation("sensor.imu"), _observation("sensor.ultrasonic")],
+            body_observation_intent={"status": "non_body_observation_intent", "route": False},
+            embedder=MustNotRun(),
+            now=101.0,
+        )
+
+        self.assertEqual(result["status"], "skipped_competing_non_body_intent")
+        self.assertEqual(result["reason_code"], "semantic_non_body_route_has_authority")
+        self.assertEqual(result["selected"], [])
+
     def test_composite_sensor_contract_preserves_channel_limits(self):
         contract = current_body_reasoning_contract().casefold()
 

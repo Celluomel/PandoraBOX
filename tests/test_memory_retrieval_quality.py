@@ -28,6 +28,7 @@ from cognition.profile_flow import (
     classify_exact_value_recall_targets,
     classify_memory_profile_intents,
     classify_memory_source_roles,
+    _last_question_recall_act_agrees,
     _semantic_turn_kind_route,
     _resolve_memory_profile_centroid_route,
 )
@@ -213,7 +214,10 @@ class _MemoryProfileRouterEmbedder:
                 )):
                     vectors.append([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
                 elif "subtype-only-last-question" in text.casefold():
-                    vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
+                    row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                    row[7] = 1.0
+                    row[semantic_kind_axis["retrieval"]] = 1.0
+                    vectors.append(row)
                 elif "response-format-revision-query" in text.casefold():
                     vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [1.0, 0.0, 0.0])
                 elif "response-acknowledgment-query" in text.casefold():
@@ -232,7 +236,11 @@ class _MemoryProfileRouterEmbedder:
                     "last question", "most recent question", "dernière question",
                     "última pregunta", "letzte frage",
                 )):
-                    vectors.append([0.0, 0.6, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
+                    row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                    row[1] = 0.3
+                    row[7] = 1.4
+                    row[semantic_kind_axis["retrieval"]] = 1.0
+                    vectors.append(row)
                 elif "response-format-revision-query" in text.casefold():
                     vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [1.0, 0.0, 0.0])
                 elif "response-acknowledgment-query" in text.casefold():
@@ -363,6 +371,14 @@ class _MemoryProfileRouterEmbedder:
             elif "immediate-last-question-control" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                 row[7] = 1.0  # specific immediate-question target
+                row[semantic_kind_axis["retrieval"]] = 1.0
+                vectors.append(row)
+            elif "acknowledgment-current-topic-control" in text.casefold():
+                row = [0.0] * (current_observation_axis + 1)
+                row[1] = 0.1
+                row[2] = 0.1
+                row[7] = 1.0  # misleading target similarity
+                row[semantic_kind_axis["instruction"]] = 1.0
                 vectors.append(row)
             elif "believe in god" in text.casefold():
                 vectors.append([0.0] * 10 + [1.0] + [0.0] * (len(_COMMUNICATIVE_POSTURE_EXAMPLES) - 2))
@@ -377,7 +393,10 @@ class _MemoryProfileRouterEmbedder:
             elif "future-response-style-query" in text.casefold():
                 vectors.append([0.0] * (9 + len(_COMMUNICATIVE_POSTURE_EXAMPLES)) + [0.0, 0.0, 1.0])
             elif "subtype-only-last-question" in text.casefold():
-                vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
+                row = [0.0] * (current_observation_axis + 1)
+                row[7] = 1.0
+                row[semantic_kind_axis["retrieval"]] = 1.0
+                vectors.append(row)
             elif any(marker in text.casefold() for marker in (
                 "i am committed", "keep pursuing this goal", "je m'engage",
                 "poursuivre ce projet", "quiero continuar este proyecto",
@@ -399,22 +418,24 @@ class _MemoryProfileRouterEmbedder:
                 "last question", "most recent question", "dernière question",
                 "última pregunta", "letzte frage",
             )):
-                vectors.append([0.0, 0.707, 0.0, 0.0, 0.0, 0.0, 0.0, 0.707, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
+                row = [0.0] * (current_observation_axis + 1)
+                row[1] = 0.1
+                row[7] = 1.0
+                row[semantic_kind_axis["retrieval"]] = 1.0
+                vectors.append(row)
             elif any(marker in text.casefold() for marker in (
                 "avoid assuming", "not assume", "assumptions to avoid",
             )):
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
-                row[1] = 0.707
-                row[8] = 0.707
-                row[semantic_kind_axis["retrieval"]] = 1.2
+                row[1] = 1.0
+                row[semantic_kind_axis["retrieval"]] = 1.0
                 vectors.append(row)
             elif any(marker in text.casefold() for marker in (
                 "previous conversations", "conversation précédente",
             )):
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
-                row[1] = 0.707
-                row[8] = 0.707
-                row[semantic_kind_axis["retrieval"]] = 1.2
+                row[1] = 1.0
+                row[semantic_kind_axis["retrieval"]] = 1.0
                 vectors.append(row)
             elif "explicitly stored" in text.casefold():
                 vectors.append([1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] + [0.0] * len(_COMMUNICATIVE_POSTURE_EXAMPLES))
@@ -862,11 +883,16 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(results[2]["intent"], "profile_lookup")
 
     def test_semantic_history_target_distinguishes_last_question_from_last_message(self):
+        embedder = _MemoryProfileRouterEmbedder()
+        embedder.embedding_space_id = (
+            "test-memory-profile-router:semantic-history-targets:"
+            "text-embedding-nomic-embed-text-v1.5"
+        )
         results = classify_memory_profile_intents([
             "What was my last question?",
             "From previous conversations, what concern did I raise about memory recall?",
             "now a more profound question, do you believe in god",
-        ], embedder=_MemoryProfileRouterEmbedder())
+        ], embedder=embedder)
 
         self.assertEqual(results[0]["intent"], "history_recall")
         self.assertTrue(results[0]["last_user_question_recall"])
@@ -875,11 +901,16 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(results[2]["communicative_posture"]["stance"], "seeking_answer")
 
     def test_semantic_target_distinguishes_prior_instruction_from_last_question(self):
+        embedder = _MemoryProfileRouterEmbedder()
+        embedder.embedding_space_id = (
+            "test-memory-profile-router:prior-instruction-v-last-question:"
+            "text-embedding-nomic-embed-text-v1.5"
+        )
         results = classify_memory_profile_intents([
             "What did I ask you to avoid assuming?",
             "What was the last question I asked you?",
             "What instruction did I give you about assumptions to avoid?",
-        ], embedder=_MemoryProfileRouterEmbedder())
+        ], embedder=embedder)
 
         self.assertTrue(all(result["intent"] == "history_recall" for result in results))
         self.assertFalse(results[0]["last_user_question_recall"])
@@ -921,6 +952,28 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         )
 
         self.assertEqual(result["answer"], "“now a more profound question, do you believe in god”")
+        self.assertEqual(result["source_type"], "recent_user_question")
+
+    def test_last_question_recall_excludes_current_turn_before_trailing_assistant_slot(self):
+        history = [
+            {"role": "user", "content": "Which topic are we auditing today?"},
+            {"role": "assistant", "content": "We are auditing conversational continuity."},
+            {"role": "user", "content": "What was my last question?"},
+            {"role": "assistant", "content": ""},
+        ]
+
+        result = recent_dialogue_last_question_source_result(
+            history,
+            "What was my last question?",
+            semantically_question_candidates={
+                "Which topic are we auditing today?",
+                "What was my last question?",
+            },
+        )
+
+        self.assertEqual(
+            result["answer"], "“Which topic are we auditing today?”",
+        )
         self.assertEqual(result["source_type"], "recent_user_question")
 
     def test_unpunctuated_current_data_question_can_be_latest_history_source(self):
@@ -1057,6 +1110,10 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             {"retrieval": 0.7187, "topic": 0.6938, "instruction": 0.60},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
+        follow_up = _semantic_turn_kind_route(
+            {"follow_up": 0.78, "topic": 0.67, "social": 0.55},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
 
         self.assertEqual(topic["status"], "classified")
         self.assertEqual(topic["kind"], "topic")
@@ -1066,6 +1123,26 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(retrieval_near_boundary["status"], "classified")
         self.assertEqual(retrieval_near_boundary["kind"], "retrieval")
         self.assertEqual(retrieval_too_close["status"], "uncertain")
+        self.assertEqual(follow_up["status"], "classified")
+        self.assertEqual(follow_up["kind"], "follow_up")
+
+    def test_last_question_target_needs_retrieval_as_the_leading_semantic_act(self):
+        self.assertTrue(_last_question_recall_act_agrees(
+            True,
+            {"status": "classified", "kind": "retrieval", "top_kind": "retrieval"},
+        ))
+        self.assertFalse(_last_question_recall_act_agrees(
+            True,
+            {"status": "uncertain", "kind": "uncertain", "top_kind": "retrieval"},
+        ))
+        self.assertFalse(_last_question_recall_act_agrees(
+            True,
+            {"status": "uncertain", "kind": "uncertain", "top_kind": "instruction"},
+        ))
+        self.assertFalse(_last_question_recall_act_agrees(
+            False,
+            {"status": "classified", "kind": "retrieval", "top_kind": "retrieval"},
+        ))
 
     def test_semantic_turn_kind_is_computed_in_the_existing_nomic_batch(self):
         topic, instruction = classify_memory_profile_intents([
@@ -1162,6 +1239,22 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertTrue(result["last_user_question_recall"])
         self.assertEqual(result["intent"], "history_recall")
         self.assertEqual(result["reason_code"], "semantic_last_user_question_target")
+
+    def test_acknowledgment_instruction_cannot_be_overridden_by_last_question_similarity(self):
+        result = classify_memory_profile_intents(
+            ["acknowledgment-current-topic-control"],
+            embedder=_MemoryProfileRouterEmbedder(),
+        )[0]
+
+        self.assertTrue(result["last_user_question_recall_candidate"])
+        self.assertFalse(result["last_user_question_recall"])
+        self.assertEqual(result["semantic_turn_kind"]["status"], "classified")
+        self.assertEqual(result["semantic_turn_kind"]["kind"], "instruction")
+        self.assertEqual(result["intent"], "uncertain")
+        self.assertEqual(
+            result["intent_resolution_reason"],
+            "rejected_conflicting_semantic_turn_kind",
+        )
 
     def test_last_question_subtype_yields_to_competing_current_observation(self):
         result = classify_memory_profile_intents(

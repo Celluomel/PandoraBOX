@@ -420,6 +420,16 @@ _BODY_OBSERVATION_POSITIVE = (
     "ロボットの時刻付きセンサー記録やオドメトリーによると、実際にどの経路を移動しましたか？",
     "ما المسار الذي قطعه الروبوت فعليًا وفقًا لقياسات المستشعرات المؤرخة وبيانات قياس الحركة المسجلة؟",
     "Quelles sont les lectures actuelles des capteurs du Body ?",
+    "Quelles sont les données réelles des capteurs du Body ?",
+    "Tell me the latest sensor readings from this robot, including its radar targets and distances.",
+    "How many people are detected by the robot's radar, and how far away are they?",
+    "Combien de personnes le radar du robot détecte-t-il et à quelle distance ?",
+    "Welche Personen erkennt der Roboterradar und wie weit sind sie entfernt?",
+    "Quelles sont les données actuelles du Body ?",
+    "Report the Body's current measured sensor data.",
+    "Quelles sont les données réelles des capteurs ?",
+    "What are the actual readings from the sensors?",
+    "Give me the live values from each of the robot's sensors.",
 )
 _BODY_OBSERVATION_NEGATIVE = (
     "Explain how robot odometry works in general, without reporting this robot's measured state.",
@@ -433,6 +443,16 @@ _BODY_OBSERVATION_NEGATIVE = (
     "Explain what sensor data means in general, without giving measurements from any particular robot.",
     "What is a sensor and what does sensor data mean? Explain the concept only.",
     "Que signifie une mesure de capteur en général ? Explique le concept, pas les relevés d’un robot précis.",
+    "Confirm you understood my explanation about the conversation losing context; do not report any robot sensor readings.",
+    "Please acknowledge my current point in one short sentence.",
+    "Why did you answer my previous question that way?",
+    "Explain what is on your mind based on what we have just discussed.",
+    "Why do short follow-up questions lose the thread of this conversation?",
+    "Je veux vérifier que tu as compris mon point sur le fil de la conversation, sans demander les mesures du robot.",
+    "Confirme en une phrase que tu as compris ce que je viens d’expliquer.",
+    "Pourquoi ta réponse précédente ne suivait-elle pas le fil de notre échange ?",
+    "Explique le bug qui fait perdre le contexte aux relances courtes, pas l’état physique d’un robot.",
+    "Que voulais-tu dire dans ta réponse juste avant ?",
 )
 _BODY_OBSERVATION_CENTROIDS: dict[str, tuple[Any, Any]] = {}
 _BODY_OBSERVATION_CENTROIDS_LOCK = Lock()
@@ -2426,15 +2446,35 @@ def affect_self_report_context(
 
 
 def affect_advisory_context(description: str = "") -> str:
-    """Render private qualitative affect context without exposing telemetry."""
+    """Render modeled affect as bounded tone guidance, not autobiographical evidence."""
     qualitative = " ".join(str(description or "").split())[:320]
     return (
         "━━ PRIVATE AFFECT ADVISORY ━━\n"
-        "This is a qualitative software-state signal about modeled affect for conversational tone. Use it when it "
-        "helps the exchange; "
-        "do not recite affect numbers or turn ordinary social replies into a self-report. "
-        "When asked how you are, answer naturally and briefly.\n"
+        "This is a qualitative software-state signal about modeled affect. It may gently "
+        "shape tone, but it does not establish a subjective feeling, its cause, a recent "
+        "experience, or the user's intent. Do not mention or narrate this state unless the "
+        "user asks about affect; do not use it to reinterpret the user's concern as your "
+        "own feelings, motives, or focus. When asked how you are, answer briefly from the "
+        "available affect evidence and distinguish modeled state from human experience.\n"
         f"Modeled affect: {qualitative or 'near its current baseline.'}"
+    )
+
+
+def affect_advisory_route_is_relevant(
+    *,
+    affect_status_query: bool = False,
+    affect_self_report_query: bool = False,
+    affect_self_integration_query: bool = False,
+    affect_self_evidence_query: bool = False,
+) -> bool:
+    """Use the qualitative advisory only on semantically routed affect turns.
+
+    Integration/evidence routes carry richer structured evidence and must not
+    also receive the lossy qualitative summary.
+    """
+    return bool(
+        (affect_status_query or affect_self_report_query)
+        and not (affect_self_integration_query or affect_self_evidence_query)
     )
 
 

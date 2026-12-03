@@ -1,8 +1,10 @@
 from cognition.conversation_context import (
+    append_system_scope,
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
     RECENT_DIALOGUE_INSTRUCTIONS,
     current_turn_scope_instruction,
     contextual_memory_query,
+    latest_prior_user_turn,
     previous_assistant_exchange_sources,
     recent_dialogue_anchor,
     recent_dialogue_messages,
@@ -169,6 +171,47 @@ def test_social_turn_scope_note_preserves_history_but_limits_current_answer():
     affect_note = current_turn_scope_instruction(social, affect_status_query=True)
     assert "current affect evidence" in affect_note
     assert current_turn_scope_instruction({"status": "uncertain", "kind": "social"}) == ""
+
+
+def test_uncertain_semantic_route_uses_recent_exchange_without_guessing_a_new_topic():
+    uncertain = {"status": "uncertain", "kind": "uncertain"}
+    assert current_turn_scope_instruction(uncertain) == ""
+
+    note = current_turn_scope_instruction(uncertain, has_recent_dialogue=True)
+    assert "uncertain; that is not evidence that this is a new subject" in note
+    assert "continues, corrects, or reacts to the active issue" in note
+    assert "answer that issue directly" in note
+    assert "Do not replace an uncertain user intent with a story about your feelings" in note
+    assert current_turn_scope_instruction(
+        uncertain, has_recent_dialogue=True, current_focus_query=True,
+    ) == ""
+
+
+def test_classified_semantic_follow_up_resolves_against_recent_exchange():
+    follow_up = {"status": "classified", "kind": "follow_up"}
+    note = current_turn_scope_instruction(follow_up, has_recent_dialogue=True)
+    assert "semantically classified as a follow-up" in note
+    assert "immediately preceding exchange" in note
+    assert "answer that point directly" in note
+    assert current_turn_scope_instruction(follow_up, has_recent_dialogue=False) == ""
+
+
+def test_turn_scope_is_appended_to_system_prompt_and_empty_scope_is_noop():
+    assert append_system_scope("system", "CURRENT TURN SCOPE") == (
+        "system\n\nCURRENT TURN SCOPE"
+    )
+    assert append_system_scope("system", "") == "system"
+
+
+def test_latest_prior_user_turn_excludes_current_turn_and_assistant_claims():
+    history = [
+        {"role": "user", "content": "The active issue is losing the conversation thread."},
+        {"role": "assistant", "content": "Perhaps the issue is your feelings."},
+        {"role": "user", "content": "what remains broken?"},
+    ]
+    assert latest_prior_user_turn(history, "what remains broken?") == (
+        "The active issue is losing the conversation thread."
+    )
 
 
 def test_continuity_contract_expands_last_substantive_turn_and_respects_pending_choice():

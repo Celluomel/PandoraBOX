@@ -419,8 +419,40 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Que signifie le harnais cognitif ?",
         "Was bedeutet der kognitive Lernrahmen?",
     ),
+    "follow_up": (
+        "Why?",
+        "Why is that?",
+        "How so?",
+        "What do you mean by that?",
+        "Can you explain the answer you just gave?",
+        "Could you clarify the point you just made?",
+        "And then what happened?",
+        "Tell me more about the idea you just explained.",
+        "How does that connect to what you said before?",
+        "Pourquoi ?",
+        "Pourquoi cela ?",
+        "Qu'est-ce que tu veux dire par là ?",
+        "Peux-tu préciser le point que tu viens d'expliquer ?",
+        "Et ensuite, que se passe-t-il ?",
+        "Explique davantage cette idée que tu viens d'évoquer.",
+        "Was meinst du damit?",
+        "Kannst du den gerade erklärten Punkt genauer erläutern?",
+        "Und was geschah danach?",
+        "¿Por qué?",
+        "¿Qué quieres decir con eso?",
+        "¿Puedes aclarar el punto que acabas de explicar?",
+        "¿Y qué ocurrió después?",
+    ),
     "instruction": (
         "Please repeat exactly these three tokens.",
+        "For this test, acknowledge that you understand the issue in one sentence without describing your internal state.",
+        "Please confirm you understand what I just said; do not recall a previous question.",
+        "Respond briefly to my current request and do not quote earlier messages.",
+        "Pour ce test, confirme en une phrase que tu as compris le problème, sans parler de ton état interne.",
+        "Confirme que tu as compris mon message actuel, sans rappeler une question précédente.",
+        "Réponds brièvement à ma demande actuelle, sans citer les messages précédents.",
+        "Bestätige kurz, dass du das aktuelle Problem verstanden hast, ohne eine frühere Frage zu zitieren.",
+        "Confirma brevemente que entendiste el problema actual, sin citar mensajes anteriores.",
         "Redémarre Lumina avec le script contrôlé.",
         "Schließe jetzt das Programm und speichere die Datei.",
         "Move the robot toward the TV now.",
@@ -435,12 +467,21 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
     ),
     "retrieval": (
         "What did I ask you in our previous conversation?",
+        "What was my last question?",
+        "What question did I ask last?",
+        "Quote the question I asked immediately before this message.",
+        "What was the immediately preceding question in our conversation?",
+        "Repeat my previous question verbatim.",
+        "Cite la question que j’ai posée juste avant ce message.",
+        "Quelle question ai-je posée immédiatement avant celle-ci ?",
+        "Répète mot pour mot ma question précédente.",
         "What did I tell you earlier about using dictionaries in Lumina?",
         "What was my instruction in previous conversations regarding dictionary filters?",
         "Recall my previous objection to using fixed word lists.",
         "What did I previously ask you to change about the way you answer questions like this?",
         "Which requirement did I give you in earlier messages for this project?",
         "Que t’ai-je demandé tout à l’heure ?",
+        "Quelle était ma dernière question ?",
         "Quelle consigne t’ai-je déjà donnée sur l’utilisation de dictionnaires ?",
         "Qu’est-ce que je t’ai demandé à plusieurs reprises au sujet des listes de mots ?",
         "Rappelle ce que je t’avais demandé auparavant concernant ta manière de répondre.",
@@ -511,6 +552,7 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
     return {
         "status": "classified" if classified else "uncertain",
         "kind": top_kind if classified else "uncertain",
+        "top_kind": top_kind,
         "top_similarity": round(top_score, 4),
         "margin": round(margin, 4),
         "scores": {kind: round(score, 4) for kind, score in ranked},
@@ -518,6 +560,24 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
         "embedding_space": str(embedding_space or "")[:160],
         "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
     }
+
+
+def _last_question_recall_act_agrees(
+    candidate: bool, semantic_turn_kind: dict[str, Any],
+) -> bool:
+    """Require both a last-question target and retrieval as the leading speech act.
+
+    The target centroid alone can match a message that discusses short questions
+    while asking for acknowledgment. Keep the candidate observable, but do not
+    let it take control unless the independent semantic act model also ranks the
+    turn as retrieval.
+    """
+    return bool(
+        candidate
+        and isinstance(semantic_turn_kind, dict)
+        and semantic_turn_kind.get("status") == "classified"
+        and semantic_turn_kind.get("kind") == "retrieval"
+    )
 
 
 def _semantic_retrieval_supports_history_route(
@@ -963,22 +1023,41 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 and commitment_margin >= _COMMITMENT_MIN_MARGIN
             )
             margin = profile_score - history_score
-            # A strong, separated match for the specific "last user question"
-            # target is itself an explicit history-recall request. Do not make
-            # it pass the broader history centroid gate as well: live Nomic
-            # scored this target at 0.7847 (margin 0.0434) while the broad
-            # history route stayed at 0.6078 and was incorrectly left uncertain.
-            last_user_question_recall = bool(
+            semantic_turn_kind_scores = {
+                kind: float(query @ center)
+                for kind, center in semantic_turn_kind_centroids.items()
+            }
+            semantic_turn_kind = _semantic_turn_kind_route(
+                semantic_turn_kind_scores, embedding_space=actual_space,
+            )
+            last_user_question_recall_candidate = bool(
                 last_question_score >= _LAST_USER_QUESTION_MIN_SIMILARITY
                 and last_question_margin >= _LAST_USER_QUESTION_MIN_MARGIN
             )
-            last_user_question_recall_candidate = last_user_question_recall
+            # A target match is only a candidate: messages that discuss short
+            # questions can resemble the last-question prototype. Require the
+            # independent semantic speech-act router to rank retrieval first.
+            last_user_question_recall = _last_question_recall_act_agrees(
+                last_user_question_recall_candidate, semantic_turn_kind,
+            )
             status, intent, route_reason = _resolve_memory_profile_centroid_route(
                 profile_score, history_score, general_score,
                 last_user_question_recall=last_user_question_recall,
                 current_observation_score=current_observation_score,
                 last_question_score=last_question_score,
             )
+            if last_user_question_recall_candidate and not last_user_question_recall:
+                if current_observation_score >= (
+                    last_question_score - _HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN
+                ):
+                    route_reason = "last_question_recall_competes_with_current_observation"
+                elif (
+                    semantic_turn_kind.get("status") == "classified"
+                    and semantic_turn_kind.get("kind") != "retrieval"
+                ):
+                    route_reason = "rejected_conflicting_semantic_turn_kind"
+                else:
+                    route_reason = "history_recall_requires_classified_retrieval_act"
             if route_reason == "last_question_recall_competes_with_current_observation":
                 # Preserve the raw subtype candidate for the receipt, but only
                 # mark it as a resolved recall route when it wins arbitration.
@@ -1018,13 +1097,6 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "embedding_space": actual_space,
                 "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
             }
-            semantic_turn_kind_scores = {
-                kind: float(query @ center)
-                for kind, center in semantic_turn_kind_centroids.items()
-            }
-            semantic_turn_kind = _semantic_turn_kind_route(
-                semantic_turn_kind_scores, embedding_space=actual_space,
-            )
             intent_candidate = intent
             intent_resolution_reason = route_reason
             if _semantic_retrieval_supports_history_route(

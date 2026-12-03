@@ -59,22 +59,50 @@ def current_turn_scope_instruction(
     *,
     current_focus_query: bool = False,
     affect_status_query: bool = False,
+    has_recent_dialogue: bool = False,
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
-    if (
-        current_focus_query
-        or not isinstance(semantic_turn_kind, dict)
-        or semantic_turn_kind.get("status") != "classified"
-        or str(semantic_turn_kind.get("kind") or "").casefold() != "social"
-    ):
+    if current_focus_query or not isinstance(semantic_turn_kind, dict):
         return ""
-    if affect_status_query:
+
+    status = str(semantic_turn_kind.get("status") or "").casefold()
+    kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    if status == "uncertain" and not has_recent_dialogue:
+        return ""
+
+    if affect_status_query and (kind == "social" or status == "uncertain"):
         return (
             "CURRENT TURN SCOPE: Answer the present question about your affective state "
             "from current affect evidence. Conversation history remains available for "
             "references, but do not narrate an unrelated earlier topic as your present "
             "focus or feeling."
         )
+
+    if status == "uncertain":
+        return (
+            "CURRENT TURN SCOPE: The semantic intent classifier is uncertain; that is "
+            "not evidence that this is a new subject. Read the current user message "
+            "together with the recent role-tagged exchange and determine whether it "
+            "continues, corrects, or reacts to the active issue. If it does, answer that "
+            "issue directly and preserve the user's meaning. If it clearly starts a new "
+            "subject, answer the new subject. If the referent remains genuinely unclear, "
+            "ask one concise question tied to the plausible context. Do not replace an "
+            "uncertain user intent with a story about your feelings, motives, or internal "
+            "focus; affect context may shape tone only unless the user asks about affect."
+        )
+
+    if status == "classified" and kind == "follow_up" and has_recent_dialogue:
+        return (
+            "CURRENT TURN SCOPE: The current message is semantically classified as a "
+            "follow-up and recent dialogue is available. Resolve what it asks against "
+            "the immediately preceding exchange, then answer that point directly. "
+            "Do not turn the follow-up into a fresh abstract topic or a report about "
+            "your internal state. If the preceding exchange does not resolve its "
+            "referent, ask one brief clarification."
+        )
+
+    if status != "classified" or kind != "social":
+        return ""
     return (
         "CURRENT TURN SCOPE: Respond to the user's present social move itself. Keep the "
         "role-tagged conversation history available and use it if this message depends "
@@ -82,6 +110,15 @@ def current_turn_scope_instruction(
         "because it is present in history, and do not describe an earlier discussion as "
         "your current focus."
     )
+
+
+def append_system_scope(system_prompt: str, scope_instruction: str) -> str:
+    """Place turn authority in the system channel, never in user-authored text."""
+    instruction = str(scope_instruction or "").strip()
+    if not instruction:
+        return str(system_prompt or "")
+    base = str(system_prompt or "").rstrip()
+    return f"{base}\n\n{instruction}" if base else instruction
 
 
 def recent_dialogue_anchor(
@@ -215,6 +252,26 @@ def previous_assistant_exchange_context(
         "user_source_ref": hashlib.sha256(question.encode("utf-8", errors="replace")).hexdigest()[:20],
         "assistant_source_ref": hashlib.sha256(answer.encode("utf-8", errors="replace")).hexdigest()[:20],
     }
+
+
+def latest_prior_user_turn(
+    history: Any,
+    current_input: str,
+    *,
+    max_chars: int = 720,
+) -> str:
+    """Return the latest prior user-authored turn as a bounded topic candidate."""
+    messages = recent_dialogue_messages(
+        history,
+        current_input,
+        max_chars=max(0, int(max_chars) + 128),
+        max_messages=12,
+        max_message_chars=max(1, int(max_chars)),
+    )
+    for item in reversed(messages):
+        if item.get("role") == "user":
+            return str(item.get("content") or "").strip()[:max(0, int(max_chars))]
+    return ""
 
 
 def previous_assistant_exchange_sources(

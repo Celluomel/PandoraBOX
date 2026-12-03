@@ -2564,12 +2564,57 @@ def test_structured_affect_integration_skips_lossy_advisory_summary():
     )
     guard_names = {node.id for node in ast.walk(advisory_guard.test) if isinstance(node, ast.Name)}
     assert "peer_name" in guard_names
-    assert "_affect_self_integration_query" in guard_names
+    assert "_affect_advisory_relevant" in guard_names
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "affect_advisory_route_is_relevant"
+        for node in ast.walk(prompt_builder)
+    )
     assert any(
         isinstance(node, ast.Constant)
         and node.value == "skipped_integrated_affect_evidence"
         for node in ast.walk(prompt_builder)
     )
+    assert any(
+        isinstance(node, ast.Constant)
+        and node.value == "skipped_no_affect_route"
+        for node in ast.walk(bridge)
+    )
+
+
+def test_social_affect_route_crosses_prompt_worker_boundary_explicitly():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    stream = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    assert "social_affect_status_query" in {
+        arg.arg for arg in (*builder.args.args, *builder.args.kwonlyargs)
+    }
+    prompt_call = next(
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and any(
+            isinstance(arg, ast.Attribute)
+            and arg.attr == "_build_prompt_and_cache"
+            for arg in node.args
+        )
+    )
+    assert "social_affect_status_query" in {
+        keyword.arg for keyword in prompt_call.keywords
+    }
 
 
 def test_affect_advisory_receipt_proves_injection_without_exposing_description():

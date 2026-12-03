@@ -5,7 +5,10 @@ import unittest
 from types import SimpleNamespace
 
 from cognition.persona_bridge import PersonaBridge
-from cognition.self_description import affect_advisory_context
+from cognition.self_description import (
+    affect_advisory_context,
+    affect_advisory_route_is_relevant,
+)
 from core.turn_execution_context import current_turn_id
 
 
@@ -606,5 +609,19 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
 
         self.assertIn("software-state signal", context)
         self.assertIn("warm and curious", context)
+        self.assertIn("does not establish a subjective feeling", context)
+        self.assertIn("does not establish", context)
+        self.assertIn("not use it to reinterpret the user's concern", context)
         self.assertNotIn("0.91", context)
         self.assertNotIn("warmth=", context)
+
+    def test_affect_advisory_requires_semantic_affect_route(self):
+        self.assertFalse(affect_advisory_route_is_relevant())
+        self.assertTrue(affect_advisory_route_is_relevant(affect_status_query=True))
+        self.assertTrue(affect_advisory_route_is_relevant(affect_self_report_query=True))
+        self.assertFalse(affect_advisory_route_is_relevant(
+            affect_self_report_query=True, affect_self_evidence_query=True,
+        ))
+        self.assertFalse(affect_advisory_route_is_relevant(
+            affect_status_query=True, affect_self_integration_query=True,
+        ))

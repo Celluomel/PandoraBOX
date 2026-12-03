@@ -313,6 +313,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Explain the concept of a route in software architecture.",
             embedder=SemanticEmbedder(False),
         )
+        conversational_ack = classify_body_observation_intent(
+            "Confirm you understood my explanation about the conversation losing context; do not report any robot sensor readings.",
+            embedder=SemanticEmbedder(False),
+        )
         unavailable = classify_body_observation_intent(
             "What did the robot measure?",
             embedder=type("WrongSpace", (), {
@@ -328,6 +332,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(factual["status"], "body_observation_intent")
         self.assertFalse(conceptual["route"])
         self.assertEqual(conceptual["status"], "non_body_observation_intent")
+        self.assertFalse(conversational_ack["route"])
+        self.assertEqual(conversational_ack["status"], "non_body_observation_intent")
         self.assertFalse(unavailable["route"])
         self.assertEqual(unavailable["status"], "router_unavailable")
 

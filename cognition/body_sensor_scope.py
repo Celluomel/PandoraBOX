@@ -48,6 +48,66 @@ _CAMERA_POSITION_FIELDS = (
 )
 
 
+def should_resolve_current_sensor_scope(
+    memory_profile_intent: dict[str, Any] | None,
+    *,
+    body_observation_intent: dict[str, Any] | None = None,
+    explicit_memory_recall: bool = False,
+) -> bool:
+    """Keep the typed-sensor fallback subordinate to higher-level routes.
+
+    Typed sensor matching is a fallback when the broad Body router is
+    uncertain. A classified non-Body intent or explicit dialogue recall has
+    higher-level route authority and must not be overridden by nearest-sensor
+    similarity alone.
+    """
+    if explicit_memory_recall:
+        return False
+    intent = str((memory_profile_intent or {}).get("intent") or "").strip().casefold()
+    if intent == "history_recall":
+        return False
+    body_status = str((body_observation_intent or {}).get("status") or "").strip().casefold()
+    return body_status != "non_body_observation_intent"
+
+
+def resolve_current_sensor_scope(
+    user_input: str,
+    observations: list[dict[str, Any]],
+    *,
+    memory_profile_intent: dict[str, Any] | None = None,
+    body_observation_intent: dict[str, Any] | None = None,
+    explicit_memory_recall: bool = False,
+    embedder: Any = None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Resolve live sensor evidence without overriding a history-recall route."""
+    if not should_resolve_current_sensor_scope(
+        memory_profile_intent,
+        body_observation_intent=body_observation_intent,
+        explicit_memory_recall=explicit_memory_recall,
+    ):
+        reason = (
+            "history_recall_has_route_authority"
+            if explicit_memory_recall
+            or str((memory_profile_intent or {}).get("intent") or "").strip().casefold() == "history_recall"
+            else "semantic_non_body_route_has_authority"
+        )
+        status = (
+            "skipped_competing_history_recall"
+            if reason == "history_recall_has_route_authority"
+            else "skipped_competing_non_body_intent"
+        )
+        return {
+            "status": status,
+            "selected": [],
+            "reason_code": reason,
+            "candidate_count": 0,
+        }
+    return select_current_sensor_scope(
+        user_input, observations, embedder=embedder, now=now,
+    )
+
+
 def _normalize_epoch_timestamps(value: Any) -> Any:
     """Render absolute epoch values as UTC instants, never bare durations."""
     if isinstance(value, list):
