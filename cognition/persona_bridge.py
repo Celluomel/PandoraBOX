@@ -242,10 +242,20 @@ _TURN_OUTPUT_UNSET = object()
 _SEARCH_CLASSIFIER_MAX_TOKENS = 48
 
 
-def _research_result_grounding_instruction(attempted: bool, status: str) -> str:
+def _research_result_grounding_instruction(
+    attempted: bool, status: str, *, sources_required: bool = False,
+) -> str:
     """Prevent unsupported recency claims when an external search finds nothing."""
     if not attempted or status not in {"no_results", "failed"}:
         return ""
+    if sources_required:
+        return (
+            "━━ REQUIRED EXTERNAL EVIDENCE UNAVAILABLE ━━\n"
+            "The current user request requires external evidence, but this turn retrieved no usable source. "
+            "Do not answer the requested current/recent factual claim from pretrained knowledge or invent "
+            "details. State briefly that the requested evidence could not be retrieved. You may answer a "
+            "separate conversational part of the message when it does not depend on that missing evidence."
+        )
     return (
         "━━ NO USABLE EXTERNAL RESEARCH RESULTS ━━\n"
         "The requested external search was attempted but returned no usable source. "
@@ -257,6 +267,14 @@ def _research_result_grounding_instruction(attempted: bool, status: str) -> str:
         "This is an evidence limit, not a response veto: do not refuse or replace an otherwise "
         "answerable conversational, contextual, or stable-knowledge response solely because search was empty."
     )
+
+
+def _research_unavailable_response(response_language: str = "auto") -> str:
+    """Abstain only when the semantic route says external sources are required."""
+    language = str(response_language or "auto").casefold().strip()
+    if language.startswith("fr"):
+        return "Je n’ai pas pu récupérer de source exploitable pour cette demande. Je ne peux donc pas confirmer les informations récentes demandées."
+    return "I could not retrieve a usable source for this request, so I cannot confirm the recent information requested."
 
 
 def _body_observation_unavailable_response(
@@ -6280,6 +6298,38 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
             else ""
         )
+        _research_abstention_selected = False
+        if (
+            isinstance(_research_receipt, dict)
+            and _research_receipt.get("attempted")
+            and _research_receipt.get("sources_required")
+            and _research_receipt.get("status") in {"no_results", "failed"}
+            and not _research_receipt.get("sources")
+            and not _deterministic_response
+        ):
+            try:
+                from managers.settings_manager import config as _research_response_cfg
+                _research_response_language = str(
+                    getattr(_research_response_cfg, "RESPONSE_LANGUAGE", "auto") or "auto"
+                )
+            except Exception:
+                _research_response_language = "auto"
+            _deterministic_response = _research_unavailable_response(
+                _research_response_language,
+            )
+            _research_abstention_selected = True
+            self._record_turn_stage(
+                "research_unavailable_response", "completed",
+                "Rendered a source abstention because the semantic evidence contract marked external sources as required and none were retrieved.",
+                output={
+                    "research_status": _research_receipt.get("status"),
+                    "source_requirement": "required",
+                    "retrieved_source_count": 0,
+                    "response": _deterministic_response,
+                },
+                consumes=("external_research", "research_decision", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
         if _deterministic_affect_report and _affect_direct_response:
             _deterministic_response = _affect_direct_response
         if _explicit_memory_recall and _memory_recall_result is not None:
@@ -6824,6 +6874,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         self._record_turn_stage(
             "deterministic_reasoning",
             "selected" if _deterministic_response else "not_selected",
+            output=(
+                {
+                    "type": "deterministic_response_selection",
+                    "source_stage": "research_unavailable_response",
+                    "response_sha256": hashlib.sha256(
+                        _deterministic_response.encode("utf-8", errors="replace")
+                    ).hexdigest(),
+                }
+                if _research_abstention_selected else _TURN_OUTPUT_UNSET
+            ),
             consumes=(
                 *deterministic_reasoning_dependencies(
                     selected=bool(_deterministic_response),
@@ -6842,6 +6902,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _global_workspace_state_query and _deterministic_response
                     ),
                 ),
+                *(("research_unavailable_response",) if _research_abstention_selected else ()),
                 *(('body_observation_answer',) if _body_source_gate_applied else ()),
             ),
             turn_id=_audit_turn_id,
@@ -11147,6 +11208,10 @@ Memory honesty — two distinct cases:
             _search_judged = False
             _research_decision_recorded = False
             _search_skip_status = ""
+            _research_decision_details: dict[str, Any] = {
+                "category": "none", "sources_required": False,
+                "reason": "not_evaluated",
+            }
             try:
                 from managers.settings_manager import config as _cfg2
                 _ws_mode = getattr(_cfg2, 'WEB_SEARCH_MODE', 'off')
@@ -11178,12 +11243,14 @@ Memory honesty — two distinct cases:
                         user_input,
                         activity_receipts=_prior_research_receipts,
                         always_eligible_topics=True,
+                        decision_details=_research_decision_details,
                     )
                 else:  # auto
                     _search_judged = True
                     _do_search = self._llm_should_search(
                         user_input,
                         activity_receipts=_prior_research_receipts,
+                        decision_details=_research_decision_details,
                     )
                 logger.info(f"🔍 web search mode={_ws_mode!r} → do_search={_do_search}")
                 self._record_turn_stage(
@@ -11193,9 +11260,13 @@ Memory honesty — two distinct cases:
                         "type": "research_decision_receipt",
                         "mode": _web_search_mode,
                         "search_recommended": bool(_do_search),
+                        "category": _research_decision_details.get("category", "none"),
+                        "sources_required": bool(
+                            _research_decision_details.get("sources_required")
+                        ),
                         "semantic_judge_called": bool(_search_judged),
                         "reason": (
-                            "semantic_judge" if _search_judged
+                            _research_decision_details.get("reason", "semantic_judge") if _search_judged
                             else _search_skip_status or "research_disabled"
                         ),
                     },
@@ -11240,6 +11311,8 @@ Memory honesty — two distinct cases:
                         "type": "research_decision_receipt",
                         "mode": _web_search_mode,
                         "search_recommended": False,
+                        "category": "none",
+                        "sources_required": False,
                         "semantic_judge_called": False,
                         "reason": "decision_path_unavailable",
                     },
@@ -11316,6 +11389,7 @@ Memory honesty — two distinct cases:
             system_prompt += "\n\n" + "\n".join(_research_lines)
             _research_grounding = _research_result_grounding_instruction(
                 _web_search_attempted, _web_search_status,
+                sources_required=bool(_research_decision_details.get("sources_required")),
             )
             if _research_grounding:
                 system_prompt += "\n\n" + _research_grounding
@@ -11582,6 +11656,9 @@ Memory honesty — two distinct cases:
                 {
                     "attempted": bool(_web_search_attempted),
                     "status": str(_web_search_status),
+                    "sources_required": bool(
+                        _research_decision_details.get("sources_required")
+                    ),
                     "sources": [
                         {
                             "provider": str(source.get("provider") or source.get("source") or "unknown"),
@@ -15135,15 +15212,35 @@ Memory honesty — two distinct cases:
     def _llm_should_search(
         self, user_input: str, *, activity_receipts: list[dict[str, Any]] | None = None,
         always_eligible_topics: bool = False,
+        decision_details: dict[str, Any] | None = None,
     ) -> bool:
         """
-        Ask the LLM whether this turn is semantically eligible for research.
+        Ask the LLM whether research is required, useful, or irrelevant.
 
-        This intentionally has no phrase dictionary or keyword fallback: a
-        failed/invalid judge fails closed, rather than turning arbitrary words
-        into search intent.
+        The tri-state contract separates a missing-source abstention from a
+        merely useful search. It intentionally has no phrase dictionary or
+        keyword fallback. Legacy YES/NO judge outputs remain supported.
         """
         activity_receipts = activity_receipts or []
+
+        def _record_decision(raw: Any, *, reason: str) -> str:
+            token = str(raw or "").strip().upper().split(maxsplit=1)[0].strip(" .,:;!\"'`") if str(raw or "").strip() else ""
+            category = {
+                "REQUIRED": "required",
+                "ADVISORY": "advisory",
+                "USEFUL": "advisory",
+                "YES": "advisory",
+                "NO": "none",
+            }.get(token, "none")
+            if decision_details is not None:
+                decision_details.update({
+                    "category": category,
+                    "raw_category": token if token in {"REQUIRED", "ADVISORY", "USEFUL", "YES", "NO"} else "INVALID",
+                    "sources_required": category == "required",
+                    "reason": reason if token else "invalid_or_empty_judge_output",
+                })
+            return category
+
 
         # Distinguish a request for new research from a question about the
         # assistant's own search history using meaning and the actual receipts.
@@ -15165,32 +15262,37 @@ Memory honesty — two distinct cases:
                     )
                     if always_eligible_topics:
                         system = (
-                            "Classify the speech act in the current user message: is the user "
-                            "asking to learn about a subject in the world, so an external search "
-                            "would help? This setting searches every eligible topic, but is not "
-                            "itself an instruction to search every utterance. Decide from meaning "
-                            "and context, not phrase matching. YES for a substantive "
-                            "subject-matter inquiry, even when its facts are stable. NO when the "
+                            "Classify the current request by the evidence it requires. Return exactly one "
+                            "of REQUIRED, ADVISORY, or NO. REQUIRED means a current/recent claim, a "
+                            "specific source/citation, or explicit lookup cannot be responsibly answered "
+                            "without external evidence. ADVISORY means outside sources may enrich a "
+                            "substantive topic, but stable background can still answer the request. NO "
+                            "means external research is irrelevant. This setting searches every eligible "
+                            "topic, but it does not turn every utterance into a topic inquiry. Decide from "
+                            "meaning and dialogue context, not phrase matching. NO when the "
                             "message only greets, acknowledges, chats socially, asks for creative "
                             "writing, or asks about this assistant's own state. Also reply NO "
                             "when the user describes a present intention, asks for acknowledgement, "
                             "or checks continuity with this conversation; the user message and dialogue "
                             "history already provide the needed evidence. For example, "
                             "'re bonjour Lumina' is a social opening (NO); 'what recent research "
-                            "exists on Angelman syndrome?' is a topic inquiry (YES). If the user "
+                            "exists on Angelman syndrome?' requires sources (REQUIRED). If the user "
                             "asks what this assistant actually searched, when, or which "
                             "providers/sources it used, use supplied receipts and reply NO. "
-                            "Reply with exactly YES or NO."
+                            "Reply with exactly one category."
                         )
                     else:
                         system = (
-                            "Decide whether the user's current message requires NEW external research. "
-                            "Use meaning and context, not phrase matching. If the user asks what this "
+                            "Classify the current request by the evidence it requires. Return exactly one "
+                            "of REQUIRED, ADVISORY, or NO. REQUIRED means a current/recent claim, a "
+                            "specific source/citation, or explicit lookup cannot be responsibly answered "
+                            "without external evidence. ADVISORY means outside sources may enrich the "
+                            "answer, but stable background can answer it. NO means external research is "
+                            "irrelevant. Use meaning and context, not phrase matching. If the user asks what this "
                             "assistant actually searched, when it searched, or which providers/sources "
                             "it used, answer from the supplied activity receipts and reply NO. Do not "
-                            "search the web to discover the assistant's own past actions. Reply with "
-                            "exactly YES or NO. For requests for recent subject-matter facts or new "
-                            "papers, reply YES. Reply NO when the user describes a present intention, "
+                            "search the web to discover the assistant's own past actions. Reply NO when "
+                            "the user describes a present intention, "
                             "asks for acknowledgement, checks conversational continuity, or asks about "
                             "information already present in the dialogue; the user message/history is "
                             "the evidence for those turns."
@@ -15200,18 +15302,18 @@ Memory honesty — two distinct cases:
                         system, max_tokens=_SEARCH_CLASSIFIER_MAX_TOKENS, temperature=0.1,
                         _allow_interactive_turn=True,
                     )
-                    decision = (raw or '').strip().upper()[:3]
-                    if decision in {"YES", "NO"}:
-                        logger.info("_llm_should_search activity-aware → %r | '%s'", decision, user_input[:50])
-                        return decision == "YES"
-                    logger.warning(
-                        "Activity-aware search classifier returned no valid YES/NO decision; failing closed."
-                    )
+                    category = _record_decision(raw, reason="semantic_judge_with_search_receipts")
+                    if decision_details is None or decision_details.get("raw_category") != "INVALID":
+                        logger.info("_llm_should_search activity-aware → %s | '%s'", category, user_input[:50])
+                        return category != "none"
+                    logger.warning("Activity-aware research classifier returned an invalid category; failing closed.")
                     return False
                 except Exception as e:
                     logger.warning("Activity-aware search classification failed: %s", e)
+                    _record_decision("NO", reason="semantic_judge_failed")
                     return False
             else:
+                _record_decision("NO", reason="semantic_judge_unavailable")
                 return False
 
         llm_fn = self._external_llm_fn
@@ -15223,51 +15325,55 @@ Memory honesty — two distinct cases:
 
         if not llm_fn:
             logger.info("_llm_should_search: no semantic judge; failing closed")
+            _record_decision("NO", reason="semantic_judge_unavailable")
             return False
 
         try:
             if always_eligible_topics:
                 system = (
-                    "Classify the speech act in the current user message: is the user asking "
-                    "to learn about a subject in the world, so an external search would help? "
-                    "This setting searches every eligible topic, but is not itself an instruction "
-                    "to search every utterance. Decide from meaning and context, not phrase "
-                    "matching or keyword lists. YES for a substantive subject-matter inquiry, "
-                    "even when its facts are stable. NO when the message only greets, acknowledges, "
-                    "chats socially, asks for creative writing, or asks about this assistant's "
-                    "own state. Also reply NO when the user describes a present intention, asks "
-                    "for acknowledgement, or checks continuity with this conversation; the user "
-                    "message and dialogue history already provide the needed evidence. For example, "
-                    "'re bonjour Lumina' is a social opening (NO); "
-                    "'what recent research exists on Angelman syndrome?' is a topic inquiry (YES). "
-                    "Do not infer eligibility from background goals or unrelated context. "
-                    "Reply with exactly YES or NO."
+                    "Classify the current request by the evidence it requires. Return exactly one "
+                    "of REQUIRED, ADVISORY, or NO. REQUIRED means a current/recent claim, a specific "
+                    "source/citation, or explicit lookup cannot be responsibly answered without "
+                    "external evidence. ADVISORY means outside sources may enrich a substantive "
+                    "topic, but stable background can answer the request. NO means external research "
+                    "is irrelevant. This setting searches every eligible topic, but does not turn "
+                    "every utterance into a topic inquiry. Decide from meaning and dialogue context, "
+                    "not phrase matching or keyword lists. NO for greetings, acknowledgements, social "
+                    "exchanges, creative writing, questions about this assistant's own state, user "
+                    "descriptions of present intention, requests for acknowledgement, or continuity "
+                    "checks. The user message/history already supplies the evidence for those turns. "
+                    "Do not infer a search topic from background goals. Reply with exactly one category."
                 )
             else:
                 system = (
-                    "Decide whether the user's current message needs outside information. "
-                    "Use meaning and context, not phrase matching or keyword lists. Reply YES "
-                    "for an explicit request to search/cite sources, recent or changing facts, "
-                    "or factual information unavailable from the supplied context. Reply NO "
-                    "for greetings, acknowledgements, social exchanges, creative-only requests, "
-                    "stable knowledge answerable directly, or questions about this assistant's "
-                    "live state, feelings, attention, goals, memory, architecture, or capabilities. "
-                    "Also reply NO when the user describes a present intention, asks for acknowledgement, "
-                    "checks conversational continuity, or asks about information already present in the dialogue. "
-                    "Do not infer a search request from background goals or unrelated context. "
-                    "Reply with exactly YES or NO."
+                    "Classify the current request by the evidence it requires. Return exactly one "
+                    "of REQUIRED, ADVISORY, or NO. REQUIRED means a current/recent claim, a specific "
+                    "source/citation, or explicit lookup cannot be responsibly answered without "
+                    "external evidence. ADVISORY means outside sources may materially enrich the "
+                    "answer, but stable knowledge or supplied context can still answer it. NO means "
+                    "external research is irrelevant. Use meaning and context, never phrase matching "
+                    "or keyword lists. NO for greetings, acknowledgements, social exchanges, creative-only "
+                    "requests, questions about this assistant's live state/feelings/attention/goals/memory/"
+                    "architecture/capabilities, user descriptions of present intention, requests for "
+                    "acknowledgement, continuity checks, and information already present in dialogue. "
+                    "Do not infer search intent from background goals. Reply with exactly one category."
                 )
             raw = llm_fn(f"Need web search for: {user_input[:200]}", system,
                          max_tokens=_SEARCH_CLASSIFIER_MAX_TOKENS, temperature=0.1,
                          _allow_interactive_turn=True)
-            decision = (raw or '').strip().upper()[:3]
-            result = decision == 'YES'
-            if decision not in {'YES', 'NO'}:
-                logger.warning("Search classifier returned no valid YES/NO decision; failing closed.")
-            logger.info(f"_llm_should_search → {decision!r} → {result} | '{user_input[:50]}'")
+            category = _record_decision(raw, reason="semantic_judge")
+            invalid = bool(
+                decision_details is not None
+                and decision_details.get("raw_category") == "INVALID"
+            )
+            result = category != "none" and not invalid
+            if invalid:
+                logger.warning("Research classifier returned an invalid category; failing closed.")
+            logger.info(f"_llm_should_search → {category!r} → {result} | '{user_input[:50]}'")
             return result
         except Exception as e:
             logger.warning("_llm_should_search semantic judgment failed: %s — failing closed", e)
+            _record_decision("NO", reason="semantic_judge_failed")
             return False
 
     @staticmethod

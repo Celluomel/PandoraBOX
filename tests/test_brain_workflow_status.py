@@ -32,14 +32,16 @@ class _CallbackTask:
 
 class BrainWorkflowStatusTests(unittest.TestCase):
     def test_empty_external_search_requires_honest_recency_abstention(self):
-        instruction = _research_result_grounding_instruction(True, "no_results")
+        instruction = _research_result_grounding_instruction(
+            True, "no_results", sources_required=True,
+        )
         self.assertIn("no usable source", instruction)
-        self.assertIn("do not substitute pretrained knowledge", instruction)
-        self.assertIn("Never invent paper titles", instruction)
+        self.assertIn("from pretrained knowledge", instruction)
+        self.assertIn("or invent details", instruction)
         self.assertEqual(_research_result_grounding_instruction(True, "results_injected"), "")
         self.assertEqual(_research_result_grounding_instruction(False, "no_results"), "")
 
-    def test_empty_search_limits_current_claims_without_vetoing_conversation(self):
+    def test_advisory_empty_search_does_not_veto_conversation(self):
         instruction = _research_result_grounding_instruction(True, "no_results")
         self.assertIn("do not substitute pretrained knowledge", instruction)
         self.assertIn("not a response veto", instruction)
@@ -103,8 +105,8 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         self.assertFalse(bridge._llm_should_search(
             "I am checking whether you can keep context across turns; please answer briefly."
         ))
-        self.assertIn("checks conversational continuity", captured["system"])
-        self.assertIn("information already present in the dialogue", captured["system"])
+        self.assertIn("continuity checks", captured["system"])
+        self.assertIn("information already present in dialogue", captured["system"])
 
     def _state(self):
         state = AppState.__new__(AppState)

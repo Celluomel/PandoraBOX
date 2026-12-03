@@ -25,6 +25,31 @@ def test_explicit_short_research_request_reaches_classifier():
     assert len(calls) == 1
 
 
+def test_research_decision_distinguishes_required_sources_from_advisory_search():
+    calls = []
+
+    def classifier(prompt, system, **kwargs):
+        calls.append((prompt, system, kwargs))
+        return "REQUIRED"
+
+    bridge = _bridge(classifier)
+    details = {}
+    assert bridge._llm_should_search(
+        "What are the latest findings?", decision_details=details,
+    ) is True
+    assert details["category"] == "required"
+    assert details["sources_required"] is True
+    assert len(calls) == 1
+
+    details = {}
+    bridge._external_llm_fn = lambda *args, **kwargs: "ADVISORY"
+    assert bridge._llm_should_search(
+        "Explain the general history of the topic.", decision_details=details,
+    ) is True
+    assert details["category"] == "advisory"
+    assert details["sources_required"] is False
+
+
 def test_question_fragment_reaches_classifier():
     calls = []
     bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "NO")
@@ -49,7 +74,7 @@ def test_internal_state_classifier_is_directed_to_use_runtime_evidence():
     assert bridge._llm_should_search(query) is False
     assert len(calls) == 1
     _, system, kwargs = calls[0]
-    assert "live state" in system
+    assert "assistant's live state" in system
     assert "keyword lists" in system
     assert kwargs["max_tokens"] >= 32
     assert kwargs["_allow_interactive_turn"] is True
@@ -76,7 +101,7 @@ def test_architecture_topic_can_still_request_new_external_papers():
 
     assert bridge._llm_should_search(query, activity_receipts=receipts) is True
     assert len(calls) == 1
-    assert "For requests for recent subject-matter facts or new papers, reply YES." in calls[0][1]
+    assert "of REQUIRED, ADVISORY, or NO" in calls[0][1]
 
 
 def test_always_mode_semantically_excludes_greetings_but_searches_eligible_topics():
@@ -94,9 +119,9 @@ def test_always_mode_semantically_excludes_greetings_but_searches_eligible_topic
         "Explain recent findings on Angelman syndrome", always_eligible_topics=True,
     ) is True
     assert len(calls) == 2
-    assert all("meaning and context, not phrase matching" in call[1] for call in calls)
-    assert all("greets" in call[1] for call in calls)
-    assert all("re bonjour Lumina" in call[1] for call in calls)
+    assert all("meaning and dialogue context" in call[1] for call in calls)
+    assert all("greetings" in call[1] for call in calls)
+    assert all("NO for greetings" in call[1] for call in calls)
 
 
 def test_classifier_failure_does_not_treat_generic_body_question_as_web_search():
