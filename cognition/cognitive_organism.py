@@ -522,6 +522,28 @@ def _workspace_state_for_prompt(organism: Any) -> Any:
     return getattr(organism, "_v32_workspace_state", None)
 
 
+def _add_owner_scoped_memory_intrusion_context(
+    budget: Any, recalled: Any, user_id: str,
+) -> None:
+    """Admit only this user's recalled memories as explicitly historical context."""
+    user_id = str(user_id or "")
+    if not user_id or not isinstance(recalled, list):
+        return
+    lines = [
+        "[Owner-scoped recalled memories; historical context, not live verification]"
+    ]
+    for item in recalled[:6]:
+        if not isinstance(item, dict) or str(item.get("owner_user_id") or "") != user_id:
+            continue
+        content = str(item.get("content") or "").strip()
+        if content:
+            lines.append(f"- {content[:200]}")
+        if len(lines) >= 3:
+            break
+    if len(lines) > 1:
+        budget.add("memory_active", "owner_scoped_memory_intrusion", "\n".join(lines))
+
+
 class CognitiveOrganism:
     """
     Integrates all new cognitive subsystems around an existing LuminaCore instance.
@@ -776,6 +798,28 @@ class CognitiveOrganism:
 
         # 2. Compute full internal state
         cycle_data = self._update_cycle(user_input)
+        # A spontaneous autobiographical memory is held in an owner-specific
+        # queue. Consume only this user's entries and make their provenance
+        # part of this turn's prompt evidence; never read it from the shared
+        # workspace or ThoughtStream.
+        try:
+            intrusion_system = getattr(self, "memory_intrusion", None)
+            consume_intrusions = getattr(intrusion_system, "consume_for_user", None)
+            pending_intrusions = consume_intrusions(user_id) if callable(consume_intrusions) else []
+            cycle_data["memory_intrusions"] = [
+                {
+                    "content": item.content,
+                    "source_ref": item.source_ref,
+                    "source_event_id": item.source_event_id,
+                    "owner_user_id": item.owner_user_id,
+                }
+                for item in pending_intrusions
+                if str(getattr(item, "owner_user_id", "") or "").strip()
+                == str(user_id or "").strip()
+            ]
+        except Exception as exc:
+            cycle_data["memory_intrusions"] = []
+            logger.debug("[CognitiveOrganism] scoped memory intrusion unavailable: %s", exc)
 
         # 3. Arbitrate dominant drive
         decision = self._arbitrate(cycle_data, user_input)
@@ -1233,6 +1277,17 @@ class CognitiveOrganism:
             pressure_frag = self.pressure.prompt_fragment()
             if pressure_frag:
                 budget.add("cognitive_pressure", "pressure", pressure_frag)
+        except Exception:
+            pass
+
+        # Owner-scoped spontaneous recall is prompt evidence for this user
+        # only. The wording marks it as historical recollection, not a live
+        # observation or independently verified fact.
+        try:
+            _add_owner_scoped_memory_intrusion_context(
+                budget, cycle_data.get("memory_intrusions", []),
+                getattr(self, "_current_user_id", ""),
+            )
         except Exception:
             pass
 

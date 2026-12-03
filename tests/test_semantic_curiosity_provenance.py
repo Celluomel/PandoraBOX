@@ -199,6 +199,7 @@ def test_memory_intrusion_bus_links_event_and_memory_reference_to_curiosity():
     wire_cognitive_bus(organism, bus)
 
     bus.emit(MEMORY_INTRUSION, {
+        "scope": "shared",
         "topic": "remembered project event",
         "score": 0.5,
         "source_ref": "memory-42",
@@ -217,6 +218,7 @@ def test_memory_intrusion_provenance_reaches_tte_thread(tmp_path: Path):
     bus = CognitiveEventBus()
     wire_cognitive_bus(organism, bus)
     bus.emit(MEMORY_INTRUSION, {
+        "scope": "shared",
         "topic": "remembered project event",
         "score": 1.0,
         "source_ref": "memory-42",
@@ -238,6 +240,63 @@ def test_memory_intrusion_provenance_reaches_tte_thread(tmp_path: Path):
     assert engine.last_step_report["curiosity_seed_source_refs"] == [
         {"source": "memory_intrusion", "ref": "memory-42"},
     ]
+
+
+def test_owner_scoped_memory_event_does_not_enter_global_workspace_or_curiosity():
+    curiosity = Mock()
+    workspace = Mock()
+    affect = Mock()
+    organism = SimpleNamespace(
+        curiosity=curiosity,
+        workspace=workspace,
+        ai_system=SimpleNamespace(emotional_state=affect),
+    )
+    bus = CognitiveEventBus()
+    wire_cognitive_bus(organism, bus)
+
+    bus.emit(MEMORY_INTRUSION, {
+        "scope": "user",
+        "owner_user_id": "fred",
+        "score": 0.8,
+        "source_ref": "memory-42",
+    }, source="memory_intrusion")
+
+    event = bus.recent(1)[0]
+    assert event.payload["affect_outcome"]["status"] == "skipped_private_memory_scope"
+    assert event.payload["memory_intrusion_reaction"]["workspace_status"] == "skipped_private_memory_scope"
+    workspace.broadcast.assert_not_called()
+    curiosity.stimulate.assert_not_called()
+    affect.update_from_cognitive_event.assert_not_called()
+
+
+def test_legacy_private_intrusion_topics_are_quarantined_and_preserved(tmp_path: Path):
+    path = tmp_path / "curiosity.json"
+    legacy = {
+        "curiosity": 0.9,
+        "times_encountered": 3,
+        "source": "memory_intrusion",
+        "source_history": ["memory_intrusion"],
+        "source_history_complete": True,
+        "source_refs": [{"source": "memory_intrusion", "ref": "memory-42"}],
+    }
+    path.write_text(json.dumps({
+        "global_curiosity": 0.7,
+        "topics": {"private legacy topic": legacy},
+    }), encoding="utf-8")
+
+    engine = CuriosityEngine(str(path))
+
+    assert "private legacy topic" not in engine._topics
+    assert engine._quarantined_private_intrusions["private legacy topic"] == legacy
+    engine.stimulate(
+        "cognitive capability development", amount=0.1,
+        source="user_semantic", source_turn_id="turn-public-1",
+    )
+    engine._save()
+    restored = CuriosityEngine(str(path))
+
+    assert "cognitive capability development" in restored._topics
+    assert restored._quarantined_private_intrusions["private legacy topic"] == legacy
 
 
 def test_legacy_curiosity_source_is_not_treated_as_complete_lineage(tmp_path: Path):

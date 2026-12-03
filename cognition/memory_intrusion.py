@@ -7,26 +7,26 @@ In a human brain, memories surface without being asked.
 A smell triggers a childhood memory. A word pattern resurfaces a conversation
 from last week. This is not retrieval — it's intrusion.
 
-This module watches the current cognitive context (workspace content,
-recent user input, emotional state) and injects memories that are
-structurally similar — even when no one asked for them.
+This module watches current cognitive context and searches only memories
+owned by the active user. A surfaced memory is held in that user's private
+pending queue and can enter only that user's next response prompt.
 
 How it works:
 1. Every slow cycle, encode the current context into a query vector
 2. Search memory by embedding similarity
 3. Score each candidate by: similarity × recency_weight × emotional_weight
-4. If score > INTRUSION_THRESHOLD: broadcast to workspace + emit bus event
-5. The memory enters the ThoughtStream as a thought, colours the response
+4. If score > INTRUSION_THRESHOLD: queue it for its owner and emit redacted provenance
+5. The next response for that owner may use it as historical prompt evidence
 
 Connections:
     - Reads  : memory_system (embedding search)
-    - Reads  : workspace (current cognitive context)
-    - Reads  : emotional_state (emotional resonance)
-    - Writes : workspace (memory broadcast)
-    - Emits  : CognitiveEventBus (MEMORY_INTRUSION)
+    - Reads  : workspace (query construction only)
+    - Writes : owner-scoped pending recall queue
+    - Emits  : redacted CognitiveEventBus provenance (MEMORY_INTRUSION)
 
 The intrusion system does NOT write to memory — only reads.
-It is purely observational + broadcast.
+It does not publish private memory content into shared workspace, curiosity,
+or ThoughtStream state.
 
 Requires: shared_embedder (already in utils/)
 """
@@ -35,6 +35,7 @@ import logging
 import math
 import time
 import datetime
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -52,6 +53,7 @@ class MemoryCandidate:
     timestamp:  float = field(default_factory=time.time)
     source_ref: str = ""
     owner_user_id: str = ""
+    source_event_id: str = ""
 
 
 class MemoryIntrusionSystem:
@@ -69,7 +71,10 @@ class MemoryIntrusionSystem:
         self._o             = organism
         self._last_intrusion = 0.0
         self._total_intrusions = 0
-        self._recent_intruded: List[str] = []   # avoid repeating same memory
+        self._pending_lock = threading.RLock()
+        self._pending_by_user: Dict[str, List[MemoryCandidate]] = {}
+        self._last_intrusion_by_user: Dict[str, float] = {}
+        self._recent_intruded_by_user: Dict[str, List[str]] = {}
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -79,7 +84,7 @@ class MemoryIntrusionSystem:
     ) -> List[MemoryCandidate]:
         """
         Called during slow cycle. Returns list of memories that intruded.
-        Side effects: broadcasts to workspace, emits bus events.
+        Side effects: queues owner-scoped recall and emits redacted provenance.
         """
         ai = getattr(self._o, "ai_system", None)
         owner_user_id = str(
@@ -91,8 +96,9 @@ class MemoryIntrusionSystem:
             return []
 
         now = time.time()
-        if now - self._last_intrusion < self.COOLDOWN_SECONDS:
-            return []
+        with self._pending_lock:
+            if now - self._last_intrusion_by_user.get(owner_user_id, 0.0) < self.COOLDOWN_SECONDS:
+                return []
 
         # Build context query from current cognitive state
         query = context_text or self._build_context_query()
@@ -104,19 +110,21 @@ class MemoryIntrusionSystem:
             return []
 
         intruded = []
+        recent_intruded = self._recent_intruded_by_user.setdefault(owner_user_id, [])
         for candidate in candidates[:self.MAX_PER_CYCLE]:
             if candidate.score >= self.INTRUSION_THRESHOLD:
-                if candidate.content[:50] not in self._recent_intruded:
+                if candidate.content[:50] not in recent_intruded:
                     self._intrude(candidate)
                     intruded.append(candidate)
 
         if intruded:
-            self._last_intrusion = now
-            self._total_intrusions += len(intruded)
-            # Keep recent list bounded
-            self._recent_intruded.extend(c.content[:50] for c in intruded)
-            if len(self._recent_intruded) > 30:
-                self._recent_intruded = self._recent_intruded[-30:]
+            with self._pending_lock:
+                self._last_intrusion = now
+                self._last_intrusion_by_user[owner_user_id] = now
+                self._total_intrusions += len(intruded)
+                # Keep per-user deduplication bounded and isolated.
+                recent_intruded.extend(c.content[:50] for c in intruded)
+                self._recent_intruded_by_user[owner_user_id] = recent_intruded[-30:]
 
         return intruded
 
@@ -127,6 +135,21 @@ class MemoryIntrusionSystem:
                 0, self.COOLDOWN_SECONDS - (time.time() - self._last_intrusion)
             ),
         }
+
+    def consume_for_user(self, user_id: str, limit: int = 2) -> List[MemoryCandidate]:
+        """Consume only memories surfaced for this user's next response."""
+        user_id = str(user_id or "").strip()
+        if not user_id:
+            return []
+        with self._pending_lock:
+            pending = self._pending_by_user.get(user_id, [])
+            count = max(0, min(int(limit), len(pending)))
+            consumed, remaining = pending[:count], pending[count:]
+            if remaining:
+                self._pending_by_user[user_id] = remaining
+            else:
+                self._pending_by_user.pop(user_id, None)
+            return list(consumed)
 
     # ── Memory Search ─────────────────────────────────────────────────────────
 
@@ -270,53 +293,38 @@ class MemoryIntrusionSystem:
             logger.debug(f"[MemoryIntrusion] score error: {e}")
             return None
 
-    # ── Intrusion Broadcasting ────────────────────────────────────────────────
+    # ── Owner-scoped queue ────────────────────────────────────────────────────
 
     def _intrude(self, candidate: MemoryCandidate) -> None:
-        """Broadcast a memory into workspace + emit EventBus event."""
+        """Queue a private memory for its owner and emit redacted provenance."""
 
-        # Broadcast to workspace
-        ws = getattr(self._o, 'workspace', None)
-        if ws:
-            try:
-                ws.broadcast(
-                    source="memory_intrusion",
-                    content=f"Memory surfaces: {candidate.content[:100]}",
-                    priority=candidate.score * 0.8,
-                )
-            except Exception:
-                pass
+        # A user-owned recollection must not enter the shared workspace,
+        # curiosity pool, or thought stream. It is consumed only while
+        # assembling that same user's next response.
+        if not candidate.owner_user_id:
+            return
 
-        # Emit bus event
         bus = getattr(self._o, 'event_bus', None)
         if bus:
             try:
                 from core.cognitive_event_bus import MEMORY_INTRUSION
-                bus.emit(MEMORY_INTRUSION, {
-                    "content":    candidate.content,
-                    "topic":      candidate.topic,
-                    "score":      candidate.score,
-                    "similarity": candidate.similarity,
-                    "source_ref": candidate.source_ref,
-                    "owner_user_id": candidate.owner_user_id,
-                }, source="memory_intrusion")
+                emit = getattr(bus, "emit_with_receipt", None)
+                if callable(emit):
+                    event, _ = emit(MEMORY_INTRUSION, {
+                        "scope": "user",
+                        "score": candidate.score,
+                        "similarity": candidate.similarity,
+                        "source_ref": candidate.source_ref,
+                        "owner_user_id": candidate.owner_user_id,
+                    }, source="memory_intrusion")
+                    candidate.source_event_id = str(getattr(event, "event_id", "") or "")
             except Exception:
                 pass
 
-        # Also push to ThoughtStream buffer
-        ts = getattr(self._o, 'thought_stream', None)
-        if ts:
-            try:
-                from cognition.thought_stream import Thought
-                thought = Thought(
-                    content      = f"Something surfaces from memory: {candidate.content[:80]}",
-                    source       = "memory",
-                    thought_type = "memory_intrusion",
-                    priority     = candidate.score * 0.65,
-                )
-                ts._buffer.append(thought)
-            except Exception:
-                pass
+        with self._pending_lock:
+            pending = self._pending_by_user.setdefault(candidate.owner_user_id, [])
+            pending.append(candidate)
+            self._pending_by_user[candidate.owner_user_id] = pending[-6:]
 
         logger.debug(
             f"[MemoryIntrusion] intruded: score={candidate.score:.2f} "

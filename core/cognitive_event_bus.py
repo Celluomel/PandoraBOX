@@ -210,6 +210,12 @@ def wire_cognitive_bus(organism: Any, bus: CognitiveEventBus) -> None:
     # Route internal appraisal events into the persistent affect model. Keep
     # a receipt on each event so emission is not mistaken for an applied shift.
     def on_affective_event(event: CognitiveEvent):
+        if event.event_type == MEMORY_INTRUSION and event.payload.get("scope") != "shared":
+            event.payload["affect_outcome"] = {
+                "status": "skipped_private_memory_scope"
+                if event.payload.get("owner_user_id") else "skipped_missing_memory_scope",
+            }
+            return
         # PressureSystem emits DRIVE_SATISFIED followed by TENSION_RELEASED
         # with the same payload for one satiation. The latter remains useful
         # to other subscribers, but applying both affect profiles would count
@@ -529,6 +535,13 @@ def wire_cognitive_bus(organism: Any, bus: CognitiveEventBus) -> None:
 
     # ── 6. Memory intrusion → workspace broadcast + curiosity ────────────────
     def on_memory_intrusion(event: CognitiveEvent):
+        if event.payload.get("scope") != "shared":
+            event.payload["memory_intrusion_reaction"] = {
+                "workspace_status": "skipped_private_memory_scope"
+                if event.payload.get("owner_user_id") else "skipped_missing_memory_scope",
+                "curiosity_status": "skipped_private_memory_scope",
+            }
+            return
         content = event.payload.get("content", "")
         topic   = event.payload.get("topic", "")
         score   = float(event.payload.get("score", 0.5))

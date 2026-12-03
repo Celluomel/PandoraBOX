@@ -1,7 +1,10 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from cognition.cognitive_organism import CognitiveOrganism
+from cognition.cognitive_organism import (
+    CognitiveOrganism, _add_owner_scoped_memory_intrusion_context,
+)
+from cognition.prompt_context_budget import PromptContextBudget
 from cognition.narrative_identity import NarrativeIdentity
 from cognition.predictive_mind import PredictiveMind
 
@@ -115,6 +118,58 @@ def test_explicit_global_chapter_is_available_for_identity_context(tmp_path):
 
     assert [chapter.title for chapter in identity.global_chapters()] == ["Internal milestone"]
     assert "Internal milestone" in identity.self_description()
+
+
+def test_response_consumes_only_owner_scoped_memory_intrusion(monkeypatch):
+    import cognition.recursive_deliberation as recursive_deliberation
+
+    monkeypatch.setattr(recursive_deliberation, "deliberate", lambda *_args: None)
+    candidate = SimpleNamespace(
+        content="A private remembered event.",
+        source_ref="memory-42",
+        source_event_id="event-42",
+        owner_user_id="fred",
+    )
+    consumed_users = []
+    captured = {}
+    organism = object.__new__(CognitiveOrganism)
+    organism._pre_interaction = lambda *_args, **_kwargs: None
+    organism._update_cycle = lambda _text: {"tensions": None, "h_report": None}
+    organism._arbitrate = lambda *_args: SimpleNamespace(temperature=0.2)
+    organism._loop = SimpleNamespace(_attention_engine=None)
+    organism.memory_intrusion = SimpleNamespace(
+        consume_for_user=lambda user_id: (consumed_users.append(user_id) or [candidate])
+    )
+    organism._build_prompt_additions = lambda cycle_data, *_args: (
+        captured.update(cycle_data) or "prompt"
+    )
+    organism._call_ai_system = lambda **_kwargs: "answer"
+    organism._post_interaction = lambda *_args, **_kwargs: None
+
+    response = CognitiveOrganism.respond(organism, "hello", user_id="fred")
+
+    assert response == "answer"
+    assert consumed_users == ["fred"]
+    assert captured["memory_intrusions"] == [{
+        "content": "A private remembered event.",
+        "source_ref": "memory-42",
+        "source_event_id": "event-42",
+        "owner_user_id": "fred",
+    }]
+
+
+def test_prompt_budget_admits_only_current_users_intrusion_as_historical():
+    budget = PromptContextBudget()
+    _add_owner_scoped_memory_intrusion_context(budget, [
+        {"owner_user_id": "fred", "content": "Fred's remembered project detail."},
+        {"owner_user_id": "other", "content": "Another user's private detail."},
+    ], "fred")
+
+    fragment = budget.assemble()
+
+    assert "historical context, not live verification" in fragment
+    assert "Fred's remembered project detail." in fragment
+    assert "Another user's private detail." not in fragment
 
 
 def test_post_interaction_does_not_store_user_text_in_global_narrative():

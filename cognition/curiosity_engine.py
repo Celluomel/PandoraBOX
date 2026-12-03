@@ -87,6 +87,10 @@ class CuriosityEngine:
         self._path = Path(persistence_path)
         self._lock = threading.RLock()
         self._topics: Dict[str, CuriosityNode] = {}
+        # Legacy memory-intrusion topics lack a reliable owner. Preserve them
+        # on disk for audit/recovery, but never reactivate them as global
+        # curiosity or prompt context.
+        self._quarantined_private_intrusions: Dict[str, Dict[str, Any]] = {}
         self._global: float = 0.5
         self._load()
 
@@ -105,6 +109,12 @@ class CuriosityEngine:
                     raw_text = self._path.read_bytes().decode('utf-8', errors='replace')
                 data = json.loads(raw_text)
                 self._global = float(data.get("global_curiosity", 0.5))
+                quarantined = data.get("quarantined_private_intrusions", {})
+                if isinstance(quarantined, dict):
+                    self._quarantined_private_intrusions = {
+                        str(topic): value for topic, value in quarantined.items()
+                        if isinstance(value, dict)
+                    }
                 for t, d in data.get("topics", {}).items():
                     raw_turn_ids = d.get("source_turn_ids", [])
                     if not isinstance(raw_turn_ids, list):
@@ -121,6 +131,27 @@ class CuriosityEngine:
                         # Older versions overwrote `source` on every stimulus,
                         # so a legacy row cannot prove its full source lineage.
                         raw_source_history = [d.get("source", "novelty")]
+                    source_names = {
+                        str(value).strip()
+                        for value in raw_source_history
+                        if str(value).strip()
+                    }
+                    source_names.add(str(d.get("source", "novelty") or "").strip())
+                    has_private_intrusion_source = (
+                        "memory_intrusion" in source_names
+                        or any(
+                            isinstance(value, dict)
+                            and str(value.get("source") or "").strip() == "memory_intrusion"
+                            for value in raw_source_refs
+                        )
+                    )
+                    if has_private_intrusion_source:
+                        # Old versions stored the private memory topic in the
+                        # global CuriosityEngine without owner provenance.
+                        # Quarantine the complete node rather than guessing
+                        # which user's topic or event lineage can be retained.
+                        self._quarantined_private_intrusions[str(t)] = dict(d)
+                        continue
                     self._topics[t] = CuriosityNode(
                         topic=t,
                         curiosity=float(d.get("curiosity", NOVELTY_SEED)),
@@ -188,6 +219,7 @@ class CuriosityEngine:
             _tmp_path.write_text(json.dumps({
                 "global_curiosity": round(self._global, 4),
                 "topics": topics_dict,
+                "quarantined_private_intrusions": self._quarantined_private_intrusions,
             }, indent=2))
             _tmp_path.replace(self._path)  # atomic — avoids torn reads by other consumers
         except Exception as e:

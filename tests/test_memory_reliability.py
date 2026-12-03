@@ -254,7 +254,10 @@ class MemoryReliabilityTests(unittest.TestCase):
         organism = type("Organism", (), {
             "workspace": None,
             "event_bus": type("Bus", (), {
-                "emit": lambda _self, _event_type, payload, **_kwargs: captured.update(payload),
+                "emit_with_receipt": lambda _self, _event_type, payload, **_kwargs: (
+                    type("Event", (), {"event_id": "intrusion-event-42"})(),
+                    captured.update(payload) or 1,
+                ),
             })(),
             "thought_stream": None,
         })()
@@ -269,6 +272,43 @@ class MemoryReliabilityTests(unittest.TestCase):
 
         self.assertEqual(captured["source_ref"], "42")
         self.assertEqual(captured["owner_user_id"], "fred")
+        self.assertEqual(captured["scope"], "user")
+        self.assertNotIn("content", captured)
+        self.assertEqual(candidate.source_event_id, "intrusion-event-42")
+
+    def test_private_intrusion_is_queued_only_for_its_owner(self):
+        captured = {}
+        workspace_calls = []
+        organism = type("Organism", (), {
+            "workspace": type("Workspace", (), {
+                "broadcast": lambda _self, **kwargs: workspace_calls.append(kwargs),
+            })(),
+            "event_bus": type("Bus", (), {
+                "emit_with_receipt": lambda _self, _event_type, payload, **_kwargs: (
+                    type("Event", (), {"event_id": "intrusion-event-7"})(),
+                    captured.update(payload) or 1,
+                ),
+            })(),
+            "thought_stream": type("ThoughtStream", (), {"_buffer": []})(),
+        })()
+        system = MemoryIntrusionSystem(organism)
+        candidate = type("Candidate", (), {
+            "content": "Fred's private remembered event about the project.",
+            "topic": "private remembered event", "score": 0.9,
+            "similarity": 0.9, "source_ref": "memory-42", "owner_user_id": "fred",
+            "source_event_id": "",
+        })()
+
+        system._intrude(candidate)
+
+        self.assertNotIn("content", captured)
+        self.assertNotIn("topic", captured)
+        self.assertEqual(captured["scope"], "user")
+        self.assertEqual(workspace_calls, [])
+        self.assertEqual(organism.thought_stream._buffer, [])
+        self.assertEqual(system.consume_for_user("other"), [])
+        self.assertEqual(system.consume_for_user("fred"), [candidate])
+        self.assertEqual(candidate.source_event_id, "intrusion-event-7")
 
     def test_semantic_extractor_queues_rapid_turns_instead_of_dropping_them(self):
         memory = _Memory()
