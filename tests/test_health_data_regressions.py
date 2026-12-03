@@ -237,8 +237,8 @@ class HealthDataTests(unittest.TestCase):
         self.assertIsNone(snapshot.belief_confidence_mean)
         self.assertEqual(snapshot.signal_status, {
             'epistemic_grounding_rate': 'measured',
-            'experiment_confirmation_rate': 'no_observations',
-            'experiment_resolution_rate': 'no_observations',
+            'experiment_confirmation_rate': 'no_validated_controlled_observations',
+            'experiment_resolution_rate': 'no_validated_controlled_observations',
             'question_resolution_rate': 'no_observations',
             'mean_skill_depth': 'no_observations',
             'belief_confidence_mean': 'no_observations',
@@ -254,10 +254,10 @@ class HealthDataTests(unittest.TestCase):
                     total_experiments=30,
                     total_confirmed=20,
                     experiment_log=[
-                        {'outcome': 'confirmed'},
-                        {'outcome': 'disconfirmed'},
-                        {'outcome': 'pending'},
-                        {'outcome': 'inconclusive'},
+                        {'outcome': 'confirmed', 'evidence_status': 'validated_randomized_controlled'},
+                        {'outcome': 'disconfirmed', 'evidence_status': 'validated_randomized_controlled'},
+                        {'outcome': 'pending', 'evidence_status': 'validated_randomized_controlled'},
+                        {'outcome': 'inconclusive', 'evidence_status': 'validated_randomized_controlled'},
                     ])),
                 _resolution_engine=NS(_state=NS(
                     total_resolved=40,
@@ -285,6 +285,27 @@ class HealthDataTests(unittest.TestCase):
         self.assertNotIn('experiment_confirmation_rate', SIGNAL_TARGETS)
         self.assertNotIn('belief_confidence_mean', snapshot.deficit())
         self.assertNotIn('belief_confidence_mean', SIGNAL_TARGETS)
+
+    def test_uncontrolled_experiment_logs_are_not_reported_as_causal_rates(self):
+        audit = CognitiveAuditEngine.__new__(CognitiveAuditEngine)
+        audit._organism = NS(
+            _loop=NS(_auto_experiment=NS(_state=NS(experiment_log=[
+                {'outcome': 'confirmed'},  # legacy record has no causal provenance
+                {'outcome': 'inconclusive', 'evidence_status': 'uncontrolled_before_after'},
+            ]))),
+            skill_registry=None,
+        )
+        audit._ai = NS(self_concept=None)
+
+        snapshot = audit._read_signals(80)
+
+        self.assertIsNone(snapshot.experiment_confirmation_rate)
+        self.assertIsNone(snapshot.experiment_resolution_rate)
+        self.assertEqual(snapshot.signal_sample_count['experiment_confirmation_rate'], 0)
+        self.assertEqual(
+            snapshot.signal_status['experiment_confirmation_rate'],
+            'no_validated_controlled_observations',
+        )
 
     def test_audit_summary_distinguishes_missing_diagnostics_in_legacy_snapshots(self):
         audit = CognitiveAuditEngine.__new__(CognitiveAuditEngine)

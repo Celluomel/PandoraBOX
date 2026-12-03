@@ -875,6 +875,7 @@ class CognitiveAuditEngine:
                 completed = [
                     item for item in getattr(ae._state, "experiment_log", [])
                     if item.get("outcome") in {"confirmed", "disconfirmed", "inconclusive"}
+                    and item.get("evidence_status") == "validated_randomized_controlled"
                 ][-10:]
                 snap.signal_sample_count["experiment_confirmation_rate"] = len(completed)
                 snap.signal_sample_count["experiment_resolution_rate"] = len(completed)
@@ -889,8 +890,12 @@ class CognitiveAuditEngine:
                     status["experiment_confirmation_rate"] = "measured"
                     status["experiment_resolution_rate"] = "measured"
                 else:
-                    status["experiment_confirmation_rate"] = "no_observations"
-                    status["experiment_resolution_rate"] = "no_observations"
+                    snap.experiment_confirmation_rate = None
+                    snap.experiment_resolution_rate = None
+                    snap.signal_sample_count["experiment_confirmation_rate"] = 0
+                    snap.signal_sample_count["experiment_resolution_rate"] = 0
+                    status["experiment_confirmation_rate"] = "no_validated_controlled_observations"
+                    status["experiment_resolution_rate"] = "no_validated_controlled_observations"
             else:
                 status["experiment_confirmation_rate"] = "source_unavailable"
                 status["experiment_resolution_rate"] = "source_unavailable"

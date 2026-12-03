@@ -60,8 +60,9 @@ Runs every IMMUNE_EVERY_N slow cycles and computes five immune signals:
      Source: AutonomousReflectionEngine._state.reflection_log
 
   5. contradiction_rate  (0–1)
-     Fraction of recent experiment outcomes that were confirmed (not
-     disconfirmed or inconclusive).  Paradoxically, a very HIGH
+     Fraction of recent experiments with validated randomized-control
+     provenance that were confirmed. Uncontrolled/legacy outcomes do not
+     contribute; no eligible sample means unavailable. A very HIGH
      confirmation rate (> 0.75) is an immune signal — it means the
      system is choosing safe hypotheses that always confirm.
      Source: AutonomousExperimentationEngine._state.experiment_log
@@ -74,7 +75,8 @@ Immune score
     self_reference_density × 0.25
     (1 - evidence_diversity) × 0.20
     (1 - novelty_ratio)    × 0.15
-    over_confirmation      × 0.10   (1 if rate > 0.75, else 0)
+  over_confirmation      × 0.10   (1 if a validated rate > 0.75, else 0;
+                                    unavailable rates contribute no signal)
 
   If immune_score > ALERT_THRESHOLD (0.60) for TWO consecutive checks:
     → trigger counterfactual mode
@@ -188,7 +190,7 @@ class ImmuneSnapshot:
     self_reference_density: float = 0.0
     evidence_diversity:    float = 0.0   # higher = healthier
     novelty_ratio:         float = 0.0   # higher = healthier
-    experiment_confirm_rate: float = 0.0
+    experiment_confirm_rate: Optional[float] = None
     over_confirmation:     float = 0.0   # 1 if rate > ceiling, else 0
     immune_score:          float = 0.0   # weighted composite (higher = worse)
     dominant_topics:       List[str] = field(default_factory=list)
@@ -507,15 +509,20 @@ class CognitiveImmuneSystem:
         # 5. Experiment over-confirmation
         rate = self._measure_experiment_confirmation_rate()
         snap.experiment_confirm_rate = rate
-        snap.over_confirmation = 1.0 if rate > OVER_CONFIRM_CEILING else 0.0
+        snap.over_confirmation = (
+            1.0 if rate is not None and rate > OVER_CONFIRM_CEILING else 0.0
+        )
 
+        experiment_rate_label = (
+            f"{rate:.2f}" if rate is not None else "unavailable"
+        )
         logger.debug(
             f"[CognitiveImmune] Signals @ {slow_cycle}: "
             f"pressure={snap.confirmation_pressure:.2f} "
             f"self_ref={snap.self_reference_density:.2f} "
             f"ev_div={snap.evidence_diversity:.2f} "
             f"novelty={snap.novelty_ratio:.2f} "
-            f"exp_rate={snap.experiment_confirm_rate:.2f}"
+            f"exp_rate={experiment_rate_label}"
         )
         return snap
 
@@ -652,21 +659,25 @@ class CognitiveImmuneSystem:
         except Exception:
             return 0.5
 
-    def _measure_experiment_confirmation_rate(self) -> float:
-        """Recent experiment confirmation rate from the last 10 experiments."""
+    def _measure_experiment_confirmation_rate(self) -> Optional[float]:
+        """Recent validated controlled confirmation rate, if available."""
         try:
             loop = getattr(self._organism, '_loop', None)
             ae   = getattr(loop, '_auto_experiment', None) if loop else None
             if ae is None or not hasattr(ae, '_state'):
-                return 0.5
+                return None
 
-            log = ae._state.experiment_log[-10:]
+            log = [
+                item for item in ae._state.experiment_log
+                if item.get("evidence_status") == "validated_randomized_controlled"
+                and item.get("outcome") in {"confirmed", "disconfirmed", "inconclusive"}
+            ][-10:]
             if not log:
-                return 0.5
+                return None
             confirmed = sum(1 for e in log if e.get('outcome') == 'confirmed')
             return confirmed / len(log)
         except Exception:
-            return 0.5
+            return None
 
     # ── Counterfactual mode ───────────────────────────────────────────────────
 

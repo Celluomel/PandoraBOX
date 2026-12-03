@@ -20,8 +20,8 @@ What an Experiment is
     expected_result:  what should be observed if hypothesis holds
     measurement_fn:   what metric to track across N interactions
     observed_results: actual measurements collected
-    confidence_delta: how much the hypothesis was confirmed/disconfirmed
-    outcome:          "confirmed" | "disconfirmed" | "inconclusive" | "pending"
+    confidence_delta: nonzero only for future validated controlled trials
+    outcome:          current treatment-only runs remain observational/inconclusive
   )
 
 Example experiments PandoraBOX can run autonomously:
@@ -56,12 +56,11 @@ Execution cycle
   4. Measurement collection — after each interaction, records
      the relevant metric against the experiment's expected result.
 
-  5. Evaluation — after N interactions, evaluates whether the
-     hypothesis held. Updates belief confidence accordingly.
+  5. Evaluation — after N interactions, records a descriptive
+     before/after effect. The current protocol cannot establish causality.
 
-  6. Storage — confirmed experiments update beliefs and skills.
-     Disconfirmed experiments update beliefs in the opposite direction.
-     All experiments stored as memories.
+  6. Storage — uncontrolled observations are labeled non-causal and
+     cannot update beliefs or count as causal audit/immune evidence.
 
 Safeguards
 ──────────
@@ -122,6 +121,11 @@ class Experiment:
     completed_at:     Optional[float] = None
     outcome:          str   = "pending"    # pending|confirmed|disconfirmed|inconclusive
     confidence_delta: float = 0.0
+    # This engine currently observes a single treatment stream against a
+    # historical/heuristic baseline. That design is descriptive, not causal.
+    evidence_status:  str   = "uncontrolled_before_after"
+    observed_effect:  float = 0.0
+    outcome_reason:   str   = ""
     hypothesis_belief: str  = ""        # which belief this experiment tests
     slow_cycle_started: int = 0
 
@@ -184,10 +188,15 @@ class AutonomousExperimentationEngine:
         self._tick_worker_pending = False
         self._state = ExperimentState()
         self._load()
+        validated_confirmed = sum(
+            1 for item in self._state.experiment_log
+            if item.get("evidence_status") == "validated_randomized_controlled"
+            and item.get("outcome") == "confirmed"
+        )
         logger.info(
             f"[AutoExperiment] Initialised — "
             f"{self._state.total_experiments} total, "
-            f"{self._state.total_confirmed} confirmed"
+            f"{validated_confirmed} confirmed with controlled evidence"
         )
 
     # ── Public API ────────────────────────────────────────────────────────────
@@ -333,7 +342,11 @@ class AutonomousExperimentationEngine:
         try:
             count = getattr(self, '_interaction_count', 0)
             with self._lock:
-                queue = [p for p in self._state.persistence_queue if p["status"] == "pending"]
+                queue = [
+                    p for p in self._state.persistence_queue
+                    if p.get("status") == "pending"
+                    and p.get("evidence_status") == "validated_randomized_controlled"
+                ]
 
             for item in queue:
                 # Collect measurements for pending verifications
@@ -856,7 +869,7 @@ class AutonomousExperimentationEngine:
             self._state.experiment_log.append(asdict(exp))
             if len(self._state.experiment_log) > MAX_EXPERIMENT_LOG:
                 self._state.experiment_log = self._state.experiment_log[-MAX_EXPERIMENT_LOG:]
-            if outcome == "confirmed":
+            if outcome == "confirmed" and exp.evidence_status == "validated_randomized_controlled":
                 self._state.total_confirmed += 1
                 # v50: schedule persistence check at +50 interactions.
                 # If the behavioral change holds, belief gets +0.03 (compounding).
@@ -870,6 +883,7 @@ class AutonomousExperimentationEngine:
                     "verify_at_count":     self._interaction_count + 50,
                     "verify_measurements": [],
                     "status":              "pending",
+                    "evidence_status":     exp.evidence_status,
                 })
             elif outcome == "disconfirmed":
                 self._state.total_disconfirmed += 1
@@ -885,27 +899,24 @@ class AutonomousExperimentationEngine:
         )
 
     def _compute_outcome(self, exp: Experiment) -> Tuple[str, float]:
-        """Determine experiment outcome from measurements vs baseline."""
+        """Record an observed direction without claiming causal confirmation.
+
+        The active protocol has treatment-only measurements and a baseline
+        taken from older interactions or heuristic defaults. Those samples
+        cannot distinguish the experiment's effect from topic, time, or turn
+        composition, so they must never confirm/disconfirm a causal belief.
+        """
         if len(exp.measurements) < MIN_MEASUREMENTS_FOR_EVAL:
+            exp.outcome_reason = "insufficient_observations"
             return "inconclusive", INCONCLUSIVE_DELTA
 
         direction = exp.result_direction()
-        target    = exp.target_value
-
-        # Did the metric move in the expected direction by ≥ 15%?
-        if target > 0 and direction >= 0.15:
-            return "confirmed", CONFIRMED_CONFIDENCE_BOOST
-        elif target < 0 and direction <= -0.15:
-            return "confirmed", CONFIRMED_CONFIDENCE_BOOST
-        elif target > 0 and direction < -0.10:
-            return "disconfirmed", DISCONFIRMED_CONFIDENCE_DELTA
-        elif target < 0 and direction > 0.10:
-            return "disconfirmed", DISCONFIRMED_CONFIDENCE_DELTA
-        else:
-            return "inconclusive", INCONCLUSIVE_DELTA
+        exp.observed_effect = direction
+        exp.outcome_reason = "uncontrolled_baseline_cannot_support_causal_claim"
+        return "inconclusive", INCONCLUSIVE_DELTA
 
     def _apply_experiment_result(self, exp: Experiment) -> None:
-        """Update beliefs and store memory based on experiment outcome."""
+        """Apply only validated controlled results; retain observations as such."""
         # Update related belief in self_concept
         try:
             ai = getattr(self._o, "ai_system", None)
@@ -914,7 +925,8 @@ class AutonomousExperimentationEngine:
                 beliefs = getattr(sc, "_beliefs", {})
                 for bname, bobj in beliefs.items():
                     if (
-                        exp.outcome in {"confirmed", "disconfirmed"}
+                        exp.evidence_status == "validated_randomized_controlled"
+                        and exp.outcome in {"confirmed", "disconfirmed"}
                         and exp.hypothesis_belief.lower() in bname.lower()
                     ):
                         old_conf = bobj.confidence
@@ -937,13 +949,15 @@ class AutonomousExperimentationEngine:
             if ms:
                 summary = (
                     f"[Experiment {exp.outcome}] Hypothesis: '{exp.hypothesis}' "
-                    f"Metric={exp.metric}, mean={exp.mean_measurement():.2f} "
-                    f"vs baseline={exp.baseline:.2f}. "
-                    f"Δconfidence={exp.confidence_delta:+.3f}"
+                    f"Metric={exp.metric}, observed mean={exp.mean_measurement():.2f} "
+                    f"vs historical baseline={exp.baseline:.2f}; "
+                    f"observed effect={exp.observed_effect:+.3f}; "
+                    f"evidence={exp.evidence_status}; outcome={exp.outcome}. "
+                    "This is observational and does not establish causality."
                 )
                 ms.add_memory(
                     summary,
-                    0.82 if exp.outcome == "confirmed" else 0.70,
+                    0.70,
                     "experiment", "Positive" if exp.outcome == "confirmed" else "Neutral",
                     "Low", memory_tier="cognitive"
                 )
@@ -955,12 +969,13 @@ class AutonomousExperimentationEngine:
             ws = getattr(self._o, "workspace", None)
             if ws:
                 ws.broadcast(
-                    source   = f"autoexperiment.{exp.outcome}",
+                    source   = "autoexperiment.observation",
                     content  = (
-                        f"[Experiment {exp.outcome}] {exp.hypothesis[:80]} "
-                        f"(Δ={exp.confidence_delta:+.3f})"
+                        f"[Uncontrolled experiment observation] {exp.hypothesis[:80]} "
+                        f"(observed effect={exp.observed_effect:+.3f}; "
+                        f"evidence={exp.evidence_status}; causality unestablished)"
                     ),
-                    priority = 0.52,
+                    priority = 0.30,
                 )
         except Exception:
             pass
