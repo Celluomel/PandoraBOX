@@ -7857,7 +7857,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 if _current_focus_prompt_contract:
                     _protected_prompt_sections.append(_current_focus_prompt_contract.strip())
                 _research_candidate_contract = _research_candidate_grounding_instruction(
-                    bool(_research_decision_details.get("sources_required"))
+                    bool(
+                        _research_receipt.get("sources_required")
+                        if isinstance(_research_receipt, dict) else False
+                    )
                 )
                 if _turn_web_context_injected and _research_candidate_contract:
                     # The normal prompt cap preserves the beginning and a

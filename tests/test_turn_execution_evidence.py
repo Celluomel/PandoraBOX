@@ -3843,3 +3843,33 @@ def test_affect_evidence_recovery_reuses_the_bounded_primary_controls():
     assert "protected_system_prompt_tail=" in recovery_region
     assert "budget_receipt_callback=" in recovery_region
 
+
+def test_research_requirement_crosses_prompt_builder_boundary_without_free_variable():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    lifecycle = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    names = {node.id for node in ast.walk(lifecycle) if isinstance(node, ast.Name)}
+
+    # The research decision is created in _build_prompt_and_cache and crosses
+    # the worker boundary only through the returned _research_receipt.
+    assert "_research_decision_details" not in names
+    contract_assignment = next(
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_research_candidate_contract"
+            for target in node.targets
+        )
+    )
+    contract_source = ast.get_source_segment(source.read_text(encoding="utf-8"), contract_assignment)
+    assert "_research_receipt.get(\"sources_required\")" in contract_source
+
