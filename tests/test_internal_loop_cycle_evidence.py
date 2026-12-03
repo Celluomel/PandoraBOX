@@ -56,6 +56,11 @@ def test_cycle_receipt_preserves_turn_id_lists_as_json_scalar_metrics():
         "thought_thread_engine", "completed",
         metrics={"curiosity_seed_source_turn_ids": json.dumps(
             ["turn-a", "turn-b"], separators=(",", ":")
+        ), "curiosity_seed_source_event_ids": json.dumps(
+            ["event-a"], separators=(",", ":")
+        ), "curiosity_seed_source_refs": json.dumps(
+            [{"source": "memory_intrusion", "ref": "memory-42"}],
+            separators=(",", ":"),
         )},
     )
     loop._finish_cycle_evidence("completed")
@@ -63,6 +68,10 @@ def test_cycle_receipt_preserves_turn_id_lists_as_json_scalar_metrics():
     receipt = loop.cycle_evidence_snapshot()["cycles"][0]
     encoded = receipt["stages"][0]["metrics"]["curiosity_seed_source_turn_ids"]
     assert json.loads(encoded) == ["turn-a", "turn-b"]
+    assert json.loads(receipt["stages"][0]["metrics"]["curiosity_seed_source_event_ids"]) == ["event-a"]
+    assert json.loads(receipt["stages"][0]["metrics"]["curiosity_seed_source_refs"]) == [
+        {"source": "memory_intrusion", "ref": "memory-42"},
+    ]
 
 
 def test_failure_cycle_receipt_keeps_bounded_redacted_diagnostic():

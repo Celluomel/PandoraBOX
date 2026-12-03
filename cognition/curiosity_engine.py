@@ -57,6 +57,8 @@ class CuriosityNode:
     related_topics: List[str] = field(default_factory=list)
     questions: List[str] = field(default_factory=list)    # pending questions about this topic
     source_turn_ids: List[str] = field(default_factory=list)  # grounded user-topic evidence
+    source_event_ids: List[str] = field(default_factory=list)
+    source_refs: List[Dict[str, str]] = field(default_factory=list)
     source_history: List[str] = field(default_factory=list)
     source_history_complete: bool = True
 
@@ -107,6 +109,12 @@ class CuriosityEngine:
                     raw_turn_ids = d.get("source_turn_ids", [])
                     if not isinstance(raw_turn_ids, list):
                         raw_turn_ids = []
+                    raw_event_ids = d.get("source_event_ids", [])
+                    if not isinstance(raw_event_ids, list):
+                        raw_event_ids = []
+                    raw_source_refs = d.get("source_refs", [])
+                    if not isinstance(raw_source_refs, list):
+                        raw_source_refs = []
                     raw_source_history = d.get("source_history")
                     history_complete = isinstance(raw_source_history, list)
                     if not history_complete:
@@ -126,6 +134,16 @@ class CuriosityEngine:
                         source_turn_ids=[
                             value.strip() for value in raw_turn_ids
                             if isinstance(value, str) and value.strip()
+                        ][-20:],
+                        source_event_ids=[
+                            value.strip() for value in raw_event_ids
+                            if isinstance(value, str) and value.strip()
+                        ][-20:],
+                        source_refs=[
+                            {"source": str(value.get("source") or "")[:80],
+                             "ref": str(value.get("ref") or "")[:160]}
+                            for value in raw_source_refs
+                            if isinstance(value, dict) and value.get("ref")
                         ][-20:],
                         source_history=list(dict.fromkeys(
                             str(value).strip() for value in raw_source_history
@@ -161,6 +179,8 @@ class CuriosityEngine:
                     "related_topics": node.related_topics[:5],
                     "questions": node.questions[-3:],
                     "source_turn_ids": node.source_turn_ids[-20:],
+                    "source_event_ids": node.source_event_ids[-20:],
+                    "source_refs": node.source_refs[-20:],
                     "source_history": node.source_history[-20:],
                     "source_history_complete": node.source_history_complete,
                 }
@@ -198,6 +218,8 @@ class CuriosityEngine:
         source: str = "novelty",
         related: Optional[List[str]] = None,
         source_turn_id: str = "",
+        source_event_id: str = "",
+        source_ref: str = "",
     ) -> float:
         """
         Increase curiosity for a topic. Creates the topic if new.
@@ -254,6 +276,16 @@ class CuriosityEngine:
                 if turn_ref not in node.source_turn_ids:
                     node.source_turn_ids.append(turn_ref)
                     node.source_turn_ids = node.source_turn_ids[-20:]
+            event_ref = str(source_event_id or "").strip()
+            if event_ref and event_ref not in node.source_event_ids:
+                node.source_event_ids.append(event_ref)
+                node.source_event_ids = node.source_event_ids[-20:]
+            reference = str(source_ref or "").strip()
+            if reference:
+                reference_record = {"source": str(source or "")[:80], "ref": reference[:160]}
+                if reference_record not in node.source_refs:
+                    node.source_refs.append(reference_record)
+                    node.source_refs = node.source_refs[-20:]
             if related:
                 for r in related:
                     if r not in node.related_topics:
@@ -372,6 +404,8 @@ class CuriosityEngine:
                 "curiosity": float(node.curiosity),
                 "source": str(node.source or ""),
                 "source_turn_ids": list(node.source_turn_ids),
+                "source_event_ids": list(node.source_event_ids),
+                "source_refs": [dict(value) for value in node.source_refs],
                 "source_history": list(node.source_history),
                 "source_history_complete": bool(node.source_history_complete),
                 "last_stimulated": float(node.last_stimulated or 0.0),

@@ -3514,6 +3514,14 @@ class InternalThoughtLoop:
                             list(_tte_step_report.get("curiosity_seed_source_turn_ids", []) or [])[-20:],
                             separators=(",", ":"),
                         ),
+                        "curiosity_seed_source_event_ids": json.dumps(
+                            list(_tte_step_report.get("curiosity_seed_source_event_ids", []) or [])[-20:],
+                            separators=(",", ":"),
+                        ),
+                        "curiosity_seed_source_refs": json.dumps(
+                            list(_tte_step_report.get("curiosity_seed_source_refs", []) or [])[-20:],
+                            separators=(",", ":"),
+                        ),
                         "vision_surprise_present": bool(tte_ctx.world_state.get("vision_surprise")),
                         "goal_snapshot_authoritative": bool(
                             _tte_step_report.get("goal_snapshot_authoritative", False)

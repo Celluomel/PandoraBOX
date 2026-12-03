@@ -50,6 +50,8 @@ class MemoryCandidate:
     emotional:  float    # 0–1, emotional salience
     score:      float    # combined
     timestamp:  float = field(default_factory=time.time)
+    source_ref: str = ""
+    owner_user_id: str = ""
 
 
 class MemoryIntrusionSystem:
@@ -71,11 +73,23 @@ class MemoryIntrusionSystem:
 
     # ── Public API ────────────────────────────────────────────────────────────
 
-    def tick(self, context_text: Optional[str] = None) -> List[MemoryCandidate]:
+    def tick(
+        self, context_text: Optional[str] = None,
+        owner_user_id: Optional[str] = None,
+    ) -> List[MemoryCandidate]:
         """
         Called during slow cycle. Returns list of memories that intruded.
         Side effects: broadcasts to workspace, emits bus events.
         """
+        ai = getattr(self._o, "ai_system", None)
+        owner_user_id = str(
+            owner_user_id or getattr(ai, "_active_user_id", "") or ""
+        ).strip()
+        # Episodic rows are conversation-owned. The autonomous loop must not
+        # turn a missing identity into an unscoped search across every user.
+        if not owner_user_id:
+            return []
+
         now = time.time()
         if now - self._last_intrusion < self.COOLDOWN_SECONDS:
             return []
@@ -85,7 +99,7 @@ class MemoryIntrusionSystem:
         if not query or len(query) < 10:
             return []
 
-        candidates = self._search_memories(query)
+        candidates = self._search_memories(query, owner_user_id=owner_user_id)
         if not candidates:
             return []
 
@@ -116,12 +130,17 @@ class MemoryIntrusionSystem:
 
     # ── Memory Search ─────────────────────────────────────────────────────────
 
-    def _search_memories(self, query: str) -> List[MemoryCandidate]:
+    def _search_memories(
+        self, query: str, owner_user_id: Optional[str] = None,
+    ) -> List[MemoryCandidate]:
         """
         Search memory by embedding similarity. Falls back gracefully
         if embedder or memory system unavailable.
         """
         candidates = []
+        owner_user_id = str(owner_user_id or "").strip()
+        if not owner_user_id:
+            return candidates
 
         try:
             ai = getattr(self._o, 'ai_system', None)
@@ -133,7 +152,26 @@ class MemoryIntrusionSystem:
 
             # Try vector search first (FAISS)
             if hasattr(mem, 'retrieve_memories'):
-                memories = mem.retrieve_memories(query, limit=8)
+                try:
+                    memories = mem.retrieve_memories(
+                        query, limit=8, owner_user_id=owner_user_id,
+                    )
+                except TypeError:
+                    # Legacy adapters may not accept the scope parameter.
+                    # Filter their rows before any candidate can be scored or
+                    # published; ownerless rows are not presumed shared.
+                    memories = mem.retrieve_memories(query, limit=8)
+                    memories = [
+                        memory for memory in (memories or [])
+                        if self._memory_owner(memory) == owner_user_id
+                    ]
+                else:
+                    # Verify the adapter honored the requested scope. This is
+                    # intentionally fail-closed for old/partial row schemas.
+                    memories = [
+                        memory for memory in (memories or [])
+                        if self._memory_owner(memory) == owner_user_id
+                    ]
                 if memories:
                     for m in memories:
                         c = self._score_candidate(m, query)
@@ -147,6 +185,14 @@ class MemoryIntrusionSystem:
         candidates.sort(key=lambda c: c.score, reverse=True)
         return candidates
 
+    @staticmethod
+    def _memory_owner(memory: Any) -> str:
+        if isinstance(memory, dict):
+            value = memory.get("owner_user_id", "")
+        else:
+            value = getattr(memory, "owner_user_id", "")
+        return str(value or "").strip()
+
     def _score_candidate(self, memory: Any, query: str) -> Optional[MemoryCandidate]:
         """Compute the combined intrusion score for a memory candidate."""
         try:
@@ -156,12 +202,16 @@ class MemoryIntrusionSystem:
                 timestamp = memory.get("timestamp", time.time())
                 valence = memory.get("emotional_valence", "Neutral")
                 arousal = memory.get("arousal_level", "Medium")
+                source_ref = memory.get("id", memory.get("memory_id", memory.get("faiss_id", "")))
+                owner_user_id = memory.get("owner_user_id", "")
             else:
                 content = str(getattr(memory, "content", memory))
                 relevance = getattr(memory, "relevance", 0.5)
                 timestamp = getattr(memory, "timestamp", time.time())
                 valence = getattr(memory, "emotional_valence", 0.0)
                 arousal = getattr(memory, "arousal", 0.0)
+                source_ref = getattr(memory, "id", getattr(memory, "memory_id", getattr(memory, "faiss_id", "")))
+                owner_user_id = getattr(memory, "owner_user_id", "")
             if len(content) < 10:
                 return None
 
@@ -213,6 +263,8 @@ class MemoryIntrusionSystem:
                 emotional  = round(emotional, 3),
                 score      = round(score, 3),
                 timestamp  = mem_time,
+                source_ref = str(source_ref or "").strip(),
+                owner_user_id = str(owner_user_id or "").strip(),
             )
         except Exception as e:
             logger.debug(f"[MemoryIntrusion] score error: {e}")
@@ -245,6 +297,8 @@ class MemoryIntrusionSystem:
                     "topic":      candidate.topic,
                     "score":      candidate.score,
                     "similarity": candidate.similarity,
+                    "source_ref": candidate.source_ref,
+                    "owner_user_id": candidate.owner_user_id,
                 }, source="memory_intrusion")
             except Exception:
                 pass

@@ -548,7 +548,11 @@ def wire_cognitive_bus(organism: Any, bus: CognitiveEventBus) -> None:
         cu = getattr(organism, 'curiosity', None)
         if cu and topic:
             try:
-                cu.stimulate(topic, amount=score * 0.2, source="memory_intrusion")
+                cu.stimulate(
+                    topic, amount=score * 0.2, source="memory_intrusion",
+                    source_event_id=event.event_id,
+                    source_ref=str(event.payload.get("source_ref") or ""),
+                )
             except Exception:
                 pass
 

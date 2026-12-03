@@ -42,6 +42,8 @@ def test_tte_keeps_short_grounded_curiosity_and_turn_lineage(tmp_path):
     assert thread.current_state["curiosity_evidence"] == {
         "latest_source": "user_semantic",
         "source_turn_ids": ["turn-emotion-17"],
+        "source_event_ids": [],
+        "source_refs": [],
         "source_history": ["user_semantic"],
         "source_history_complete": True,
         "selected_at": thread.current_state["curiosity_evidence"]["selected_at"],
@@ -49,6 +51,32 @@ def test_tte_keeps_short_grounded_curiosity_and_turn_lineage(tmp_path):
     assert engine.last_step_report["curiosity_seed_status"] == "spawned"
     assert engine.last_step_report["curiosity_seed_thread_id"] == thread.id
     assert engine.last_step_report["curiosity_seed_source_turn_ids"] == ["turn-emotion-17"]
+
+
+def test_tte_preserves_event_and_memory_source_refs(tmp_path):
+    context = TTEContext(
+        curiosity_level=0.8,
+        world_state={"top_curiosity_candidate": {
+            "topic": "remembered project event",
+            "source": "memory_intrusion",
+            "source_turn_ids": [],
+            "source_event_ids": ["event:intrusion-1"],
+            "source_refs": [{"source": "memory_intrusion", "ref": "memory-42"}],
+            "source_history": ["memory_intrusion"],
+            "source_history_complete": True,
+        }},
+    )
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+
+    thread = next(item for item in engine.step(context) if item.topic == "remembered project event")
+
+    evidence = thread.current_state["curiosity_evidence"]
+    assert evidence["source_event_ids"] == ["event:intrusion-1"]
+    assert evidence["source_refs"] == [{"source": "memory_intrusion", "ref": "memory-42"}]
+    assert engine.last_step_report["curiosity_seed_source_event_ids"] == ["event:intrusion-1"]
+    assert engine.last_step_report["curiosity_seed_source_refs"] == [
+        {"source": "memory_intrusion", "ref": "memory-42"},
+    ]
 
 
 def test_tte_merges_new_turn_lineage_when_reusing_curiosity_thread(tmp_path):
@@ -308,6 +336,8 @@ def test_tte_defers_goal_threads_missing_from_authoritative_active_snapshot(tmp_
         "curiosity_seed_status": "below_activation_threshold",
         "curiosity_seed_thread_id": "",
         "curiosity_seed_source_turn_ids": [],
+        "curiosity_seed_source_event_ids": [],
+        "curiosity_seed_source_refs": [],
         "curiosity_candidate_topic": "",
     }
 

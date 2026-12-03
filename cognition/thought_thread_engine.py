@@ -149,6 +149,8 @@ class ThoughtThreadEngine:
             "curiosity_seed_status": "not_run",
             "curiosity_seed_thread_id": "",
             "curiosity_seed_source_turn_ids": [],
+            "curiosity_seed_source_event_ids": [],
+            "curiosity_seed_source_refs": [],
         }
         self._load_pending_action_receipts()
         self._load()
@@ -255,13 +257,21 @@ class ThoughtThreadEngine:
         previous = thread.current_state.get("curiosity_evidence", {})
         previous = previous if isinstance(previous, dict) else {}
         merged = dict(previous)
-        for key in ("source_turn_ids", "source_history"):
+        for key in ("source_turn_ids", "source_event_ids", "source_history"):
             values = list(previous.get(key, []) or [])
             for value in evidence.get(key, []) or []:
                 value = str(value or "").strip()
                 if value and value not in values:
                     values.append(value)
             merged[key] = values[-20:]
+        source_refs = list(previous.get("source_refs", []) or [])
+        for value in evidence.get("source_refs", []) or []:
+            if isinstance(value, dict) and value.get("ref") and value not in source_refs:
+                source_refs.append({
+                    "source": str(value.get("source") or "")[:80],
+                    "ref": str(value.get("ref") or "")[:160],
+                })
+        merged["source_refs"] = source_refs[-20:]
         merged["source_history_complete"] = bool(
             previous.get("source_history_complete", True)
             and evidence.get("source_history_complete", False)
@@ -608,6 +618,8 @@ class ThoughtThreadEngine:
         curiosity_seed_status = "no_candidate"
         curiosity_seed_thread_id = ""
         curiosity_seed_source_turn_ids: List[str] = []
+        curiosity_seed_source_event_ids: List[str] = []
+        curiosity_seed_source_refs: List[Dict[str, str]] = []
         if energy <= 20.0 or ctx.curiosity_level <= 0.3:
             curiosity_seed_status = "below_activation_threshold"
         elif curiosity_candidate:
@@ -616,6 +628,17 @@ class ThoughtThreadEngine:
                 str(value).strip()
                 for value in curiosity_candidate.get("source_turn_ids", []) or []
                 if str(value).strip()
+            ][-20:]
+            curiosity_seed_source_event_ids = [
+                str(value).strip()
+                for value in curiosity_candidate.get("source_event_ids", []) or []
+                if str(value).strip()
+            ][-20:]
+            curiosity_seed_source_refs = [
+                {"source": str(value.get("source") or "")[:80],
+                 "ref": str(value.get("ref") or "")[:160]}
+                for value in curiosity_candidate.get("source_refs", []) or []
+                if isinstance(value, dict) and value.get("ref")
             ][-20:]
             if not curiosity_topic:
                 curiosity_seed_status = "candidate_missing_topic"
@@ -635,6 +658,8 @@ class ThoughtThreadEngine:
                     current_state["curiosity_evidence"] = {
                         "latest_source": str(curiosity_candidate.get("source") or ""),
                         "source_turn_ids": curiosity_seed_source_turn_ids,
+                        "source_event_ids": list(curiosity_candidate.get("source_event_ids", []) or [])[-20:],
+                        "source_refs": list(curiosity_candidate.get("source_refs", []) or [])[-20:],
                         "source_history": list(curiosity_candidate.get("source_history", []) or [])[-20:],
                         "source_history_complete": bool(curiosity_candidate.get("source_history_complete", False)),
                         "selected_at": time.time(),
@@ -698,6 +723,8 @@ class ThoughtThreadEngine:
                 "curiosity_seed_status": curiosity_seed_status,
                 "curiosity_seed_thread_id": curiosity_seed_thread_id,
                 "curiosity_seed_source_turn_ids": curiosity_seed_source_turn_ids,
+                "curiosity_seed_source_event_ids": curiosity_seed_source_event_ids,
+                "curiosity_seed_source_refs": curiosity_seed_source_refs,
                 "curiosity_candidate_topic": str((curiosity_candidate or {}).get("topic") or ""),
             })
 

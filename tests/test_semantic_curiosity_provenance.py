@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 from cognition.curiosity_engine import CuriosityEngine
 from cognition.semantic_extractor import SemanticExtractor
 from cognition.thought_thread_engine import ThoughtThreadEngine
+from core.cognitive_event_bus import CognitiveEventBus, MEMORY_INTRUSION, wire_cognitive_bus
 from core.orchestrator.execution_layer import ExecutionLayer
 
 
@@ -122,6 +123,8 @@ def test_curiosity_candidate_exposes_semantic_source_lineage(tmp_path: Path):
     assert candidate["topic"] == "emotion"
     assert candidate["source"] == "user_semantic"
     assert candidate["source_turn_ids"] == ["turn-emotion-9"]
+    assert candidate["source_event_ids"] == []
+    assert candidate["source_refs"] == []
     assert candidate["source_history"] == ["user_semantic"]
     assert candidate["source_history_complete"] is True
 
@@ -172,6 +175,69 @@ def test_internal_curiosity_stimulation_does_not_replace_user_source_turn(tmp_pa
     assert node["source"] == "goal_exploration"
     assert node["source_history"] == ["user_semantic", "goal_exploration"]
     assert node["source_history_complete"] is True
+
+
+def test_memory_intrusion_event_and_reference_are_retained_in_curiosity(tmp_path: Path):
+    engine = CuriosityEngine(str(tmp_path / "curiosity.json"))
+    engine.stimulate(
+        "remembered project event", amount=0.2, source="memory_intrusion",
+        source_event_id="event:intrusion-1", source_ref="memory-42",
+    )
+
+    candidate = engine.top_topic_candidate()
+    saved = json.loads((tmp_path / "curiosity.json").read_text(encoding="utf-8"))
+
+    assert candidate["source_event_ids"] == ["event:intrusion-1"]
+    assert candidate["source_refs"] == [{"source": "memory_intrusion", "ref": "memory-42"}]
+    assert saved["topics"]["remembered project event"]["source_refs"] == candidate["source_refs"]
+
+
+def test_memory_intrusion_bus_links_event_and_memory_reference_to_curiosity():
+    curiosity = Mock()
+    organism = SimpleNamespace(curiosity=curiosity, workspace=None, ai_system=None)
+    bus = CognitiveEventBus()
+    wire_cognitive_bus(organism, bus)
+
+    bus.emit(MEMORY_INTRUSION, {
+        "topic": "remembered project event",
+        "score": 0.5,
+        "source_ref": "memory-42",
+    }, source="memory_intrusion")
+
+    event_id = bus.recent(1)[0].event_id
+    curiosity.stimulate.assert_called_once_with(
+        "remembered project event", amount=0.1, source="memory_intrusion",
+        source_event_id=event_id, source_ref="memory-42",
+    )
+
+
+def test_memory_intrusion_provenance_reaches_tte_thread(tmp_path: Path):
+    curiosity = CuriosityEngine(str(tmp_path / "curiosity.json"))
+    organism = SimpleNamespace(curiosity=curiosity, workspace=None, ai_system=None)
+    bus = CognitiveEventBus()
+    wire_cognitive_bus(organism, bus)
+    bus.emit(MEMORY_INTRUSION, {
+        "topic": "remembered project event",
+        "score": 1.0,
+        "source_ref": "memory-42",
+    }, source="memory_intrusion")
+    event_id = bus.recent(1)[0].event_id
+
+    context = ThoughtThreadEngine.collect_context(organism)
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+    thread = next(
+        item for item in engine.step(context)
+        if item.topic == "remembered project event"
+    )
+
+    assert thread.current_state["curiosity_evidence"]["source_event_ids"] == [event_id]
+    assert thread.current_state["curiosity_evidence"]["source_refs"] == [
+        {"source": "memory_intrusion", "ref": "memory-42"},
+    ]
+    assert engine.last_step_report["curiosity_seed_source_event_ids"] == [event_id]
+    assert engine.last_step_report["curiosity_seed_source_refs"] == [
+        {"source": "memory_intrusion", "ref": "memory-42"},
+    ]
 
 
 def test_legacy_curiosity_source_is_not_treated_as_complete_lineage(tmp_path: Path):

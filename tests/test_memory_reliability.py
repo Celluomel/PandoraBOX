@@ -29,14 +29,15 @@ class _Memory:
         self.concepts = []
         self.capabilities = []
 
-    def retrieve_memories(self, query, limit=None, current_valence=None):
-        self.request = (query, limit)
+    def retrieve_memories(self, query, limit=None, current_valence=None, owner_user_id=None):
+        self.request = (query, limit, owner_user_id)
         return [{
             "text": "A useful remembered event about the project.",
             "timestamp": "2026-09-14T12:00:00",
             "emotional_valence": "Positive",
             "arousal_level": "High",
             "relevance": 0.9,
+            "owner_user_id": owner_user_id,
         }]
 
     def upsert_concept(self, concept, strength_boost=0.04):
@@ -156,16 +157,118 @@ class MemoryReliabilityTests(unittest.TestCase):
     def test_intrusion_reads_memory_dict_and_uses_supported_limit_argument(self):
         memory = _Memory()
         organism = type("Organism", (), {
-            "ai_system": type("AI", (), {"memory_system": memory})(),
+            "ai_system": type("AI", (), {
+                "memory_system": memory, "_active_user_id": "fred",
+            })(),
         })()
         system = MemoryIntrusionSystem(organism)
 
-        candidates = system._search_memories("a sufficiently detailed current context")
+        candidates = system._search_memories(
+            "a sufficiently detailed current context", owner_user_id="fred",
+        )
 
         self.assertEqual(memory.request[1], 8)
+        self.assertEqual(memory.request[2], "fred")
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0].content, "A useful remembered event about the project.")
+        self.assertEqual(candidates[0].owner_user_id, "fred")
         self.assertGreater(candidates[0].score, 0.8)
+
+    def test_intrusion_fails_closed_without_an_owner(self):
+        memory = _Memory()
+        organism = type("Organism", (), {
+            "ai_system": type("AI", (), {
+                "memory_system": memory, "_active_user_id": None,
+            })(),
+        })()
+        system = MemoryIntrusionSystem(organism)
+
+        self.assertEqual(
+            system._search_memories("a sufficiently detailed current context"), []
+        )
+        self.assertFalse(hasattr(memory, "request"))
+
+    def test_intrusion_tick_uses_the_active_users_memory_scope(self):
+        memory = _Memory()
+        organism = type("Organism", (), {
+            "ai_system": type("AI", (), {
+                "memory_system": memory, "_active_user_id": "fred",
+            })(),
+            "workspace": None,
+            "event_bus": None,
+            "thought_stream": None,
+        })()
+        system = MemoryIntrusionSystem(organism)
+        system._build_context_query = lambda: "a sufficiently detailed current context"
+
+        intruded = system.tick()
+
+        self.assertEqual(memory.request[2], "fred")
+        self.assertEqual(len(intruded), 1)
+        self.assertEqual(intruded[0].owner_user_id, "fred")
+
+    def test_intrusion_filters_legacy_adapter_rows_to_explicit_owner(self):
+        class _LegacyMemory:
+            def retrieve_memories(self, query, limit=None):
+                return [
+                    {
+                        "text": "A private memory owned by another user.",
+                        "relevance": 0.99,
+                        "owner_user_id": "other",
+                    },
+                    {
+                        "text": "A useful remembered event about the project.",
+                        "relevance": 0.9,
+                        "owner_user_id": "fred",
+                    },
+                ]
+
+        organism = type("Organism", (), {
+            "ai_system": type("AI", (), {
+                "memory_system": _LegacyMemory(), "_active_user_id": "fred",
+            })(),
+        })()
+        system = MemoryIntrusionSystem(organism)
+
+        candidates = system._search_memories(
+            "a sufficiently detailed current context", owner_user_id="fred",
+        )
+
+        self.assertEqual([candidate.owner_user_id for candidate in candidates], ["fred"])
+
+    def test_intrusion_candidate_keeps_memory_reference(self):
+        memory = MemoryIntrusionSystem.__new__(MemoryIntrusionSystem)
+        candidate = memory._score_candidate({
+            "text": "A useful remembered event about the project.",
+            "relevance": 0.9,
+            "faiss_id": 42,
+            "owner_user_id": "fred",
+        }, "a sufficiently detailed current context")
+
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate.source_ref, "42")
+        self.assertEqual(candidate.owner_user_id, "fred")
+
+    def test_intrusion_event_includes_originating_memory_reference(self):
+        captured = {}
+        organism = type("Organism", (), {
+            "workspace": None,
+            "event_bus": type("Bus", (), {
+                "emit": lambda _self, _event_type, payload, **_kwargs: captured.update(payload),
+            })(),
+            "thought_stream": None,
+        })()
+        system = MemoryIntrusionSystem(organism)
+        candidate = type("Candidate", (), {
+            "content": "A useful remembered event about the project.",
+            "topic": "remembered project event", "score": 0.9,
+            "similarity": 0.9, "source_ref": "42", "owner_user_id": "fred",
+        })()
+
+        system._intrude(candidate)
+
+        self.assertEqual(captured["source_ref"], "42")
+        self.assertEqual(captured["owner_user_id"], "fred")
 
     def test_semantic_extractor_queues_rapid_turns_instead_of_dropping_them(self):
         memory = _Memory()
