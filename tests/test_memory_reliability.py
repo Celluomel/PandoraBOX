@@ -99,8 +99,11 @@ class MemoryReliabilityTests(unittest.TestCase):
 
         self.assertEqual(reloaded.recent_reflection_observations(n=3), [])
 
-    def test_ordinary_emotional_interaction_is_not_goal_eligible(self):
-        emotions = {"satisfaction": type("Emotion", (), {"value": 0.95})()}
+    def test_significant_legacy_interaction_trace_is_not_goal_eligible(self):
+        emotions = {
+            name: type("Emotion", (), {"value": 0.99})()
+            for name in ("satisfaction", "warmth", "enthusiasm")
+        }
         organism = type("Organism", (), {
             "ai_system": type("AI", (), {
                 "emotional_state": type("State", (), {"emotions": emotions})(),
