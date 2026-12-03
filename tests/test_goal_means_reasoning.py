@@ -37,6 +37,9 @@ class GoalMeansReasoningTests(unittest.TestCase):
         assert goal_means_scope_skip_status(workspace_state=True) == (
             "skipped_workspace_state_report_scope"
         )
+        assert goal_means_scope_skip_status(active_goal_plan_state=True) == (
+            "skipped_active_goal_plan_report_scope"
+        )
         assert goal_means_scope_skip_status() == ""
 
     def test_semantic_router_uses_vector_margin_and_routes_uncertainty_to_analysis(self):

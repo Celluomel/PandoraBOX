@@ -225,6 +225,32 @@ _CURRENT_FOCUS_PROGRESS_NEGATIVE = (
     "Explain how this system measures goal progress in general.",
     "List the steps in the current plan without evaluating their outcomes.",
 )
+_ACTIVE_GOAL_PLAN_STATE_POSITIVE = (
+    "What cognitive task or goal are you currently carrying forward, and what is its next recorded step?",
+    "What is the active goal plan you are pursuing now, and which operation is next?",
+    "Report the current objective in your active plan and the next step recorded for it.",
+    "Quelle tâche cognitive ou quel objectif poursuis-tu actuellement, et quelle est la prochaine étape enregistrée ?",
+    "Quel est le plan actif que tu suis en ce moment, et quelle opération vient ensuite ?",
+    "Quelle est la prochaine étape de ton objectif actif, d’après le plan enregistré ?",
+    "Welches kognitive Ziel verfolgst du gerade, und welcher Schritt ist als Nächstes aufgezeichnet?",
+    "¿Qué objetivo cognitivo estás siguiendo ahora y cuál es el siguiente paso registrado?",
+    "Qual objetivo cognitivo você está seguindo agora e qual é a próxima etapa registrada?",
+)
+_ACTIVE_GOAL_PLAN_STATE_NEGATIVE = (
+    "What thought is currently occupying your attention?",
+    "What are you thinking about at this moment?",
+    "What should I do next to reach my destination?",
+    "Explain how a goal planner works in a cognitive architecture.",
+    "What goals did you have in a previous conversation?",
+    "What have you actually completed, and what measured outcome proves progress?",
+    "How are you doing today?",
+    "What is the current state of your Global Workspace?",
+    "Quel sujet occupe ton attention maintenant ?",
+    "Que dois-je faire ensuite pour atteindre ma destination ?",
+    "Explique comment fonctionne un planificateur d’objectifs.",
+    "Quels objectifs avais-tu dans une conversation précédente ?",
+    "Comment vas-tu aujourd’hui ?",
+)
 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT ATTENTION EVIDENCE ━━
 The user asks what currently occupies your attention. If a fresh dominant-thought/workspace selection is supplied, answer in one concise sentence using its recorded subject. Do not explain what that subject means or add inferred activity, emotional state, motivation, cause, or history. It is a software-selected attention item, not proof of a human-like stream of consciousness. If no fresh selection is supplied, say plainly that you cannot tell what your current focus is right now. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. Speak naturally in your own voice; never quote this instruction or mention an evidence contract, cycle, timestamp, or provenance unless the user asks for diagnostics."""
 
@@ -959,6 +985,7 @@ def classify_prompt_source_provenance_intent(
                 *_CURRENT_COGNITIVE_FOCUS_POSITIVE, *_CURRENT_COGNITIVE_FOCUS_NEGATIVE,
                 *_AFFECT_SELF_EVIDENCE_POSITIVE, *_AFFECT_SELF_EVIDENCE_NEGATIVE,
                 *_CURRENT_FOCUS_PROGRESS_POSITIVE, *_CURRENT_FOCUS_PROGRESS_NEGATIVE,
+                *_ACTIVE_GOAL_PLAN_STATE_POSITIVE, *_ACTIVE_GOAL_PLAN_STATE_NEGATIVE,
                 value,
             ])
             import numpy as np
@@ -980,10 +1007,14 @@ def classify_prompt_source_provenance_intent(
                 len(_CURRENT_FOCUS_PROGRESS_POSITIVE)
                 + len(_CURRENT_FOCUS_PROGRESS_NEGATIVE)
             )
+            active_goal_plan_rows = (
+                len(_ACTIVE_GOAL_PLAN_STATE_POSITIVE)
+                + len(_ACTIVE_GOAL_PLAN_STATE_NEGATIVE)
+            )
             expected_rows = (
                 provenance_rows + architecture_rows + workspace_rows + affect_rows
                 + social_affect_rows + current_focus_rows + affect_evidence_rows
-                + focus_progress_rows + 1
+                + focus_progress_rows + active_goal_plan_rows + 1
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
                 raise ValueError("prompt provenance router received invalid embeddings")
@@ -1015,6 +1046,12 @@ def classify_prompt_source_provenance_intent(
             )
             focus_progress_negative_end = (
                 focus_progress_positive_end + len(_CURRENT_FOCUS_PROGRESS_NEGATIVE)
+            )
+            active_goal_plan_positive_end = (
+                focus_progress_negative_end + len(_ACTIVE_GOAL_PLAN_STATE_POSITIVE)
+            )
+            active_goal_plan_negative_end = (
+                active_goal_plan_positive_end + len(_ACTIVE_GOAL_PLAN_STATE_NEGATIVE)
             )
             positive = normalized[:provenance_positive_end].mean(axis=0)
             negative = normalized[provenance_positive_end:provenance_negative_end].mean(axis=0)
@@ -1062,6 +1099,12 @@ def classify_prompt_source_provenance_intent(
             focus_progress_negative = normalized[
                 focus_progress_positive_end:focus_progress_negative_end
             ]
+            active_goal_plan_positive = normalized[
+                focus_progress_negative_end:active_goal_plan_positive_end
+            ]
+            active_goal_plan_negative = normalized[
+                active_goal_plan_positive_end:active_goal_plan_negative_end
+            ]
             actual_space = str(actual_space)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("prompt provenance routing requires Nomic v1.5")
@@ -1074,6 +1117,7 @@ def classify_prompt_source_provenance_intent(
                     current_focus_positive, current_focus_negative,
                     affect_evidence_positive, affect_evidence_negative,
                     focus_progress_positive, focus_progress_negative,
+                    active_goal_plan_positive, active_goal_plan_negative,
                 )
             query = normalized[-1]
         else:
@@ -1085,6 +1129,7 @@ def classify_prompt_source_provenance_intent(
                 current_focus_positive, current_focus_negative,
                 affect_evidence_positive, affect_evidence_negative,
                 focus_progress_positive, focus_progress_negative,
+                active_goal_plan_positive, active_goal_plan_negative,
             ) = cached
             vectors, actual_space = encoder(value)
             import numpy as np
@@ -1197,6 +1242,28 @@ def classify_prompt_source_provenance_intent(
         else:
             focus_progress_status, focus_progress_route = (
                 "current_focus_progress_evidence_intent_uncertain", False
+            )
+
+        active_goal_plan_positive_score = max(
+            float(query @ example) for example in active_goal_plan_positive
+        )
+        active_goal_plan_negative_score = max(
+            float(query @ example) for example in active_goal_plan_negative
+        )
+        active_goal_plan_margin = (
+            active_goal_plan_positive_score - active_goal_plan_negative_score
+        )
+        if active_goal_plan_positive_score >= 0.70 and active_goal_plan_margin >= 0.05:
+            active_goal_plan_status, active_goal_plan_route = (
+                "active_goal_plan_state_intent", True
+            )
+        elif active_goal_plan_positive_score < 0.62 or active_goal_plan_margin < 0.0:
+            active_goal_plan_status, active_goal_plan_route = (
+                "not_active_goal_plan_state_intent", False
+            )
+        else:
+            active_goal_plan_status, active_goal_plan_route = (
+                "active_goal_plan_state_intent_uncertain", False
             )
 
         # A question about the current attention item can also resemble a
@@ -1368,6 +1435,12 @@ def classify_prompt_source_provenance_intent(
             "current_focus_progress_negative_similarity": round(focus_progress_negative_score, 4),
             "current_focus_progress_margin": round(focus_progress_margin, 4),
             "current_focus_progress_reason_code": "cross_lingual_semantic_prototype_margin",
+            "active_goal_plan_state_status": active_goal_plan_status,
+            "active_goal_plan_state_route": active_goal_plan_route,
+            "active_goal_plan_state_positive_similarity": round(active_goal_plan_positive_score, 4),
+            "active_goal_plan_state_negative_similarity": round(active_goal_plan_negative_score, 4),
+            "active_goal_plan_state_margin": round(active_goal_plan_margin, 4),
+            "active_goal_plan_state_reason_code": "nearest_semantic_prototype_margin",
             "affect_self_evidence_status": affect_evidence_status,
             "affect_self_evidence_route": affect_evidence_route,
             "affect_self_evidence_positive_similarity": round(affect_evidence_positive_score, 4),
@@ -1400,6 +1473,9 @@ def classify_prompt_source_provenance_intent(
             "current_focus_progress_evidence_status": "router_unavailable",
             "current_focus_progress_evidence_route": False,
             "current_focus_progress_reason_code": type(exc).__name__,
+            "active_goal_plan_state_status": "router_unavailable",
+            "active_goal_plan_state_route": False,
+            "active_goal_plan_state_reason_code": type(exc).__name__,
         }
 
 

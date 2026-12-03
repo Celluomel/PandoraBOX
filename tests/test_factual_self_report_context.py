@@ -62,6 +62,8 @@ class FactualSelfReportContextTests(unittest.TestCase):
         self.assertIn('"factual_plan_query": bool(_factual_plan_query)', source)
         self.assertIn('"closed_world_report": bool(_closed_world_cognitive_report_query)', source)
         self.assertIn('error_type=type(_architecture_query_error).__name__', source)
+        self.assertIn('"active_goal_plan_state_query": _active_goal_plan_state_query', source)
+        self.assertIn('allow_semantic_active_plan_report=_active_goal_plan_state_query', source)
 
     def test_planner_self_report_suppresses_assistant_continuity_and_filters_history(self):
         self.assertTrue(should_suppress_recent_dialogue(architecture_query=True))

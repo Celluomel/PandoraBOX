@@ -1934,10 +1934,12 @@ class LongHorizonPlanner:
         *,
         snapshot: Optional[Dict[str, Any]] = None,
         allow_architecture_progress_interpretation: bool = False,
+        allow_semantic_active_plan_report: bool = False,
     ) -> str:
         """Render goal/plan telemetry from recorded state without LLM paraphrase."""
         if not self.is_goal_plan_query(user_input) and not (
-            allow_architecture_progress_interpretation
+            allow_semantic_active_plan_report
+            or allow_architecture_progress_interpretation
             and self.is_plan_progress_interpretation_query(user_input)
         ):
             return ""
@@ -2057,7 +2059,7 @@ class LongHorizonPlanner:
             else:
                 lines.append("No current active plan is available to verify the cited ratio.")
             return " ".join(lines)
-        asks_for_plan = bool(re.search(
+        asks_for_plan = allow_semantic_active_plan_report or bool(re.search(
             r"\b(?:plan|plans|planning|planification|planifications)\b", query,
         ))
         asks_for_goals = bool(re.search(

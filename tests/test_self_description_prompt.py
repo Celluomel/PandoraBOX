@@ -498,9 +498,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _CURRENT_COGNITIVE_FOCUS_POSITIVE, _CURRENT_COGNITIVE_FOCUS_NEGATIVE,
                     _AFFECT_SELF_EVIDENCE_POSITIVE, _AFFECT_SELF_EVIDENCE_NEGATIVE,
                     _CURRENT_FOCUS_PROGRESS_POSITIVE, _CURRENT_FOCUS_PROGRESS_NEGATIVE,
+                    _ACTIVE_GOAL_PLAN_STATE_POSITIVE, _ACTIVE_GOAL_PLAN_STATE_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 16 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 18 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -536,11 +537,15 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0] * 14 + [1.0, 0.0])
                     elif value in _CURRENT_FOCUS_PROGRESS_NEGATIVE:
                         vectors.append([0.0] * 14 + [0.0, 1.0])
+                    elif value in _ACTIVE_GOAL_PLAN_STATE_POSITIVE:
+                        vectors.append([0.0] * 16 + [1.0, 0.0])
+                    elif value in _ACTIVE_GOAL_PLAN_STATE_NEGATIVE:
+                        vectors.append([0.0] * 16 + [0.0, 1.0])
                     else:
-                        vectors.append([0.0] * 16)
+                        vectors.append([0.0] * 18)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 16 - len(vector))
+                    list(vector) + [0.0] * max(0, 18 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -679,6 +684,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Tell me whether the current focus has verified progress.",
             embedder=FakeEmbedder([0.0] * 14 + [0.75, 0.66]),
         )
+        active_goal_plan = classify_prompt_source_provenance_intent(
+            "Audit test: what is the cognitive task you are currently carrying forward, and what is its next concrete step?",
+            embedder=FakeEmbedder([0.0] * 16 + [0.98, 0.02]),
+        )
+        current_focus_not_plan = classify_prompt_source_provenance_intent(
+            "What's on your mind right now?",
+            embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
+        )
+        practical_choice_not_plan = classify_prompt_source_provenance_intent(
+            "Should I walk or take the car to the car wash 150 metres away?",
+            embedder=FakeEmbedder([0.0] * 16 + [0.02, 0.98]),
+        )
 
         self.assertTrue(prompt_delivery["route"])
         self.assertEqual(prompt_delivery["status"], "prompt_provenance_intent")
@@ -775,6 +792,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             focus_progress_uncertain["current_focus_progress_evidence_status"],
             "current_focus_progress_evidence_intent_uncertain",
         )
+        self.assertTrue(active_goal_plan["active_goal_plan_state_route"])
+        self.assertEqual(
+            active_goal_plan["active_goal_plan_state_status"],
+            "active_goal_plan_state_intent",
+        )
+        self.assertFalse(current_focus_not_plan["active_goal_plan_state_route"])
+        self.assertFalse(practical_choice_not_plan["active_goal_plan_state_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],
             "nearest_semantic_prototype_margin",

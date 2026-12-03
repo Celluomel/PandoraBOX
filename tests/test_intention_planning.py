@@ -2101,6 +2101,38 @@ class IntentionPlanningTests(unittest.TestCase):
         self.assertIn("critère de réussite n’est pas vérifié", report)
         self.assertIn("self_question (état : pending)", report)
 
+    def test_semantically_routed_active_plan_report_needs_no_keyword_match(self):
+        planner = LongHorizonPlanner.__new__(LongHorizonPlanner)
+        planner.factual_self_report_snapshot = lambda: self.fail(
+            "the route must render the snapshot captured for the same turn"
+        )
+        snapshot = {
+            "active_goals": [{"topic": "cognitive harness"}],
+            "active_goal_count": 1,
+            "dominant_plan": {
+                "objective": "cognitive harness",
+                "steps_completed": 2,
+                "steps_total": 4,
+                "steps_with_execution_evidence": 2,
+                "completed_steps_without_execution_evidence": 0,
+                "success_criteria_status": "unverified",
+                "next_operation": "bisociative_hypothesis",
+                "next_operation_status": "pending",
+                "reasoning_confidence": 0.33,
+                "uncertainties": [],
+            },
+        }
+        question = "Quelle tâche cognitive poursuis-tu actuellement, et quelle est la prochaine étape enregistrée ?"
+
+        self.assertEqual(planner.factual_goal_plan_response(question, "fr", snapshot=snapshot), "")
+        report = planner.factual_goal_plan_response(
+            question, "fr", snapshot=snapshot, allow_semantic_active_plan_report=True,
+        )
+
+        self.assertIn("cognitive harness", report)
+        self.assertIn("2/4 étapes terminées", report)
+        self.assertIn("bisociative_hypothesis (état : pending)", report)
+
     def test_user_practical_task_cannot_become_autonomous_goal(self):
         with tempfile.TemporaryDirectory() as folder:
             engine = GoalEngine(

@@ -62,6 +62,7 @@ def goal_means_scope_skip_status(
     current_focus: bool = False,
     focus_progress: bool = False,
     workspace_state: bool = False,
+    active_goal_plan_state: bool = False,
 ) -> str:
     """Keep source-backed state reports out of action-planning analysis.
 
@@ -75,6 +76,8 @@ def goal_means_scope_skip_status(
         return "skipped_current_focus_report_scope"
     if workspace_state:
         return "skipped_workspace_state_report_scope"
+    if active_goal_plan_state:
+        return "skipped_active_goal_plan_report_scope"
     return ""
 
 

@@ -4739,6 +4739,7 @@ class PersonaBridge:
         _global_workspace_state_query = False
         _current_cognitive_focus_query = False
         _current_focus_progress_evidence_query = False
+        _active_goal_plan_state_query = False
         _global_workspace_state_intent: dict[str, Any] = {
             "global_workspace_state_status": "not_checked",
             "global_workspace_state_route": False,
@@ -4832,6 +4833,12 @@ class PersonaBridge:
                 and not _explicit_memory_recall
                 and not _explicit_named_profile_query
             )
+            _active_goal_plan_state_query = bool(
+                _prompt_source_provenance_intent.get("active_goal_plan_state_route") is True
+                and not peer_name
+                and not _explicit_memory_recall
+                and not _explicit_named_profile_query
+            )
             if _current_focus_progress_evidence_query and not peer_name:
                 _current_cognitive_focus_query = True
             _architecture_context_query = (
@@ -4848,6 +4855,7 @@ class PersonaBridge:
                 and not _explicit_named_profile_query
                 and (
                     LongHorizonPlanner.is_goal_plan_query(effective_input)
+                    or _active_goal_plan_state_query
                     or (
                         _architecture_context_query
                         and LongHorizonPlanner.is_plan_progress_interpretation_query(
@@ -4940,6 +4948,21 @@ class PersonaBridge:
                     "current_focus_route_requested": _current_focus_route_requested,
                     "current_focus_route": _current_cognitive_focus_query,
                     "current_focus_progress_evidence_query": _current_focus_progress_evidence_query,
+                    "active_goal_plan_state_query": _active_goal_plan_state_query,
+                    "active_goal_plan_state_intent_status": str(
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_plan_state_status"
+                        ) or "unavailable"
+                    ),
+                    "active_goal_plan_state_positive_similarity": _prompt_source_provenance_intent.get(
+                        "active_goal_plan_state_positive_similarity"
+                    ),
+                    "active_goal_plan_state_negative_similarity": _prompt_source_provenance_intent.get(
+                        "active_goal_plan_state_negative_similarity"
+                    ),
+                    "active_goal_plan_state_margin": _prompt_source_provenance_intent.get(
+                        "active_goal_plan_state_margin"
+                    ),
                     "current_focus_progress_evidence_status": str(
                         _prompt_source_provenance_intent.get(
                             "current_focus_progress_evidence_status"
@@ -5145,6 +5168,7 @@ class PersonaBridge:
             _global_workspace_state_query = False
             _current_cognitive_focus_query = False
             _current_focus_progress_evidence_query = False
+            _active_goal_plan_state_query = False
             _affect_self_integration_query = False
             _software_architecture_intent = {
                 "software_architecture_status": "router_unavailable",
@@ -5170,6 +5194,9 @@ class PersonaBridge:
                 "current_focus_progress_evidence_route": False,
                 "current_focus_progress_evidence_status": "router_unavailable",
                 "current_focus_progress_reason_code": type(_architecture_query_error).__name__,
+                "active_goal_plan_state_route": False,
+                "active_goal_plan_state_status": "router_unavailable",
+                "active_goal_plan_state_reason_code": type(_architecture_query_error).__name__,
             })
             logger.debug("Architecture query detection unavailable: %s", _architecture_query_error)
             self._record_turn_stage(
@@ -5265,6 +5292,7 @@ class PersonaBridge:
                 current_focus=_current_cognitive_focus_query,
                 focus_progress=_current_focus_progress_evidence_query,
                 workspace_state=_global_workspace_state_query,
+                active_goal_plan_state=_active_goal_plan_state_query,
             )
             # Nomic routes by semantic similarity, not a token/phrase list.
             # Only likely or boundary action-choice turns pay for the existing
@@ -7080,6 +7108,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         getattr(_report_cfg, "RESPONSE_LANGUAGE", "auto"),
                         snapshot=_planner_snapshot,
                         allow_architecture_progress_interpretation=_architecture_query,
+                        allow_semantic_active_plan_report=_active_goal_plan_state_query,
                     )
                     if _goal_report:
                         _deterministic_response = _goal_report
