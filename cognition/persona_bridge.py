@@ -5254,11 +5254,18 @@ class PersonaBridge:
         _goal_means_analysis_status = "not_run"
         _goal_means_gate_failed = False
         _goal_means_gate_response = ""
+        _goal_means_scope_skip_status = ""
         # Initialize before routing: the eligibility check below must not read
         # this local before its later deterministic-answer selection block.
         _deterministic_response = ""
         _conversation_recall_delegated = False
         try:
+            from cognition.goal_means_reasoning import goal_means_scope_skip_status
+            _goal_means_scope_skip_status = goal_means_scope_skip_status(
+                current_focus=_current_cognitive_focus_query,
+                focus_progress=_current_focus_progress_evidence_query,
+                workspace_state=_global_workspace_state_query,
+            )
             # Nomic routes by semantic similarity, not a token/phrase list.
             # Only likely or boundary action-choice turns pay for the existing
             # structured analyzer; ordinary facts/social turns retain their
@@ -5271,7 +5278,7 @@ class PersonaBridge:
                 and not _prompt_source_provenance_query
                 and not _api_route_query
                 and not _internal_cognitive_query
-                and not _deterministic_response
+                and not _goal_means_scope_skip_status
                 and not _body_current_observation_turn
             ):
                 from cognition.goal_means_reasoning import (
@@ -5388,6 +5395,30 @@ class PersonaBridge:
                             "Je n’ai pas pu valider les prérequis de cette décision; "
                             "je ne vais donc pas présenter une option comme faisable sans preuve."
                         )
+            elif _goal_means_scope_skip_status:
+                _goal_means_analysis_status = _goal_means_scope_skip_status
+                _goal_means_route = {
+                    "status": _goal_means_scope_skip_status,
+                    "route": "skip",
+                    "abstract_reasoning": {
+                        "status": _goal_means_scope_skip_status,
+                        "route": "skip",
+                    },
+                }
+                self._record_turn_stage(
+                    "goal_means_semantic_route", _goal_means_scope_skip_status,
+                    "A semantic source-backed report route owns this turn; action-planning analysis is not applicable.",
+                    output=_goal_means_route,
+                    consumes=("turn_input", "turn_evidence_routing"),
+                    turn_id=_audit_turn_id,
+                )
+                self._record_turn_stage(
+                    "goal_means_pre_response_analysis", _goal_means_scope_skip_status,
+                    "No auxiliary goal-means provider call was made for a state-report intent.",
+                    output={"provider_call": False, "reason_code": _goal_means_scope_skip_status},
+                    consumes=("goal_means_semantic_route",),
+                    turn_id=_audit_turn_id,
+                )
             elif _body_current_observation_turn:
                 self._record_turn_stage(
                     "goal_means_semantic_route", "skipped_current_observation_scope",
@@ -5479,6 +5510,15 @@ class PersonaBridge:
                     "abstract_reasoning", _are_turn_status,
                     output={"reason_code": "closed_world_report_uses_recorded_evidence"},
                     consumes=("turn_input",), turn_id=_audit_turn_id,
+                )
+            elif _goal_means_scope_skip_status:
+                _are_turn_status = "skipped_source_backed_report_scope"
+                self._record_turn_stage(
+                    "abstract_reasoning", _are_turn_status,
+                    "A source-backed focus/workspace report is handled by its selected evidence route.",
+                    output={"provider_call": False, "reason_code": _goal_means_scope_skip_status},
+                    consumes=("goal_means_semantic_route",),
+                    turn_id=_audit_turn_id,
                 )
             elif _affect_self_evidence_query or _affect_self_integration_query:
                 _are_turn_status = "skipped_shared_affect_snapshot"

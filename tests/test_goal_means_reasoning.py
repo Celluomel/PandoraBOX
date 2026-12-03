@@ -19,6 +19,7 @@ sys.modules["cognition"] = package
 from cognition.goal_means_reasoning import (
     analysis_prompt, goal_means_contract, guarded_response, is_analysis_followup,
     parse_analysis, classify_goal_means_intent, _GOAL_MEANS_ROUTER_CACHE,
+    goal_means_scope_skip_status,
     _GOAL_MEANS_POSITIVE_EXAMPLES, _GOAL_MEANS_NEGATIVE_EXAMPLES,
     _ABSTRACT_REASONING_POSITIVE_EXAMPLES, _ABSTRACT_REASONING_NEGATIVE_EXAMPLES,
 )
@@ -26,6 +27,18 @@ from cognition.abstract_reasoning_engine import AbstractReasoningEngine, Reasoni
 
 
 class GoalMeansReasoningTests(unittest.TestCase):
+    def test_source_backed_focus_and_workspace_routes_skip_goal_means(self):
+        assert goal_means_scope_skip_status(current_focus=True) == (
+            "skipped_current_focus_report_scope"
+        )
+        assert goal_means_scope_skip_status(focus_progress=True) == (
+            "skipped_focus_progress_report_scope"
+        )
+        assert goal_means_scope_skip_status(workspace_state=True) == (
+            "skipped_workspace_state_report_scope"
+        )
+        assert goal_means_scope_skip_status() == ""
+
     def test_semantic_router_uses_vector_margin_and_routes_uncertainty_to_analysis(self):
         class FakeEmbedder:
             embedding_space_id = "test-semantic-space"
@@ -364,6 +377,12 @@ class GoalMeansReasoningTests(unittest.TestCase):
         )
         self.assertIn("goal_means_contract(effective_input)", source)
         self.assertIn("classify_goal_means_intent", source)
+        self.assertIn("goal_means_scope_skip_status(", source)
+        self.assertIn("current_focus=_current_cognitive_focus_query", source)
+        self.assertIn("focus_progress=_current_focus_progress_evidence_query", source)
+        self.assertIn("workspace_state=_global_workspace_state_query", source)
+        self.assertIn("_goal_means_scope_skip_status", source)
+        self.assertIn('"skipped_source_backed_report_scope"', source)
         self.assertIn("goal_means_pre_response_analysis", source)
         self.assertIn('getattr(_analysis_manager, "generate_bare_result", None)', source)
         self.assertIn("_allow_interactive_turn=True", source)

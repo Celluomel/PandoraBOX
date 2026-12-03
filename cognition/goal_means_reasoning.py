@@ -57,6 +57,27 @@ _GOAL_MEANS_ROUTER_CACHE: dict[str, tuple[object, object, object, object]] = {}
 _GOAL_MEANS_ROUTER_LOCK = threading.Lock()
 
 
+def goal_means_scope_skip_status(
+    *,
+    current_focus: bool = False,
+    focus_progress: bool = False,
+    workspace_state: bool = False,
+) -> str:
+    """Keep source-backed state reports out of action-planning analysis.
+
+    These flags come from the existing cross-lingual semantic intent routes.
+    They prevent a question asking for recorded cognitive state from being
+    reinterpreted as a request to choose or execute an action.
+    """
+    if focus_progress:
+        return "skipped_focus_progress_report_scope"
+    if current_focus:
+        return "skipped_current_focus_report_scope"
+    if workspace_state:
+        return "skipped_workspace_state_report_scope"
+    return ""
+
+
 def classify_goal_means_intent(text: str, *, embedder=None) -> dict:
     """Route concrete action/choice intent using calibrated semantic vectors.
 
