@@ -6299,6 +6299,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             else ""
         )
         _research_abstention_selected = False
+        _research_abstention_response = ""
         if (
             isinstance(_research_receipt, dict)
             and _research_receipt.get("attempted")
@@ -6317,6 +6318,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _deterministic_response = _research_unavailable_response(
                 _research_response_language,
             )
+            _research_abstention_response = _deterministic_response
             _research_abstention_selected = True
             self._record_turn_stage(
                 "research_unavailable_response", "completed",
@@ -6882,7 +6884,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _deterministic_response.encode("utf-8", errors="replace")
                     ).hexdigest(),
                 }
-                if _research_abstention_selected else _TURN_OUTPUT_UNSET
+                if (
+                    _research_abstention_selected
+                    and _deterministic_response == _research_abstention_response
+                ) else _TURN_OUTPUT_UNSET
             ),
             consumes=(
                 *deterministic_reasoning_dependencies(
@@ -6902,7 +6907,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _global_workspace_state_query and _deterministic_response
                     ),
                 ),
-                *(("research_unavailable_response",) if _research_abstention_selected else ()),
+                *(("research_unavailable_response",) if (
+                    _research_abstention_selected
+                    and _deterministic_response == _research_abstention_response
+                ) else ()),
                 *(('body_observation_answer',) if _body_source_gate_applied else ()),
             ),
             turn_id=_audit_turn_id,
@@ -7565,9 +7573,25 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             )
                         else:
                             logger.info("[FactualSelfReport] goal/plan answer rendered from recorded telemetry")
+                            _research_abstention_is_final = bool(
+                                _research_abstention_selected
+                                and _deterministic_response == _research_abstention_response
+                            )
                             self._record_turn_stage(
                                 "deterministic_reasoning", "selected_direct",
-                                output=_deterministic_response,
+                                output=(
+                                    {
+                                        "type": "deterministic_response_selection",
+                                        "source_stage": "research_unavailable_response",
+                                        "response_sha256": hashlib.sha256(
+                                            _deterministic_response.encode(
+                                                "utf-8", errors="replace",
+                                            )
+                                        ).hexdigest(),
+                                    }
+                                    if _research_abstention_is_final
+                                    else _deterministic_response
+                                ),
                                 consumes=deterministic_reasoning_dependencies(
                                     selected=True,
                                     memory_recall=bool(
@@ -7589,6 +7613,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     workspace_state_report=bool(
                                         _global_workspace_state_query and _deterministic_response
                                     ),
+                                ) + (
+                                    ("research_unavailable_response",)
+                                    if _research_abstention_is_final else ()
                                 ),
                                 turn_id=_audit_turn_id,
                             )

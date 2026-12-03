@@ -78,11 +78,20 @@ class BrainWorkflowStatusTests(unittest.TestCase):
             "attempted": True, "status": "no_results", "source_count": 0,
             "provider_count": 3, "query": "private query",
         })
+        selected = audit_safe_turn_summary({
+            "type": "deterministic_response_selection",
+            "source_stage": "research_unavailable_response",
+            "response_sha256": "a" * 64,
+            "response": "private response text",
+        })
         self.assertEqual(decision["category"], "required")
         self.assertTrue(decision["sources_required"])
         self.assertNotIn("private_user_text", decision)
         self.assertEqual(research["status"], "no_results")
         self.assertNotIn("query", research)
+        self.assertEqual(selected["source_stage"], "research_unavailable_response")
+        self.assertEqual(selected["response_sha256"], "a" * 64)
+        self.assertNotIn("response", selected)
 
     def test_search_activity_question_uses_receipt_instead_of_searching_web_again(self):
         bridge = PersonaBridge.__new__(PersonaBridge)
