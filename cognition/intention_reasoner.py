@@ -78,14 +78,22 @@ class ReasoningEpisode:
     # IDs on the originating episode so downstream receipts can cite them
     # without collapsing or implicitly resolving any source.
     uncertainty_sources: List[Dict[str, Any]] = field(default_factory=list)
+    operation_selection: Dict[str, Any] = field(default_factory=dict)
 
 
 class IntentionReasoner:
     """Record candidate operations and learn only from measured effects."""
 
-    def __init__(self, organism: Any, path: str = SAVE_PATH):
+    def __init__(self, organism: Any, path: str = SAVE_PATH, *, operation_llm: Any = None):
         self._organism = organism
         self._path = Path(path)
+        self._operation_llm = operation_llm or getattr(
+            organism, "goal_operation_llm", None,
+        )
+        if self._operation_llm is None:
+            self._operation_llm = getattr(
+                getattr(organism, "ai_system", None), "llm", None,
+            )
         self._lock = RLock()
         self._episodes: Dict[str, ReasoningEpisode] = {}
         self._load()
@@ -117,14 +125,23 @@ class IntentionReasoner:
                 ),
             ])
 
-        hypotheses = [self._evaluate(operation, context) for operation in operations]
+        from cognition.goal_operation_semantics import rank_goal_operations
+        operation_selection = rank_goal_operations(
+            topic,
+            operations,
+            llm=self._operation_llm,
+            cycle_id=getattr(goal, "created_cycle", None),
+            turn_id=str(getattr(goal, "source_turn_id", "") or "") or None,
+        )
+        ranked_operations = list(operation_selection.get("sequence") or operations)
+        hypotheses = [self._evaluate(operation, context) for operation in ranked_operations]
 
         # Recall is an evidential prerequisite, not merely another competing
         # tactic. Keep it first; preserve the caller's declared order otherwise.
         sequence: List[str] = []
         if "memory_recall" in operations:
             sequence.append("memory_recall")
-        sequence.extend(operation for operation in operations if operation not in sequence)
+        sequence.extend(operation for operation in ranked_operations if operation not in sequence)
 
         selected = sequence[0] if sequence else operations[0]
         selected_hypothesis = next(
@@ -132,20 +149,47 @@ class IntentionReasoner:
         )
         mean_confidence = sum(item.confidence for item in hypotheses) / max(1, len(hypotheses))
         uncertainties: List[str] = []
+        selection_status = operation_selection.get("status")
+        if selection_status == "planned":
+            uncertainties.append(
+                "No independently measured outcomes are matched to these planner operations; semantic selection is not evidence of objective progress"
+            )
+        elif selection_status == "single_candidate":
+            uncertainties.append(
+                "Only one eligible operation was available; its execution is not evidence of objective progress"
+            )
+        else:
+            uncertainties.append(
+                "No independently measured outcomes are matched to these planner operations; registered candidate order is used as fallback"
+            )
         uncertainties.append(
-            "No independently measured outcomes are matched to these planner operations; declared operation order is used"
-        )
-        uncertainties.append(
-            "Decision-support scores use unvalidated operation priors; they are not calibrated probabilities"
+            "Operation-prior support scores are unvalidated; they are not calibrated probabilities or action-effect evidence"
         )
         if mean_confidence < 0.5:
             uncertainties.append("The decision-support score is low and is not a calibrated probability")
+        selection_succeeded = selection_status in {"planned", "single_candidate"}
+        if not selection_succeeded:
+            uncertainties.append(
+                "Goal-to-operation language-model planning is unavailable or unverified; registered candidate order is retained"
+            )
 
-        rationale = (
-            f"Begin with {selected} as the evidential prerequisite; then retain the "
-            "planner's declared operation order because matched, independently measured "
-            "outcomes are not available for ranking alternatives."
-        )
+        if selection_status == "planned":
+            rationale = (
+                f"Begin with {selected} as the evidential prerequisite; a structured "
+                "language-model plan selected the available operations. Its effect on "
+                "the objective has not been measured."
+            )
+        elif selection_status == "single_candidate":
+            rationale = (
+                f"Use {selected}; it is the only eligible operation, so no ranking "
+                "call was needed. Its effect on the objective has not been measured."
+            )
+        else:
+            rationale = (
+                f"Begin with {selected} as the evidential prerequisite; semantic "
+                "language-model planning is unavailable or unverified, so retain the "
+                "registered candidate order. No action effect is claimed."
+            )
         episode = ReasoningEpisode(
             id=f"reason-{uuid.uuid4().hex[:12]}",
             intention_id=f"goal:{goal_id}",
@@ -159,6 +203,7 @@ class IntentionReasoner:
             confidence=round(mean_confidence, 3),
             uncertainties=uncertainties,
             initial_confidence=round(mean_confidence, 3),
+            operation_selection=operation_selection,
         )
         # Persist the episode before publishing its independent workspace
         # sources. If the process stops between the two writes, _load can
@@ -206,7 +251,9 @@ class IntentionReasoner:
         self._broadcast(
             "intention_reasoner",
             f"[IntentionDecision] goal='{topic[:60]}'; selected={selected}; "
-            f"sequence={' -> '.join(sequence)}; support_score_uncalibrated={episode.confidence:.2f}",
+            f"sequence={' -> '.join(sequence)}; "
+            f"operation_rank={operation_selection.get('status', 'unavailable')}; "
+            f"support_score_uncalibrated={episode.confidence:.2f}",
             0.58,
         )
         if uncertainties:

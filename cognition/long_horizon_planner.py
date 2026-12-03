@@ -457,9 +457,16 @@ class LongHorizonPlanner:
         if plan and plan.status == "active" and plan.steps_completed < len(plan.steps):
             return plan
 
-        origin = str(getattr(goal, "origin", "") or "explore").lower()
         topic = str(getattr(goal, "topic", "") or "an unresolved goal")
-        operations = self._operations_for_goal(origin, topic)
+        # Candidate capabilities do not depend on the language or vocabulary
+        # used to describe a goal. IntentionReasoner ranks them semantically.
+        operations = [
+            "memory_recall",
+            "self_question",
+            "bisociative_hypothesis",
+            "web_search",
+            "user_question",
+        ]
         episode = None
         try:
             reasoner = self._get_reasoner()
@@ -841,23 +848,6 @@ class LongHorizonPlanner:
             )
 
     @staticmethod
-    def _operations_for_goal(origin: str, topic: str) -> List[str]:
-        combined = f"{origin} {topic}".lower()
-        if "correct" in combined or "repair" in combined:
-            return ["memory_recall", "self_question", "web_search", "self_question"]
-        if "project" in combined or "future" in combined or "aspiration" in combined:
-            return ["memory_recall", "bisociative_hypothesis", "user_question", "web_search"]
-        if any(token in combined for token in ("user", "social", "connect", "relational", "help")):
-            return ["memory_recall", "user_question", "self_question"]
-        if "strengthen" in combined or "consolidat" in combined:
-            return ["memory_recall", "bisociative_hypothesis", "self_question", "web_search"]
-        if "become" in combined or "identity" in combined:
-            return ["memory_recall", "self_question", "bisociative_hypothesis", "user_question"]
-        if any(token in combined for token in ("uncertain", "research", "learn", "understand", "explore")):
-            return ["memory_recall", "self_question", "bisociative_hypothesis", "web_search"]
-        return ["memory_recall", "self_question", "bisociative_hypothesis"]
-
-    @staticmethod
     def _style_for_operation(operation: str) -> str:
         return {
             "memory_recall": "analytical",
@@ -874,7 +864,11 @@ class LongHorizonPlanner:
             from cognition.intention_reasoner import IntentionReasoner
             reasoning_path = self._path.parent / "reasoning_episodes.json"
             self._reasoner = IntentionReasoner(
-                self._organism, path=str(reasoning_path)
+                self._organism,
+                path=str(reasoning_path),
+                operation_llm=getattr(
+                    getattr(self._organism, "ai_system", None), "llm", None,
+                ),
             )
         except Exception as exc:
             logger.debug("[LongHorizonPlanner] reasoner init failed: %s", exc)

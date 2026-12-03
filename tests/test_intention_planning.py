@@ -76,6 +76,24 @@ class _Workspace:
         return True
 
 
+class _GoalOperationLLM:
+    def __init__(self):
+        self.calls = []
+
+    def generate_bare_result(self, prompt, **kwargs):
+        self.calls.append((prompt, kwargs))
+        return {
+            "text": json.dumps({
+                "follow_up_operations": [
+                    "self_question", "bisociative_hypothesis", "web_search",
+                ],
+            }),
+            "status": "ok",
+            "completion_verified": True,
+            "provider_call_count": 1,
+        }
+
+
 class IntentionPlanningTests(unittest.TestCase):
     def _planner(self, folder):
         world_model = _WorldModel()
@@ -89,6 +107,7 @@ class IntentionPlanningTests(unittest.TestCase):
             _loop=loop,
             aspirational_self=NS(aspirations={"legacy-id": aspiration}),
             workspace=_Workspace(),
+            goal_operation_llm=_GoalOperationLLM(),
         )
         planner = LongHorizonPlanner(
             organism, NS(), path=str(Path(folder) / "plans.json")
@@ -359,7 +378,11 @@ class IntentionPlanningTests(unittest.TestCase):
     def test_goal_intention_advances_only_on_verified_success(self):
         with tempfile.TemporaryDirectory() as folder:
             planner, _, _ = self._planner(folder)
-            goal = NS(id="g-1", topic="understand causal planning", origin="resolve_uncertainty")
+            goal = NS(
+                id="g-1", topic="understand causal planning",
+                origin="resolve_uncertainty", created_cycle=17,
+                source_turn_id="turn-goal-source",
+            )
             plan = planner.ensure_goal_plan(goal)
 
             self.assertEqual(
@@ -368,7 +391,12 @@ class IntentionPlanningTests(unittest.TestCase):
             )
             self.assertTrue(plan.reasoning_episode_id)
             self.assertGreater(plan.reasoning_confidence, 0.0)
-            self.assertIn("declared operation order", plan.decision_rationale)
+            self.assertIn("language-model plan", plan.decision_rationale)
+            planner_llm = planner._organism.goal_operation_llm
+            self.assertEqual(len(planner_llm.calls), 1)
+            _, planning_kwargs = planner_llm.calls[0]
+            self.assertEqual(planning_kwargs["_audit_cycle_id"], 17)
+            self.assertEqual(planning_kwargs["audit_turn_id"], "turn-goal-source")
             initial_decision = plan.decision_rationale
             initial_confidence = plan.reasoning_confidence
             _reserve_step(planner, goal, "exec-g-1-fail")
@@ -2436,6 +2464,26 @@ class IntentionPlanningTests(unittest.TestCase):
             ["understand_need", "gather_resources", "formulate_response", "deliver_help"],
         )
         self.assertEqual([step["depends_on"] for step in plan], [None, 1, 2, 3])
+
+
+    def test_single_operation_plan_does_not_claim_a_model_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            llm = _GoalOperationLLM()
+            reasoner = IntentionReasoner(
+                NS(workspace=_Workspace(), goal_operation_llm=llm),
+                path=str(Path(folder) / "episodes.json"),
+            )
+            goal = NS(
+                id="single-op", topic="one eligible capability", origin="test",
+                created_cycle=5, source_turn_id="turn-single",
+            )
+            episode = reasoner.deliberate(goal, ["memory_recall"])
+
+        self.assertEqual(episode.operation_selection["status"], "single_candidate")
+        self.assertEqual(episode.operation_selection["provider_call_count"], 0)
+        self.assertEqual(llm.calls, [])
+        self.assertIn("only eligible operation", episode.decision_rationale)
+        self.assertNotIn("structured language-model plan", episode.decision_rationale)
 
 
 if __name__ == "__main__":
