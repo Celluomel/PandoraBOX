@@ -29,6 +29,7 @@ import re
 import sys
 import threading
 import time
+from concurrent.futures import TimeoutError as _FutureTimeoutError
 from typing import Any
 from managers.settings_manager import get_persona_name as _gpn
 from cognition.identity_boundary import prompt_block as _identity_boundary_block
@@ -106,6 +107,67 @@ class _SemanticLearningDeferred(RuntimeError):
     """Transient provider contention; the semantic queue should retry later."""
 
     semantic_learning_deferred = True
+
+
+def _await_profile_learning_for_lookup(
+    future: Any, *, is_profile_lookup: bool, timeout_seconds: float = 8.0,
+) -> dict[str, Any]:
+    """Wait for a prior profile write only when the current turn reads that profile.
+
+    Ordinary chat stays non-blocking. A profile lookup must not silently answer
+    from the previous snapshot while its immediately preceding user-authored
+    update is still being extracted and persisted.
+    """
+    if not is_profile_lookup:
+        return {"status": "not_needed"}
+    if not callable(getattr(future, "done", None)):
+        return {"status": "unverified"}
+    try:
+        if future.done():
+            receipt = future.result()
+        else:
+            receipt = future.result(timeout=max(0.1, float(timeout_seconds)))
+    except _FutureTimeoutError:
+        return {"status": "pending"}
+    except Exception as exc:
+        return {"status": "failed", "error_type": type(exc).__name__}
+    if not isinstance(receipt, dict):
+        return {"status": "unverified"}
+    profile_receipt = receipt.get("human_profile_learning")
+    if not isinstance(profile_receipt, dict):
+        return {"status": "unverified"}
+    profile_status = str(profile_receipt.get("status") or "")
+    profile_persisted = profile_receipt.get("persisted")
+    no_write_statuses = {
+        "no_grounded_profile_claim", "skipped_no_named_profile",
+        "skipped_empty_message", "skipped_upstream_classification",
+        "not_requested", "quarantined_ephemeral_profile_data",
+    }
+    if (
+        receipt.get("status") == "completed"
+        and (
+            (profile_status in {"updated", "duplicate_explicit_profile_fact"}
+             and profile_persisted is True)
+            or profile_status in no_write_statuses
+        )
+    ):
+        return {
+            "status": "completed",
+            "predecessor_turn_id": str(receipt.get("turn_id") or "")[:120],
+            "profile_learning_status": profile_status,
+            "persisted": profile_persisted is True,
+        }
+    if receipt.get("status") in {"failed", "partial"}:
+        return {
+            "status": "failed",
+            "predecessor_turn_id": str(receipt.get("turn_id") or "")[:120],
+            "profile_learning_status": profile_status or "unverified",
+        }
+    return {
+        "status": "unverified",
+        "predecessor_turn_id": str(receipt.get("turn_id") or "")[:120],
+        "profile_learning_status": profile_status or "unverified",
+    }
 
 
 def _response_style_measurement(text: str, verbosity: str, word_target: int | None) -> dict[str, Any]:
@@ -1619,6 +1681,7 @@ class PersonaBridge:
                         if not done():
                             return {
                                 "status": "predecessor_pending",
+                                "_future": predecessor,
                                 **({"predecessor_turn_id": predecessor_turn_id[:120]}
                                    if predecessor_turn_id else {}),
                             }
@@ -1627,6 +1690,42 @@ class PersonaBridge:
                         return {
                             "status": "predecessor_failed",
                             "error_type": type(exc).__name__,
+                            **({"predecessor_turn_id": predecessor_turn_id[:120]}
+                               if predecessor_turn_id else {}),
+                        }
+                    if registry_name == "_pending_profile_learning":
+                        profile_receipt = (
+                            receipt.get("human_profile_learning")
+                            if isinstance(receipt, dict) else None
+                        )
+                        profile_status = (
+                            str(profile_receipt.get("status") or "unverified")
+                            if isinstance(profile_receipt, dict) else "unverified"
+                        )
+                        profile_persisted = (
+                            profile_receipt.get("persisted") is True
+                            if isinstance(profile_receipt, dict) else False
+                        )
+                        completed_without_write = profile_status in {
+                            "no_grounded_profile_claim", "skipped_no_named_profile",
+                            "skipped_empty_message", "quarantined_ephemeral_profile_data",
+                            "skipped_upstream_classification",
+                        }
+                        verified_write = (
+                            profile_status in {
+                                "updated", "duplicate_explicit_profile_fact",
+                            }
+                            and profile_persisted
+                        )
+                        return {
+                            "status": (
+                                "predecessor_completed"
+                                if verified_write or completed_without_write
+                                else "predecessor_unverified"
+                            ),
+                            "profile_learning_status": profile_status[:48],
+                            "persisted": profile_persisted,
+                            "_future": predecessor,
                             **({"predecessor_turn_id": predecessor_turn_id[:120]}
                                if predecessor_turn_id else {}),
                         }
@@ -9391,11 +9490,69 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _user_identity_line = ""
             _profile_context = ""
             _profile_provenance_summary = None
+            _profile_context_unavailable = ""
+            if (
+                _explicit_named_profile_query
+                and isinstance(profile_learning_predecessor, dict)
+                and profile_learning_predecessor.get("status") != "no_predecessor"
+                and profile_learning_predecessor.get("status") != "not_applicable_peer"
+            ):
+                predecessor_future = profile_learning_predecessor.get("_future")
+                settled = (
+                    _await_profile_learning_for_lookup(
+                        predecessor_future, is_profile_lookup=True,
+                    )
+                    if predecessor_future is not None
+                    else {"status": "unverified"}
+                )
+                settled_status = str(settled.get("status") or "unverified")
+                if settled_status == "completed":
+                    predecessor_status = "predecessor_completed"
+                elif settled_status == "pending":
+                    predecessor_status = "predecessor_pending"
+                    _profile_context_unavailable = "learning_pending"
+                elif settled_status == "failed":
+                    predecessor_status = "predecessor_failed"
+                    _profile_context_unavailable = "unavailable"
+                else:
+                    predecessor_status = "predecessor_unverified"
+                    _profile_context_unavailable = "unavailable"
+                profile_learning_predecessor = {
+                    **{
+                        key: value for key, value in settled.items()
+                        if key != "status"
+                    },
+                    "status": predecessor_status,
+                }
+                predecessor_output = {
+                    "type": "profile_learning_predecessor_receipt",
+                    **{
+                        key: value for key, value in profile_learning_predecessor.items()
+                        if key != "_future"
+                    },
+                }
+                self._record_turn_stage(
+                    "profile_learning_predecessor_status",
+                    predecessor_status,
+                    output=predecessor_output,
+                    consumes=("turn_input",),
+                    turn_id=audit_turn_id,
+                )
+                if _profile_context_unavailable:
+                    _user_identity_line = (
+                        "The preceding user-profile update could not be confirmed "
+                        "before this profile lookup. Do not present the stored profile "
+                        "as a complete current snapshot; state that it cannot be verified."
+                    )
             if peer_name:
                 _user_identity_line = (
                     f"The current interlocutor is another AI system named {peer_name}, "
                     "not the human operator."
                 )
+            elif _profile_context_unavailable:
+                # Never answer a profile read from a stale snapshot when its
+                # immediately preceding write is still pending or unverified.
+                pass
             else:
                 try:
                     from managers.user_manager import user_manager
@@ -9411,6 +9568,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             if peer_name:
                 _profile_status = "skipped_by_scope"
                 _profile_source = "peer_identity"
+            elif _profile_context_unavailable:
+                _profile_status = _profile_context_unavailable
+                _profile_source = "preceding_profile_learning_not_confirmed"
             elif _profile_context:
                 _profile_status = "injected"
                 _profile_source = "named_profile"

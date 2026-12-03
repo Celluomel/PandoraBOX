@@ -365,6 +365,7 @@ def profile_context_evidence(
         "empty": "empty",
         "skipped_by_scope": "skipped",
         "unavailable": "unavailable",
+        "learning_pending": "unavailable",
         "failed": "failed",
     }
     result = {

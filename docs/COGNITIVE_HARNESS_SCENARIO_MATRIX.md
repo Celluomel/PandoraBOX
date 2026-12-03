@@ -246,6 +246,12 @@ Tests locaux du correctif : **118 réussis** sur quatre suites ciblées, compila
 
 | User owner across semantic learning and delayed recall — updated 3 December | turn user ID → async extraction/retry → owner-scoped repeated evidence → goal provenance → delayed episodic lookup | Commit `8840c7c` loaded in live PID **12380**; `/status ready`, `/next/` 200, loop active at cycle 16753. Live SQLite migration added `user_id`; all 5,149 pre-existing user-topic rows remain ownerless. Local integrated two-user test proves Fred’s two turns alone qualify; an `other-user` single turn does not combine; a Fred-owned goal still retrieves only Fred’s episodes after the active process user changes. Grouped tests: **173 passed**, 11 subtests. | No chat turn was sent during the live check, so the real-turn receipt is still absent. The track remains open until extraction→goal→retrieval is observed with linked live IDs and no cross-owner consumption. Overall closure stays **3/10**. |
 
+### Profile write/read freshness — 3 December 2026
+
+| Scenario | Required path | Current evidence | Remaining acceptance check |
+|---|---|---|---|
+| User states a durable preference, then immediately asks what is saved | semantic claim extraction → source/owner-verified persistence → pending-write barrier → fresh named-profile context → visible answer | Local root cause: turn-start code only reported `predecessor_pending`; it did not prevent profile lookup from reading the old snapshot. Fix `1e2d7d9` covers source ownership; current local patch awaits the prior profile-learning Future for up to 8 s only on a semantically routed user-profile lookup. It validates the nested `human_profile_learning` receipt even if the outer extraction already completed. On timeout/failure/unverified write, stale profile content is withheld and context is marked unavailable; ordinary chat does not wait. Tests cover resolved, pending, timeout/no-cancel, nested persistence verification, and non-profile no-wait. Combined focused group: **317 passed**, 11 subtests. | Reload is required before live proof. Verify an actual statement→immediate profile query pair: source turn, exact profile persistence receipt, lookup predecessor receipt, profile-context fingerprint, and visible answer. Current running instance has not loaded this patch; no live profile write/read claim is made. Global closure remains **3/10**. |
+
 ### User ownership across delayed semantic learning and memory recall — 3 December 2026
 
 | Scenario | Required path | Current evidence | Remaining acceptance check |
