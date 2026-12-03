@@ -8414,3 +8414,9 @@ La suite `test_persona_dominant_thought_context.py` isolée passe 3/3 sans le di
 **Validation locale :** quatre suites MTE/TTE/reçus/selector : **109 tests passés**, 9 avertissements de dépendances; compilation et `git diff --check` réussis. La suite combinée précédente (112 tests) a passé; le diagnostic natif FAISS n’a pas été reproduit lorsque sa suite était lancée seule.
 
 **Live et Git :** ce correctif n’est pas encore commité, poussé ou chargé. PID 28092 tourne avec le commit `d48c23f`, antérieur à ce schéma de résolution et aux indicateurs tri-états. Le rechargement groupé suivant devra vérifier la disponibilité et la bonne lecture d’une vraie résolution terminale liée par référence; en l’absence d’un tel thread dans le cycle naturel, seul le test intermodule local prouve cette branche. Global : **3/10 pistes closes (30 %)**.
+
+### Revalidation tri-état MTE — PID 31492, cycle 16957
+
+Le code `96f2083` est chargé dans le PID **31492** (`31492:1796321116990231100`), avec `/status ready=true`, `/next/` HTTP 200 et profil d’audit associé à ce PID. Le cycle **16957** est terminé; son stage MTE est `completed`. Les métriques du reçu indiquent `stall_status=unverified`, `overclaim_status=unverified`, `overall_quality_status=unverified`, `goal_outcome_status=unverified`, plus un reçu d’action réussi. Le nouveau processus n’a donc pas transformé l’absence de preuve en « non bloqué » ou « pas de surinterprétation ».
+
+Ce cycle ne contenait toujours pas de résolution de thread avec référence d’issue. Le raccord du schéma terminal TTE→MTE reste prouvé par le test intermodule local (TTE réel), mais n’est pas observé en live. Aucun échange utilisateur ni caméra n’a été utilisé. L’audit global reste **3/10 pistes closes (30 %)**; qualité sémantique du directive et effets sur des objectifs représentatifs encore ouverts.
