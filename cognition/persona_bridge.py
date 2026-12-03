@@ -253,31 +253,9 @@ def _research_result_grounding_instruction(attempted: bool, status: str) -> str:
         "do not substitute pretrained knowledge or imply that it was verified by this search. "
         "Say plainly that no relevant source was retrieved. You may offer stable background only "
         "if you label it as general knowledge rather than a current research summary. Never invent "
-        "paper titles, dates, findings, citations, or a source that is absent from the retrieval receipt."
-    )
-
-
-def _research_unavailable_response(user_input: str, response_language: str = "auto") -> str:
-    """Render a truthful response when a required live search has no sources."""
-    language = str(response_language or "auto").casefold().strip()
-    if language == "auto":
-        normalized = str(user_input or "").casefold()
-        french_markers = ("àâçéèêëîïôùûüÿœ",)
-        french_words = re.compile(
-            r"\b(?:aujourd'hui|dernières?|derniers|recherche|récent|récente|"
-            r"récentes|quels?|quelles|pourquoi|comment|est|sont|sur|dans|"
-            r"peux|tu|vous|les|des|une|avec)\b",
-            re.IGNORECASE,
-        )
-        language = "fr" if any(char in normalized for char in french_markers[0]) or french_words.search(normalized) else "en"
-    if language.startswith("fr"):
-        return (
-            "Je n’ai obtenu aucune source exploitable pour cette recherche. "
-            "Je ne peux donc pas confirmer les résultats récents ni attribuer des informations à des médias ou à des articles."
-        )
-    return (
-        "I did not retrieve a usable source for this search, so I cannot confirm recent findings "
-        "or attribute information to any outlet or paper."
+        "paper titles, dates, findings, citations, or a source that is absent from the retrieval receipt. "
+        "This is an evidence limit, not a response veto: do not refuse or replace an otherwise "
+        "answerable conversational, contextual, or stable-knowledge response solely because search was empty."
     )
 
 
@@ -500,6 +478,7 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "affect_advisory_context", "affect_self_integration_context",
         "affect_self_report_context", "session_archive_retrieval",
         "turn_source_provenance_context", "body_observation_context",
+        "external_research_context",
     ):
         stage = stages.get(name)
         status = str(stage.get("status") or "") if isinstance(stage, dict) else ""
@@ -6301,33 +6280,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
             else ""
         )
-        if (
-            isinstance(_research_receipt, dict)
-            and _research_receipt.get("attempted")
-            and _research_receipt.get("status") in {"no_results", "failed"}
-            and not _research_receipt.get("sources")
-        ):
-            try:
-                from managers.settings_manager import config as _research_response_cfg
-                _research_response_language = str(
-                    getattr(_research_response_cfg, "RESPONSE_LANGUAGE", "auto") or "auto"
-                )
-            except Exception:
-                _research_response_language = "auto"
-            _deterministic_response = _research_unavailable_response(
-                effective_input, _research_response_language,
-            )
-            self._record_turn_stage(
-                "research_unavailable_response", "completed",
-                "Rendered from the current turn's empty external-research receipt; no source claims or current findings inferred by the LLM.",
-                output={
-                    "research_status": _research_receipt.get("status"),
-                    "retrieved_source_count": 0,
-                    "response": _deterministic_response,
-                },
-                consumes=("external_research", "turn_input"),
-                turn_id=_audit_turn_id,
-            )
         if _deterministic_affect_report and _affect_direct_response:
             _deterministic_response = _affect_direct_response
         if _explicit_memory_recall and _memory_recall_result is not None:
@@ -11191,6 +11143,10 @@ Memory honesty — two distinct cases:
             _web_search_mode = "unknown"
             _web_search_attempted = False
             _web_search_status = "not_evaluated"
+            _do_search = False
+            _search_judged = False
+            _research_decision_recorded = False
+            _search_skip_status = ""
             try:
                 from managers.settings_manager import config as _cfg2
                 _ws_mode = getattr(_cfg2, 'WEB_SEARCH_MODE', 'off')
@@ -11198,9 +11154,6 @@ Memory honesty — two distinct cases:
                 if not isinstance(_ws_mode, str):
                     _ws_mode = 'always' if _ws_mode else 'off'
                 _web_search_mode = str(_ws_mode)
-                _do_search = False
-                _search_skip_status = ""
-                _search_judged = False
                 if suppress_external_search:
                     _search_skip_status = "skipped_by_policy"
                     logger.debug("Web search suppressed for latency-safe or closed-world turn.")
@@ -11233,12 +11186,28 @@ Memory honesty — two distinct cases:
                         activity_receipts=_prior_research_receipts,
                     )
                 logger.info(f"🔍 web search mode={_ws_mode!r} → do_search={_do_search}")
+                self._record_turn_stage(
+                    "research_decision",
+                    "search_recommended" if _do_search else "search_not_recommended",
+                    output={
+                        "type": "research_decision_receipt",
+                        "mode": _web_search_mode,
+                        "search_recommended": bool(_do_search),
+                        "semantic_judge_called": bool(_search_judged),
+                        "reason": (
+                            "semantic_judge" if _search_judged
+                            else _search_skip_status or "research_disabled"
+                        ),
+                    },
+                    consumes=("turn_input",),
+                    turn_id=audit_turn_id,
+                )
+                _research_decision_recorded = True
                 if _do_search:
                     _web_search_attempted = True
                     web_section = self._quick_web_search(user_input)
                     if web_section:
                         _web_search_status = "results_injected"
-                        self._record_turn_stage("external_research", "results_injected")
                         web_char_cap = int(ctx_limit * 3.5 * 0.15)
                         system_prompt += (
                             f"\n\n{web_section[:web_char_cap]}\n"
@@ -11252,22 +11221,47 @@ Memory honesty — two distinct cases:
                             if self._last_research_trace.get("status") == "failed"
                             else "no_results"
                         )
-                        self._record_turn_stage("external_research", _web_search_status)
                 elif _search_skip_status:
                     _web_search_status = _search_skip_status
-                    self._record_turn_stage("external_research", _search_skip_status)
                 elif _search_judged:
                     _web_search_status = "judge_skipped_search"
-                    self._record_turn_stage("external_research", "judge_skipped_search")
                 elif self._research and _ws_mode != 'off':
                     _web_search_status = "policy_skipped_search"
-                    self._record_turn_stage("external_research", "policy_skipped_search")
                 else:
                     _web_search_status = "disabled"
             except Exception as _we:
                 _web_search_status = "failed"
-                self._record_turn_stage("external_research", "failed", str(_we))
                 logger.warning(f"Web search injection failed: {_we}")
+
+            if not _research_decision_recorded:
+                self._record_turn_stage(
+                    "research_decision", "unavailable",
+                    output={
+                        "type": "research_decision_receipt",
+                        "mode": _web_search_mode,
+                        "search_recommended": False,
+                        "semantic_judge_called": False,
+                        "reason": "decision_path_unavailable",
+                    },
+                    consumes=("turn_input",),
+                    turn_id=audit_turn_id,
+                )
+            _research_source_count = len(self._last_web_sources)
+            self._record_turn_stage(
+                "external_research", _web_search_status,
+                output={
+                    "type": "external_research_receipt",
+                    "attempted": bool(_web_search_attempted),
+                    "mode": _web_search_mode,
+                    "status": _web_search_status,
+                    "source_count": _research_source_count,
+                    "provider_count": len(
+                        (self._last_research_trace or {}).get("providers_attempted", [])
+                    ),
+                },
+                consumes=("research_decision",),
+                turn_id=audit_turn_id,
+            )
 
             if _web_search_attempted:
                 receipt = {
@@ -11325,6 +11319,24 @@ Memory honesty — two distinct cases:
             )
             if _research_grounding:
                 system_prompt += "\n\n" + _research_grounding
+
+            self._record_turn_stage(
+                "external_research_context",
+                "injected" if _web_search_attempted or _prior_research_receipts else "empty",
+                "Research history and any no-results constraint were added as prompt context; no-results status is advisory and does not replace conversation generation.",
+                output={
+                    "type": "external_research_context_receipt",
+                    "status": _web_search_status,
+                    "attempted": bool(_web_search_attempted),
+                    "context_characters": sum(map(len, _research_lines)) + len(_research_grounding),
+                    "context_sha256": hashlib.sha256(
+                        ("\n".join(_research_lines) + "\n" + _research_grounding)
+                        .encode("utf-8", errors="replace")
+                    ).hexdigest(),
+                },
+                consumes=("external_research",),
+                turn_id=audit_turn_id,
+            )
 
             # Keep the selected response language after the context-size cap
             # and optional web material.  Earlier language instructions may
@@ -15160,7 +15172,10 @@ Memory honesty — two distinct cases:
                             "and context, not phrase matching. YES for a substantive "
                             "subject-matter inquiry, even when its facts are stable. NO when the "
                             "message only greets, acknowledges, chats socially, asks for creative "
-                            "writing, or asks about this assistant's own state. For example, "
+                            "writing, or asks about this assistant's own state. Also reply NO "
+                            "when the user describes a present intention, asks for acknowledgement, "
+                            "or checks continuity with this conversation; the user message and dialogue "
+                            "history already provide the needed evidence. For example, "
                             "'re bonjour Lumina' is a social opening (NO); 'what recent research "
                             "exists on Angelman syndrome?' is a topic inquiry (YES). If the user "
                             "asks what this assistant actually searched, when, or which "
@@ -15175,7 +15190,10 @@ Memory honesty — two distinct cases:
                             "it used, answer from the supplied activity receipts and reply NO. Do not "
                             "search the web to discover the assistant's own past actions. Reply with "
                             "exactly YES or NO. For requests for recent subject-matter facts or new "
-                            "papers, reply YES."
+                            "papers, reply YES. Reply NO when the user describes a present intention, "
+                            "asks for acknowledgement, checks conversational continuity, or asks about "
+                            "information already present in the dialogue; the user message/history is "
+                            "the evidence for those turns."
                         )
                     raw = llm_fn(
                         f"User message: {user_input[:300]}\n\nActual prior search receipts:\n{receipt_context}",
@@ -15217,7 +15235,10 @@ Memory honesty — two distinct cases:
                     "matching or keyword lists. YES for a substantive subject-matter inquiry, "
                     "even when its facts are stable. NO when the message only greets, acknowledges, "
                     "chats socially, asks for creative writing, or asks about this assistant's "
-                    "own state. For example, 're bonjour Lumina' is a social opening (NO); "
+                    "own state. Also reply NO when the user describes a present intention, asks "
+                    "for acknowledgement, or checks continuity with this conversation; the user "
+                    "message and dialogue history already provide the needed evidence. For example, "
+                    "'re bonjour Lumina' is a social opening (NO); "
                     "'what recent research exists on Angelman syndrome?' is a topic inquiry (YES). "
                     "Do not infer eligibility from background goals or unrelated context. "
                     "Reply with exactly YES or NO."
@@ -15231,6 +15252,8 @@ Memory honesty — two distinct cases:
                     "for greetings, acknowledgements, social exchanges, creative-only requests, "
                     "stable knowledge answerable directly, or questions about this assistant's "
                     "live state, feelings, attention, goals, memory, architecture, or capabilities. "
+                    "Also reply NO when the user describes a present intention, asks for acknowledgement, "
+                    "checks conversational continuity, or asks about information already present in the dialogue. "
                     "Do not infer a search request from background goals or unrelated context. "
                     "Reply with exactly YES or NO."
                 )

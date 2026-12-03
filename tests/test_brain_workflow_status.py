@@ -9,8 +9,8 @@ from core.state import AppState
 from core.internal_loop import InternalThoughtLoop
 from cognition.persona_bridge import (
     PersonaBridge,
+    _prompt_assembly_dependencies,
     _research_result_grounding_instruction,
-    _research_unavailable_response,
 )
 
 
@@ -39,15 +39,29 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         self.assertEqual(_research_result_grounding_instruction(True, "results_injected"), "")
         self.assertEqual(_research_result_grounding_instruction(False, "no_results"), "")
 
-    def test_empty_search_response_is_deterministic_and_does_not_name_sources(self):
-        french = _research_unavailable_response(
-            "Quelles sont les recherches récentes sur Angelman ?", "auto",
-        )
-        english = _research_unavailable_response("What are the latest findings?", "auto")
-        self.assertIn("aucune source exploitable", french)
-        self.assertIn("médias", french)
-        self.assertIn("a usable source", english)
-        self.assertIn("any outlet or paper", english)
+    def test_empty_search_limits_current_claims_without_vetoing_conversation(self):
+        instruction = _research_result_grounding_instruction(True, "no_results")
+        self.assertIn("do not substitute pretrained knowledge", instruction)
+        self.assertIn("not a response veto", instruction)
+        self.assertIn("conversational, contextual, or stable-knowledge response", instruction)
+
+    def test_external_research_context_is_a_prompt_dependency_only_when_injected(self):
+        injected = _prompt_assembly_dependencies({
+            "external_research_context": {
+                "status": "injected",
+                "output_fingerprint": "abc",
+                "output_quality": "present",
+            },
+        })
+        empty = _prompt_assembly_dependencies({
+            "external_research_context": {
+                "status": "empty",
+                "output_fingerprint": "def",
+                "output_quality": "present",
+            },
+        })
+        self.assertIn("external_research_context", injected)
+        self.assertNotIn("external_research_context", empty)
 
     def test_search_activity_question_uses_receipt_instead_of_searching_web_again(self):
         bridge = PersonaBridge.__new__(PersonaBridge)
@@ -76,6 +90,21 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         self.assertIn("2026-11-22T10:00:00+00:00", captured["prompt"])
         self.assertIn("arXiv-Biology", captured["prompt"])
         self.assertIn("Do not search the web to discover", captured["system"])
+
+    def test_continuity_and_present_intention_are_context_not_research(self):
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        captured = {}
+
+        def classifier(prompt, system, **kwargs):
+            captured["system"] = system
+            return "NO"
+
+        bridge._external_llm_fn = classifier
+        self.assertFalse(bridge._llm_should_search(
+            "I am checking whether you can keep context across turns; please answer briefly."
+        ))
+        self.assertIn("checks conversational continuity", captured["system"])
+        self.assertIn("information already present in the dialogue", captured["system"])
 
     def _state(self):
         state = AppState.__new__(AppState)
