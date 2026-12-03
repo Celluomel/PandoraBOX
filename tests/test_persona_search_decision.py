@@ -50,6 +50,28 @@ def test_research_decision_distinguishes_required_sources_from_advisory_search()
     assert details["sources_required"] is False
 
 
+def test_research_judge_receives_recent_dialogue_as_context_not_as_new_request():
+    calls = []
+
+    def classifier(prompt, system, **kwargs):
+        calls.append((prompt, system, kwargs))
+        return "NO"
+
+    bridge = _bridge(classifier)
+    assert bridge._llm_should_search(
+        "What did I say I was checking?",
+        recent_dialogue=(
+            "USER: I am checking whether you can keep context across turns.\n"
+            "ASSISTANT: Yes, I can keep track of the conversation."
+        ),
+    ) is False
+    prompt, system, _ = calls[0]
+    assert "Current user message: What did I say I was checking?" in prompt
+    assert "Recent conversation context (context only; current message controls)" in prompt
+    assert "checking whether you can keep context across turns" in prompt
+    assert "continuity checks" in system
+
+
 def test_question_fragment_reaches_classifier():
     calls = []
     bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "NO")

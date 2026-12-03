@@ -11212,6 +11212,7 @@ Memory honesty — two distinct cases:
                 "category": "none", "sources_required": False,
                 "reason": "not_evaluated",
             }
+            _research_dialogue_context = self._recent_dialogue_excerpt()
             try:
                 from managers.settings_manager import config as _cfg2
                 _ws_mode = getattr(_cfg2, 'WEB_SEARCH_MODE', 'off')
@@ -11243,6 +11244,7 @@ Memory honesty — two distinct cases:
                         user_input,
                         activity_receipts=_prior_research_receipts,
                         always_eligible_topics=True,
+                        recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                     )
                 else:  # auto
@@ -11250,6 +11252,7 @@ Memory honesty — two distinct cases:
                     _do_search = self._llm_should_search(
                         user_input,
                         activity_receipts=_prior_research_receipts,
+                        recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                     )
                 logger.info(f"🔍 web search mode={_ws_mode!r} → do_search={_do_search}")
@@ -11270,7 +11273,10 @@ Memory honesty — two distinct cases:
                             else _search_skip_status or "research_disabled"
                         ),
                     },
-                    consumes=("turn_input",),
+                    consumes=(
+                        ("turn_input", "conversation_history")
+                        if _research_dialogue_context else ("turn_input",)
+                    ),
                     turn_id=audit_turn_id,
                 )
                 _research_decision_recorded = True
@@ -15212,6 +15218,7 @@ Memory honesty — two distinct cases:
     def _llm_should_search(
         self, user_input: str, *, activity_receipts: list[dict[str, Any]] | None = None,
         always_eligible_topics: bool = False,
+        recent_dialogue: str = "",
         decision_details: dict[str, Any] | None = None,
     ) -> bool:
         """
@@ -15297,8 +15304,12 @@ Memory honesty — two distinct cases:
                             "information already present in the dialogue; the user message/history is "
                             "the evidence for those turns."
                         )
+                    dialogue_context = str(recent_dialogue or "").strip()[-3000:]
                     raw = llm_fn(
-                        f"User message: {user_input[:300]}\n\nActual prior search receipts:\n{receipt_context}",
+                        f"Current user message: {user_input[:300]}\n\n"
+                        f"Recent conversation context (context only; current message controls):\n"
+                        f"{dialogue_context or '[no recent dialogue available]'}\n\n"
+                        f"Actual prior search receipts:\n{receipt_context}",
                         system, max_tokens=_SEARCH_CLASSIFIER_MAX_TOKENS, temperature=0.1,
                         _allow_interactive_turn=True,
                     )
@@ -15358,7 +15369,12 @@ Memory honesty — two distinct cases:
                     "acknowledgement, continuity checks, and information already present in dialogue. "
                     "Do not infer search intent from background goals. Reply with exactly one category."
                 )
-            raw = llm_fn(f"Need web search for: {user_input[:200]}", system,
+            dialogue_context = str(recent_dialogue or "").strip()[-3000:]
+            raw = llm_fn(
+                         f"Current user message: {user_input[:200]}\n\n"
+                         f"Recent conversation context (context only; current message controls):\n"
+                         f"{dialogue_context or '[no recent dialogue available]'}\n\n"
+                         "Decide whether external research is required, merely useful, or irrelevant.", system,
                          max_tokens=_SEARCH_CLASSIFIER_MAX_TOKENS, temperature=0.1,
                          _allow_interactive_turn=True)
             category = _record_decision(raw, reason="semantic_judge")
@@ -15391,7 +15407,7 @@ Memory honesty — two distinct cases:
         return True
 
     def _recent_dialogue_excerpt(self) -> str:
-        """Return bounded prior turns for semantic Body routing, not a keyword map."""
+        """Return bounded prior turns for semantic intent decisions."""
         manager = getattr(self._llm_stream_fn, "__self__", None)
         history = getattr(manager, "history", None)
         if not isinstance(history, list):
