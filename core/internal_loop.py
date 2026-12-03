@@ -3506,8 +3506,13 @@ class InternalThoughtLoop:
                         "curiosity_seed_present": bool(tte_ctx.world_state.get("top_curiosity_topic")),
                         "curiosity_seed_status": str(_tte_step_report.get("curiosity_seed_status", "unknown")),
                         "curiosity_seed_thread_id": str(_tte_step_report.get("curiosity_seed_thread_id", "")),
-                        "curiosity_seed_source_turn_ids": list(
-                            _tte_step_report.get("curiosity_seed_source_turn_ids", []) or []
+                        # Cycle metrics accept scalar values only. Keep the
+                        # opaque turn IDs attributable by encoding the bounded
+                        # list as a compact JSON scalar rather than silently
+                        # dropping it during receipt serialization.
+                        "curiosity_seed_source_turn_ids": json.dumps(
+                            list(_tte_step_report.get("curiosity_seed_source_turn_ids", []) or [])[-20:],
+                            separators=(",", ":"),
                         ),
                         "vision_surprise_present": bool(tte_ctx.world_state.get("vision_surprise")),
                         "goal_snapshot_authoritative": bool(

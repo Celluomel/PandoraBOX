@@ -49,6 +49,22 @@ def test_cycle_receipt_links_outputs_to_actual_consumer_inputs_without_text():
     assert receipt["stages"][0]["output_summary"] == {"kind": "mapping", "field_count": 1}
 
 
+def test_cycle_receipt_preserves_turn_id_lists_as_json_scalar_metrics():
+    loop = make_loop()
+    loop._begin_cycle_evidence(14)
+    loop._record_cycle_stage(
+        "thought_thread_engine", "completed",
+        metrics={"curiosity_seed_source_turn_ids": json.dumps(
+            ["turn-a", "turn-b"], separators=(",", ":")
+        )},
+    )
+    loop._finish_cycle_evidence("completed")
+
+    receipt = loop.cycle_evidence_snapshot()["cycles"][0]
+    encoded = receipt["stages"][0]["metrics"]["curiosity_seed_source_turn_ids"]
+    assert json.loads(encoded) == ["turn-a", "turn-b"]
+
+
 def test_failure_cycle_receipt_keeps_bounded_redacted_diagnostic():
     loop = make_loop()
     loop._begin_cycle_evidence(13)
