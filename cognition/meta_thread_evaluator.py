@@ -49,8 +49,8 @@ class ThreadAssessment:
     progress_rate:           float | None
     confidence_calibration:  float | None
     drift_score:             float | None
-    is_stalled:              bool
-    is_overclaiming:         bool
+    is_stalled:              bool | None
+    is_overclaiming:         bool | None
     quality_score:           float | None
     observation:             str     # human-readable one-liner
     directive:               str     # instruction for the LLM ("pursue X", "reconsider Y")
@@ -201,13 +201,18 @@ class MetaThreadEvaluator:
         avg_q = sum(measured) / len(measured) if measured else None
         stalls = sum(
             1 for r in recent
-            if r.dominant_assessment and r.dominant_assessment.is_stalled
+            if r.dominant_assessment and r.dominant_assessment.is_stalled is True
+        )
+        unverified_stalls = sum(
+            1 for r in recent
+            if r.dominant_assessment and r.dominant_assessment.is_stalled is None
         )
         return {
             "cycles":          self._cycle,
             "avg_quality":     round(avg_q, 3) if avg_q is not None else None,
             "quality_status":  "measured" if measured else "unverified_no_outcome_pairs",
             "recent_stalls":   stalls,
+            "recent_stalls_unverified": unverified_stalls,
             "last_directive":  self.last_directive()[:80],
         }
 
@@ -232,17 +237,17 @@ class MetaThreadEvaluator:
         successes = sum(1 for item in receipts if item.get("success") is True)
         failures = len(receipts) - successes
 
-        resolution = state.get("resolution")
+        # Match the canonical receipt written by ThoughtThreadEngine.resolve_thread:
+        # resolution is a status string and its evidence reference is a sibling
+        # field. A dict-shaped value is not produced by TTE and must not be the
+        # only accepted contract here.
+        resolution = str(state.get("resolution") or "").strip()
+        resolution_ref = str(state.get("resolution_evidence_ref") or "").strip()
         has_outcome = (
-            isinstance(resolution, dict)
-            and isinstance(resolution.get("success"), bool)
-            and bool(str(resolution.get("evidence_ref") or "").strip())
+            resolution in {"verified_success", "verified_failure"}
+            and bool(resolution_ref)
         )
-        outcome_status = (
-            "verified_success" if has_outcome and resolution.get("success") is True
-            else "verified_failure" if has_outcome
-            else "unverified"
-        )
+        outcome_status = resolution if has_outcome else "unverified"
         evidence_status = (
             "goal_outcome_receipt_present" if has_outcome
             else "action_execution_only" if receipts
@@ -292,8 +297,8 @@ class MetaThreadEvaluator:
             progress_rate=None,
             confidence_calibration=None,
             drift_score=None,
-            is_stalled=False,
-            is_overclaiming=False,
+            is_stalled=None,
+            is_overclaiming=None,
             quality_score=None,
             observation=observation,
             directive=directive,
@@ -348,7 +353,10 @@ class MetaThreadEvaluator:
                 "Commit to the dominant topic rather than spreading attention."
             )
 
-        if da and da.quality_score is not None and da.quality_score >= 0.70 and not da.is_stalled:
+        if (
+            da and da.quality_score is not None and da.quality_score >= 0.70
+            and da.is_stalled is False
+        ):
             lines.append(
                 f"[META-COGNITION] Your reasoning on '{da.topic[:30]}' is well-calibrated. "
                 "Continue building on it."

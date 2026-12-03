@@ -256,6 +256,8 @@ def test_meta_thread_receipt_links_selection_and_records_only_safe_outcome_metri
             topic="private topic",
             evidence_status="no_terminal_action_receipt",
             goal_outcome_status="unverified",
+            is_stalled=None,
+            is_overclaiming=None,
             action_receipt_count=0,
             action_success_count=0,
             action_failure_count=0,
@@ -282,6 +284,8 @@ def test_meta_thread_receipt_links_selection_and_records_only_safe_outcome_metri
     assert mte["output_ref"] == mte_ref
     assert mte["metrics"]["evidence_status"] == "goal_effect_unverified"
     assert mte["metrics"]["overall_quality_status"] == "unverified"
+    assert mte["metrics"]["stall_status"] == "unverified"
+    assert mte["metrics"]["overclaim_status"] == "unverified"
     assert "private topic" not in repr(mte)
     assert "private directive" not in repr(mte)
 

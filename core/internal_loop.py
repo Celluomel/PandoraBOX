@@ -1465,6 +1465,14 @@ class InternalThoughtLoop:
             "goal_outcome_status": str(
                 getattr(dominant, "goal_outcome_status", "unreported")
             )[:64] if dominant is not None else "not_applicable",
+            "stall_status": (
+                "unverified" if getattr(dominant, "is_stalled", None) is None
+                else "stalled" if dominant.is_stalled is True else "not_stalled"
+            ) if dominant is not None else "not_applicable",
+            "overclaim_status": (
+                "unverified" if getattr(dominant, "is_overclaiming", None) is None
+                else "overclaiming" if dominant.is_overclaiming is True else "not_overclaiming"
+            ) if dominant is not None else "not_applicable",
             "action_receipt_count": int(
                 getattr(dominant, "action_receipt_count", 0) or 0
             ) if dominant is not None else 0,

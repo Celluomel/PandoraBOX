@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from cognition.meta_thread_evaluator import MetaThreadEvaluator
+from cognition.thought_thread_engine import ThoughtThreadEngine, TTEContext
 
 
 def _thread(**overrides):
@@ -27,7 +28,8 @@ def test_scheduler_history_does_not_claim_goal_alignment_progress_or_calibration
     original_actions = list(thread.planned_actions)
     selection = SimpleNamespace(dominant=thread, secondary=[])
 
-    report = MetaThreadEvaluator().evaluate(selection, [thread])
+    evaluator = MetaThreadEvaluator()
+    report = evaluator.evaluate(selection, [thread])
     assessment = report.dominant_assessment
 
     assert assessment.goal_alignment is None
@@ -37,10 +39,11 @@ def test_scheduler_history_does_not_claim_goal_alignment_progress_or_calibration
     assert assessment.quality_score is None
     assert assessment.evidence_status == "no_terminal_action_receipt"
     assert assessment.goal_outcome_status == "unverified"
-    assert assessment.is_stalled is False
-    assert assessment.is_overclaiming is False
+    assert assessment.is_stalled is None
+    assert assessment.is_overclaiming is None
     assert report.overall_quality is None
     assert report.evidence_status == "goal_effect_unverified"
+    assert evaluator.summary()["recent_stalls_unverified"] == 1
     assert "no terminal action receipt" in assessment.directive
     assert "well-calibrated" not in report.meta_directive
     assert thread.confidence == original_confidence
@@ -69,14 +72,26 @@ def test_action_execution_receipts_are_distinguished_from_goal_effect():
     assert report.overall_quality is None
 
 
-def test_explicit_goal_outcome_requires_a_linked_evidence_reference():
-    thread = _thread(current_state={
-        "resolution": {"success": True},
-    })
-    without_ref = MetaThreadEvaluator()._assess_thread(thread, is_dominant=True)
-    thread.current_state["resolution"]["evidence_ref"] = "outcome-ref-1"
-    with_ref = MetaThreadEvaluator()._assess_thread(thread, is_dominant=True)
+def test_meta_evaluator_consumes_the_canonical_tte_resolution_receipt(tmp_path):
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+    context = TTEContext()
+    thread = engine.spawn_thread(context, {"topic": "evidence", "goal": "verify"})
+    evaluator = MetaThreadEvaluator()
 
+    engine.resolve_thread(thread, context, success=True)
+    without_ref = evaluator._assess_thread(thread, is_dominant=True)
     assert without_ref.goal_outcome_status == "unverified"
-    assert with_ref.goal_outcome_status == "verified_success"
-    assert with_ref.evidence_status == "goal_outcome_receipt_present"
+
+    engine.resolve_thread(
+        thread, context, success=True, evidence_ref="outcome-ref-1"
+    )
+    success = evaluator._assess_thread(thread, is_dominant=True)
+    assert success.goal_outcome_status == "verified_success"
+    assert success.evidence_status == "goal_outcome_receipt_present"
+
+    engine.resolve_thread(
+        thread, context, success=False, evidence_ref="outcome-ref-2"
+    )
+    failure = evaluator._assess_thread(thread, is_dominant=True)
+    assert failure.goal_outcome_status == "verified_failure"
+    assert failure.evidence_status == "goal_outcome_receipt_present"
