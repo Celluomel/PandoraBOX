@@ -413,6 +413,100 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    # Research routing is a semantic decision, and its category is necessary
+    # to audit whether a missing source should abstain or merely qualify an
+    # otherwise answerable response. Expose only finite enums and counters.
+    if value.get("type") == "research_decision_receipt":
+        category = str(value.get("category") or "none")
+        if category not in {"required", "advisory", "none"}:
+            category = "none"
+        mode = str(value.get("mode") or "unknown").casefold()
+        if mode not in {"off", "auto", "always", "unknown"}:
+            mode = "unknown"
+        reason = str(value.get("reason") or "unknown")
+        if reason not in {
+            "semantic_judge", "semantic_judge_with_search_receipts",
+            "semantic_judge_failed", "semantic_judge_unavailable",
+            "decision_path_unavailable", "disabled", "skipped_by_policy",
+            "skipped_explicit_user_opt_out", "research_disabled",
+        }:
+            reason = "unknown"
+        return {
+            "type": "research_decision_receipt",
+            "quality": "present",
+            "category": category,
+            "sources_required": bool(value.get("sources_required")) and category == "required",
+            "search_recommended": bool(value.get("search_recommended")),
+            "semantic_judge_called": bool(value.get("semantic_judge_called")),
+            "mode": mode,
+            "reason": reason,
+        }
+
+    if value.get("type") == "external_research_receipt":
+        status = str(value.get("status") or "unknown")
+        allowed_status = {
+            "results_injected", "no_results", "failed", "disabled",
+            "not_evaluated", "judge_skipped_search", "policy_skipped_search",
+            "skipped_by_policy", "skipped_explicit_user_opt_out",
+        }
+        if status not in allowed_status:
+            status = "unknown"
+        mode = str(value.get("mode") or "unknown").casefold()
+        if mode not in {"off", "auto", "always", "unknown"}:
+            mode = "unknown"
+        try:
+            source_count = max(0, min(1000, int(value.get("source_count", 0) or 0)))
+        except (TypeError, ValueError, OverflowError):
+            source_count = 0
+        try:
+            provider_count = max(0, min(100, int(value.get("provider_count", 0) or 0)))
+        except (TypeError, ValueError, OverflowError):
+            provider_count = 0
+        return {
+            "type": "external_research_receipt",
+            "quality": "present",
+            "attempted": bool(value.get("attempted")),
+            "mode": mode,
+            "status": status,
+            "source_count": source_count,
+            "provider_count": provider_count,
+        }
+
+    if value.get("type") == "external_research_context_receipt":
+        status = str(value.get("status") or "unknown")
+        if status not in {
+            "results_injected", "no_results", "failed", "disabled",
+            "not_evaluated", "judge_skipped_search", "policy_skipped_search",
+            "skipped_by_policy", "skipped_explicit_user_opt_out",
+        }:
+            status = "unknown"
+        try:
+            context_chars = max(0, min(100000, int(value.get("context_characters", 0) or 0)))
+        except (TypeError, ValueError, OverflowError):
+            context_chars = 0
+        digest = str(value.get("context_sha256") or "")
+        return {
+            "type": "external_research_context_receipt",
+            "quality": "present",
+            "status": status,
+            "attempted": bool(value.get("attempted")),
+            "context_characters": context_chars,
+            "context_sha256": digest if re.fullmatch(r"[a-f0-9]{64}", digest) else None,
+        }
+
+    if value.get("type") == "deterministic_response_selection":
+        digest = str(value.get("response_sha256") or "")
+        return {
+            "type": "deterministic_response_selection",
+            "quality": "present",
+            "source_stage": (
+                "research_unavailable_response"
+                if value.get("source_stage") == "research_unavailable_response"
+                else "unknown"
+            ),
+            "response_sha256": digest if re.fullmatch(r"[a-f0-9]{64}", digest) else None,
+        }
+
     if value.get("type") == "response_format_revision_prompt_delivery_receipt":
         user_ref = re.sub(r"[^A-Za-z0-9_.:-]", "", str(value.get("target_question_ref") or ""))[:64]
         try:

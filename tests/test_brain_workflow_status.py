@@ -12,6 +12,7 @@ from cognition.persona_bridge import (
     _prompt_assembly_dependencies,
     _research_result_grounding_instruction,
 )
+from cognition.turn_context_evidence import audit_safe_turn_summary
 
 
 class _Task:
@@ -64,6 +65,24 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         })
         self.assertIn("external_research_context", injected)
         self.assertNotIn("external_research_context", empty)
+
+    def test_research_audit_receipts_expose_only_bounded_decision_and_causal_status(self):
+        decision = audit_safe_turn_summary({
+            "type": "research_decision_receipt", "mode": "always",
+            "category": "required", "sources_required": True,
+            "search_recommended": True, "semantic_judge_called": True,
+            "reason": "semantic_judge", "private_user_text": "do not expose",
+        })
+        research = audit_safe_turn_summary({
+            "type": "external_research_receipt", "mode": "always",
+            "attempted": True, "status": "no_results", "source_count": 0,
+            "provider_count": 3, "query": "private query",
+        })
+        self.assertEqual(decision["category"], "required")
+        self.assertTrue(decision["sources_required"])
+        self.assertNotIn("private_user_text", decision)
+        self.assertEqual(research["status"], "no_results")
+        self.assertNotIn("query", research)
 
     def test_search_activity_question_uses_receipt_instead_of_searching_web_again(self):
         bridge = PersonaBridge.__new__(PersonaBridge)
