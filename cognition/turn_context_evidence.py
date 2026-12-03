@@ -413,6 +413,59 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    # The shared semantic gate carries two independent routes (action
+    # planning and abstract reasoning). Preserve only bounded enums/scores so
+    # a live audit can tell which optional module was selected without
+    # exposing the user's text or prototype prompts.
+    abstract_route = value.get("abstract_reasoning")
+    if isinstance(abstract_route, Mapping) and "route" in value:
+        route = str(value.get("route") or "unknown")
+        if route not in {"analyze", "skip"}:
+            route = "unknown"
+        status = str(value.get("status") or "unknown")
+        if status not in {
+            "semantic_action_candidate", "semantic_boundary_uncertain",
+            "semantic_non_action_or_low_evidence", "router_unavailable",
+            "empty_input", "unavailable", "unknown",
+        }:
+            status = "unknown"
+        nested_route = str(abstract_route.get("route") or "unknown")
+        if nested_route not in {"analyze", "skip"}:
+            nested_route = "unknown"
+        nested_status = str(abstract_route.get("status") or "unknown")
+        if nested_status not in {
+            "semantic_abstract_candidate", "semantic_non_abstract_or_uncertain",
+            "semantic_router_unavailable", "unknown",
+        }:
+            nested_status = "unknown"
+        receipt = {
+            "type": "goal_means_semantic_route_receipt",
+            "quality": "present",
+            "route": route,
+            "status": status,
+            "abstract_reasoning_route": nested_route,
+            "abstract_reasoning_status": nested_status,
+        }
+        for key in ("positive_similarity", "negative_similarity", "margin"):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                number = float(number)
+                if math.isfinite(number):
+                    receipt[key] = round(max(-1.0, min(1.0, number)), 4)
+        for key, source in (
+            ("abstract_positive_similarity", "positive_similarity"),
+            ("abstract_negative_similarity", "negative_similarity"),
+            ("abstract_margin", "margin"),
+        ):
+            number = abstract_route.get(source)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                number = float(number)
+                if math.isfinite(number):
+                    receipt[key] = round(max(-1.0, min(1.0, number)), 4)
+        if value.get("embedding_space") == "nomic_v1.5":
+            receipt["embedding_space"] = "nomic_v1.5"
+        return receipt
+
     # Research routing is a semantic decision, and its category is necessary
     # to audit whether a missing source should abstain or merely qualify an
     # otherwise answerable response. Expose only finite enums and counters.

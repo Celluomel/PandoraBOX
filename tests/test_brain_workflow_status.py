@@ -84,6 +84,17 @@ class BrainWorkflowStatusTests(unittest.TestCase):
             "response_sha256": "a" * 64,
             "response": "private response text",
         })
+        semantic_route = audit_safe_turn_summary({
+            "route": "skip", "status": "semantic_non_action_or_low_evidence",
+            "positive_similarity": 0.59, "negative_similarity": 0.64,
+            "margin": -0.05, "embedding_space": "nomic_v1.5",
+            "abstract_reasoning": {
+                "route": "analyze", "status": "semantic_abstract_candidate",
+                "positive_similarity": 0.71, "negative_similarity": 0.66,
+                "margin": 0.05,
+            },
+            "private_user_text": "do not expose",
+        })
         self.assertEqual(decision["category"], "required")
         self.assertTrue(decision["sources_required"])
         self.assertNotIn("private_user_text", decision)
@@ -92,6 +103,10 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         self.assertEqual(selected["source_stage"], "research_unavailable_response")
         self.assertEqual(selected["response_sha256"], "a" * 64)
         self.assertNotIn("response", selected)
+        self.assertEqual(semantic_route["route"], "skip")
+        self.assertEqual(semantic_route["abstract_reasoning_route"], "analyze")
+        self.assertEqual(semantic_route["abstract_margin"], 0.05)
+        self.assertNotIn("private_user_text", semantic_route)
 
     def test_search_activity_question_uses_receipt_instead_of_searching_web_again(self):
         bridge = PersonaBridge.__new__(PersonaBridge)
