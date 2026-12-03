@@ -7815,6 +7815,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _protected_prompt_sections = []
                 _protected_affect_prompt = ""
                 _body_protected_prompt = ""
+                _turn_research_context = (
+                    str(_research_receipt.get("source_context") or "")
+                    if isinstance(_research_receipt, dict) else ""
+                )
+                _turn_research_context_sha256 = (
+                    str(_research_receipt.get("source_context_sha256") or "")
+                    if isinstance(_research_receipt, dict) else ""
+                )
                 _body_current_observation_turn = bool(
                     _body_prompt_context.get("current_observation")
                 )
@@ -7857,18 +7865,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 if _current_focus_prompt_contract:
                     _protected_prompt_sections.append(_current_focus_prompt_contract.strip())
                 _research_candidate_contract = _research_candidate_grounding_instruction(
-                    bool(
-                        _research_receipt.get("sources_required")
-                        if isinstance(_research_receipt, dict) else False
-                    )
+                    bool(_research_receipt.get("sources_required"))
+                    if isinstance(_research_receipt, dict) else False
                 )
-                if _turn_web_context_injected and _research_candidate_contract:
+                if _turn_research_context and _research_candidate_contract:
                     # The normal prompt cap preserves the beginning and a
                     # protected tail. Keep the current source evidence and its
                     # contract together in that tail so earlier assistant
                     # claims cannot outcompete evidence trimmed from the body.
                     _protected_prompt_sections.extend((
-                        _turn_web_context_injected.strip(),
+                        _turn_research_context.strip(),
                         _research_candidate_contract,
                     ))
                 _protected_prompt_tail = "\n\n".join(_protected_prompt_sections)
@@ -7905,9 +7911,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     turn_id=_audit_turn_id,
                 )
-                if _turn_web_context_injected:
+                if _turn_research_context:
                     _research_source_context_retained = bool(
-                        _turn_web_context_injected.strip() in system_prompt
+                        _turn_research_context.strip() in system_prompt
                         and _research_candidate_contract in system_prompt
                         and _prompt_budget_receipt.get("protected_tail_preserved") is True
                     )
@@ -7925,8 +7931,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "protected_tail_preserved": bool(
                                 _prompt_budget_receipt.get("protected_tail_preserved")
                             ),
-                            "source_context_characters": len(_turn_web_context_injected),
-                            "source_context_sha256": _turn_web_context_sha256,
+                            "source_context_characters": len(_turn_research_context),
+                            "source_context_sha256": _turn_research_context_sha256,
                         },
                         consumes=(
                             "external_research_context",
@@ -8080,7 +8086,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=(
                         "turn_input", "prompt_assembly",
                         *(("external_research_prompt_delivery",)
-                          if _turn_web_context_injected else ()),
+                          if _turn_research_context else ()),
                         *( ("conversation_recall_context",)
                            if _conversation_recall_delegated else () ),
                     ),
@@ -11837,6 +11843,12 @@ Memory honesty — two distinct cases:
                     "sources_required": bool(
                         _research_decision_details.get("sources_required")
                     ),
+                    # The streaming worker assembles the final protected
+                    # source tail after this builder returns. Pass the exact
+                    # current-turn text and fingerprint through that boundary;
+                    # never reach back into builder-local variables.
+                    "source_context": str(_turn_web_context_injected or ""),
+                    "source_context_sha256": str(_turn_web_context_sha256 or ""),
                     "sources": [
                         {
                             "provider": str(source.get("provider") or source.get("source") or "unknown"),

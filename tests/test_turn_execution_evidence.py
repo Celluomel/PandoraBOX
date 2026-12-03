@@ -3858,9 +3858,11 @@ def test_research_requirement_crosses_prompt_builder_boundary_without_free_varia
     )
     names = {node.id for node in ast.walk(lifecycle) if isinstance(node, ast.Name)}
 
-    # The research decision is created in _build_prompt_and_cache and crosses
-    # the worker boundary only through the returned _research_receipt.
+    # Research context and requirement are local to the prompt builder; the
+    # worker must consume only their explicit _research_receipt handoff.
     assert "_research_decision_details" not in names
+    assert "_turn_web_context_injected" not in names
+    assert "_turn_web_context_sha256" not in names
     contract_assignment = next(
         node for node in ast.walk(lifecycle)
         if isinstance(node, ast.Assign)
@@ -3870,6 +3872,29 @@ def test_research_requirement_crosses_prompt_builder_boundary_without_free_varia
             for target in node.targets
         )
     )
-    contract_source = ast.get_source_segment(source.read_text(encoding="utf-8"), contract_assignment)
+    source_text = source.read_text(encoding="utf-8")
+    contract_source = ast.get_source_segment(source_text, contract_assignment)
     assert "_research_receipt.get(\"sources_required\")" in contract_source
+    assert '_research_receipt.get("source_context")' in ast.get_source_segment(
+        source_text,
+        next(
+            node for node in ast.walk(lifecycle)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "_turn_research_context"
+                for target in node.targets
+            )
+        ),
+    )
+
+    builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    assert any(
+        isinstance(node, ast.Constant) and node.value == "source_context"
+        for node in ast.walk(builder)
+    )
 
