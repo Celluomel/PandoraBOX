@@ -1820,6 +1820,38 @@ def test_current_cognitive_focus_routing_fields_are_preserved_without_text():
     assert "private_query" not in repr(receipt)
 
 
+def test_current_focus_progress_routing_fields_are_preserved_without_text():
+    receipt = audit_safe_turn_summary({
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": False,
+        "closed_world_report": False,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": False,
+        "current_focus_progress_evidence_query": True,
+        "current_focus_progress_evidence_status": (
+            "current_focus_progress_evidence_intent_uncertain"
+        ),
+        "current_focus_progress_positive_similarity": 0.7371,
+        "current_focus_progress_negative_similarity": 0.7809,
+        "current_focus_progress_margin": -0.0438,
+        "current_focus_progress_reason": "cross_lingual_semantic_prototype_margin",
+        "private_query": "must not be copied",
+    })
+
+    assert receipt["current_focus_progress_evidence_query"] is True
+    assert receipt["current_focus_progress_evidence_status"] == (
+        "current_focus_progress_evidence_intent_uncertain"
+    )
+    assert receipt["current_focus_progress_positive_similarity"] == 0.7371
+    assert receipt["current_focus_progress_margin"] == -0.0438
+    assert receipt["current_focus_progress_reason"] == (
+        "cross_lingual_semantic_prototype_margin"
+    )
+    assert "private_query" not in repr(receipt)
+
+
 def test_semantic_route_arbitration_receipt_is_allowlisted_and_bounded():
     receipt = audit_safe_turn_summary({
         "type": "turn_evidence_routing_receipt",

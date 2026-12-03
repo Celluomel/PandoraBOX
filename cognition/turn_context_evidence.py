@@ -1095,6 +1095,36 @@ def audit_safe_turn_summary(
             "router_unavailable", "empty_input",
         }:
             receipt["current_cognitive_focus_reason"] = current_focus_reason
+        if isinstance(value.get("current_focus_progress_evidence_query"), bool):
+            receipt["current_focus_progress_evidence_query"] = value[
+                "current_focus_progress_evidence_query"
+            ]
+        focus_progress_status = str(
+            value.get("current_focus_progress_evidence_status") or ""
+        )
+        if focus_progress_status in {
+            "current_focus_progress_evidence_intent",
+            "not_current_focus_progress_evidence_intent",
+            "current_focus_progress_evidence_intent_uncertain",
+            "router_unavailable", "empty_input", "not_checked",
+        }:
+            receipt["current_focus_progress_evidence_status"] = focus_progress_status
+        for key in (
+            "current_focus_progress_positive_similarity",
+            "current_focus_progress_negative_similarity",
+            "current_focus_progress_margin",
+        ):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+        focus_progress_reason = str(value.get("current_focus_progress_reason") or "")
+        if focus_progress_reason in {
+            "cross_lingual_semantic_prototype_margin",
+            "router_unavailable", "empty_input",
+        }:
+            receipt["current_focus_progress_reason"] = focus_progress_reason
         arbitration = value.get("semantic_route_arbitration")
         allowed_routes = {
             "current_cognitive_focus", "affect_self_evidence",
