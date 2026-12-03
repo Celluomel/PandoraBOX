@@ -662,6 +662,17 @@ def _prompt_source_provenance(stages: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _required_research_preempts_prompt_source_route(
+    research_receipt: Any,
+) -> bool:
+    """Whether this turn's required live research owns answer routing."""
+    return bool(
+        isinstance(research_receipt, dict)
+        and research_receipt.get("attempted") is True
+        and research_receipt.get("sources_required") is True
+    )
+
+
 def _render_prompt_source_provenance(provenance: dict[str, Any]) -> str:
     """Render the exact per-turn source ledger as a compact model instruction."""
     sources = provenance.get("sources") if isinstance(provenance, dict) else None
@@ -1536,8 +1547,6 @@ class PersonaBridge:
         self._llm_stream_fn   = external_llm_stream_fn
         self._last_emo_dict: dict = {}
         self._last_cond_dict: dict = {}
-        self._last_web_sources: list[dict] = []
-        self._last_research_trace: dict[str, Any] = {}
         self._research_receipt_lock = threading.RLock()
         self._research_receipts: dict[str, list[dict[str, Any]]] = {}
         self._organism        = None   # CognitiveOrganism — wired after _init_lumina
@@ -6043,8 +6052,12 @@ class PersonaBridge:
                 "operator. Treat its statements as peer input, assess them critically, and "
                 "do not claim that any external or physical action occurred."
             )
-        if self._last_web_sources:
-            yield {"type": "web_sources", "sources": self._last_web_sources}
+        _turn_source_events = (
+            _research_receipt.get("source_events", [])
+            if isinstance(_research_receipt, dict) else []
+        )
+        if _turn_source_events:
+            yield {"type": "web_sources", "sources": _turn_source_events}
         self._last_emo_dict  = emo_dict
         self._last_cond_dict = cond_dict
         _factual_self_report = (
@@ -6661,7 +6674,31 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("named_profile_facts_snapshot", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
-        if _prompt_source_provenance_query:
+        _required_research_current_turn = _required_research_preempts_prompt_source_route(
+            _research_receipt
+        )
+        if _prompt_source_provenance_query and _required_research_current_turn:
+            # The source-provenance projection is only authoritative for
+            # questions about prior prompt delivery. If this same turn's
+            # semantic evidence contract says current sources are required,
+            # yielding to that request preserves the latest user intent and
+            # lets either retrieved evidence or the existing abstention path
+            # determine the answer.
+            self._record_turn_stage(
+                "prompt_source_route_arbitration",
+                "yielded_to_required_research",
+                "Current-turn required research takes precedence over a competing prompt-provenance projection.",
+                output={
+                    "type": "prompt_source_route_arbitration_receipt",
+                    "selected_route": "required_research",
+                    "suppressed_route": "prompt_source_provenance",
+                    "research_status": str(_research_receipt.get("status") or "unknown"),
+                    "source_count": len(_research_receipt.get("sources") or []),
+                },
+                consumes=("research_decision", "external_research", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
+        elif _prompt_source_provenance_query:
             _source_stages = self._last_turn_trace.get("stages", {})
             _source_provenance_for_answer = _prompt_source_provenance(_source_stages)
             _source_recalled_message = (
@@ -7367,7 +7404,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 or _quantitative_analysis is not None
                 or _goal_means_analysis is not None
                 or bool(getattr(self, "_pending_vision_context", None))
-                or self._last_web_sources
+                or bool(
+                    _research_receipt.get("sources")
+                    if isinstance(_research_receipt, dict) else False
+                )
             )
             _fast_enabled = bool(getattr(_fast_cfg, "FAST_ROUND_ENABLED", False))
             _fast_model = str(getattr(_fast_cfg, "FAST_ROUND_MODEL", "") or "").strip()
@@ -9501,8 +9541,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         # Set the fail-closed default before any prompt assembly can raise.
         # The recovery block below also inspects this local.
         _architecture_query = bool(architecture_context_query)
-        self._last_web_sources = []
-        self._last_research_trace = {}
+        # Research results are scoped to this prompt build. Storing them on
+        # PersonaBridge lets concurrent chat turns overwrite one another's
+        # sources and status before response/event receipts are emitted.
+        _turn_web_sources: list[dict[str, Any]] = []
+        _turn_research_trace: dict[str, Any] = {}
         with self._research_receipt_lock:
             _prior_research_receipts = [
                 dict(item) for item in self._research_receipts.get(str(user_id), [])
@@ -11309,7 +11352,10 @@ Memory honesty — two distinct cases:
                 _research_decision_recorded = True
                 if _do_search:
                     _web_search_attempted = True
-                    web_section = self._quick_web_search(user_input)
+                    _research_result = self._quick_web_search(user_input)
+                    web_section = str(_research_result.get("context") or "")
+                    _turn_web_sources = list(_research_result.get("sources") or [])
+                    _turn_research_trace = dict(_research_result.get("trace") or {})
                     if web_section:
                         _web_search_status = "results_injected"
                         web_char_cap = int(ctx_limit * 3.5 * 0.15)
@@ -11322,7 +11368,7 @@ Memory honesty — two distinct cases:
                     else:
                         _web_search_status = (
                             "failed"
-                            if self._last_research_trace.get("status") == "failed"
+                            if _turn_research_trace.get("status") == "failed"
                             else "no_results"
                         )
                 elif _search_skip_status:
@@ -11352,7 +11398,10 @@ Memory honesty — two distinct cases:
                     consumes=("turn_input",),
                     turn_id=audit_turn_id,
                 )
-            _research_source_count = len(self._last_web_sources)
+            _research_source_count = sum(
+                source.get("status") in {"snippet", "fetched"}
+                for source in _turn_web_sources
+            )
             self._record_turn_stage(
                 "external_research", _web_search_status,
                 output={
@@ -11362,7 +11411,7 @@ Memory honesty — two distinct cases:
                     "status": _web_search_status,
                     "source_count": _research_source_count,
                     "provider_count": len(
-                        (self._last_research_trace or {}).get("providers_attempted", [])
+                        (_turn_research_trace or {}).get("providers_attempted", [])
                     ),
                 },
                 consumes=("research_decision",),
@@ -11375,14 +11424,14 @@ Memory honesty — two distinct cases:
                     "query": str(user_input or "")[:240],
                     "mode": _web_search_mode,
                     "status": _web_search_status,
-                    "trace": dict(self._last_research_trace),
+                    "trace": dict(_turn_research_trace),
                     "sources": [
                         {
                             "provider": str(source.get("provider") or source.get("source") or "unknown"),
                             "title": str(source.get("title") or "")[:180],
                             "url": str(source.get("url") or "")[:500],
                         }
-                        for source in self._last_web_sources[:8]
+                        for source in _turn_web_sources[:8]
                     ],
                 }
                 with self._research_receipt_lock:
@@ -11698,9 +11747,21 @@ Memory honesty — two distinct cases:
                             "title": str(source.get("title") or "")[:180],
                             "url": str(source.get("url") or "")[:500],
                         }
-                        for source in self._last_web_sources[:8]
+                        for source in _turn_web_sources[:8]
                         if source.get("status") in {"snippet", "fetched"}
                     ],
+                    "source_events": [
+                        {
+                            "url": str(source.get("url") or "")[:500],
+                            "title": str(source.get("title") or "")[:180],
+                            "provider": str(source.get("provider") or source.get("source") or "unknown")[:80],
+                            "kind": str(source.get("kind") or "search_result")[:40],
+                            "status": str(source.get("status") or "unknown")[:32],
+                            "detail": str(source.get("detail") or "")[:240],
+                        }
+                        for source in _turn_web_sources[:8]
+                    ],
+                    "trace": dict(_turn_research_trace),
                 },
                 _affect_review_evidence,
                 {
@@ -15450,58 +15511,69 @@ Memory honesty — two distinct cases:
             for item in turns[-6:]
         )[-3000:]
 
-    def _quick_web_search(self, user_input: str) -> str:
+    def _quick_web_search(self, user_input: str) -> dict[str, Any]:
+        """Return this turn's research context, sources, and provider trace together.
+
+        Keeping these values local prevents overlapping turns from sharing the
+        old mutable ``_last_web_sources`` and ``_last_research_trace`` fields.
+        """
+        sources: list[dict[str, Any]] = []
+        trace: dict[str, Any] = {}
         try:
             from cognition.research_mcp.web_agent import _CFG
             from cognition.research_mcp.search_providers import get_results
             from cognition.research_mcp.web_agent import _sync_fetch
             urls = re.findall(r"https?://[^\s<>()]+", user_input)
             if urls:
-                self._last_research_trace = {
+                trace = {
                     "providers_attempted": ["direct_url"],
                     "feeds_attempted": [],
                     "direct_urls": [],
                     "started_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
                 }
                 lines = ["━━ DIRECT WEB PAGE ━━", "Use the fetched page as factual grounding. Cite naturally."]
-                for url in dict.fromkeys(urls)[:3]:
+                for url in list(dict.fromkeys(urls))[:3]:
                     url = url.rstrip(".,;:!?)]}")
                     title, content, error = _sync_fetch(url)
                     direct_attempt = {
                         "url": url,
                         "status": "failed" if error or not content.strip() else "fetched",
                     }
-                    self._last_research_trace["direct_urls"].append(direct_attempt)
+                    trace["direct_urls"].append(direct_attempt)
                     if error or not content.strip():
-                        self._last_web_sources.append({
+                        sources.append({
                             "url": url, "title": title or url, "kind": "fetch_failed",
-                        "provider": "direct_url", "status": "failed",
-                        "detail": str(error or "empty page")[:180],
+                            "provider": "direct_url", "status": "failed",
+                            "detail": str(error or "empty page")[:180],
                         })
                         continue
-                    self._last_web_sources.append({
+                    sources.append({
                         "url": url, "title": title or url, "kind": "page",
                         "provider": "direct_url", "status": "fetched",
                         "detail": "Page content fetched for this turn",
                     })
                     lines.append(f"[PAGE] {title or url}\n{content.strip()[:5000]}")
                 if len(lines) > 2:
-                    self._last_research_trace["completed_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
-                    logger.info("🔍 Direct web page fetch: %d URL(s)", len(self._last_web_sources))
-                    return "\n".join(lines)
-                self._last_research_trace["completed_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
-                return ""
+                    trace["completed_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+                    trace["status"] = "results_injected"
+                    logger.info("🔍 Direct web page fetch: %d URL(s)", len(sources))
+                    return {"context": "\n".join(lines), "sources": sources, "trace": trace}
+                trace["completed_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
+                trace["status"] = "failed" if any(
+                    source.get("status") == "failed" for source in sources
+                ) else "no_results"
+                return {"context": "", "sources": sources, "trace": trace}
 
             logger.info(f"🔍 Web search triggered for: '{user_input[:60]}' | backend={_CFG.backend!r} brave={'yes' if _CFG.brave_key else 'no'} rss={_CFG.use_rss}")
             results = get_results(user_input, cfg=_CFG, num=3)
             try:
                 from cognition.research_mcp.search_providers import get_last_search_trace
-                self._last_research_trace = get_last_search_trace()
+                trace = get_last_search_trace()
             except Exception:
-                self._last_research_trace = {}
+                trace = {}
             if not results:
                 logger.info("🔍 Web search: no results returned")
-                return ""
+                return {"context": "", "sources": [], "trace": trace}
             lines = [
                 "━━ LIVE WEB SEARCH CANDIDATES ━━",
                 "These are relevance-ranked external snippets, not verified facts. "
@@ -15513,7 +15585,7 @@ Memory honesty — two distinct cases:
             for i, r in enumerate(results, 1):
                 snippet = (r.get("content") or r.get("snippet") or "").strip()[:300]
                 if snippet:
-                    self._last_web_sources.append({
+                    sources.append({
                         "url": r.get("url", ""), "title": r.get("title", ""),
                         "provider": r.get("source", "unknown"),
                         "kind": "search_result", "status": "snippet",
@@ -15530,17 +15602,21 @@ Memory honesty — two distinct cases:
                         f"{r.get('title','').strip()}\n{snippet}"
                     )
             logger.info(f"🔍 Web search: {len(results)} results via {[r.get('source','?') for r in results]}")
-            return "\n".join(lines) if len(lines) > 2 else ""
+            return {
+                "context": "\n".join(lines) if len(lines) > 2 else "",
+                "sources": sources,
+                "trace": trace,
+            }
         except Exception as e:
             logger.warning(f"_quick_web_search failed: {e}")
-            self._last_research_trace = {
+            trace = {
                 "status": "failed",
                 "error_type": type(e).__name__,
                 "providers_attempted": [],
                 "feeds_attempted": [],
                 "completed_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
             }
-            return ""
+            return {"context": "", "sources": sources, "trace": trace}
 
     def should_extend_answer(self, user_input: str) -> bool:
         """RAC check: should this query trigger Mode 2 (Extended Answer)?"""

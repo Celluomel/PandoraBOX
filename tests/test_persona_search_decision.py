@@ -1,4 +1,12 @@
-from cognition.persona_bridge import PersonaBridge
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+from unittest.mock import patch
+
+from cognition.research_mcp import search_providers, web_agent
+from cognition.persona_bridge import (
+    PersonaBridge,
+    _required_research_preempts_prompt_source_route,
+)
 
 
 def _bridge(classifier):
@@ -182,3 +190,60 @@ def test_explicit_per_turn_search_opt_out_overrides_always_mode_instruction():
     assert opt_out("Sans recherche en ligne, réponds avec les faits connus.") is True
     assert opt_out("Use web search to find current papers.") is False
     assert opt_out("What is the next unverified audit step?") is False
+
+
+def test_required_current_research_preempts_competing_prompt_provenance_route():
+    assert _required_research_preempts_prompt_source_route({
+        "attempted": True, "sources_required": True, "source_count": 4,
+    }) is True
+    assert _required_research_preempts_prompt_source_route({
+        "attempted": True, "sources_required": False,
+    }) is False
+    assert _required_research_preempts_prompt_source_route({
+        "attempted": False, "sources_required": True,
+    }) is False
+    assert _required_research_preempts_prompt_source_route(None) is False
+
+
+def test_overlapping_research_turns_keep_sources_and_trace_scoped_to_query():
+    bridge = object.__new__(PersonaBridge)
+    barrier = Barrier(2)
+
+    def search(query, cfg=None, num=5):
+        barrier.wait(timeout=5)
+        search_providers._SEARCH_TRACE.set({
+            "query": query,
+            "providers_attempted": [f"provider:{query}"],
+        })
+        return [{
+            "title": f"title:{query}",
+            "url": f"https://example.test/{query}",
+            "content": f"unique evidence for {query}",
+            "snippet": f"unique evidence for {query}",
+            "source": f"provider:{query}",
+        }]
+
+    with patch.object(search_providers, "get_results", side_effect=search):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = {
+                query: pool.submit(bridge._quick_web_search, query)
+                for query in ("arxiv", "nasa")
+            }
+            results = {query: future.result(timeout=10) for query, future in futures.items()}
+
+    for query, result in results.items():
+        assert query in result["context"]
+        assert result["sources"][0]["url"].endswith(f"/{query}")
+        assert result["trace"]["query"] == query
+        assert result["trace"]["providers_attempted"] == [f"provider:{query}"]
+        assert all(other not in result["context"] for other in ({"arxiv", "nasa"} - {query}))
+
+
+def test_failed_direct_page_fetch_is_not_reported_as_empty_search():
+    bridge = object.__new__(PersonaBridge)
+    with patch.object(web_agent, "_sync_fetch", return_value=("Example", "", "offline")):
+        result = bridge._quick_web_search("https://example.test/source")
+
+    assert result["context"] == ""
+    assert result["trace"]["status"] == "failed"
+    assert result["sources"][0]["status"] == "failed"

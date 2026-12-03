@@ -108,6 +108,22 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         self.assertEqual(semantic_route["abstract_margin"], 0.05)
         self.assertNotIn("private_user_text", semantic_route)
 
+    def test_prompt_source_route_arbitration_receipt_is_bounded(self):
+        receipt = audit_safe_turn_summary({
+            "type": "prompt_source_route_arbitration_receipt",
+            "selected_route": "required_research",
+            "suppressed_route": "prompt_source_provenance",
+            "research_status": "results_injected",
+            "source_count": 4,
+            "private_query": "do not serialize",
+        })
+
+        self.assertEqual(receipt["selected_route"], "required_research")
+        self.assertEqual(receipt["suppressed_route"], "prompt_source_provenance")
+        self.assertEqual(receipt["research_status"], "results_injected")
+        self.assertEqual(receipt["source_count"], 4)
+        self.assertNotIn("private_query", receipt)
+
     def test_search_activity_question_uses_receipt_instead_of_searching_web_again(self):
         bridge = PersonaBridge.__new__(PersonaBridge)
         captured = {}

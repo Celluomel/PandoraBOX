@@ -525,6 +525,29 @@ def audit_safe_turn_summary(
             "provider_count": provider_count,
         }
 
+    if value.get("type") == "prompt_source_route_arbitration_receipt":
+        selected = str(value.get("selected_route") or "unknown")
+        suppressed = str(value.get("suppressed_route") or "unknown")
+        if selected not in {"required_research", "unknown"}:
+            selected = "unknown"
+        if suppressed not in {"prompt_source_provenance", "unknown"}:
+            suppressed = "unknown"
+        research_status = str(value.get("research_status") or "unknown")
+        if research_status not in {"results_injected", "no_results", "failed", "unknown"}:
+            research_status = "unknown"
+        try:
+            source_count = max(0, min(1000, int(value.get("source_count", 0) or 0)))
+        except (TypeError, ValueError, OverflowError):
+            source_count = 0
+        return {
+            "type": "prompt_source_route_arbitration_receipt",
+            "quality": "present",
+            "selected_route": selected,
+            "suppressed_route": suppressed,
+            "research_status": research_status,
+            "source_count": source_count,
+        }
+
     if value.get("type") == "external_research_context_receipt":
         status = str(value.get("status") or "unknown")
         if status not in {
