@@ -3504,6 +3504,11 @@ class InternalThoughtLoop:
                             _tte_step_report.get("active_goal_seed_count", 0) or 0
                         ),
                         "curiosity_seed_present": bool(tte_ctx.world_state.get("top_curiosity_topic")),
+                        "curiosity_seed_status": str(_tte_step_report.get("curiosity_seed_status", "unknown")),
+                        "curiosity_seed_thread_id": str(_tte_step_report.get("curiosity_seed_thread_id", "")),
+                        "curiosity_seed_source_turn_ids": list(
+                            _tte_step_report.get("curiosity_seed_source_turn_ids", []) or []
+                        ),
                         "vision_surprise_present": bool(tte_ctx.world_state.get("vision_surprise")),
                         "goal_snapshot_authoritative": bool(
                             _tte_step_report.get("goal_snapshot_authoritative", False)

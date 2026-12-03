@@ -347,10 +347,15 @@ class CuriosityEngine:
 
     def top_topic(self, exclude_recently_researched_hours: float = 6.0) -> Optional[str]:
         """Return the highest-curiosity topic not recently researched."""
+        candidate = self.top_topic_candidate(exclude_recently_researched_hours)
+        return str(candidate["topic"]) if candidate else None
+
+    def top_topic_candidate(self, exclude_recently_researched_hours: float = 6.0) -> Optional[Dict[str, Any]]:
+        """Return the selected topic and its accumulated source lineage."""
         now = time.time()
         with self._lock:
             candidates = [
-                (node.curiosity, node.topic)
+                (node.curiosity, node.topic, node)
                 for node in self._topics.values()
                 if node.curiosity >= RESEARCH_THRESHOLD
                 and (
@@ -361,7 +366,16 @@ class CuriosityEngine:
             if not candidates:
                 return None
             candidates.sort(reverse=True)
-            return candidates[0][1]
+            node = candidates[0][2]
+            return {
+                "topic": node.topic,
+                "curiosity": float(node.curiosity),
+                "source": str(node.source or ""),
+                "source_turn_ids": list(node.source_turn_ids),
+                "source_history": list(node.source_history),
+                "source_history_complete": bool(node.source_history_complete),
+                "last_stimulated": float(node.last_stimulated or 0.0),
+            }
 
     def wants_to_ask(self) -> bool:
         """True if curiosity is high enough to generate a spontaneous question."""

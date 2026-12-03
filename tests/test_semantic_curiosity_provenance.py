@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 
 from cognition.curiosity_engine import CuriosityEngine
 from cognition.semantic_extractor import SemanticExtractor
+from cognition.thought_thread_engine import ThoughtThreadEngine
 from core.orchestrator.execution_layer import ExecutionLayer
 
 
@@ -106,6 +107,53 @@ def test_user_semantic_curiosity_uses_grounding_not_word_filter(tmp_path: Path):
     topic_filter.assert_not_called()
     saved = json.loads((tmp_path / "curiosity.json").read_text(encoding="utf-8"))
     assert saved["topics"]["robot locomotion"]["source_turn_ids"] == ["turn-semantic-2"]
+
+
+def test_curiosity_candidate_exposes_semantic_source_lineage(tmp_path: Path):
+    engine = CuriosityEngine(str(tmp_path / "curiosity.json"))
+    engine.stimulate(
+        "emotion", amount=0.8, source="user_semantic",
+        source_turn_id="turn-emotion-9",
+    )
+
+    candidate = engine.top_topic_candidate()
+
+    assert candidate is not None
+    assert candidate["topic"] == "emotion"
+    assert candidate["source"] == "user_semantic"
+    assert candidate["source_turn_ids"] == ["turn-emotion-9"]
+    assert candidate["source_history"] == ["user_semantic"]
+    assert candidate["source_history_complete"] is True
+
+
+def test_grounded_user_turn_reaches_tte_with_same_turn_receipt(tmp_path: Path):
+    curiosity = CuriosityEngine(str(tmp_path / "curiosity.json"))
+    extractor = SemanticExtractor(
+        _Memory(),
+        llm_fn=lambda _prompt: json.dumps({
+            "turn_kind": "topic",
+            "concepts": [{"name": "emotion", "evidence": "emotion"}],
+            "relations": [],
+            "dominant_topic": "emotion",
+            "cognitive_load": 0.2,
+        }),
+        organism=SimpleNamespace(curiosity=curiosity),
+    )
+    with patch("core.state.state", SimpleNamespace(acc=None)):
+        first = extractor._extract("emotion", "acknowledged", None, None, "user_topic", "turn-emotion-a")
+        second = extractor._extract("emotion", "acknowledged", None, None, "user_topic", "turn-emotion-b")
+
+    assert first["curiosity_status"] == second["curiosity_status"] == "stimulated"
+    context = ThoughtThreadEngine.collect_context(SimpleNamespace(curiosity=curiosity))
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+    active = engine.step(context)
+
+    thread = next(item for item in active if item.topic == "emotion")
+    assert thread.current_state["curiosity_evidence"]["source_turn_ids"] == [
+        "turn-emotion-a", "turn-emotion-b",
+    ]
+    assert engine.last_step_report["curiosity_seed_status"] == "spawned"
+    assert engine.last_step_report["curiosity_seed_thread_id"] == thread.id
 
 
 def test_internal_curiosity_stimulation_does_not_replace_user_source_turn(tmp_path: Path):

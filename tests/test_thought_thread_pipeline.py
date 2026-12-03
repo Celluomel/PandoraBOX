@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import time
 import json
 
 from cognition.cognitive_dissonance_engine import (
@@ -13,6 +14,118 @@ from cognition.thought_thread_engine import TTEContext, ThoughtThreadEngine, Tho
 from cognition.thread_lifecycle_manager import ThreadLifecycleManager
 from core.data.access import DataAccess
 from core.data.schemas import normalize_thread
+
+
+def test_tte_keeps_short_grounded_curiosity_and_turn_lineage(tmp_path):
+    class Curiosity:
+        _global = 0.8
+
+        def top_topic_candidate(self):
+            return {
+                "topic": "emotion",
+                "curiosity": 0.9,
+                "source": "user_semantic",
+                "source_turn_ids": ["turn-emotion-17"],
+                "source_history": ["user_semantic"],
+                "source_history_complete": True,
+            }
+
+    organism = SimpleNamespace(curiosity=Curiosity())
+    context = ThoughtThreadEngine.collect_context(organism)
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+
+    active = engine.step(context)
+
+    matching = [thread for thread in active if thread.topic == "emotion"]
+    assert len(matching) == 1
+    thread = matching[0]
+    assert thread.current_state["curiosity_evidence"] == {
+        "latest_source": "user_semantic",
+        "source_turn_ids": ["turn-emotion-17"],
+        "source_history": ["user_semantic"],
+        "source_history_complete": True,
+        "selected_at": thread.current_state["curiosity_evidence"]["selected_at"],
+    }
+    assert engine.last_step_report["curiosity_seed_status"] == "spawned"
+    assert engine.last_step_report["curiosity_seed_thread_id"] == thread.id
+    assert engine.last_step_report["curiosity_seed_source_turn_ids"] == ["turn-emotion-17"]
+
+
+def test_tte_merges_new_turn_lineage_when_reusing_curiosity_thread(tmp_path):
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+    first_context = TTEContext(
+        curiosity_level=0.8,
+        world_state={"top_curiosity_candidate": {
+            "topic": "emotion", "source": "user_semantic",
+            "source_turn_ids": ["turn-1"], "source_history": ["user_semantic"],
+            "source_history_complete": True,
+        }},
+    )
+    first = engine.step(first_context)
+    thread = next(item for item in first if item.topic == "emotion")
+
+    second_context = TTEContext(
+        curiosity_level=0.8,
+        world_state={"top_curiosity_candidate": {
+            "topic": "emotion", "source": "user_semantic",
+            "source_turn_ids": ["turn-2"], "source_history": ["user_semantic"],
+            "source_history_complete": True,
+        }},
+    )
+    engine.step(second_context)
+
+    evidence = thread.current_state["curiosity_evidence"]
+    assert evidence["source_turn_ids"] == ["turn-1", "turn-2"]
+    assert evidence["source_history_complete"] is True
+    assert engine.last_step_report["curiosity_seed_status"] == "existing_thread_reused"
+    assert engine.last_step_report["curiosity_seed_thread_id"] == thread.id
+
+
+def test_tte_reactivates_deferred_curiosity_only_for_new_source_evidence(tmp_path):
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+    seed_context = TTEContext(curiosity_level=0.8)
+    deferred = []
+    for index in range(3):
+        thread = engine.spawn_thread(seed_context, {
+            "topic": "emotion",
+            "source": "curiosity",
+            "current_state": {"curiosity_evidence": {
+                "source_turn_ids": ["turn-old"],
+                "source_history": ["user_semantic"],
+                "source_history_complete": True,
+            }},
+        })
+        thread.status = ThoughtThreadStatus.DEFERRED
+        deferred.append(thread)
+
+    new_evidence = TTEContext(
+        curiosity_level=0.8,
+        world_state={"top_curiosity_candidate": {
+            "topic": "emotion", "source": "user_semantic",
+            "source_turn_ids": ["turn-new"], "source_history": ["user_semantic"],
+            "source_history_complete": True, "last_stimulated": time.time(),
+        }},
+    )
+    active = engine.step(new_evidence)
+
+    assert [thread.id for thread in active] == [deferred[-1].id]
+    assert deferred[-1].current_state["curiosity_evidence"]["source_turn_ids"] == [
+        "turn-old", "turn-new",
+    ]
+    assert engine.last_step_report["curiosity_seed_status"] == "reactivated_with_new_source_evidence"
+
+    deferred[-1].status = ThoughtThreadStatus.DEFERRED
+    no_new_evidence = TTEContext(
+        curiosity_level=0.8,
+        world_state={"top_curiosity_candidate": {
+            "topic": "emotion", "source": "user_semantic",
+            "source_turn_ids": ["turn-old"], "source_history": ["user_semantic"],
+            "source_history_complete": True,
+            "last_stimulated": deferred[-1].created_at - 10,
+        }},
+    )
+    assert engine.step(no_new_evidence) == []
+    assert engine.last_step_report["curiosity_seed_status"] == "deferred_without_new_source_evidence"
 
 
 def test_tte_reads_admitted_active_goals_and_creates_one_provenance_linked_thread(tmp_path):
@@ -192,6 +305,10 @@ def test_tte_defers_goal_threads_missing_from_authoritative_active_snapshot(tmp_
         "active_goal_seed_count": 1,
         "active_goal_thread_count": 1,
         "stale_goal_threads_deferred": 1,
+        "curiosity_seed_status": "below_activation_threshold",
+        "curiosity_seed_thread_id": "",
+        "curiosity_seed_source_turn_ids": [],
+        "curiosity_candidate_topic": "",
     }
 
     restored = ThoughtThreadEngine(str(store))

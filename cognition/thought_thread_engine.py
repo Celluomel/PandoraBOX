@@ -146,6 +146,9 @@ class ThoughtThreadEngine:
             "active_goal_seed_count": 0,
             "active_goal_thread_count": 0,
             "stale_goal_threads_deferred": 0,
+            "curiosity_seed_status": "not_run",
+            "curiosity_seed_thread_id": "",
+            "curiosity_seed_source_turn_ids": [],
         }
         self._load_pending_action_receipts()
         self._load()
@@ -204,6 +207,9 @@ class ThoughtThreadEngine:
                         # Two persistent goals may share a topic; their IDs
                         # remain distinct thread sources.
                         continue
+                    self._merge_curiosity_evidence(
+                        t, seed.get("current_state", {}).get("curiosity_evidence")
+                    )
                     logger.debug(f"[TTE] Reused existing thread without changing evidence state: {topic!r}")
                     return t
 
@@ -240,6 +246,30 @@ class ThoughtThreadEngine:
             self._save()
             logger.debug(f"[TTE] Spawned thread {thread.id[:8]}: {topic!r} from {thread.source}")
             return thread
+
+    @staticmethod
+    def _merge_curiosity_evidence(thread: ThoughtThread, evidence: Any) -> None:
+        """Merge lineage without replacing prior source-turn evidence."""
+        if not isinstance(evidence, dict):
+            return
+        previous = thread.current_state.get("curiosity_evidence", {})
+        previous = previous if isinstance(previous, dict) else {}
+        merged = dict(previous)
+        for key in ("source_turn_ids", "source_history"):
+            values = list(previous.get(key, []) or [])
+            for value in evidence.get(key, []) or []:
+                value = str(value or "").strip()
+                if value and value not in values:
+                    values.append(value)
+            merged[key] = values[-20:]
+        merged["source_history_complete"] = bool(
+            previous.get("source_history_complete", True)
+            and evidence.get("source_history_complete", False)
+        )
+        merged["latest_source"] = str(
+            evidence.get("latest_source") or previous.get("latest_source") or ""
+        )
+        thread.current_state["curiosity_evidence"] = merged
 
     def advance_thread(self, thread: ThoughtThread, ctx: TTEContext) -> ThoughtThread:
         """
@@ -571,9 +601,25 @@ class ThoughtThreadEngine:
         # Gemini insight: goal spawning should be weighted by drive alignment
         # AND tension relief, not just curiosity level. High-pressure topics
         # score higher and take priority.
-        if energy > 20.0 and ctx.curiosity_level > 0.3:
-            curiosity_topic = ctx.world_state.get("top_curiosity_topic")
-            if curiosity_topic:
+        curiosity_candidate = ctx.world_state.get("top_curiosity_candidate")
+        if not isinstance(curiosity_candidate, dict):
+            legacy_topic = ctx.world_state.get("top_curiosity_topic")
+            curiosity_candidate = {"topic": legacy_topic} if legacy_topic else None
+        curiosity_seed_status = "no_candidate"
+        curiosity_seed_thread_id = ""
+        curiosity_seed_source_turn_ids: List[str] = []
+        if energy <= 20.0 or ctx.curiosity_level <= 0.3:
+            curiosity_seed_status = "below_activation_threshold"
+        elif curiosity_candidate:
+            curiosity_topic = str(curiosity_candidate.get("topic") or "").strip()
+            curiosity_seed_source_turn_ids = [
+                str(value).strip()
+                for value in curiosity_candidate.get("source_turn_ids", []) or []
+                if str(value).strip()
+            ][-20:]
+            if not curiosity_topic:
+                curiosity_seed_status = "candidate_missing_topic"
+            else:
                 # Goal Fitness = drive_alignment * 0.5 + tension_relief * 0.5
                 # drive_alignment: curiosity level (how much organism wants this)
                 # tension_relief: how much spawning this thread reduces dominant pressure
@@ -582,28 +628,57 @@ class ThoughtThreadEngine:
                 goal_fitness      = (ctx.curiosity_level * 0.5) + (tension_relief * 0.5)
 
                 # Only spawn if fitness clears threshold — prevents low-value spam
-                if goal_fitness > 0.35:
-                    # Guard: reject noise topics before spawning a thread.
-                    # Topics like "statement", "question", "verbe" survive
-                    # curiosity_engine's IDF filter (low df in small corpora)
-                    # but produce deferred threads that never resolve.
-                    _topic_ok = True
-                    if len(curiosity_topic) < 4:
-                        _topic_ok = False  # too short to be meaningful
-                    elif curiosity_topic in {
-                        "statement", "question", "answer", "exploration",
-                        "uncertainty", "verbe", "verb", "noun", "word",
-                        "thing", "something", "nothing", "feeling",
-                        "emotion", "thought", "response", "sentence",
-                        "continue", "continue...", "conversation",
-                    }:
-                        _topic_ok = False  # grammatical noise
-                    elif len([t for t in self._threads.values()
-                              if t.topic == curiosity_topic
-                              and t.status.value == "deferred"]) >= 3:
-                        _topic_ok = False  # deferred 3+ times — give up
-                    if _topic_ok:
-                        self.spawn_thread(ctx, {
+                if goal_fitness <= 0.35:
+                    curiosity_seed_status = "below_goal_fitness_threshold"
+                else:
+                    current_state = {"goal_priority": goal_fitness}
+                    current_state["curiosity_evidence"] = {
+                        "latest_source": str(curiosity_candidate.get("source") or ""),
+                        "source_turn_ids": curiosity_seed_source_turn_ids,
+                        "source_history": list(curiosity_candidate.get("source_history", []) or [])[-20:],
+                        "source_history_complete": bool(curiosity_candidate.get("source_history_complete", False)),
+                        "selected_at": time.time(),
+                    }
+                    deferred_threads = [
+                        candidate for candidate in self._threads.values()
+                        if candidate.topic == curiosity_topic
+                        and candidate.source == "curiosity"
+                        and candidate.status is ThoughtThreadStatus.DEFERRED
+                    ]
+                    thread = None
+                    if len(deferred_threads) >= 3:
+                        prior = max(deferred_threads, key=lambda item: item.last_advanced)
+                        prior_evidence = prior.current_state.get("curiosity_evidence", {})
+                        prior_evidence = prior_evidence if isinstance(prior_evidence, dict) else {}
+                        prior_turn_ids = set(prior_evidence.get("source_turn_ids", []) or [])
+                        has_new_turn = any(
+                            turn_id not in prior_turn_ids
+                            for turn_id in curiosity_seed_source_turn_ids
+                        )
+                        try:
+                            has_new_stimulation = float(
+                                curiosity_candidate.get("last_stimulated", 0.0) or 0.0
+                            ) > float(prior.created_at or 0.0)
+                        except (TypeError, ValueError):
+                            has_new_stimulation = False
+                        if has_new_turn or has_new_stimulation:
+                            thread = prior
+                            with self._lock:
+                                thread.status = ThoughtThreadStatus.ACTIVE
+                                thread.goal = f"explore and understand: {curiosity_topic}"
+                                thread.curiosity = ctx.curiosity_level
+                                thread.current_state["goal_priority"] = goal_fitness
+                                self._merge_curiosity_evidence(
+                                    thread, current_state["curiosity_evidence"]
+                                )
+                                thread.last_advanced = time.time()
+                                self._save()
+                            curiosity_seed_status = "reactivated_with_new_source_evidence"
+                        else:
+                            curiosity_seed_status = "deferred_without_new_source_evidence"
+                    else:
+                        existing_ids = {item.id for item in self._threads.values()}
+                        thread = self.spawn_thread(ctx, {
                             "topic":           curiosity_topic,
                             "goal":            f"explore and understand: {curiosity_topic}",
                             "source":          "curiosity",
@@ -611,8 +686,20 @@ class ThoughtThreadEngine:
                             "energy_cost":     max(5.0, 15.0 * (1.0 - goal_fitness)),
                             "planned_actions": ["research topic", "synthesize findings",
                                                "update world model", "resolve tension"],
-                            "current_state":   {"goal_priority": goal_fitness},
+                            "current_state":   current_state,
                         })
+                        curiosity_seed_status = "spawned" if thread.id not in existing_ids else "existing_thread_reused"
+                        self._merge_curiosity_evidence(thread, current_state["curiosity_evidence"])
+                    if thread is not None:
+                        curiosity_seed_thread_id = thread.id
+
+        with self._lock:
+            self.last_step_report.update({
+                "curiosity_seed_status": curiosity_seed_status,
+                "curiosity_seed_thread_id": curiosity_seed_thread_id,
+                "curiosity_seed_source_turn_ids": curiosity_seed_source_turn_ids,
+                "curiosity_candidate_topic": str((curiosity_candidate or {}).get("topic") or ""),
+            })
 
         # ── Spawn from vision surprise if available ────────────────────────
         # Gemini insight: sensory surprise should spawn a thought thread,
@@ -696,9 +783,15 @@ class ThoughtThreadEngine:
             curiosity = getattr(organism, "curiosity", None)
             if curiosity:
                 ctx.curiosity_level = getattr(curiosity, "_global", 0.3)
-                top = curiosity.top_topic()
-                if top:
-                    ctx.world_state["top_curiosity_topic"] = top
+                candidate_getter = getattr(curiosity, "top_topic_candidate", None)
+                candidate = candidate_getter() if callable(candidate_getter) else None
+                if isinstance(candidate, dict) and candidate.get("topic"):
+                    ctx.world_state["top_curiosity_candidate"] = candidate
+                    ctx.world_state["top_curiosity_topic"] = candidate["topic"]
+                else:
+                    top = curiosity.top_topic()
+                    if top:
+                        ctx.world_state["top_curiosity_topic"] = top
         except Exception:
             pass
 
