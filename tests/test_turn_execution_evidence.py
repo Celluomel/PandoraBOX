@@ -28,7 +28,9 @@ from cognition.persona_bridge import (
     _verified_workspace_focus_candidate,
     _minimal_current_focus_context_eligible,
     _current_focus_projection_eligible,
+    _verified_current_focus_progress_status,
     _current_focus_response,
+    _current_focus_progress_response,
     _current_focus_unavailable_response,
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
@@ -80,6 +82,63 @@ def test_deterministic_focus_projection_requires_focus_only_context():
     assert _current_focus_projection_eligible(
         current_focus_query=False, minimal_focus_only_context=True,
     ) is False
+
+
+def test_current_focus_progress_response_reports_unverified_without_active_claim():
+    answer = _current_focus_progress_response(
+        "cognitive capability development",
+        source_kind="dominant_thought_selection",
+        source_origin="recursive_deliberation",
+        source_cycle=42,
+        progress_status="unverified",
+        assessment_status="skipped_unverified_link",
+        evidence_status="unverified",
+        response_language="fr",
+    )
+
+    assert "cognitive capability development" in answer
+    assert "recursive_deliberation" in answer
+    assert "cycle 42" in answer
+    assert "n’est pas vérifié" in answer
+    assert "en cours" not in answer
+    assert "activement" not in answer
+
+
+def test_current_focus_progress_response_distinguishes_action_execution_from_goal_effect():
+    answer = _current_focus_progress_response(
+        "cognitive capability development",
+        progress_status="unverified",
+        assessment_status="injected",
+        evidence_status="action_execution_only",
+        response_language="en",
+    )
+
+    assert "Progress is unverified" in answer
+    assert "action execution only" in answer
+    assert "effect on the goal" in answer
+
+
+def test_focus_progress_is_verified_only_by_linked_terminal_outcome_receipt():
+    assert _verified_current_focus_progress_status(
+        assessment_linked=True,
+        outcome_status="verified_success",
+        evidence_status="goal_outcome_receipt_present",
+    ) == "verified_success"
+    assert _verified_current_focus_progress_status(
+        assessment_linked=True,
+        outcome_status="verified_failure",
+        evidence_status="goal_outcome_receipt_present",
+    ) == "verified_failure"
+    assert _verified_current_focus_progress_status(
+        assessment_linked=True,
+        outcome_status="verified_success",
+        evidence_status="action_execution_only",
+    ) == "unverified"
+    assert _verified_current_focus_progress_status(
+        assessment_linked=False,
+        outcome_status="verified_success",
+        evidence_status="goal_outcome_receipt_present",
+    ) == "unverified"
 
 
 def test_pipeline_validator_accepts_provenance_backed_focus_without_prompt_or_generation():

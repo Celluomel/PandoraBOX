@@ -116,6 +116,23 @@ class ModuleTickLogTests(unittest.TestCase):
         })
         self.assertNotIn("do not retain", repr(summary))
 
+    def test_output_summary_exposes_focus_progress_evidence_states_without_text(self):
+        summary = summarize_output({
+            "progress_status": "unverified",
+            "assessment_status": "skipped_unverified_link",
+            "goal_outcome_status": "unverified",
+            "evidence_status": "action_execution_only",
+            "observation": "private assessment prose",
+        })
+
+        self.assertEqual(summary["receipt_fields"], {
+            "progress_status": "unverified",
+            "assessment_status": "skipped_unverified_link",
+            "goal_outcome_status": "unverified",
+            "evidence_status": "action_execution_only",
+        })
+        self.assertNotIn("private assessment prose", repr(summary))
+
     def test_semantic_extraction_receipt_exposes_counts_without_prose(self):
         summary = summarize_output({
             "status": "completed",

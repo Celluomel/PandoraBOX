@@ -327,6 +327,66 @@ def _current_focus_response(focus: Any, response_language: str = "en") -> str:
     return f"My current focus is: {subject}."
 
 
+def _current_focus_progress_response(
+    focus: Any,
+    *,
+    source_kind: Any = "",
+    source_origin: Any = "",
+    source_cycle: Any = None,
+    progress_status: Any = "unverified",
+    assessment_status: Any = "not_recorded",
+    evidence_status: Any = "unverified",
+    response_language: str = "en",
+) -> str:
+    """Render current focus and progress strictly from linked turn evidence."""
+    subject = " ".join(str(focus or "").split()).strip()[:240]
+    source = " ".join(str(source_origin or source_kind or "").split()).strip()[:80]
+    status = str(progress_status or "unverified")
+    assessment = str(assessment_status or "not_recorded")
+    evidence = str(evidence_status or "unverified")
+    cycle = int(source_cycle) if isinstance(source_cycle, int) and not isinstance(source_cycle, bool) else 0
+    language = str(response_language or "en").casefold().strip()
+
+    if language.startswith("fr"):
+        focus_line = (
+            f'Mon focus actuel est « {subject} ».' if subject
+            else "Je ne peux pas confirmer mon focus actuel à partir d’une sélection récente."
+        )
+        provenance = f" Source enregistrée : {source}" if source else ""
+        if cycle > 0:
+            provenance += f" (cycle {cycle})"
+        if status == "verified_success":
+            progress = "Un résultat lié à ce focus confirme une progression."
+        elif status == "verified_failure":
+            progress = "Un résultat lié à ce focus confirme un échec; je ne le présente pas comme une progression."
+        else:
+            progress = (
+                "Le progrès n’est pas vérifié : aucune évaluation de résultat fraîche, liée au même cycle et au même fil, ne le confirme."
+            )
+            if assessment == "injected" and evidence == "action_execution_only":
+                progress += " L’évaluation liée confirme seulement l’exécution d’une action, pas son effet sur l’objectif."
+        return f"{focus_line}{provenance} {progress}"
+
+    focus_line = (
+        f'My current focus is “{subject}”.' if subject
+        else "I can’t confirm my current focus from a fresh workspace selection."
+    )
+    provenance = f" Recorded source: {source}" if source else ""
+    if cycle > 0:
+        provenance += f" (cycle {cycle})"
+    if status == "verified_success":
+        progress = "A linked outcome confirms progress on this focus."
+    elif status == "verified_failure":
+        progress = "A linked outcome confirms failure; I won’t present it as progress."
+    else:
+        progress = (
+            "Progress is unverified: no fresh outcome assessment linked to the same cycle and thread confirms it."
+        )
+        if assessment == "injected" and evidence == "action_execution_only":
+            progress += " The linked assessment confirms action execution only, not its effect on the goal."
+    return f"{focus_line}{provenance} {progress}"
+
+
 def _body_observation_gate_applies(availability: str, intent: dict[str, Any]) -> bool:
     """Require source-backed abstention only for a clear observation-dependent turn."""
     return bool(
@@ -1171,6 +1231,21 @@ def _current_focus_projection_eligible(
     reach generation so every selected task can be answered.
     """
     return bool(current_focus_query and minimal_focus_only_context)
+
+
+def _verified_current_focus_progress_status(
+    *, assessment_linked: bool, outcome_status: Any, evidence_status: Any,
+) -> str:
+    """Accept only a linked terminal outcome receipt as verified progress evidence."""
+    outcome = str(outcome_status or "unverified")
+    evidence = str(evidence_status or "unverified")
+    if (
+        assessment_linked
+        and outcome in {"verified_success", "verified_failure"}
+        and evidence == "goal_outcome_receipt_present"
+    ):
+        return outcome
+    return "unverified"
 
 
 def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> dict[str, Any]:
@@ -7066,6 +7141,19 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _mte_output = _mte_stage.get("output")
                 _mte_output = _mte_output if isinstance(_mte_output, dict) else {}
                 _mte_linked = _mte_stage.get("status") == "injected"
+                _mte_outcome_status = str(
+                    _mte_output.get("goal_outcome_status") or "unverified"
+                )
+                _mte_evidence_status = str(
+                    _mte_output.get("evidence_status") or "unverified"
+                )
+                _progress_status = _verified_current_focus_progress_status(
+                    assessment_linked=_mte_linked,
+                    outcome_status=_mte_outcome_status,
+                    evidence_status=_mte_evidence_status,
+                )
+                _verified_outcome = _progress_status != "unverified"
+                _assessment_status = str(_mte_stage.get("status") or "not_recorded")
                 _progress_consumers = [
                     "turn_evidence_routing", "current_cognitive_focus_context",
                 ]
@@ -7073,19 +7161,60 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _progress_consumers.append("meta_thread_context")
                 self._record_turn_stage(
                     "current_focus_progress_evidence_context",
-                    "linked_assessment_available" if _mte_linked
+                    "verified_terminal_outcome" if _verified_outcome
+                    else "linked_assessment_without_verified_outcome" if _mte_linked
                     else "unverified_no_matching_assessment",
                     "Separates selected attention from verified goal effects; only an exact cycle/thread-linked assessment can establish progress.",
                     output={
-                        "progress_status": "linked_assessment_available" if _mte_linked else "unverified",
+                        "progress_status": _progress_status,
+                        "assessment_status": _assessment_status,
+                        "goal_outcome_status": _mte_outcome_status,
+                        "evidence_status": _mte_evidence_status,
                         "assessment_cycle": _mte_output.get("source_cycle"),
                         "assessment_thread_id": _mte_output.get("thread_id"),
-                        "assessment_status": _mte_stage.get("status") or "not_recorded",
                     },
                     consumes=tuple(_progress_consumers),
                     turn_id=_audit_turn_id,
                 )
-            if (
+            if _current_focus_progress_evidence_query:
+                try:
+                    from managers.settings_manager import config as _progress_cfg
+                    _progress_response_language = str(
+                        getattr(_progress_cfg, "RESPONSE_LANGUAGE", "en") or "en"
+                    )
+                except Exception:
+                    _progress_response_language = "en"
+                _deterministic_response = _current_focus_progress_response(
+                    _current_focus_subject if _focus_source_verified else "",
+                    source_kind=_current_focus_source_kind,
+                    source_origin=_current_focus_source_origin,
+                    source_cycle=_current_focus_source_cycle,
+                    progress_status=_progress_status,
+                    assessment_status=_assessment_status,
+                    evidence_status=_mte_evidence_status,
+                    response_language=_progress_response_language,
+                )
+                self._record_turn_stage(
+                    "current_focus_progress_answer", "rendered_from_linked_evidence",
+                    "Rendered focus and outcome status from attributed focus and MTE evidence; no unsupported progress claim is generated.",
+                    output={
+                        "source_verified": _focus_source_verified,
+                        "progress_status": _progress_status,
+                        "assessment_status": _assessment_status,
+                        "goal_outcome_status": _mte_outcome_status,
+                        "evidence_status": _mte_evidence_status,
+                    },
+                    consumes=("current_cognitive_focus_context", "current_focus_progress_evidence_context"),
+                    turn_id=_audit_turn_id,
+                )
+                self._record_turn_stage(
+                    "deterministic_reasoning", "selected_direct",
+                    "Rendered the compound focus/progress report from linked cognitive evidence.",
+                    output={"type": "current_focus_progress_answer_receipt"},
+                    consumes=("current_focus_progress_answer",),
+                    turn_id=_audit_turn_id,
+                )
+            elif (
                 _current_focus_projection_eligible(
                     current_focus_query=_current_cognitive_focus_query,
                     minimal_focus_only_context=_minimal_current_focus_context,
