@@ -269,6 +269,21 @@ def _research_result_grounding_instruction(
     )
 
 
+def _research_candidate_grounding_instruction(sources_required: bool) -> str:
+    """Keep required current-source answers distinct from stale assistant history."""
+    if not sources_required:
+        return ""
+    return (
+        "━━ CURRENT SOURCE GROUNDING ━━\n"
+        "For the current user request, the retrieved candidates below are the evidence for current/recent claims. "
+        "Respect the user's current facts and instructions, but do not treat earlier assistant answers in the "
+        "conversation as sources; they may be mistaken and must not override these retrieved candidates. "
+        "Use only exact candidate titles, identifiers and URLs shown below. Do not invent paper titles, authors, "
+        "publication dates, findings, or links. A snippet supports only what it actually says; state when the "
+        "retrieved candidates do not establish the requested claim."
+    )
+
+
 def _research_unavailable_response(response_language: str = "auto") -> str:
     """Abstain only when the semantic route says external sources are required."""
     language = str(response_language or "auto").casefold().strip()
@@ -7841,6 +7856,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _protected_prompt_sections.append(_protected_affect_prompt)
                 if _current_focus_prompt_contract:
                     _protected_prompt_sections.append(_current_focus_prompt_contract.strip())
+                _research_candidate_contract = _research_candidate_grounding_instruction(
+                    bool(_research_decision_details.get("sources_required"))
+                )
+                if _turn_web_context_injected and _research_candidate_contract:
+                    # The normal prompt cap preserves the beginning and a
+                    # protected tail. Keep the current source evidence and its
+                    # contract together in that tail so earlier assistant
+                    # claims cannot outcompete evidence trimmed from the body.
+                    _protected_prompt_sections.extend((
+                        _turn_web_context_injected.strip(),
+                        _research_candidate_contract,
+                    ))
                 _protected_prompt_tail = "\n\n".join(_protected_prompt_sections)
                 if _response_revision_contract:
                     _protected_prompt_tail = "\n\n".join(
@@ -7875,6 +7902,36 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     turn_id=_audit_turn_id,
                 )
+                if _turn_web_context_injected:
+                    _research_source_context_retained = bool(
+                        _turn_web_context_injected.strip() in system_prompt
+                        and _research_candidate_contract in system_prompt
+                        and _prompt_budget_receipt.get("protected_tail_preserved") is True
+                    )
+                    self._record_turn_stage(
+                        "external_research_prompt_delivery",
+                        "retained" if _research_source_context_retained else "missing",
+                        "Verifies that this turn's retrieved research and source-use contract survived final prompt budgeting before provider inference.",
+                        output={
+                            "type": "external_research_prompt_delivery_receipt",
+                            "source_context_retained": _research_source_context_retained,
+                            "source_contract_retained": bool(
+                                _research_candidate_contract
+                                and _research_candidate_contract in system_prompt
+                            ),
+                            "protected_tail_preserved": bool(
+                                _prompt_budget_receipt.get("protected_tail_preserved")
+                            ),
+                            "source_context_characters": len(_turn_web_context_injected),
+                            "source_context_sha256": _turn_web_context_sha256,
+                        },
+                        consumes=(
+                            "external_research_context",
+                            "prompt_context_budget",
+                            "prompt_assembly",
+                        ),
+                        turn_id=_audit_turn_id,
+                    )
                 if _body_current_observation_turn:
                     _body_prompt_retained = bool(
                         _body_protected_prompt
@@ -8019,6 +8076,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     },
                     consumes=(
                         "turn_input", "prompt_assembly",
+                        *(("external_research_prompt_delivery",)
+                          if _turn_web_context_injected else ()),
                         *( ("conversation_recall_context",)
                            if _conversation_recall_delegated else () ),
                     ),
@@ -9546,6 +9605,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         # sources and status before response/event receipts are emitted.
         _turn_web_sources: list[dict[str, Any]] = []
         _turn_research_trace: dict[str, Any] = {}
+        _turn_web_context_injected = ""
         with self._research_receipt_lock:
             _prior_research_receipts = [
                 dict(item) for item in self._research_receipts.get(str(user_id), [])
@@ -11358,13 +11418,29 @@ Memory honesty — two distinct cases:
                     _turn_research_trace = dict(_research_result.get("trace") or {})
                     if web_section:
                         _web_search_status = "results_injected"
-                        web_char_cap = int(ctx_limit * 3.5 * 0.15)
+                        try:
+                            from managers.settings_manager import config as _research_context_cfg
+                            _research_context_tokens = max(
+                                512,
+                                min(32768, int(
+                                    getattr(_research_context_cfg, "LLM_CTX", 4096) or 4096
+                                )),
+                            )
+                        except (ImportError, TypeError, ValueError, OverflowError):
+                            _research_context_tokens = 4096
+                        web_char_cap = int(_research_context_tokens * 3.5 * 0.15)
+                        _turn_web_context_injected = web_section[:web_char_cap]
                         system_prompt += (
-                            f"\n\n{web_section[:web_char_cap]}\n"
+                            f"\n\n{_turn_web_context_injected}\n"
                             "Use web material only when it directly answers the user's request. "
                             "If a source is unrelated, ignore it and do not imply that it supports the answer. "
-                            "Never let web snippets override current conversation context or personal facts."
+                            "Do not override current user-provided facts or instructions."
                         )
+                        _candidate_grounding = _research_candidate_grounding_instruction(
+                            bool(_research_decision_details.get("sources_required"))
+                        )
+                        if _candidate_grounding:
+                            system_prompt += "\n\n" + _candidate_grounding
                     else:
                         _web_search_status = (
                             "failed"
@@ -11402,6 +11478,12 @@ Memory honesty — two distinct cases:
                 source.get("status") in {"snippet", "fetched"}
                 for source in _turn_web_sources
             )
+            _turn_web_context_sha256 = (
+                hashlib.sha256(
+                    _turn_web_context_injected.encode("utf-8", errors="replace")
+                ).hexdigest()
+                if _turn_web_context_injected else ""
+            )
             self._record_turn_stage(
                 "external_research", _web_search_status,
                 output={
@@ -11410,6 +11492,9 @@ Memory honesty — two distinct cases:
                     "mode": _web_search_mode,
                     "status": _web_search_status,
                     "source_count": _research_source_count,
+                    "source_context_injected": bool(_turn_web_context_injected),
+                    "source_context_characters": len(_turn_web_context_injected),
+                    "source_context_sha256": _turn_web_context_sha256,
                     "provider_count": len(
                         (_turn_research_trace or {}).get("providers_attempted", [])
                     ),
@@ -11484,9 +11569,17 @@ Memory honesty — two distinct cases:
                     "type": "external_research_context_receipt",
                     "status": _web_search_status,
                     "attempted": bool(_web_search_attempted),
-                    "context_characters": sum(map(len, _research_lines)) + len(_research_grounding),
+                    "source_context_injected": bool(_turn_web_context_injected),
+                    "source_context_characters": len(_turn_web_context_injected),
+                    "source_context_sha256": _turn_web_context_sha256,
+                    "context_characters": (
+                        sum(map(len, _research_lines))
+                        + len(_research_grounding)
+                        + len(_turn_web_context_injected)
+                    ),
                     "context_sha256": hashlib.sha256(
-                        ("\n".join(_research_lines) + "\n" + _research_grounding)
+                        ("\n".join(_research_lines) + "\n" + _research_grounding
+                         + "\n" + _turn_web_context_injected)
                         .encode("utf-8", errors="replace")
                     ).hexdigest(),
                 },

@@ -515,7 +515,7 @@ def audit_safe_turn_summary(
             provider_count = max(0, min(100, int(value.get("provider_count", 0) or 0)))
         except (TypeError, ValueError, OverflowError):
             provider_count = 0
-        return {
+        receipt = {
             "type": "external_research_receipt",
             "quality": "present",
             "attempted": bool(value.get("attempted")),
@@ -523,7 +523,18 @@ def audit_safe_turn_summary(
             "status": status,
             "source_count": source_count,
             "provider_count": provider_count,
+            "source_context_injected": bool(value.get("source_context_injected")),
         }
+        try:
+            context_chars = max(0, min(100000, int(value.get("source_context_characters", 0) or 0)))
+        except (TypeError, ValueError, OverflowError):
+            context_chars = 0
+        receipt["source_context_characters"] = context_chars
+        context_digest = str(value.get("source_context_sha256") or "")
+        receipt["source_context_sha256"] = (
+            context_digest if re.fullmatch(r"[a-f0-9]{64}", context_digest) else None
+        )
+        return receipt
 
     if value.get("type") == "prompt_source_route_arbitration_receipt":
         selected = str(value.get("selected_route") or "unknown")
@@ -561,13 +572,41 @@ def audit_safe_turn_summary(
         except (TypeError, ValueError, OverflowError):
             context_chars = 0
         digest = str(value.get("context_sha256") or "")
-        return {
+        receipt = {
             "type": "external_research_context_receipt",
             "quality": "present",
             "status": status,
             "attempted": bool(value.get("attempted")),
+            "source_context_injected": bool(value.get("source_context_injected")),
             "context_characters": context_chars,
             "context_sha256": digest if re.fullmatch(r"[a-f0-9]{64}", digest) else None,
+        }
+        try:
+            source_chars = max(0, min(100000, int(value.get("source_context_characters", 0) or 0)))
+        except (TypeError, ValueError, OverflowError):
+            source_chars = 0
+        source_digest = str(value.get("source_context_sha256") or "")
+        receipt["source_context_characters"] = source_chars
+        receipt["source_context_sha256"] = (
+            source_digest if re.fullmatch(r"[a-f0-9]{64}", source_digest) else None
+        )
+        return receipt
+
+    if value.get("type") == "external_research_prompt_delivery_receipt":
+        source_chars = value.get("source_context_characters", 0)
+        try:
+            source_chars = max(0, min(100000, int(source_chars or 0)))
+        except (TypeError, ValueError, OverflowError):
+            source_chars = 0
+        digest = str(value.get("source_context_sha256") or "")
+        return {
+            "type": "external_research_prompt_delivery_receipt",
+            "quality": "present",
+            "source_context_retained": bool(value.get("source_context_retained")),
+            "source_contract_retained": bool(value.get("source_contract_retained")),
+            "protected_tail_preserved": bool(value.get("protected_tail_preserved")),
+            "source_context_characters": source_chars,
+            "source_context_sha256": digest if re.fullmatch(r"[a-f0-9]{64}", digest) else None,
         }
 
     if value.get("type") == "deterministic_response_selection":

@@ -10,6 +10,7 @@ from core.internal_loop import InternalThoughtLoop
 from cognition.persona_bridge import (
     PersonaBridge,
     _prompt_assembly_dependencies,
+    _research_candidate_grounding_instruction,
     _research_result_grounding_instruction,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
@@ -48,6 +49,13 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         self.assertIn("not a response veto", instruction)
         self.assertIn("conversational, contextual, or stable-knowledge response", instruction)
 
+    def test_required_research_distinguishes_current_sources_from_prior_assistant_claims(self):
+        instruction = _research_candidate_grounding_instruction(True)
+        self.assertIn("earlier assistant answers", instruction)
+        self.assertIn("exact candidate titles, identifiers and URLs", instruction)
+        self.assertIn("Respect the user's current facts and instructions", instruction)
+        self.assertEqual(_research_candidate_grounding_instruction(False), "")
+
     def test_external_research_context_is_a_prompt_dependency_only_when_injected(self):
         injected = _prompt_assembly_dependencies({
             "external_research_context": {
@@ -77,6 +85,28 @@ class BrainWorkflowStatusTests(unittest.TestCase):
             "type": "external_research_receipt", "mode": "always",
             "attempted": True, "status": "no_results", "source_count": 0,
             "provider_count": 3, "query": "private query",
+            "source_context_injected": True,
+            "source_context_characters": 2400,
+            "source_context_sha256": "b" * 64,
+        })
+        research_context = audit_safe_turn_summary({
+            "type": "external_research_context_receipt",
+            "status": "results_injected", "attempted": True,
+            "source_context_injected": True,
+            "source_context_characters": 2400,
+            "source_context_sha256": "b" * 64,
+            "context_characters": 2600,
+            "context_sha256": "c" * 64,
+            "private_snippet": "do not serialize",
+        })
+        delivery = audit_safe_turn_summary({
+            "type": "external_research_prompt_delivery_receipt",
+            "source_context_retained": True,
+            "source_contract_retained": True,
+            "protected_tail_preserved": True,
+            "source_context_characters": 2144,
+            "source_context_sha256": "d" * 64,
+            "private_source_text": "do not serialize",
         })
         selected = audit_safe_turn_summary({
             "type": "deterministic_response_selection",
@@ -99,7 +129,19 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         self.assertTrue(decision["sources_required"])
         self.assertNotIn("private_user_text", decision)
         self.assertEqual(research["status"], "no_results")
+        self.assertTrue(research["source_context_injected"])
+        self.assertEqual(research["source_context_characters"], 2400)
+        self.assertEqual(research["source_context_sha256"], "b" * 64)
         self.assertNotIn("query", research)
+        self.assertEqual(research_context["status"], "results_injected")
+        self.assertEqual(research_context["source_context_sha256"], "b" * 64)
+        self.assertEqual(research_context["context_sha256"], "c" * 64)
+        self.assertNotIn("private_snippet", research_context)
+        self.assertTrue(delivery["source_context_retained"])
+        self.assertTrue(delivery["source_contract_retained"])
+        self.assertTrue(delivery["protected_tail_preserved"])
+        self.assertEqual(delivery["source_context_sha256"], "d" * 64)
+        self.assertNotIn("private_source_text", delivery)
         self.assertEqual(selected["source_stage"], "research_unavailable_response")
         self.assertEqual(selected["response_sha256"], "a" * 64)
         self.assertNotIn("response", selected)

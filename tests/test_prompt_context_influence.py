@@ -53,6 +53,30 @@ class PromptContextInfluenceTests(unittest.TestCase):
             receipt["total_input_char_budget"],
         )
 
+    def test_current_research_sources_and_contract_survive_prompt_compaction_together(self):
+        core = "CORE_IDENTITY\n" + ("historical and cognitive context " * 4000)
+        sources = (
+            "LIVE RESEARCH CANDIDATES\n"
+            "Exact title: CogArch. Exact URL: https://arxiv.org/abs/2612.02741\n"
+            "Snippet: Empirical study of human-inspired components in language model teams."
+        )
+        contract = (
+            "CURRENT SOURCE CONTRACT\nUse these exact candidates; prior assistant answers are not sources."
+        )
+        tail = f"{sources}\n\n{contract}"
+        fitted, receipt = fit_system_prompt_to_context(
+            core + "\n\n" + tail,
+            "What recent arXiv papers study language model agents?",
+            context_tokens=4096,
+            output_tokens=2048,
+            protected_tail=tail,
+        )
+
+        self.assertTrue(receipt["protected_tail_preserved"])
+        self.assertTrue(fitted.endswith(tail))
+        self.assertIn("https://arxiv.org/abs/2612.02741", fitted)
+        self.assertIn("prior assistant answers are not sources", fitted)
+
     def test_prompt_budget_leaves_short_prompt_unchanged(self):
         prompt = "A compact prompt with all its evidence."
         fitted, receipt = fit_system_prompt_to_context(
