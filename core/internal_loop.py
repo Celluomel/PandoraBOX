@@ -837,6 +837,7 @@ class InternalThoughtLoop:
                 "proposal_source_thought_ref", "selected_candidate_ref",
                 "research_item_queued", "hypothesis_generated",
                 "source_thought_source", "source_thought_type", "source_concept_method",
+                "dominant_thread_id",
                 "drive_update", "need_scan", "pressure_source",
                 "aspiration_planning", "goal_plan_schedule_status",
                 "narrative_present", "delivery_status",
@@ -887,6 +888,7 @@ class InternalThoughtLoop:
                 "goal_plans_synchronized", "goal_plans_scheduled",
                 "goal_plans_pending",
                 "belief_source_cycle_id", "generated_chars",
+                "source_cycle_id",
             }
             numeric_summary = {
                 key: item for key, item in value.items()
@@ -1456,6 +1458,14 @@ class InternalThoughtLoop:
         return {
             "type": "meta_thread_report",
             "status": "assessed",
+            "source_cycle_id": (
+                int(getattr(report, "source_cycle_id"))
+                if isinstance(getattr(report, "source_cycle_id", None), int) else None
+            ),
+            "dominant_thread_id": re.sub(
+                r"[^A-Za-z0-9_.:-]", "",
+                str(getattr(report, "dominant_thread_id", "") or ""),
+            )[:100],
             "evidence_status": str(getattr(report, "evidence_status", "unreported"))[:64],
             "overall_quality_status": "unverified" if overall_quality is None else "measured",
             "dominant_assessment_present": dominant is not None,

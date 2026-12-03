@@ -250,6 +250,8 @@ def test_meta_thread_receipt_links_selection_and_records_only_safe_outcome_metri
         output=SelectionResult(dominant=None, rationale="private topic"),
     )
     report = SimpleNamespace(
+        source_cycle_id=14,
+        dominant_thread_id="thread-safe:14",
         evidence_status="goal_effect_unverified",
         overall_quality=None,
         dominant_assessment=SimpleNamespace(
@@ -286,6 +288,8 @@ def test_meta_thread_receipt_links_selection_and_records_only_safe_outcome_metri
     assert mte["metrics"]["overall_quality_status"] == "unverified"
     assert mte["metrics"]["stall_status"] == "unverified"
     assert mte["metrics"]["overclaim_status"] == "unverified"
+    assert mte["output_summary"]["numeric_metrics"]["source_cycle_id"] == 14
+    assert mte["output_summary"]["dominant_thread_id"] == "thread-safe:14"
     assert "private topic" not in repr(mte)
     assert "private directive" not in repr(mte)
 
