@@ -2,7 +2,10 @@ from types import SimpleNamespace
 import hashlib
 from unittest.mock import patch
 
-from cognition.goal_action_executor import GoalActionExecutor
+from cognition.goal_action_executor import (
+    GoalActionExecutor,
+    _goal_action_embedding_model,
+)
 
 
 class _MemoryBackend:
@@ -29,6 +32,26 @@ def _executor_with_publication(publication):
     executor._test_memory_backend = memory
     executor._add_thought = lambda *args, **kwargs: publication
     return executor
+
+
+def test_goal_action_resolves_embedder_from_memory_system_shape():
+    embedder = object()
+    organism = SimpleNamespace(ai_system=SimpleNamespace(
+        memory_system=SimpleNamespace(embedding_model=embedder),
+    ))
+
+    assert _goal_action_embedding_model(organism) is embedder
+
+
+def test_goal_action_prefers_explicit_top_level_embedder_when_available():
+    primary = object()
+    fallback = object()
+    organism = SimpleNamespace(ai_system=SimpleNamespace(
+        embedding_model=primary,
+        memory_system=SimpleNamespace(embedding_model=fallback),
+    ))
+
+    assert _goal_action_embedding_model(organism) is primary
 
 
 def test_memory_recall_is_not_success_when_no_consumer_admits_thought():

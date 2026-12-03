@@ -172,6 +172,16 @@ def _self_question_quality_status(semantic_validation: Optional[bool]) -> str:
     return "semantic_validator_unavailable"
 
 
+def _goal_action_embedding_model(organism: Any) -> Any:
+    """Resolve the embedder from the cognitive organism's actual AI system shape."""
+    ai_system = getattr(organism, "ai_system", None)
+    embedding_model = getattr(ai_system, "embedding_model", None)
+    if embedding_model is not None:
+        return embedding_model
+    memory_system = getattr(ai_system, "memory_system", None)
+    return getattr(memory_system, "embedding_model", None)
+
+
 def _self_question_belief_provenance(
     goal: Any,
     *,
@@ -1864,8 +1874,7 @@ class GoalActionExecutor:
             # (noise word from semantic memory, conversation fragment), substitute
             # it with a meaningful alternative derived from the goal's origin.
             try:
-                _ai_sys = getattr(self._o, 'ai_system', None)
-                _emb_model = getattr(_ai_sys, 'embedding_model', None) if _ai_sys else None
+                _emb_model = _goal_action_embedding_model(self._o)
                 if _emb_model is not None and not hasattr(self, '_topic_noise_anchor'):
                     self._topic_noise_anchor = _emb_model.encode(
                         "word fragment filler noise greeting"
@@ -2055,8 +2064,7 @@ class GoalActionExecutor:
 
             _embedding_valid = None
             try:
-                _ai_sys = getattr(self._o, 'ai_system', None)
-                _emb_model = getattr(_ai_sys, 'embedding_model', None) if _ai_sys else None
+                _emb_model = _goal_action_embedding_model(self._o)
                 if _emb_model is not None:
                     import numpy as _np
                     if not hasattr(self, '_insight_anchor_vec'):
