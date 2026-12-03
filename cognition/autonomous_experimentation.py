@@ -97,7 +97,7 @@ MAX_INTERACTIONS_PER_EXP      = 8
 MIN_MEASUREMENTS_FOR_EVAL     = 3
 CONFIRMED_CONFIDENCE_BOOST    = 0.08
 DISCONFIRMED_CONFIDENCE_DELTA = -0.10
-INCONCLUSIVE_DELTA            = -0.02
+INCONCLUSIVE_DELTA            = 0.0
 MAX_EXPERIMENT_LOG            = 60
 
 
@@ -913,14 +913,17 @@ class AutonomousExperimentationEngine:
             if sc and exp.hypothesis_belief:
                 beliefs = getattr(sc, "_beliefs", {})
                 for bname, bobj in beliefs.items():
-                    if exp.hypothesis_belief.lower() in bname.lower():
+                    if (
+                        exp.outcome in {"confirmed", "disconfirmed"}
+                        and exp.hypothesis_belief.lower() in bname.lower()
+                    ):
                         old_conf = bobj.confidence
                         bobj.confidence = max(0.10, min(0.95,
                             old_conf + exp.confidence_delta
                         ))
                         if exp.outcome == "confirmed":
                             bobj.affirmations += 1
-                        else:
+                        elif exp.outcome == "disconfirmed":
                             bobj.violations += 1
                         bobj.last_tested = time.time()
                         break
