@@ -4583,6 +4583,7 @@ class PersonaBridge:
                 "communicative_posture": _memory_profile_intent.get("communicative_posture"),
                 "semantic_turn_kind": _memory_profile_intent.get("semantic_turn_kind"),
                 "embedding_space": _memory_profile_intent.get("embedding_space"),
+                "embedding_work": _memory_profile_intent.get("embedding_work"),
                 "last_user_question_recall": bool(
                     _memory_profile_intent.get("last_user_question_recall")
                 ),

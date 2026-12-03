@@ -1810,6 +1810,13 @@ def test_memory_profile_stage_receipt_keeps_arbitration_provenance_safely():
         "last_user_question_similarity": 0.7231,
         "other_history_target_similarity": 0.6812,
         "last_user_question_margin": 0.0419,
+        "embedding_work": {
+            "cache_hit_inputs": 22,
+            "cache_miss_inputs": 2,
+            "endpoint_requests": 1,
+            "endpoint_inputs": 2,
+            "private_text": "must not be copied",
+        },
         "private_query_text": "must not be copied into the receipt",
     })
 
@@ -1822,7 +1829,14 @@ def test_memory_profile_stage_receipt_keeps_arbitration_provenance_safely():
     assert receipt["last_user_question_similarity"] == 0.7231
     assert receipt["other_history_target_similarity"] == 0.6812
     assert receipt["last_user_question_margin"] == 0.0419
+    assert receipt["embedding_work"] == {
+        "cache_hit_inputs": 22,
+        "cache_miss_inputs": 2,
+        "endpoint_requests": 1,
+        "endpoint_inputs": 2,
+    }
     assert "private_query_text" not in repr(receipt)
+    assert "must not be copied" not in repr(receipt)
 
 
 def test_response_revision_delivery_receipt_exposes_retention_without_prompt_text():

@@ -1486,6 +1486,18 @@ def audit_safe_turn_summary(
             "type": "memory_profile_intent_receipt",
             "quality": "present",
         }
+        embedding_work = value.get("embedding_work")
+        if isinstance(embedding_work, Mapping):
+            safe_work = {}
+            for key in (
+                "cache_hit_inputs", "cache_miss_inputs",
+                "endpoint_requests", "endpoint_inputs",
+            ):
+                number = embedding_work.get(key)
+                if isinstance(number, int) and not isinstance(number, bool):
+                    safe_work[key] = max(0, min(100000, number))
+            if safe_work:
+                receipt["embedding_work"] = safe_work
         intent = str(value.get("intent") or "")[:32]
         if intent in {"profile_lookup", "history_recall", "uncertain"}:
             receipt["intent"] = intent

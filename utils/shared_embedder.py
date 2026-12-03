@@ -32,12 +32,15 @@ so callers never break when LM Studio / the embed model is down.
 """
 from __future__ import annotations
 
+import contextvars
+import hashlib
 import json
 import logging
 import threading
 import time
 import urllib.error
 import urllib.request
+from collections import OrderedDict
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,9 @@ _quality_instance = None
 _quality_name = ""
 _interactive_priority = threading.Event()
 _quality_request_lock = threading.Lock()
+_interactive_embedding_work = contextvars.ContextVar(
+    "interactive_embedding_work", default=None,
+)
 
 # Defaults
 DEFAULT_FAST_MODEL    = "all-MiniLM-L6-v2"
@@ -56,6 +62,7 @@ DEFAULT_BASE_URL      = "http://127.0.0.1:1234/v1"
 QUALITY_REQUEST_TIMEOUT = 8
 QUALITY_INTERACTIVE_REQUEST_TIMEOUT = 2.5
 QUALITY_TRANSPORT_BACKOFF_SECONDS = 20
+INTERACTIVE_EMBEDDING_CACHE_SIZE = 512
 
 
 class QualityEndpointBackoff(RuntimeError):
@@ -73,6 +80,27 @@ def set_interactive_priority(active: bool) -> None:
 def interactive_priority_active() -> bool:
     """Whether foreground chat currently owns shared model resources."""
     return _interactive_priority.is_set()
+
+
+def observe_interactive_embedding_work():
+    """Collect privacy-safe cache/transport counts for one semantic route call."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def _scope():
+        stats = {
+            "cache_hit_inputs": 0,
+            "cache_miss_inputs": 0,
+            "endpoint_requests": 0,
+            "endpoint_inputs": 0,
+        }
+        token = _interactive_embedding_work.set(stats)
+        try:
+            yield stats
+        finally:
+            _interactive_embedding_work.reset(token)
+
+    return _scope()
 
 
 def _base_url_from_config():
@@ -126,6 +154,8 @@ class APIEmbedder:
         self._dim = None
         self._transport_backoff_until = 0.0
         self._transport_backoff_lock = threading.Lock()
+        self._interactive_cache_lock = threading.Lock()
+        self._interactive_embedding_cache = OrderedDict()
 
     @property
     def embedding_space_id(self):
@@ -267,6 +297,45 @@ class APIEmbedder:
         single = isinstance(texts, str)
         values = [texts] if single else list(texts)
         values = [str(value) for value in values]
+        cache_keys = [
+            hashlib.sha256(
+                (self.embedding_space_id + "\0" + value).encode("utf-8")
+            ).hexdigest()
+            for value in values
+        ]
+
+        def cached_rows(keys):
+            with self._interactive_cache_lock:
+                rows = []
+                for key in keys:
+                    vector = self._interactive_embedding_cache.get(key)
+                    if vector is None:
+                        return None
+                    self._interactive_embedding_cache.move_to_end(key)
+                    rows.append(vector.copy())
+                return rows
+
+        rows = cached_rows(cache_keys)
+        if rows is not None:
+            stats = _interactive_embedding_work.get()
+            if isinstance(stats, dict):
+                stats["cache_hit_inputs"] += len(cache_keys)
+            matrix = np.stack(rows).astype("float32", copy=False)
+            return (matrix[0] if single else matrix), self.embedding_space_id
+
+        unique_missing = {}
+        with self._interactive_cache_lock:
+            for key, value in zip(cache_keys, values):
+                if key not in self._interactive_embedding_cache:
+                    unique_missing.setdefault(key, value)
+        stats = _interactive_embedding_work.get()
+        if isinstance(stats, dict):
+            cached_input_count = sum(
+                1 for key in cache_keys
+                if key not in unique_missing
+            )
+            stats["cache_hit_inputs"] += cached_input_count
+            stats["cache_miss_inputs"] += len(unique_missing)
         with self._transport_backoff_lock:
             if time.monotonic() < self._transport_backoff_until:
                 raise QualityEndpointBackoff("quality embedding endpoint transport backoff")
@@ -274,9 +343,22 @@ class APIEmbedder:
         if not acquired:
             raise RuntimeError("quality embedding endpoint busy during interactive turn")
         try:
+            vectors_by_key = {}
+            with self._interactive_cache_lock:
+                for key in set(cache_keys):
+                    vector = self._interactive_embedding_cache.get(key)
+                    if vector is not None:
+                        self._interactive_embedding_cache.move_to_end(key)
+                        vectors_by_key[key] = vector.copy()
+            request_keys = [key for key in unique_missing if key not in vectors_by_key]
+            request_texts = [unique_missing[key] for key in request_keys]
             vectors = []
-            for offset in range(0, len(values), 32):
-                chunk = values[offset:offset + 32]
+            for offset in range(0, len(request_texts), 32):
+                chunk = request_texts[offset:offset + 32]
+                stats = _interactive_embedding_work.get()
+                if isinstance(stats, dict):
+                    stats["endpoint_requests"] += 1
+                    stats["endpoint_inputs"] += len(chunk)
                 payload = self._post(
                     chunk, timeout=QUALITY_INTERACTIVE_REQUEST_TIMEOUT,
                 )
@@ -293,10 +375,26 @@ class APIEmbedder:
                     vector = np.asarray(row.get("embedding"), dtype="float32")
                     if vector.ndim != 1 or not vector.size or not np.isfinite(vector).all():
                         raise ValueError("embedding endpoint returned an invalid vector")
+                    if vectors and vector.shape != vectors[0].shape:
+                        raise ValueError("embedding endpoint changed vector dimension within a batch")
                     vectors.append(vector)
-            matrix = np.asarray(vectors, dtype="float32")
-            if matrix.ndim != 2 or matrix.shape[0] != len(values):
+
+            if request_keys:
+                requested_matrix = np.asarray(vectors, dtype="float32")
+                if requested_matrix.ndim != 2 or requested_matrix.shape[0] != len(request_keys):
+                    raise ValueError("embedding endpoint returned an invalid matrix")
+                vectors_by_key.update(zip(request_keys, requested_matrix))
+                with self._interactive_cache_lock:
+                    for key in request_keys:
+                        self._interactive_embedding_cache[key] = vectors_by_key[key].copy()
+                        self._interactive_embedding_cache.move_to_end(key)
+                    while len(self._interactive_embedding_cache) > INTERACTIVE_EMBEDDING_CACHE_SIZE:
+                        self._interactive_embedding_cache.popitem(last=False)
+            if values and any(key not in vectors_by_key for key in set(cache_keys)):
                 raise ValueError("embedding endpoint returned an invalid matrix")
+
+            ordered_rows = [vectors_by_key[key] for key in cache_keys]
+            matrix = np.stack(ordered_rows).astype("float32", copy=False)
             with self._transport_backoff_lock:
                 self._transport_backoff_until = 0.0
             if single:

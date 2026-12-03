@@ -11,6 +11,7 @@ from utils.shared_embedder import (
     QUALITY_INTERACTIVE_REQUEST_TIMEOUT,
     QualityEndpointBackoff,
     interactive_priority_active,
+    observe_interactive_embedding_work,
     set_interactive_priority,
 )
 
@@ -49,6 +50,51 @@ class InteractiveEmbeddingPriorityTests(unittest.TestCase):
         self.assertEqual(space, api.embedding_space_id)
         self.assertEqual(api._transport_backoff_until, 0.0)
         fast_fallback.assert_not_called()
+
+    def test_interactive_embedding_cache_reuses_exact_text_and_preserves_order(self):
+        api = APIEmbedder("nomic-model", "http://127.0.0.1:1234/v1")
+
+        def response(texts, *, timeout=None):
+            del timeout
+            vectors = {
+                "first": [1.0, 0.0],
+                "second": [0.0, 1.0],
+                "third": [-1.0, 0.0],
+            }
+            return {
+                "model": "nomic-model",
+                "data": [
+                    {"index": index, "embedding": vectors[text]}
+                    for index, text in enumerate(texts)
+                ],
+            }
+
+        with patch.object(api, "_post", side_effect=response) as post:
+            with observe_interactive_embedding_work() as work:
+                first, _space = api.encode_interactive_with_metadata(
+                    ["first", "second", "first"],
+                )
+                second, _space = api.encode_interactive_with_metadata(
+                    ["second", "third", "first"],
+                )
+
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args_list[0].args[0], ["first", "second"])
+        self.assertEqual(post.call_args_list[1].args[0], ["third"])
+        np.testing.assert_array_equal(
+            first,
+            np.asarray([[1, 0], [0, 1], [1, 0]], dtype="float32"),
+        )
+        np.testing.assert_array_equal(
+            second,
+            np.asarray([[0, 1], [-1, 0], [1, 0]], dtype="float32"),
+        )
+        self.assertEqual(work, {
+            "cache_hit_inputs": 2,
+            "cache_miss_inputs": 3,
+            "endpoint_requests": 2,
+            "endpoint_inputs": 3,
+        })
 
     def test_strict_quality_embedding_never_substitutes_fast_tier(self):
         api = APIEmbedder("text-embedding-nomic-embed-text-v1.5", "http://127.0.0.1:1234/v1")

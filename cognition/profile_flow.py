@@ -764,10 +764,17 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
     active_indices = [index for index, text in enumerate(texts) if text]
     if not active_indices:
         return [item for item in results if item is not None]
+    embedding_work = {
+        "cache_hit_inputs": 0,
+        "cache_miss_inputs": 0,
+        "endpoint_requests": 0,
+        "endpoint_inputs": 0,
+    }
     try:
         if embedder is None:
             from utils.shared_embedder import get_quality_embedder
             embedder = get_quality_embedder()
+        from utils.shared_embedder import observe_interactive_embedding_work
         encoder = getattr(embedder, "encode_interactive_with_metadata", None)
         if not callable(encoder):
             raise RuntimeError("interactive quality embedding unavailable")
@@ -779,39 +786,41 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
         with _MEMORY_PROFILE_ROUTER_LOCK:
             cached = _MEMORY_PROFILE_ROUTER_CENTROIDS.get(cache_hint)
         if cached is None:
-            vectors, space_id = encoder([
-                *_PROFILE_LOOKUP_EXAMPLES, *_HISTORY_RECALL_EXAMPLES,
-                *_GENERAL_MEMORY_PROFILE_EXAMPLES,
-                *_LAST_USER_QUESTION_EXAMPLES, *_OTHER_HISTORY_RECALL_EXAMPLES,
-                *(
-                    example
-                    for category_examples in _PROFILE_FACT_SCOPE_EXAMPLES.values()
-                    for example in category_examples
-                ),
-                *_USER_UNCERTAINTY_EXAMPLES,
-                *_NO_EXPLICIT_UNCERTAINTY_EXAMPLES,
-                *_CONTINUING_COMMITMENT_EXAMPLES,
-                *_NO_CONTINUING_COMMITMENT_EXAMPLES,
-                *(
-                    example
-                    for examples in _COMMUNICATIVE_POSTURE_EXAMPLES.values()
-                    for example in examples
-                ),
-                *_RESPONSE_FORMAT_REVISION_EXAMPLES,
-                *_RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
-                *_FUTURE_RESPONSE_STYLE_EXAMPLES,
-                *(
-                    example
-                    for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values()
-                    for example in examples
-                ),
-                *_PROFILE_SUBJECT_USER_EXAMPLES,
-                *_PROFILE_SUBJECT_ASSISTANT_EXAMPLES,
-                *_PROFILE_BROAD_QUERY_EXAMPLES,
-                *_PROFILE_SPECIFIC_QUERY_EXAMPLES,
-                *_CURRENT_OBSERVATION_QUERY_EXAMPLES,
-                *(texts[index] for index in active_indices),
-            ])
+            with observe_interactive_embedding_work() as work:
+                vectors, space_id = encoder([
+                    *_PROFILE_LOOKUP_EXAMPLES, *_HISTORY_RECALL_EXAMPLES,
+                    *_GENERAL_MEMORY_PROFILE_EXAMPLES,
+                    *_LAST_USER_QUESTION_EXAMPLES, *_OTHER_HISTORY_RECALL_EXAMPLES,
+                    *(
+                        example
+                        for category_examples in _PROFILE_FACT_SCOPE_EXAMPLES.values()
+                        for example in category_examples
+                    ),
+                    *_USER_UNCERTAINTY_EXAMPLES,
+                    *_NO_EXPLICIT_UNCERTAINTY_EXAMPLES,
+                    *_CONTINUING_COMMITMENT_EXAMPLES,
+                    *_NO_CONTINUING_COMMITMENT_EXAMPLES,
+                    *(
+                        example
+                        for examples in _COMMUNICATIVE_POSTURE_EXAMPLES.values()
+                        for example in examples
+                    ),
+                    *_RESPONSE_FORMAT_REVISION_EXAMPLES,
+                    *_RESPONSE_ACKNOWLEDGMENT_EXAMPLES,
+                    *_FUTURE_RESPONSE_STYLE_EXAMPLES,
+                    *(
+                        example
+                        for examples in _SEMANTIC_TURN_KIND_EXAMPLES.values()
+                        for example in examples
+                    ),
+                    *_PROFILE_SUBJECT_USER_EXAMPLES,
+                    *_PROFILE_SUBJECT_ASSISTANT_EXAMPLES,
+                    *_PROFILE_BROAD_QUERY_EXAMPLES,
+                    *_PROFILE_SPECIFIC_QUERY_EXAMPLES,
+                    *_CURRENT_OBSERVATION_QUERY_EXAMPLES,
+                    *(texts[index] for index in active_indices),
+                ])
+                embedding_work = dict(work)
             import numpy as np
             matrix = np.asarray(vectors, dtype="float64")
             prototype_count = (
@@ -995,7 +1004,11 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
              semantic_turn_kind_centroids, profile_subject_user,
              profile_subject_assistant, profile_broad_query,
              profile_specific_query, current_observation_query) = cached
-            vectors, actual_space = encoder([texts[index] for index in active_indices])
+            with observe_interactive_embedding_work() as work:
+                vectors, actual_space = encoder(
+                    [texts[index] for index in active_indices]
+                )
+                embedding_work = dict(work)
             import numpy as np
             queries = np.asarray(vectors, dtype="float64")
             if queries.ndim != 2 or queries.shape != (len(active_indices), profile.size) or not np.isfinite(queries).all():
@@ -1254,6 +1267,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     "embedding_space": actual_space,
                     "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
                 },
+                "embedding_work": dict(embedding_work),
             }
     except Exception as exc:
         for index in active_indices:
@@ -1271,6 +1285,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     "source": "router_unavailable",
                     "score_semantics": "unavailable; no posture inferred",
                 },
+                "embedding_work": dict(embedding_work),
             }
     return [item for item in results if item is not None]
 
