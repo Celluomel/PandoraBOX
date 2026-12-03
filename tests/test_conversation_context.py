@@ -1,4 +1,5 @@
 from cognition.conversation_context import (
+    arbitrate_focus_route_with_dialogue,
     append_system_scope,
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
     RECENT_DIALOGUE_INSTRUCTIONS,
@@ -9,6 +10,60 @@ from cognition.conversation_context import (
     recent_dialogue_anchor,
     recent_dialogue_messages,
 )
+
+
+def test_current_focus_route_defers_to_recent_dialogue_when_follow_up_competes():
+    ambiguous = {
+        "status": "uncertain",
+        "kind": "uncertain",
+        "top_kind": "self_report",
+        "margin": 0.0147,
+        "minimum_margin": 0.03,
+        "scores": {"self_report": 0.6495, "follow_up": 0.6348},
+    }
+    result = arbitrate_focus_route_with_dialogue(
+        True, ambiguous, has_preceding_exchange=True,
+    )
+    assert result["route"] is False
+    assert result["status"] == "deferred_to_dialogue"
+    assert result["reason_code"] == "follow_up_competes_with_self_report"
+    assert result["self_report_follow_up_margin"] == 0.0147
+
+
+def test_current_focus_route_stays_direct_for_unambiguous_self_report():
+    direct = {
+        "status": "uncertain",
+        "kind": "uncertain",
+        "top_kind": "self_report",
+        "margin": 0.0299,
+        "scores": {"self_report": 0.6377, "follow_up": 0.6046},
+    }
+    result = arbitrate_focus_route_with_dialogue(
+        True, direct, has_preceding_exchange=True,
+    )
+    assert result["route"] is True
+    assert result["reason_code"] == "self_report_leads_beyond_margin"
+
+
+def test_current_focus_route_defers_classified_follow_up_but_keeps_fresh_query():
+    follow_up = {
+        "status": "classified", "kind": "follow_up",
+        "scores": {"self_report": 0.60, "follow_up": 0.72},
+    }
+    assert not arbitrate_focus_route_with_dialogue(
+        True, follow_up, has_preceding_exchange=True,
+    )["route"]
+    assert arbitrate_focus_route_with_dialogue(
+        True, follow_up, has_preceding_exchange=False,
+    )["route"]
+
+
+def test_current_focus_route_preserves_existing_route_without_semantic_scores():
+    result = arbitrate_focus_route_with_dialogue(
+        True, {"status": "uncertain"}, has_preceding_exchange=True,
+    )
+    assert result["route"] is True
+    assert result["reason_code"] == "speech_act_scores_unavailable"
 
 
 def test_anchor_keeps_three_recent_exchanges_for_elliptical_followups():

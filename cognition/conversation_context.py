@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 from typing import Any
 
 
@@ -110,6 +111,86 @@ def current_turn_scope_instruction(
         "because it is present in history, and do not describe an earlier discussion as "
         "your current focus."
     )
+
+
+def arbitrate_focus_route_with_dialogue(
+    focus_route: bool,
+    semantic_turn_kind: Any,
+    *,
+    has_preceding_exchange: bool,
+    ambiguity_margin: float = 0.03,
+) -> dict[str, Any]:
+    """Keep a deterministic focus route from swallowing an ambiguous follow-up.
+
+    The focus detector sees only the current utterance. When Nomic's existing
+    speech-act classifier reports that self-report and follow-up are within its
+    own decision margin, a preceding exchange is needed to resolve which act
+    the user intended. In that case the normal conversation path retains the
+    role-tagged history and resolves the turn instead of projecting a new focus
+    answer. No lexical rules or extra model calls are involved.
+    """
+    result: dict[str, Any] = {
+        "route": bool(focus_route),
+        "status": "not_applicable",
+        "reason_code": "focus_route_not_selected",
+        "self_report_similarity": None,
+        "follow_up_similarity": None,
+        "self_report_follow_up_margin": None,
+    }
+    if not focus_route:
+        return result
+    if not has_preceding_exchange:
+        result.update(status="kept", reason_code="no_preceding_exchange")
+        return result
+    if not isinstance(semantic_turn_kind, dict):
+        result.update(status="kept", reason_code="speech_act_unavailable")
+        return result
+
+    status = str(semantic_turn_kind.get("status") or "").casefold()
+    kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    if status == "classified" and kind == "follow_up":
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code="classified_follow_up",
+        )
+        return result
+    if status != "uncertain":
+        result.update(status="kept", reason_code="speech_act_not_ambiguous")
+        return result
+
+    scores = semantic_turn_kind.get("scores")
+    if not isinstance(scores, dict):
+        result.update(status="kept", reason_code="speech_act_scores_unavailable")
+        return result
+    try:
+        self_report = float(scores["self_report"])
+        follow_up = float(scores["follow_up"])
+        margin_limit = float(
+            semantic_turn_kind.get("minimum_margin", ambiguity_margin)
+        )
+    except (KeyError, TypeError, ValueError, OverflowError):
+        result.update(status="kept", reason_code="speech_act_scores_invalid")
+        return result
+    if not all(math.isfinite(value) for value in (self_report, follow_up, margin_limit)):
+        result.update(status="kept", reason_code="speech_act_scores_invalid")
+        return result
+
+    difference = self_report - follow_up
+    result.update(
+        self_report_similarity=round(self_report, 4),
+        follow_up_similarity=round(follow_up, 4),
+        self_report_follow_up_margin=round(difference, 4),
+    )
+    if difference < margin_limit:
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code="follow_up_competes_with_self_report",
+        )
+    else:
+        result.update(status="kept", reason_code="self_report_leads_beyond_margin")
+    return result
 
 
 def append_system_scope(system_prompt: str, scope_instruction: str) -> str:

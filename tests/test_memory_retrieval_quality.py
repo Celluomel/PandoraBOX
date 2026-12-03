@@ -1117,11 +1117,13 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
 
         self.assertEqual(topic["status"], "classified")
         self.assertEqual(topic["kind"], "topic")
+        self.assertEqual(topic["minimum_margin"], 0.03)
         self.assertIn("not a probability", topic["score_semantics"])
         self.assertEqual(ambiguous["status"], "uncertain")
         self.assertEqual(ambiguous["kind"], "uncertain")
         self.assertEqual(retrieval_near_boundary["status"], "classified")
         self.assertEqual(retrieval_near_boundary["kind"], "retrieval")
+        self.assertEqual(retrieval_near_boundary["minimum_margin"], 0.025)
         self.assertEqual(retrieval_too_close["status"], "uncertain")
         self.assertEqual(follow_up["status"], "classified")
         self.assertEqual(follow_up["kind"], "follow_up")

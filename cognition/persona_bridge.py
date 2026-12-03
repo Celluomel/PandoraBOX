@@ -82,6 +82,7 @@ from cognition.conversation_context import (
     recent_dialogue_anchor,
     recent_dialogue_messages,
     current_turn_scope_instruction,
+    arbitrate_focus_route_with_dialogue,
     append_system_scope,
     latest_prior_user_turn,
 )
@@ -4668,11 +4669,19 @@ class PersonaBridge:
                 and not peer_name
                 and not _affect_self_integration_query
             )
-            _current_cognitive_focus_query = bool(
+            _current_focus_route_requested = bool(
                 _prompt_source_provenance_intent.get("current_cognitive_focus_route") is True
                 and not peer_name
                 and not _explicit_memory_recall
                 and not _explicit_named_profile_query
+            )
+            _focus_route_dialogue_arbitration = arbitrate_focus_route_with_dialogue(
+                _current_focus_route_requested,
+                _memory_profile_intent.get("semantic_turn_kind"),
+                has_preceding_exchange=bool(_response_revision_exchange),
+            )
+            _current_cognitive_focus_query = bool(
+                _focus_route_dialogue_arbitration.get("route")
             )
             _architecture_context_query = (
                 is_architecture_query(effective_input, api_route_intent=_api_route_query)
@@ -4776,6 +4785,26 @@ class PersonaBridge:
                     ),
                     "global_workspace_state_reason": str(
                         _global_workspace_state_intent.get("global_workspace_state_reason_code") or "unavailable"
+                    ),
+                    "current_focus_route_requested": _current_focus_route_requested,
+                    "current_focus_route": _current_cognitive_focus_query,
+                    "current_focus_dialogue_arbitration_status": str(
+                        _focus_route_dialogue_arbitration.get("status") or "unavailable"
+                    ),
+                    "current_focus_dialogue_arbitration_reason": str(
+                        _focus_route_dialogue_arbitration.get("reason_code") or "unavailable"
+                    ),
+                    "current_focus_self_report_similarity": _focus_route_dialogue_arbitration.get(
+                        "self_report_similarity"
+                    ),
+                    "current_focus_follow_up_similarity": _focus_route_dialogue_arbitration.get(
+                        "follow_up_similarity"
+                    ),
+                    "current_focus_preceding_exchange_available": bool(
+                        _response_revision_exchange
+                    ),
+                    "current_focus_self_report_follow_up_margin": _focus_route_dialogue_arbitration.get(
+                        "self_report_follow_up_margin"
                     ),
                     "affect_self_integration_query": _affect_self_integration_query,
                     "affect_self_integration_intent_status": str(

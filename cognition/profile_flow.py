@@ -555,6 +555,7 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
         "top_kind": top_kind,
         "top_similarity": round(top_score, 4),
         "margin": round(margin, 4),
+        "minimum_margin": round(min_margin, 4),
         "scores": {kind: round(score, 4) for kind, score in ranked},
         "source": "cross_lingual_semantic_centroid",
         "embedding_space": str(embedding_space or "")[:160],
