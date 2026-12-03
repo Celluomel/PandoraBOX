@@ -497,9 +497,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _SOCIAL_AFFECT_STATUS_POSITIVE, _SOCIAL_AFFECT_STATUS_NEGATIVE,
                     _CURRENT_COGNITIVE_FOCUS_POSITIVE, _CURRENT_COGNITIVE_FOCUS_NEGATIVE,
                     _AFFECT_SELF_EVIDENCE_POSITIVE, _AFFECT_SELF_EVIDENCE_NEGATIVE,
+                    _CURRENT_FOCUS_PROGRESS_POSITIVE, _CURRENT_FOCUS_PROGRESS_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 15 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 16 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -531,11 +532,15 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
                     elif value in _AFFECT_SELF_EVIDENCE_NEGATIVE:
                         vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+                    elif value in _CURRENT_FOCUS_PROGRESS_POSITIVE:
+                        vectors.append([0.0] * 14 + [1.0, 0.0])
+                    elif value in _CURRENT_FOCUS_PROGRESS_NEGATIVE:
+                        vectors.append([0.0] * 14 + [0.0, 1.0])
                     else:
-                        vectors.append([0.0] * 14)
+                        vectors.append([0.0] * 16)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 15 - len(vector))
+                    list(vector) + [0.0] * max(0, 16 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -662,6 +667,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "What emotions do people commonly experience, and how are they defined in psychology?",
             embedder=FakeEmbedder([0.0] * 12 + [0.02, 0.98]),
         )
+        focus_progress = classify_prompt_source_provenance_intent(
+            "What is on your mind, and is verified progress recorded toward it?",
+            embedder=FakeEmbedder([0.0] * 14 + [0.98, 0.02]),
+        )
+        focus_only_progress_negative = classify_prompt_source_provenance_intent(
+            "What's on your mind right now?",
+            embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
+        )
+        focus_progress_uncertain = classify_prompt_source_provenance_intent(
+            "Tell me whether the current focus has verified progress.",
+            embedder=FakeEmbedder([0.0] * 14 + [0.75, 0.66]),
+        )
 
         self.assertTrue(prompt_delivery["route"])
         self.assertEqual(prompt_delivery["status"], "prompt_provenance_intent")
@@ -747,6 +764,17 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "affect_self_evidence_intent",
         )
         self.assertFalse(affect_evidence_general_psychology["affect_self_evidence_route"])
+        self.assertTrue(focus_progress["current_focus_progress_evidence_route"])
+        self.assertEqual(
+            focus_progress["current_focus_progress_evidence_status"],
+            "current_focus_progress_evidence_intent",
+        )
+        self.assertFalse(focus_only_progress_negative["current_focus_progress_evidence_route"])
+        self.assertTrue(focus_progress_uncertain["current_focus_progress_evidence_route"])
+        self.assertEqual(
+            focus_progress_uncertain["current_focus_progress_evidence_status"],
+            "current_focus_progress_evidence_intent_uncertain",
+        )
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],
             "nearest_semantic_prototype_margin",

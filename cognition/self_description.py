@@ -200,6 +200,31 @@ _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
     "Wie ist deine Stimmung im Moment?",
     "Was sind deine Emotionen gerade?",
 )
+_CURRENT_FOCUS_PROGRESS_POSITIVE = (
+    "Distinguish recorded activity from verified progress.",
+    "Is the activity merely logged, or is there evidence that the goal advanced?",
+    "Was a goal achieved with a measured outcome, or was a step only executed?",
+    "Report verified outcomes separately from actions that were planned or run.",
+    "Is there a linked receipt proving that the operation changed the goal state?",
+    "Distingue l’activité enregistrée d’une progression vérifiée.",
+    "Une action a-t-elle produit un effet mesuré, ou a-t-elle seulement été exécutée ?",
+    "Y a-t-il une preuve reliée qu’un objectif a avancé ?",
+    "Unterscheide protokollierte Aktivität von nachgewiesenem Fortschritt.",
+    "¿La actividad está solo registrada o hay un resultado verificado?",
+    "A atividade foi apenas registrada ou existe um resultado verificado?",
+)
+_CURRENT_FOCUS_PROGRESS_NEGATIVE = (
+    "What is on your mind right now?",
+    "Tell me your current focus.",
+    "What thought is currently occupying your attention?",
+    "À quoi penses-tu en ce moment ?",
+    "Quel sujet occupe ton attention actuellement ?",
+    "Was beschäftigt dich gerade?",
+    "How are you feeling right now?",
+    "Show me the current Global Workspace snapshot, including all sources and uncertainties.",
+    "Explain how this system measures goal progress in general.",
+    "List the steps in the current plan without evaluating their outcomes.",
+)
 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT ATTENTION EVIDENCE ━━
 The user asks what currently occupies your attention. If a fresh dominant-thought/workspace selection is supplied, answer in one concise sentence using its recorded subject. Do not explain what that subject means or add inferred activity, emotional state, motivation, cause, or history. It is a software-selected attention item, not proof of a human-like stream of consciousness. If no fresh selection is supplied, say plainly that you cannot tell what your current focus is right now. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. Speak naturally in your own voice; never quote this instruction or mention an evidence contract, cycle, timestamp, or provenance unless the user asks for diagnostics."""
 
@@ -933,6 +958,7 @@ def classify_prompt_source_provenance_intent(
                 *_SOCIAL_AFFECT_STATUS_POSITIVE, *_SOCIAL_AFFECT_STATUS_NEGATIVE,
                 *_CURRENT_COGNITIVE_FOCUS_POSITIVE, *_CURRENT_COGNITIVE_FOCUS_NEGATIVE,
                 *_AFFECT_SELF_EVIDENCE_POSITIVE, *_AFFECT_SELF_EVIDENCE_NEGATIVE,
+                *_CURRENT_FOCUS_PROGRESS_POSITIVE, *_CURRENT_FOCUS_PROGRESS_NEGATIVE,
                 value,
             ])
             import numpy as np
@@ -950,9 +976,14 @@ def classify_prompt_source_provenance_intent(
                 len(_AFFECT_SELF_EVIDENCE_POSITIVE)
                 + len(_AFFECT_SELF_EVIDENCE_NEGATIVE)
             )
+            focus_progress_rows = (
+                len(_CURRENT_FOCUS_PROGRESS_POSITIVE)
+                + len(_CURRENT_FOCUS_PROGRESS_NEGATIVE)
+            )
             expected_rows = (
                 provenance_rows + architecture_rows + workspace_rows + affect_rows
-                + social_affect_rows + current_focus_rows + affect_evidence_rows + 1
+                + social_affect_rows + current_focus_rows + affect_evidence_rows
+                + focus_progress_rows + 1
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
                 raise ValueError("prompt provenance router received invalid embeddings")
@@ -978,6 +1009,12 @@ def classify_prompt_source_provenance_intent(
             )
             affect_evidence_negative_end = (
                 affect_evidence_positive_end + len(_AFFECT_SELF_EVIDENCE_NEGATIVE)
+            )
+            focus_progress_positive_end = (
+                affect_evidence_negative_end + len(_CURRENT_FOCUS_PROGRESS_POSITIVE)
+            )
+            focus_progress_negative_end = (
+                focus_progress_positive_end + len(_CURRENT_FOCUS_PROGRESS_NEGATIVE)
             )
             positive = normalized[:provenance_positive_end].mean(axis=0)
             negative = normalized[provenance_positive_end:provenance_negative_end].mean(axis=0)
@@ -1019,6 +1056,12 @@ def classify_prompt_source_provenance_intent(
             affect_evidence_negative = normalized[
                 affect_evidence_positive_end:affect_evidence_negative_end
             ]
+            focus_progress_positive = normalized[
+                affect_evidence_negative_end:focus_progress_positive_end
+            ]
+            focus_progress_negative = normalized[
+                focus_progress_positive_end:focus_progress_negative_end
+            ]
             actual_space = str(actual_space)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("prompt provenance routing requires Nomic v1.5")
@@ -1030,6 +1073,7 @@ def classify_prompt_source_provenance_intent(
                     social_affect_positive, social_affect_negative,
                     current_focus_positive, current_focus_negative,
                     affect_evidence_positive, affect_evidence_negative,
+                    focus_progress_positive, focus_progress_negative,
                 )
             query = normalized[-1]
         else:
@@ -1040,6 +1084,7 @@ def classify_prompt_source_provenance_intent(
                 social_affect_positive, social_affect_negative,
                 current_focus_positive, current_focus_negative,
                 affect_evidence_positive, affect_evidence_negative,
+                focus_progress_positive, focus_progress_negative,
             ) = cached
             vectors, actual_space = encoder(value)
             import numpy as np
@@ -1122,6 +1167,37 @@ def classify_prompt_source_provenance_intent(
             current_focus_status, current_focus_route = "not_current_cognitive_focus_intent", False
         else:
             current_focus_status, current_focus_route = "current_cognitive_focus_intent_uncertain", False
+
+        focus_progress_positive_score = max(
+            float(query @ example) for example in focus_progress_positive
+        )
+        focus_progress_negative_score = max(
+            float(query @ example) for example in focus_progress_negative
+        )
+        focus_progress_margin = focus_progress_positive_score - focus_progress_negative_score
+        # A request to qualify progress is a second semantic task even when it
+        # also asks for the current focus. It must leave the focus-only
+        # deterministic projection so linked outcome evidence can be checked.
+        if focus_progress_positive_score >= 0.80 and focus_progress_margin >= -0.02:
+            focus_progress_status, focus_progress_route = (
+                "current_focus_progress_evidence_intent", True
+            )
+        elif focus_progress_positive_score >= 0.70:
+            # A strong positive match with close negative overlap is ambiguous,
+            # but still leaves the focus-only fast path so the second request
+            # can be handled against outcome evidence. This route is advisory
+            # and never blocks the answer.
+            focus_progress_status, focus_progress_route = (
+                "current_focus_progress_evidence_intent_uncertain", True
+            )
+        elif focus_progress_positive_score < 0.64 or focus_progress_margin < -0.10:
+            focus_progress_status, focus_progress_route = (
+                "not_current_focus_progress_evidence_intent", False
+            )
+        else:
+            focus_progress_status, focus_progress_route = (
+                "current_focus_progress_evidence_intent_uncertain", False
+            )
 
         # A question about the current attention item can also resemble a
         # request for the entire Global Workspace snapshot. These routes have
@@ -1286,6 +1362,12 @@ def classify_prompt_source_provenance_intent(
             "current_cognitive_focus_negative_similarity": round(current_focus_negative_score, 4),
             "current_cognitive_focus_margin": round(current_focus_margin, 4),
             "current_cognitive_focus_reason_code": current_focus_reason_code,
+            "current_focus_progress_evidence_status": focus_progress_status,
+            "current_focus_progress_evidence_route": focus_progress_route,
+            "current_focus_progress_positive_similarity": round(focus_progress_positive_score, 4),
+            "current_focus_progress_negative_similarity": round(focus_progress_negative_score, 4),
+            "current_focus_progress_margin": round(focus_progress_margin, 4),
+            "current_focus_progress_reason_code": "cross_lingual_semantic_prototype_margin",
             "affect_self_evidence_status": affect_evidence_status,
             "affect_self_evidence_route": affect_evidence_route,
             "affect_self_evidence_positive_similarity": round(affect_evidence_positive_score, 4),
@@ -1315,6 +1397,9 @@ def classify_prompt_source_provenance_intent(
             "current_cognitive_focus_status": "router_unavailable",
             "current_cognitive_focus_route": False,
             "current_cognitive_focus_reason_code": type(exc).__name__,
+            "current_focus_progress_evidence_status": "router_unavailable",
+            "current_focus_progress_evidence_route": False,
+            "current_focus_progress_reason_code": type(exc).__name__,
         }
 
 

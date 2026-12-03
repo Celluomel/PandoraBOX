@@ -62,6 +62,7 @@ def test_minimal_focus_path_preserves_cognition_but_rejects_competing_routes():
         "cognitive_trace_query", "runtime_evidence_query", "factual_plan_query",
         "body_observation_query", "affect_query", "goal_means_analysis",
         "quantitative_analysis", "temporal_analysis", "response_revision",
+        "focus_progress_evidence_query",
     ):
         assert _minimal_current_focus_context_eligible(
             current_focus=True, **{competing_route: True},

@@ -1141,6 +1141,7 @@ def _minimal_current_focus_context_eligible(
     body_observation_query: bool = False, affect_query: bool = False,
     goal_means_analysis: bool = False, quantitative_analysis: bool = False,
     temporal_analysis: bool = False, response_revision: bool = False,
+    focus_progress_evidence_query: bool = False,
 ) -> bool:
     """Allow a source-only focus answer only when it is the sole selected task.
 
@@ -1156,6 +1157,7 @@ def _minimal_current_focus_context_eligible(
             cognitive_trace_query, runtime_evidence_query, factual_plan_query,
             body_observation_query, affect_query, goal_means_analysis,
             quantitative_analysis, temporal_analysis, response_revision,
+            focus_progress_evidence_query,
         ))
     )
 
@@ -4598,6 +4600,7 @@ class PersonaBridge:
         _software_architecture_query = False
         _global_workspace_state_query = False
         _current_cognitive_focus_query = False
+        _current_focus_progress_evidence_query = False
         _global_workspace_state_intent: dict[str, Any] = {
             "global_workspace_state_status": "not_checked",
             "global_workspace_state_route": False,
@@ -4683,6 +4686,16 @@ class PersonaBridge:
             _current_cognitive_focus_query = bool(
                 _focus_route_dialogue_arbitration.get("route")
             )
+            _current_focus_progress_evidence_query = bool(
+                _prompt_source_provenance_intent.get(
+                    "current_focus_progress_evidence_route"
+                )
+                and not peer_name
+                and not _explicit_memory_recall
+                and not _explicit_named_profile_query
+            )
+            if _current_focus_progress_evidence_query and not peer_name:
+                _current_cognitive_focus_query = True
             _architecture_context_query = (
                 is_architecture_query(effective_input, api_route_intent=_api_route_query)
                 or _software_architecture_query
@@ -4788,6 +4801,21 @@ class PersonaBridge:
                     ),
                     "current_focus_route_requested": _current_focus_route_requested,
                     "current_focus_route": _current_cognitive_focus_query,
+                    "current_focus_progress_evidence_query": _current_focus_progress_evidence_query,
+                    "current_focus_progress_evidence_status": str(
+                        _prompt_source_provenance_intent.get(
+                            "current_focus_progress_evidence_status"
+                        ) or "unavailable"
+                    ),
+                    "current_focus_progress_positive_similarity": _prompt_source_provenance_intent.get(
+                        "current_focus_progress_positive_similarity"
+                    ),
+                    "current_focus_progress_negative_similarity": _prompt_source_provenance_intent.get(
+                        "current_focus_progress_negative_similarity"
+                    ),
+                    "current_focus_progress_margin": _prompt_source_provenance_intent.get(
+                        "current_focus_progress_margin"
+                    ),
                     "current_focus_dialogue_arbitration_status": str(
                         _focus_route_dialogue_arbitration.get("status") or "unavailable"
                     ),
@@ -4978,6 +5006,7 @@ class PersonaBridge:
             _software_architecture_query = False
             _global_workspace_state_query = False
             _current_cognitive_focus_query = False
+            _current_focus_progress_evidence_query = False
             _affect_self_integration_query = False
             _software_architecture_intent = {
                 "software_architecture_status": "router_unavailable",
@@ -5000,6 +5029,9 @@ class PersonaBridge:
                 "current_cognitive_focus_status": "router_unavailable",
                 "current_cognitive_focus_route": False,
                 "current_cognitive_focus_reason_code": type(_architecture_query_error).__name__,
+                "current_focus_progress_evidence_route": False,
+                "current_focus_progress_evidence_status": "router_unavailable",
+                "current_focus_progress_reason_code": type(_architecture_query_error).__name__,
             })
             logger.debug("Architecture query detection unavailable: %s", _architecture_query_error)
             self._record_turn_stage(
@@ -5567,6 +5599,7 @@ class PersonaBridge:
             quantitative_analysis=_quantitative_analysis is not None,
             temporal_analysis=_temporal_analysis is not None,
             response_revision=_response_format_revision,
+            focus_progress_evidence_query=_current_focus_progress_evidence_query,
         )
         (
             system_prompt, emo_dict, cond_dict, arb_temperature,
@@ -6971,6 +7004,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _current_focus_prompt_contract = (
                 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT + "\n\n" + _focus_source_note
             )
+            if _current_focus_progress_evidence_query:
+                _progress_contract = (
+                    "\n\nCURRENT-FOCUS PROGRESS EVIDENCE: The user also asks whether this focus "
+                    "has made verified progress. Treat selection, attention, a module tick, a "
+                    "planned step, or a completed operation as activity only, not as proof of an "
+                    "outcome. Report progress as verified only when a fresh assessment is linked "
+                    "to this exact selected focus by cycle and thread and includes outcome evidence; "
+                    "otherwise say that progress is unverified. Do not infer either success or failure."
+                )
+                _current_focus_prompt_contract += _progress_contract
             if not _minimal_current_focus_context:
                 system_prompt += "\n\n" + _current_focus_prompt_contract
                 _generation_input += (
@@ -7001,6 +7044,36 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 consumes=tuple(_focus_context_dependencies),
                 turn_id=_audit_turn_id,
             )
+            if _current_focus_progress_evidence_query:
+                _focus_stages = (
+                    self._last_turn_trace.get("stages")
+                    if isinstance(self._last_turn_trace, dict) else None
+                )
+                _focus_stages = _focus_stages if isinstance(_focus_stages, dict) else {}
+                _mte_stage = _focus_stages.get("meta_thread_context")
+                _mte_stage = _mte_stage if isinstance(_mte_stage, dict) else {}
+                _mte_output = _mte_stage.get("output")
+                _mte_output = _mte_output if isinstance(_mte_output, dict) else {}
+                _mte_linked = _mte_stage.get("status") == "injected"
+                _progress_consumers = [
+                    "turn_evidence_routing", "current_cognitive_focus_context",
+                ]
+                if _mte_stage:
+                    _progress_consumers.append("meta_thread_context")
+                self._record_turn_stage(
+                    "current_focus_progress_evidence_context",
+                    "linked_assessment_available" if _mte_linked
+                    else "unverified_no_matching_assessment",
+                    "Separates selected attention from verified goal effects; only an exact cycle/thread-linked assessment can establish progress.",
+                    output={
+                        "progress_status": "linked_assessment_available" if _mte_linked else "unverified",
+                        "assessment_cycle": _mte_output.get("source_cycle"),
+                        "assessment_thread_id": _mte_output.get("thread_id"),
+                        "assessment_status": _mte_stage.get("status") or "not_recorded",
+                    },
+                    consumes=tuple(_progress_consumers),
+                    turn_id=_audit_turn_id,
+                )
             if not _deterministic_response:
                 try:
                     from managers.settings_manager import config as _focus_cfg
