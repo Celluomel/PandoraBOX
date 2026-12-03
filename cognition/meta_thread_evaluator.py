@@ -15,23 +15,11 @@ Neither evaluates the COGNITIVE PROCESS that produced the output:
   - Is the system spending cycles on a stalled thread when a better one exists?
   - Are secondary threads being systematically ignored?
 
-MetaThreadEvaluator runs each slow cycle (~2 min), reads the DTS
-SelectionResult and active TTE threads, and produces:
-
-  1. A quality assessment per thread  (goal_alignment, progress_rate,
-     confidence_calibration, drift_score)
-  2. Observations logged to MetaCognition (visible in dashboard + reflection)
-  3. A "meta-directive" string injected into CognitivePreProcessor's preamble
-     — telling the LLM how well its current thinking is working
-  4. Direct thread mutations: threads that are stalling have their confidence
-     penalised; threads that are drifting get a goal-reminder injected
-
-This creates a genuine feedback loop:
-  TTE generates threads → DTS selects dominant → MetaThreadEvaluator assesses
-  → observations feed MetaCognition → CognitivePreProcessor injects directive
-  → LLM output is shaped by awareness of its own reasoning quality
-  → post_response_eval feeds back into MetaCognition
-  → cycle repeats with calibration
+MetaThreadEvaluator reads the DTS selection and TTE receipts. A scheduler tick
+is not an action, confidence is not an outcome, and token overlap is not semantic
+goal alignment. Until the thread carries linked outcome evidence, this module
+reports those dimensions as unverified and gives only a bounded advisory prompt.
+It does not alter thread confidence or plans from proxy scores.
 """
 from __future__ import annotations
 
@@ -57,15 +45,20 @@ class ThreadAssessment:
     """Quality assessment for one thought thread."""
     thread_id:               str
     topic:                   str
-    goal_alignment:          float   # 0–1: how well current actions match stated goal
-    progress_rate:           float   # 0–1: how fast confidence is growing per advance
-    confidence_calibration:  float   # 0–1: 1=well-calibrated, 0=over/under confident
-    drift_score:             float   # 0–1: 0=on track, 1=completely drifted
+    goal_alignment:          float | None
+    progress_rate:           float | None
+    confidence_calibration:  float | None
+    drift_score:             float | None
     is_stalled:              bool
     is_overclaiming:         bool
-    quality_score:           float   # composite [0–1]
+    quality_score:           float | None
     observation:             str     # human-readable one-liner
     directive:               str     # instruction for the LLM ("pursue X", "reconsider Y")
+    evidence_status:         str = "unverified"
+    goal_outcome_status:     str = "unverified"
+    action_receipt_count:    int = 0
+    action_success_count:    int = 0
+    action_failure_count:    int = 0
 
 
 @dataclass
@@ -77,7 +70,8 @@ class MetaThreadReport:
     ignored_threads:    List[str]                   = field(default_factory=list)
     system_observation: str           = ""
     meta_directive:     str           = ""   # injected into system prompt preamble
-    overall_quality:    float         = 0.5
+    overall_quality:    float | None  = None
+    evidence_status:    str           = "unverified"
 
 
 # ── Evaluator ─────────────────────────────────────────────────────────────────
@@ -125,10 +119,11 @@ class MetaThreadEvaluator:
             da = self._assess_thread(dominant, is_dominant=True)
             report.dominant_assessment = da
 
-            # Log significant findings to MetaCognition
-            if meta_cognition is not None and da.observation:
-                severity = "alert" if da.is_stalled or da.is_overclaiming else \
-                           "flag"  if da.quality_score < 0.40 else "note"
+            # Log only direct action failures or a recorded dissonance signal.
+            if meta_cognition is not None and da.observation and (
+                da.action_failure_count or "dissonance" in da.observation
+            ):
+                severity = "flag" if da.action_failure_count else "note"
                 try:
                     meta_cognition._log_observation(
                         observation   = f"[Thread:{dominant.topic[:40]}] {da.observation}",
@@ -139,16 +134,6 @@ class MetaThreadEvaluator:
                 except Exception:
                     pass
 
-            # Directly penalise stalled threads
-            if da.is_stalled:
-                dominant.confidence = max(0.10, dominant.confidence - 0.08)
-                logger.debug(f"[MTE] Stall penalty: {dominant.topic!r}")
-
-            # Inject goal reminder into stalled thread's planned_actions
-            if da.drift_score > 0.6 and dominant.planned_actions is not None:
-                reminder = f"return to goal: {dominant.goal[:60]}"
-                if reminder not in dominant.planned_actions:
-                    dominant.planned_actions.insert(0, reminder)
 
         # ── Assess secondary threads ──────────────────────────────────────────
         for t in secondary[:3]:
@@ -172,15 +157,18 @@ class MetaThreadEvaluator:
         )
 
         # ── Overall quality ───────────────────────────────────────────────────
-        scores = [report.dominant_assessment.quality_score] if report.dominant_assessment else []
-        scores += [a.quality_score for a in report.secondary_assessments]
-        report.overall_quality = sum(scores) / max(1, len(scores))
+        # No outcome-linked prediction set exists yet, so a composite quality
+        # score would imply validation the available receipts do not provide.
+        report.overall_quality = None
+        report.evidence_status = (
+            "goal_effect_unverified" if report.dominant_assessment
+            else "no_dominant_thread"
+        )
 
         # Log to MetaCognition at system level
         if meta_cognition is not None and report.system_observation:
             try:
-                severity = "alert" if report.overall_quality < 0.25 else \
-                           "flag"  if report.overall_quality < 0.50 else "note"
+                severity = "note"
                 meta_cognition._log_observation(
                     observation = f"[MTE] {report.system_observation}",
                     category    = "clarity",
@@ -195,7 +183,8 @@ class MetaThreadEvaluator:
             self._history = self._history[-50:]
 
         logger.debug(
-            f"[MTE] cycle={self._cycle} quality={report.overall_quality:.2f} "
+            f"[MTE] cycle={self._cycle} quality="
+            f"{format(report.overall_quality, '.2f') if report.overall_quality is not None else 'unverified'} "
             f"dominant={dominant.topic[:30] if dominant else 'none'!r}"
         )
         return report
@@ -208,14 +197,16 @@ class MetaThreadEvaluator:
 
     def summary(self) -> Dict:
         recent = self._history[-5:] if self._history else []
-        avg_q  = sum(r.overall_quality for r in recent) / max(1, len(recent))
+        measured = [r.overall_quality for r in recent if r.overall_quality is not None]
+        avg_q = sum(measured) / len(measured) if measured else None
         stalls = sum(
             1 for r in recent
             if r.dominant_assessment and r.dominant_assessment.is_stalled
         )
         return {
             "cycles":          self._cycle,
-            "avg_quality":     round(avg_q, 3),
+            "avg_quality":     round(avg_q, 3) if avg_q is not None else None,
+            "quality_status":  "measured" if measured else "unverified_no_outcome_pairs",
             "recent_stalls":   stalls,
             "last_directive":  self.last_directive()[:80],
         }
@@ -223,105 +214,94 @@ class MetaThreadEvaluator:
     # ── Thread assessment ─────────────────────────────────────────────────────
 
     def _assess_thread(self, thread: Any, is_dominant: bool) -> ThreadAssessment:
-        """Produce a ThreadAssessment for one thread."""
-        history   = getattr(thread, "history",    [])
-        confidence= getattr(thread, "confidence", 0.5)
-        goal      = getattr(thread, "goal",       "")
-        topic     = getattr(thread, "topic",      "")
-        actions   = getattr(thread, "planned_actions", [])
-        dissonance= getattr(thread, "dissonance", 0.0)
-        idle_h    = thread.idle_hours() if hasattr(thread, "idle_hours") else 0.0
+        """Report execution receipts without scoring unsupported goal progress."""
+        state = getattr(thread, "current_state", {})
+        state = state if isinstance(state, dict) else {}
+        topic = str(getattr(thread, "topic", "") or "")
+        raw_receipts = state.get("action_receipts", [])
+        raw_receipts = raw_receipts if isinstance(raw_receipts, list) else []
+        receipts_by_id: dict[str, dict[str, Any]] = {}
+        for item in raw_receipts:
+            if not isinstance(item, dict):
+                continue
+            execution_id = str(item.get("execution_id") or "").strip()
+            action = str(item.get("action") or "").strip()
+            if execution_id and action and isinstance(item.get("success"), bool):
+                receipts_by_id[execution_id] = item
+        receipts = list(receipts_by_id.values())
+        successes = sum(1 for item in receipts if item.get("success") is True)
+        failures = len(receipts) - successes
 
-        n_advances = len(history)
-
-        # ── Goal alignment: do planned actions mention goal keywords? ─────────
-        goal_words = set(goal.lower().split()[:6])  # first 6 words of goal
-        action_text = " ".join(actions).lower()
-        overlap = len(goal_words & set(action_text.split()))
-        goal_alignment = min(1.0, overlap / max(1, len(goal_words)))
-
-        # ── Progress rate: confidence delta per advance ───────────────────────
-        if n_advances >= 2:
-            conf_history = [
-                h.get("confidence", confidence) for h in history[-5:]
-                if isinstance(h, dict)
-            ]
-            if len(conf_history) >= 2:
-                progress_rate = max(0.0, conf_history[-1] - conf_history[0]) / max(1, len(conf_history) - 1)
-            else:
-                progress_rate = 0.3
-        else:
-            progress_rate = 0.3  # not enough data
-
-        # ── Confidence calibration ────────────────────────────────────────────
-        is_overclaiming = confidence >= OVERCLAIM_THRESHOLD and n_advances < MIN_ADVANCES_FOR_CALIBRATION
-        if is_overclaiming:
-            confidence_calibration = 0.2   # very overconfident with little evidence
-        elif n_advances == 0:
-            confidence_calibration = 0.5   # neutral — no data yet
-        else:
-            # Good calibration: confidence tracks progress
-            expected = min(0.9, 0.4 + n_advances * 0.08)
-            calibration_error = abs(confidence - expected)
-            confidence_calibration = max(0.0, 1.0 - calibration_error * 2)
-
-        # ── Drift score ───────────────────────────────────────────────────────
-        is_stalled  = is_dominant and idle_h > STALL_IDLE_HOURS
-        drift_score = 0.0
-        if n_advances >= 2:
-            conf_series = [h.get("confidence", confidence) for h in history[-4:] if isinstance(h, dict)]
-            if len(conf_series) >= 2 and (conf_series[0] - conf_series[-1]) > DRIFT_CONFIDENCE_DROP:
-                drift_score = min(1.0, (conf_series[0] - conf_series[-1]) / 0.4)
-
-        # ── Composite quality score ───────────────────────────────────────────
-        quality = (
-            goal_alignment          * 0.30
-            + confidence_calibration * 0.25
-            + progress_rate          * 0.25
-            + (1.0 - drift_score)   * 0.10
-            + (1.0 - dissonance)    * 0.10
+        resolution = state.get("resolution")
+        has_outcome = (
+            isinstance(resolution, dict)
+            and isinstance(resolution.get("success"), bool)
+            and bool(str(resolution.get("evidence_ref") or "").strip())
         )
-        if is_stalled:
-            quality *= 0.6
-        quality = max(0.0, min(1.0, quality))
+        outcome_status = (
+            "verified_success" if has_outcome and resolution.get("success") is True
+            else "verified_failure" if has_outcome
+            else "unverified"
+        )
+        evidence_status = (
+            "goal_outcome_receipt_present" if has_outcome
+            else "action_execution_only" if receipts
+            else "no_terminal_action_receipt"
+        )
 
-        # ── Observation ───────────────────────────────────────────────────────
-        obs_parts = []
-        if is_stalled:
-            obs_parts.append(f"stalled ({idle_h:.1f}h idle)")
-        if is_overclaiming:
-            obs_parts.append(f"overclaiming (conf={confidence:.2f}, only {n_advances} advances)")
-        if drift_score > 0.5:
-            obs_parts.append(f"drifting from goal (drift={drift_score:.2f})")
-        if dissonance > HIGH_DISSONANCE_THRESHOLD:
-            obs_parts.append(f"high dissonance ({dissonance:.2f})")
-        if quality >= 0.70 and not obs_parts:
-            obs_parts.append(f"progressing well (quality={quality:.2f})")
-        observation = "; ".join(obs_parts) if obs_parts else f"quality={quality:.2f}"
+        dissonance = float(getattr(thread, "dissonance", 0.0) or 0.0)
+        high_dissonance = dissonance > HIGH_DISSONANCE_THRESHOLD
+        if receipts:
+            observation = (
+                f"{len(receipts)} terminal action receipt(s) ({successes} returned success, "
+                f"{failures} returned failure); goal effect remains unverified."
+            )
+        else:
+            observation = (
+                "No terminal action receipt is linked; planned actions remain "
+                "unexecuted or unverified."
+            )
+        if high_dissonance:
+            observation += f" Recorded internal dissonance signal: {dissonance:.2f}."
 
-        # ── Directive ─────────────────────────────────────────────────────────
-        directive = ""
-        if is_stalled:
-            directive = f"Your '{topic}' thread is stalling. Actively advance it or defer it."
-        elif is_overclaiming:
-            directive = f"Your confidence on '{topic}' is higher than your evidence supports. Acknowledge uncertainty."
-        elif drift_score > 0.5:
-            directive = f"Your '{topic}' thread is drifting. Refocus on the goal: {goal[:60]}"
-        elif dissonance > HIGH_DISSONANCE_THRESHOLD:
-            directive = f"There is internal tension in your '{topic}' thread. Address the contradiction before continuing."
+        if has_outcome:
+            directive = (
+                "Use the linked goal outcome receipt as evidence; do not generalize "
+                "beyond its stated scope."
+            )
+        elif receipts:
+            directive = (
+                "Terminal action receipts show operation results only; do not infer "
+                "that the broader goal was achieved."
+            )
+        else:
+            directive = (
+                "Keep planned actions distinct from executed work; no terminal "
+                "action receipt is linked."
+            )
+        if high_dissonance:
+            directive += (
+                " Inspect linked evidence before treating internal dissonance as "
+                "an external contradiction."
+            )
 
         return ThreadAssessment(
-            thread_id              = getattr(thread, "id", "?"),
-            topic                  = topic,
-            goal_alignment         = round(goal_alignment,         3),
-            progress_rate          = round(progress_rate,          3),
-            confidence_calibration = round(confidence_calibration, 3),
-            drift_score            = round(drift_score,            3),
-            is_stalled             = is_stalled,
-            is_overclaiming        = is_overclaiming,
-            quality_score          = round(quality,                3),
-            observation            = observation,
-            directive              = directive,
+            thread_id=getattr(thread, "id", "?"),
+            topic=topic,
+            goal_alignment=None,
+            progress_rate=None,
+            confidence_calibration=None,
+            drift_score=None,
+            is_stalled=False,
+            is_overclaiming=False,
+            quality_score=None,
+            observation=observation,
+            directive=directive,
+            evidence_status=evidence_status,
+            goal_outcome_status=outcome_status,
+            action_receipt_count=len(receipts),
+            action_success_count=successes,
+            action_failure_count=failures,
         )
 
     # ── System-level analysis ─────────────────────────────────────────────────
@@ -368,7 +348,7 @@ class MetaThreadEvaluator:
                 "Commit to the dominant topic rather than spreading attention."
             )
 
-        if da and da.quality_score >= 0.70 and not da.is_stalled:
+        if da and da.quality_score is not None and da.quality_score >= 0.70 and not da.is_stalled:
             lines.append(
                 f"[META-COGNITION] Your reasoning on '{da.topic[:30]}' is well-calibrated. "
                 "Continue building on it."

@@ -155,6 +155,14 @@ class DominantThoughtSelector:
 
         eligible = self.filter_threads(ctx)
 
+        # ENGAGED is a lease on the latest selection, not a durable status.
+        # Clear every previous lease before any early return or new selection;
+        # otherwise an ineligible or low-ranked thread can remain engaged even
+        # when this cycle has no dominant thread or selects a different one.
+        for thread in ctx.threads:
+            if thread.status == ThoughtThreadStatus.ENGAGED:
+                thread.status = ThoughtThreadStatus.ACTIVE
+
         if not eligible:
             return SelectionResult(
                 dominant  = None,

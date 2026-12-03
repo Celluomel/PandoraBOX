@@ -1631,7 +1631,11 @@ class InternalThoughtLoop:
                         if o._meta_thread_report is not None:
                             da = getattr(o._meta_thread_report, 'dominant_assessment', None)
                             dom = getattr(result, 'dominant', None)
-                            if da and dom and da.is_stalled is False and da.progress_rate > 0.05:
+                            if (
+                                da and dom and da.is_stalled is False
+                                and da.progress_rate is not None
+                                and da.progress_rate > 0.05
+                            ):
                                 self._naw.watch_mte_stall_overcome(dom, _ni)
 
                         # 4. Synthesise arc every 6th slow cycle (~12 min)

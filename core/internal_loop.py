@@ -1446,6 +1446,42 @@ class InternalThoughtLoop:
             receipt["stages"].append(entry)
             return output_ref
 
+    @staticmethod
+    def _meta_thread_evidence_payload(report: Any) -> dict[str, Any]:
+        """Return only non-text outcome evidence for the cycle receipt."""
+        dominant = getattr(report, "dominant_assessment", None)
+        secondary = getattr(report, "secondary_assessments", [])
+        secondary = secondary if isinstance(secondary, list) else []
+        overall_quality = getattr(report, "overall_quality", None)
+        return {
+            "type": "meta_thread_report",
+            "status": "assessed",
+            "evidence_status": str(getattr(report, "evidence_status", "unreported"))[:64],
+            "overall_quality_status": "unverified" if overall_quality is None else "measured",
+            "dominant_assessment_present": dominant is not None,
+            "dominant_evidence_status": str(
+                getattr(dominant, "evidence_status", "unreported")
+            )[:64] if dominant is not None else "no_dominant_thread",
+            "goal_outcome_status": str(
+                getattr(dominant, "goal_outcome_status", "unreported")
+            )[:64] if dominant is not None else "not_applicable",
+            "action_receipt_count": int(
+                getattr(dominant, "action_receipt_count", 0) or 0
+            ) if dominant is not None else 0,
+            "action_success_count": int(
+                getattr(dominant, "action_success_count", 0) or 0
+            ) if dominant is not None else 0,
+            "action_failure_count": int(
+                getattr(dominant, "action_failure_count", 0) or 0
+            ) if dominant is not None else 0,
+            "secondary_assessment_count": len(secondary),
+            "ignored_thread_count": len(getattr(report, "ignored_threads", []) or []),
+            "directive_present": bool(getattr(report, "meta_directive", "")),
+            "system_observation_present": bool(
+                getattr(report, "system_observation", "")
+            ),
+        }
+
     def record_async_cycle_stage(
         self, cycle_id: int, stage: str, status: str, *,
         output: Any = None, metrics: dict[str, Any] | None = None,
@@ -3697,11 +3733,37 @@ class InternalThoughtLoop:
                             meta_cognition   = _meta_cog,
                         )
                         o._meta_thread_report = _mte_report
+                        _mte_payload = self._meta_thread_evidence_payload(_mte_report)
+                        self._record_cycle_stage(
+                            "meta_thread_evaluator", "completed",
+                            inputs={
+                                "selector_output_ref": _dts_evidence_ref,
+                                "thread_state_ref": _cde_evidence_ref,
+                            },
+                            output=_mte_payload,
+                            metrics={
+                                key: value for key, value in _mte_payload.items()
+                                if isinstance(value, (str, bool, int, float))
+                            },
+                        )
                         if _mte_report.meta_directive:
                             logger.debug(
                                 f"[MTE] Directive: {_mte_report.meta_directive[:80]!r}"
                             )
                     except Exception as _mte_e:
+                        self._record_cycle_stage(
+                            "meta_thread_evaluator", "failed",
+                            inputs={
+                                "selector_output_ref": _dts_evidence_ref,
+                                "thread_state_ref": _cde_evidence_ref,
+                            },
+                            output={
+                                "type": "meta_thread_report",
+                                "status": "failed",
+                                "reason_code": "evaluation_error",
+                            },
+                            metrics={"error_type": type(_mte_e).__name__},
+                        )
                         logger.debug(f"[InternalLoop] MTE error (non-fatal): {_mte_e}")
 
                 if result.dominant:
@@ -3775,7 +3837,11 @@ class InternalThoughtLoop:
                         if o._meta_thread_report is not None:
                             da = getattr(o._meta_thread_report, 'dominant_assessment', None)
                             dom = getattr(result, 'dominant', None)
-                            if da and dom and da.is_stalled is False and da.progress_rate > 0.05:
+                            if (
+                                da and dom and da.is_stalled is False
+                                and da.progress_rate is not None
+                                and da.progress_rate > 0.05
+                            ):
                                 self._naw.watch_mte_stall_overcome(dom, _ni)
 
                         # 4. Synthesise arc every 6th slow cycle (~12 min)

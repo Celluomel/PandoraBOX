@@ -242,6 +242,50 @@ def test_module_tick_selection_result_keeps_choice_metrics_without_private_text(
     assert "Private rationale text" not in repr(summary)
 
 
+def test_meta_thread_receipt_links_selection_and_records_only_safe_outcome_metrics():
+    loop = make_loop()
+    loop._begin_cycle_evidence(14)
+    selection_ref = loop._record_cycle_stage(
+        "dominant_thought_selector", "completed",
+        output=SelectionResult(dominant=None, rationale="private topic"),
+    )
+    report = SimpleNamespace(
+        evidence_status="goal_effect_unverified",
+        overall_quality=None,
+        dominant_assessment=SimpleNamespace(
+            topic="private topic",
+            evidence_status="no_terminal_action_receipt",
+            goal_outcome_status="unverified",
+            action_receipt_count=0,
+            action_success_count=0,
+            action_failure_count=0,
+            observation="private observation text",
+            directive="private directive text",
+        ),
+        secondary_assessments=[],
+        ignored_threads=[],
+        meta_directive="private directive text",
+        system_observation="private topic focus",
+    )
+    payload = loop._meta_thread_evidence_payload(report)
+    mte_ref = loop._record_cycle_stage(
+        "meta_thread_evaluator", "completed",
+        inputs={"selector_output_ref": selection_ref},
+        output=payload,
+        metrics=payload,
+    )
+    loop._finish_cycle_evidence("completed")
+
+    receipt = loop.cycle_evidence_snapshot(limit=1)["cycles"][0]
+    mte = next(stage for stage in receipt["stages"] if stage["stage"] == "meta_thread_evaluator")
+    assert mte["inputs"]["selector_output_ref"] == selection_ref
+    assert mte["output_ref"] == mte_ref
+    assert mte["metrics"]["evidence_status"] == "goal_effect_unverified"
+    assert mte["metrics"]["overall_quality_status"] == "unverified"
+    assert "private topic" not in repr(mte)
+    assert "private directive" not in repr(mte)
+
+
 def test_goal_admission_receipt_preserves_rejection_counts_and_safe_reason_codes():
     summary = InternalThoughtLoop._evidence_summary({
         "accepted_count": 2,
