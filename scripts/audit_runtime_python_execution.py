@@ -11,6 +11,7 @@ import faulthandler
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -36,6 +37,12 @@ turn_module_calls: dict[str, Counter[str]] = {}
 MAX_AUDIT_TURNS = 32
 last_flush = 0.0
 _turn_context_var = None
+
+
+def _audit_git_commit() -> str | None:
+    """Return only a full revision hash supplied by the PID-safe launcher."""
+    value = os.environ.get("LUMINA_AUDIT_GIT_COMMIT", "").strip().lower()
+    return value if re.fullmatch(r"[0-9a-f]{40,64}", value) else None
 
 
 def _repo_relative(filename: str) -> str | None:
@@ -152,6 +159,7 @@ def _write_report() -> None:
         "scope": "current app.py process and its Python threads; subprocesses are separate",
         "created_at_unix": time.time(),
         "pid": os.getpid(),
+        "git_commit": _audit_git_commit(),
         "profiling_enabled": True,
         "overhead_note": "sys.setprofile observes Python function/module calls; use for audit sessions only",
         "scope_note": "Scope labels classify source paths; every listed execution occurred in this app.py process and its Python threads.",

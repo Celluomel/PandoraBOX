@@ -53,3 +53,12 @@ def test_turn_history_is_bounded():
         audit.MAX_AUDIT_TURNS = old_max
         audit.turn_file_calls.clear()
         audit.turn_module_calls.clear()
+
+
+def test_audit_profile_accepts_only_full_git_revision_hashes(monkeypatch):
+    expected = "a" * 40
+    monkeypatch.setenv("LUMINA_AUDIT_GIT_COMMIT", expected)
+    assert audit._audit_git_commit() == expected
+
+    monkeypatch.setenv("LUMINA_AUDIT_GIT_COMMIT", "main")
+    assert audit._audit_git_commit() is None

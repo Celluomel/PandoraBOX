@@ -8617,3 +8617,15 @@ Les deux cycles suivants (**17182**, **17183**) ont terminé en **1,312 s** et *
 Le cycle 17181 fournit aussi une trace d’action mémoire : SQLite a retourné 5 relations; l’épisodique a été sauté avec `goal_owner_unavailable` car la tâche héritée n’a pas d’identité utilisateur; le résultat a été publié dans le flux de pensées et diffusé au workspace (`thought_id_ref=e6fffbc695ec411fffae`), puis le résultat de l’action a été relié à son exécution. Le statut succeeded est cohérent avec le chemin SQLite publié et les tests interdisent l’héritage d’un utilisateur actif. **Effet non encore fermé :** aucun reçu d’étape ultérieure ne montre encore que `self_question` a consommé cette sortie, et aucun effet de compréhension n’est mesuré.
 
 **État du lot :** code déjà commité/poussé (`302c27c`) et chargé; validation locale **119 tests + 4 sous-tests**; validation live TTE réussie sur deux cycles stables après une réconciliation. Le scénario action mémoire reste ouvert pour la consommation inter-étapes et la qualité. Les autres pistes globales ne changent pas : **3/10 (30 %)**.
+
+### Provenance de la rÃ©vision chargÃ©e par le processus â€” 4 dÃ©cembre 2026
+
+**Lacune de preuve :** le profil `runtime_python_execution.json` identifiait le PID mais pas le commit du code chargÃ©. Une capture de ticks ne pouvait donc pas, Ã  elle seule, relier le processus vivant Ã  une rÃ©vision Git exacte.
+
+**Correction locale :** le lanceur PID-sÃ»r lit le HEAD Git au dÃ©marrage et le transmet Ã  lâ€™auditeur via `LUMINA_AUDIT_GIT_COMMIT`. Le profil dâ€™exÃ©cution ne conserve que des hash complets de 40â€“64 caractÃ¨res; une valeur invalide devient `null`. Le rÃ©sultat de `-CheckOnly` expose le hash chargÃ©, celui du dÃ©pÃ´t et leur Ã©galitÃ©. Cela amÃ©liore lâ€™attribution de la rÃ©vision; ce nâ€™est pas une preuve que chaque fichier a Ã©tÃ© chargÃ© depuis ce commit si le worktree contient des changements locaux.
+
+**Validation locale :** `tests/test_runtime_python_execution_audit.py` passe **5 tests**; le test accepte un hash complet et rejette une branche comme `main`. `git diff --check` passe. La syntaxe PowerShell est Ã  vÃ©rifier avant commit.
+
+**Validation live en attente :** le contrÃ´le PID-sÃ»r ne peut pas identifier le propriÃ©taire des ports configurÃ©s depuis cette session (Â« owner is not visible Â»); les accÃ¨s HTTP directs Ã  `127.0.0.1:8080` et `:8765` expirent. Aucun processus nâ€™a Ã©tÃ© arrÃªtÃ© ni dÃ©marrÃ©. Il faudra vÃ©rifier le champ `git_commit` dans le profil produit par le prochain redÃ©marrage autorisÃ© et confirmer lâ€™Ã©galitÃ© avec le HEAD. Les changements ne sont donc pas encore chargÃ©s ni live-validÃ©s Ã  cette Ã©tape.
+
+**Suite :** regrouper la vÃ©rification du profil avec le prochain lot live au lieu de multiplier les redÃ©marrages; poursuivre entre-temps lâ€™audit de la consommation aval de la sortie `memory_recall`. Lâ€™Ã©tat global reste **3/10 (30 %)**. Le Body est arrÃªtÃ© et hors pÃ©rimÃ¨tre.

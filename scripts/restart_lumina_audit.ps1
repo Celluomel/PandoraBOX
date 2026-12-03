@@ -15,6 +15,9 @@ $controlTokenPath = Join-Path $repoRoot 'logs\lumina_audit_control.token'
 
 if (-not (Test-Path -LiteralPath $configPath)) { throw "Missing config: $configPath" }
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+$repoCommit = (& git -C $repoRoot rev-parse HEAD 2>$null | Select-Object -First 1)
+$repoCommit = if ($repoCommit) { ([string]$repoCommit).Trim().ToLowerInvariant() } else { '' }
+if ($repoCommit -notmatch '^[0-9a-f]{40,64}$') { $repoCommit = '' }
 $uiPort = [int]$config.NICEGUI_PORT
 $apiPort = [int]$config.BRAIN_API_PORT
 $apiHost = if ($config.BRAIN_API_HOST -and $config.BRAIN_API_HOST -notin @('0.0.0.0', '::')) {
@@ -133,6 +136,12 @@ function Test-LuminaReady {
             Status = $status
             NextHttpStatus = $next.StatusCode
             Ports = @($network.Listeners | Select-Object -ExpandProperty LocalPort -Unique)
+            LoadedGitCommit = $profile.git_commit
+            RepositoryGitCommit = $repoCommit
+            GitCommitMatchesRepository = (
+                $profile.git_commit -and $repoCommit -and
+                ([string]$profile.git_commit).Equals($repoCommit, [StringComparison]::OrdinalIgnoreCase)
+            )
         }
     } catch { return $null }
 }
@@ -208,6 +217,7 @@ public static class LuminaAuditConsoleControl {
 New-Item -ItemType Directory -Force -Path (Join-Path $repoRoot 'logs') | Out-Null
 $env:LUMINA_MODULE_EXECUTION_AUDIT = '1'
 $env:LUMINA_MODULE_AUDIT_OUTPUT = $profilePath
+$env:LUMINA_AUDIT_GIT_COMMIT = $repoCommit
 $env:LUMINA_SKIP_FRONTEND_BUILD = '1'
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
