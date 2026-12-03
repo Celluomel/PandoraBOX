@@ -39,11 +39,11 @@ class NarrativeSynthesizer:
             
             # Exploration loop (repeated tension resolution)
             'exploration_loop': [
-                "I've explored {thread_name} {iteration_count} times, "
+                "I've completed {execution_count:.0f} recorded actions while exploring {thread_name}, "
                 "yet my curiosity ({curiosity:.2f}) remains unsatisfied. "
                 "Perhaps the tension isn't in the concept itself, but in my approach.",
                 
-                "Returning to {thread_name} for the {iteration_count}th time. "
+                "Returning to {thread_name} after {execution_count:.0f} recorded actions. "
                 "My curiosity ({curiosity:.2f}) drives me, but trust with {user} is {trust:.2f} — "
                 "maybe the answer lies in dialogue, not analysis."
             ],
@@ -155,7 +155,7 @@ class NarrativeSynthesizer:
         empathy = self._number(context, 'empathy')
         curiosity = self._number(context, 'curiosity')
         energy = self._number(context, 'energy')
-        iteration_count = self._number(context, 'thread_iteration_count')
+        execution_count = self._number(context, 'thread_completed_action_count')
         trait_value = self._number(context, 'trait_value')
         confidence = self._number(context, 'belief_confidence')
         total_pressure = self._number(context, 'total_pressure')
@@ -170,8 +170,8 @@ class NarrativeSynthesizer:
             return 'high_pressure_high_empathy'
         
         # Exploration loop (repeated thread)
-        if (iteration_count is not None and curiosity is not None
-                and iteration_count > 3 and curiosity > 0.6
+        if (execution_count is not None and curiosity is not None
+                and execution_count > 3 and curiosity > 0.6
                 and context.get('thread_name') and context.get('user_name')
                 and self._number(context, 'trust_level') is not None):
             return 'exploration_loop'
@@ -267,7 +267,8 @@ class NarrativeSynthesizer:
             ('goal_pressure', 'goal_pressure'), ('curiosity', 'curiosity'),
             ('empathy', 'empathy'), ('energy', 'energy'),
             ('belief_confidence', 'confidence'), ('total_pressure', 'total_pressure'),
-            ('tension_value', 'tension_value'), ('thread_iteration_count', 'iteration_count'),
+            ('tension_value', 'tension_value'),
+            ('thread_completed_action_count', 'execution_count'),
             ('trust_level', 'trust'), ('user_input', 'user_input'),
             ('interpretation1', 'interpretation1'), ('interpretation2', 'interpretation2'),
             ('uncertainty', 'uncertainty'), ('relational_focus', 'relational_aspect'),
@@ -280,7 +281,7 @@ class NarrativeSynthesizer:
                 if source_key in {
                     'goal_pressure', 'curiosity', 'empathy', 'energy',
                     'belief_confidence', 'total_pressure', 'tension_value',
-                    'thread_iteration_count', 'trust_level', 'uncertainty',
+                    'thread_completed_action_count', 'trust_level', 'uncertainty',
                     'trait_value', 'old_trait_value', 'new_trait_value',
                 }:
                     numeric = self._number(context, source_key)
@@ -384,7 +385,7 @@ class NarrativeSynthesizer:
             context['empathy'] = traits['empathy']
         for key in (
             'energy_level', 'goals', 'emotions', 'user_input',
-            'goal_completion_receipt', 'thread_iteration_count', 'thread_name',
+            'goal_completion_receipt', 'thread_completed_action_count', 'thread_name',
             'user_name', 'trust_level', 'trait_name', 'trait_value',
             'belief_confidence', 'tension_type', 'tension_value',
             'identity_changed', 'old_trait_value', 'new_trait_value',
@@ -419,7 +420,7 @@ if __name__ == "__main__":
             'name': 'Exploration Loop',
             'context': {
                 'curiosity': 0.75,
-                'thread_iteration_count': 5,
+                'thread_completed_action_count': 5,
                 'thread_name': 'consciousness_nature',
                 'user': 'Alice',
                 'trust_level': 0.68

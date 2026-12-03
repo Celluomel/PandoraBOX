@@ -38,3 +38,27 @@ def test_unverified_or_unlinked_receipt_does_not_claim_goal_completion():
         {"status": "verified", "effect_verified": True, "goal_name": "g"},
     ):
         assert synthesizer._identify_situation({"goal_completion_receipt": receipt}) is None
+
+
+def test_exploration_narrative_requires_completed_action_receipts():
+    synthesizer = NarrativeSynthesizer()
+    common = {
+        "curiosity": 0.8,
+        "thread_name": "cognitive audit",
+        "user_name": "Fred",
+        "trust_level": 0.7,
+    }
+
+    assert synthesizer._identify_situation({
+        **common,
+        "thread_iteration_count": 100,
+    }) is None
+    assert synthesizer._identify_situation({
+        **common,
+        "thread_completed_action_count": 4,
+    }) == "exploration_loop"
+    narrative = synthesizer.synthesize_thought({
+        **common,
+        "thread_completed_action_count": 4,
+    })
+    assert "4 recorded actions" in narrative

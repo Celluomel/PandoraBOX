@@ -1,6 +1,6 @@
 """
 Quick Win #2: Fix infinite "resolve tension" loops.
-Adds resolution criteria and max iterations to prevent looping.
+Adds resolution criteria and a completed-action budget to prevent looping.
 """
 import json
 from pathlib import Path
@@ -49,19 +49,19 @@ class ThreadResolver:
         changed_threads = []
 
         for thread in threads_list:
-            # Skip if already resolved
-            if thread.get('status') == 'resolved':
+            # Terminal outcomes are immutable; the resolver only handles open
+            # tension threads.
+            if thread.get('status') in ('completed', 'failed', 'resolved', 'retired'):
                 continue
             
             # Only process 'resolve tension' actions
             if thread.get('action') != 'resolve tension':
                 continue
             
-            # Get iteration count
-            iteration_count = len(thread.get('history', []))
-            if not iteration_count:
-                # Try counting from other fields
-                iteration_count = thread.get('iteration_count', 0)
+            # Scheduler history and legacy iteration_count can contain
+            # planned-but-not-executed entries. Only terminal action receipts
+            # are valid evidence that the thread has consumed its retry budget.
+            execution_count = self._completed_action_count(thread)
             
             # Get current tension level for this object
             tension_object = thread.get('object', '')
@@ -78,25 +78,29 @@ class ThreadResolver:
                 changed_threads.append(thread)
                 print(f"   ✅ Resolved thread '{tension_object}' - tension: {current_tension:.2f}")
                 
-            elif iteration_count > self.max_iterations:
+            elif execution_count > self.max_iterations:
                 # Too many iterations without resolution - defer
                 thread['status'] = 'deferred'
-                thread['deferred_reason'] = f'Cannot resolve with current confidence after {iteration_count} iterations'
+                thread['deferred_reason'] = (
+                    'Cannot resolve with current confidence after '
+                    f'{execution_count} completed action receipts'
+                )
                 thread['deferred_at'] = datetime.now().isoformat()
                 thread['current_tension'] = current_tension
                 deferred_count += 1
                 changed_threads.append(thread)
-                print(f"   ⏸️  Deferred thread '{tension_object}' - {iteration_count} iterations")
+                print(
+                    f"   ⏸️  Deferred thread '{tension_object}' - "
+                    f"{execution_count} completed action receipts"
+                )
             
             else:
                 # Still active, add metadata for tracking
                 changed = (
                     thread.get('current_tension') != current_tension
-                    or thread.get('iteration_count') != iteration_count
                 )
                 if changed:
                     thread['current_tension'] = current_tension
-                    thread['iteration_count'] = iteration_count
                     changed_threads.append(thread)
         
         # Save updated threads via DAL
@@ -116,6 +120,23 @@ class ThreadResolver:
             os.replace(tmp, self.threads_file)
 
         return resolved_count, deferred_count
+
+    @staticmethod
+    def _completed_action_count(thread):
+        """Count distinct terminal action receipts, never scheduler history."""
+        state = thread.get('current_state')
+        receipts = state.get('action_receipts') if isinstance(state, dict) else None
+        if not isinstance(receipts, list):
+            return 0
+        execution_ids = {
+            str(receipt.get('execution_id')).strip()
+            for receipt in receipts
+            if isinstance(receipt, dict)
+            and str(receipt.get('execution_id') or '').strip()
+            and isinstance(receipt.get('success'), bool)
+            and str(receipt.get('action') or '').strip()
+        }
+        return len(execution_ids)
     
     def _load_tensions(self):
         """Load current tensions via DAL."""

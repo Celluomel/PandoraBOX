@@ -191,10 +191,20 @@ def test_tte_reads_admitted_active_goals_and_creates_one_provenance_linked_threa
 
     engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
     first = engine.step(context)
+    writes = 0
+    original_write = engine._write_snapshot_locked
+
+    def count_write():
+        nonlocal writes
+        writes += 1
+        original_write()
+
+    engine._write_snapshot_locked = count_write
     second = engine.step(context)
 
     assert len(first) == 1
     assert len(second) == 1
+    assert writes == 0
     thread = second[0]
     assert thread.source == "goal_engine"
     assert thread.source_ref == "goal-17"
@@ -420,6 +430,9 @@ def test_tte_ticks_do_not_execute_actions_raise_confidence_or_complete_goal(tmp_
         "planned_actions": ["inspect evidence", "record result"],
     })
     initial_confidence = thread.confidence
+    initial_history = list(thread.history)
+    initial_iteration_count = thread.iteration_count
+    initial_last_advanced = thread.last_advanced
     assert initial_confidence == 0.5  # energy is not epistemic evidence
 
     engine.advance_thread(thread, context)
@@ -427,11 +440,12 @@ def test_tte_ticks_do_not_execute_actions_raise_confidence_or_complete_goal(tmp_
     assert thread.confidence == initial_confidence
     assert thread.planned_actions == ["inspect evidence", "record result"]
     assert thread.status.value == "active"
-    assert thread.history[-1]["planned_action"] == "inspect evidence"
-    assert thread.history[-1]["action_status"] == "planned_not_executed"
+    assert thread.history == initial_history
+    assert thread.iteration_count == initial_iteration_count
+    assert thread.last_advanced == initial_last_advanced
 
 
-def test_tte_step_batches_thread_mutations_into_one_atomic_persistence(tmp_path):
+def test_tte_step_does_not_persist_or_count_scheduler_only_ticks(tmp_path):
     store = tmp_path / "threads.json"
     engine = ThoughtThreadEngine(str(store))
     context = TTEContext(energy=100.0)
@@ -455,14 +469,37 @@ def test_tte_step_batches_thread_mutations_into_one_atomic_persistence(tmp_path)
     engine._write_snapshot_locked = count_write
     result = engine.step(context)
 
-    assert writes == 1
+    assert writes == 0
     assert {thread.id for thread in result} == {thread.id for thread in threads}
-    assert all(thread.history[-1]["action_status"] == "planned_not_executed" for thread in result)
+    assert all(thread.history == [] for thread in result)
+    assert all(thread.iteration_count == 0 for thread in result)
     assert not store.with_name(f"{store.name}.tmp").exists()
 
     restored = ThoughtThreadEngine(str(store))
     assert {thread.id for thread in restored.active_threads()} == {thread.id for thread in threads}
-    assert all(thread.iteration_count == 1 for thread in restored.active_threads())
+    assert all(thread.iteration_count == 0 for thread in restored.active_threads())
+
+
+def test_tte_defers_an_idle_non_goal_thread_with_one_persisted_change(tmp_path):
+    store = tmp_path / "threads.json"
+    engine = ThoughtThreadEngine(str(store))
+    thread = engine.spawn_thread(TTEContext(), {"topic": "idle curiosity"})
+    thread.last_advanced -= 3 * 60 * 60
+    writes = 0
+    original_write = engine._write_snapshot_locked
+
+    def count_write():
+        nonlocal writes
+        writes += 1
+        original_write()
+
+    engine._write_snapshot_locked = count_write
+    assert engine.step(TTEContext()) == []
+
+    assert thread.status is ThoughtThreadStatus.DEFERRED
+    assert writes == 1
+    restored = ThoughtThreadEngine(str(store))
+    assert restored.get_thread(thread.id).status is ThoughtThreadStatus.DEFERRED
 
 
 def test_thread_resolution_requires_explicit_evidence_receipt(tmp_path):
@@ -570,8 +607,37 @@ def test_lifecycle_manager_preserves_over_budget_thread_while_goal_is_active():
     assert saved == []
 
     closed_report = manager.run(active_goal_ids=set())
+    assert thread["status"] == "active"
+    assert closed_report["threads_retired"] == []
+
+
+def test_lifecycle_manager_uses_distinct_action_receipts_not_legacy_iteration_count():
+    thread = {
+        "id": "thread-receipts",
+        "topic": "cognitive audit",
+        "status": "active",
+        "iteration_count": 100,
+        "history": [{"action_status": "planned_not_executed"}] * 100,
+        "current_state": {"action_receipts": [
+            {"execution_id": f"exec-{index}", "action": "memory_recall", "success": True}
+            for index in range(ThreadLifecycleManager.MAX_ITER_THRESHOLD - 1)
+        ]},
+    }
+    manager = ThreadLifecycleManager.__new__(ThreadLifecycleManager)
+    manager.dal = SimpleNamespace(get_threads=lambda: [thread], save_threads=lambda _values: True)
+    manager._repair_thought_goal_links = lambda: 0
+
+    report = manager.run(active_goal_ids=set())
+
+    assert thread["status"] == "active"
+    assert report["threads_retired"] == []
+    thread["current_state"]["action_receipts"].append({
+        "execution_id": "exec-final", "action": "self_question", "success": False,
+    })
+    report = manager.run(active_goal_ids=set())
     assert thread["status"] == "retired"
-    assert closed_report["unverified_threads_retired"] == ["thread-a"]
+    assert "completed action receipts" in thread["retire_reason"]
+    assert report["unverified_threads_retired"] == ["thread-r"]
 
 
 def test_lifecycle_manager_batches_thread_retirement_and_reports_persistence():
@@ -581,7 +647,10 @@ def test_lifecycle_manager_batches_thread_retirement_and_reports_persistence():
         "status": "active",
         "iteration_count": 100,
         "history": [],
-        "current_state": {},
+        "current_state": {"action_receipts": [
+            {"execution_id": f"exec-{index}", "action": "memory_recall", "success": True}
+            for index in range(ThreadLifecycleManager.MAX_ITER_THRESHOLD)
+        ]},
     }
     writes = []
     manager = ThreadLifecycleManager.__new__(ThreadLifecycleManager)
@@ -609,7 +678,10 @@ def test_lifecycle_manager_does_not_claim_retirement_when_batch_save_fails():
         "status": "active",
         "iteration_count": 100,
         "history": [],
-        "current_state": {},
+        "current_state": {"action_receipts": [
+            {"execution_id": f"exec-{index}", "action": "memory_recall", "success": True}
+            for index in range(ThreadLifecycleManager.MAX_ITER_THRESHOLD)
+        ]},
     }
     manager = ThreadLifecycleManager.__new__(ThreadLifecycleManager)
     manager.dal = SimpleNamespace(
@@ -755,6 +827,22 @@ def test_narrative_writer_retries_terminal_thread_after_persistence_failure():
     assert "retryable" in writer._seen_thread_ids
     assert len(attempts) == 2
     assert all(item["scope"] == "global_internal" for item in attempts)
+
+
+def test_narrative_writer_does_not_report_scheduler_history_as_reflection_effort():
+    writer = NarrativeArcWriter()
+    thread = SimpleNamespace(
+        id="history-only", status=ThoughtThreadStatus.COMPLETED,
+        topic="cognitive audit", goal="link evidence to outcome", confidence=0.8,
+        history=[{"action_status": "planned_not_executed"}] * 30,
+        current_state={}, source="test", age_hours=lambda: 1.0,
+    )
+    chapters = []
+    narrative = SimpleNamespace(record_chapter=lambda **chapter: chapters.append(chapter) or True)
+
+    assert writer.watch_thread_resolution(thread, narrative) is True
+    assert "0 recorded completed actions" in chapters[0]["description"]
+    assert "reflection cycles" not in chapters[0]["description"]
 
 
 def test_thought_thread_store_uses_compact_json_without_changing_records(tmp_path):

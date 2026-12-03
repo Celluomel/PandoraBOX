@@ -59,7 +59,7 @@ class Phase2NarrativeInputTests(unittest.TestCase):
         })
 
         result = phase2.synthesize_narrative({
-            "pressure": {"total": 0.5},
+            "pressure": {"goal_pressure": 0.5, "curiosity_drive": 0.82, "total": 0.5},
             "energy_level": 1.0,
             "emotions": SimpleNamespace(emotions={
                 "curiosity": SimpleNamespace(value=0.82),

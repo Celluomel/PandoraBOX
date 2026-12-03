@@ -169,6 +169,7 @@ class ThoughtThreadEngine:
             source_ref = str(seed.get("source_ref") or "")
             for t in self._threads.values():
                 if source_ref and t.source_ref == source_ref:
+                    previous_status = t.status
                     if t.status not in (
                         ThoughtThreadStatus.ACTIVE,
                         ThoughtThreadStatus.ENGAGED,
@@ -181,15 +182,26 @@ class ThoughtThreadEngine:
                             "previous_thread_status": previous_status,
                             "reactivated_at": time.time(),
                         }
-                    # The active GoalEngine record is the authoritative
-                    # snapshot for this goal. Refresh its descriptive fields
-                    # without discarding accumulated history or action receipts.
+                    # The active GoalEngine record is authoritative. Refresh
+                    # only when its persisted content actually changed; a
+                    # scheduler reassertion is not thread progress and must
+                    # not rewrite the complete historical store each cycle.
+                    next_goal = seed.get("goal", t.goal)
+                    next_source = seed.get("source", t.source)
+                    next_state = seed.get("current_state", {})
+                    changed = (
+                        previous_status is not t.status
+                        or t.topic != topic
+                        or t.goal != next_goal
+                        or t.source != next_source
+                        or any(t.current_state.get(key) != value for key, value in next_state.items())
+                    )
                     t.topic = topic
-                    t.goal = seed.get("goal", t.goal)
-                    t.source = seed.get("source", t.source)
-                    t.current_state.update(seed.get("current_state", {}))
-                    t.last_advanced = time.time()
-                    self._save()
+                    t.goal = next_goal
+                    t.source = next_source
+                    t.current_state.update(next_state)
+                    if changed:
+                        self._save()
                     return t
                 if t.topic.lower() == topic and t.status in (
                     ThoughtThreadStatus.ACTIVE, ThoughtThreadStatus.ENGAGED
@@ -209,9 +221,10 @@ class ThoughtThreadEngine:
                         # Two persistent goals may share a topic; their IDs
                         # remain distinct thread sources.
                         continue
-                    self._merge_curiosity_evidence(
+                    if self._merge_curiosity_evidence(
                         t, seed.get("current_state", {}).get("curiosity_evidence")
-                    )
+                    ):
+                        self._save()
                     logger.debug(f"[TTE] Reused existing thread without changing evidence state: {topic!r}")
                     return t
 
@@ -250,10 +263,10 @@ class ThoughtThreadEngine:
             return thread
 
     @staticmethod
-    def _merge_curiosity_evidence(thread: ThoughtThread, evidence: Any) -> None:
+    def _merge_curiosity_evidence(thread: ThoughtThread, evidence: Any) -> bool:
         """Merge lineage without replacing prior source-turn evidence."""
         if not isinstance(evidence, dict):
-            return
+            return False
         previous = thread.current_state.get("curiosity_evidence", {})
         previous = previous if isinstance(previous, dict) else {}
         merged = dict(previous)
@@ -279,37 +292,24 @@ class ThoughtThreadEngine:
         merged["latest_source"] = str(
             evidence.get("latest_source") or previous.get("latest_source") or ""
         )
+        changed = merged != previous
+        if not changed:
+            return False
         thread.current_state["curiosity_evidence"] = merged
+        return True
 
     def advance_thread(self, thread: ThoughtThread, ctx: TTEContext) -> ThoughtThread:
         """
-        Evolve a thread one step: update state, confidence, history.
-        Called by step() for each active thread.
+        Preserve a thread when the cycle has no execution or observation receipt.
+
+        A scheduler tick cannot execute a planned action, establish an outcome,
+        or justify changing iteration_count/last_advanced. Real changes enter
+        through explicit evidence methods such as record_action_receipt or
+        resolve_thread.
         """
         with self._lock:
             if thread.status not in (ThoughtThreadStatus.ACTIVE, ThoughtThreadStatus.ENGAGED):
                 return thread
-
-            # Record history entry
-            snapshot = {
-                "ts":           time.time(),
-                "current_state": dict(thread.current_state),
-                "confidence":   thread.confidence,
-                "planned_action": thread.planned_actions[0] if thread.planned_actions else None,
-                "action_status": "planned_not_executed",
-            }
-            thread.history.append(snapshot)
-            thread.iteration_count = max(thread.iteration_count + 1, len(thread.history))
-            if len(thread.history) > MAX_HISTORY_ENTRIES:
-                thread.history = thread.history[-MAX_HISTORY_ENTRIES:]
-
-            # A scheduler tick is not evidence that a planned action ran or
-            # that the goal advanced. Keep both the plan and confidence
-            # unchanged until a caller records an evidenced outcome.
-            thread.uncertainty = max(0.0, min(1.0, 1.0 - thread.confidence))
-            thread.last_advanced = time.time()
-
-            self._save()
             return thread
 
     def branch_thread(
@@ -486,36 +486,11 @@ class ThoughtThreadEngine:
         with self._lock:
             threads = list(self._threads.values())
 
-        # ── Auto-correction based on metrics ──────────────────────────────────
-        ccs     = ctx.metrics.get("CCS", 0.5)
         energy  = ctx.energy
 
-        for thread in threads:
-            if thread.status not in (ThoughtThreadStatus.ACTIVE, ThoughtThreadStatus.ENGAGED):
-                continue
-
-            # Defer idle threads
-            if thread.idle_hours() > THREAD_IDLE_HOURS:
-                with self._lock:
-                    thread.status = ThoughtThreadStatus.DEFERRED
-                continue
-
-            # Low CCS: don't advance fragile threads — favour focused ones
-            if ccs < 0.15 and thread.confidence < 0.4:
-                continue
-
-            # Low energy: reduce cost, still advance (reduce intensity, not stop)
-            cost_mod = max(0.3, energy / 100.0)
-            thread.energy_cost = thread.energy_cost * cost_mod
-
-            self.advance_thread(thread, ctx)
-
-        # ── Seed threads from admitted persistent goals ────────────────────
-        # Persistent GoalEngine goals are already admitted, typed, and
-        # provenance-bearing cognitive commitments. Feed their active
-        # state into the thread/DTS path instead of requiring a separate
-        # high-curiosity topic threshold before the executive pipeline can
-        # represent any current goal.
+        # Snapshot active goal ownership before touching thread lifecycle. A
+        # live persistent goal is authoritative and must not be aged out by a
+        # scheduler-only tick while its plan is awaiting real evidence.
         goal_snapshot = ctx.world_state.get("goal_threads")
         goal_snapshot_authoritative = isinstance(goal_snapshot, list)
         active_goal_refs: set[str] = set()
@@ -531,6 +506,30 @@ class ThoughtThreadEngine:
                 active_goal_refs.add(source_ref)
                 valid_goal_seeds.append(goal_seed)
 
+        for thread in threads:
+            if thread.status not in (ThoughtThreadStatus.ACTIVE, ThoughtThreadStatus.ENGAGED):
+                continue
+            if thread.source == "goal_engine" and thread.source_ref in active_goal_refs:
+                continue
+
+            # Defer only non-goal threads with no recent actual advancement.
+            if thread.idle_hours() > THREAD_IDLE_HOURS:
+                with self._lock:
+                    if thread.status is not ThoughtThreadStatus.DEFERRED:
+                        thread.status = ThoughtThreadStatus.DEFERRED
+                        self._save()
+                continue
+
+            # No action executor/observation receipt is available at this
+            # stage. Keep the pending plan intact; do not mint a fake iteration.
+            self.advance_thread(thread, ctx)
+
+        # ── Seed threads from admitted persistent goals ────────────────────
+        # Persistent GoalEngine goals are already admitted, typed, and
+        # provenance-bearing cognitive commitments. Feed their active
+        # state into the thread/DTS path instead of requiring a separate
+        # high-curiosity topic threshold before the executive pipeline can
+        # represent any current goal.
         for goal_seed in valid_goal_seeds:
             topic = str(goal_seed.get("topic") or "").strip()
             source_ref = str(goal_seed.get("source_ref") or "").strip()
@@ -583,6 +582,8 @@ class ThoughtThreadEngine:
                         "reconciled_at": time.time(),
                     }
                     stale_goal_threads_deferred += 1
+                if stale_goal_threads_deferred:
+                    self._save()
 
         with self._lock:
             self.last_step_report = {
@@ -714,7 +715,8 @@ class ThoughtThreadEngine:
                             "current_state":   current_state,
                         })
                         curiosity_seed_status = "spawned" if thread.id not in existing_ids else "existing_thread_reused"
-                        self._merge_curiosity_evidence(thread, current_state["curiosity_evidence"])
+                        if self._merge_curiosity_evidence(thread, current_state["curiosity_evidence"]):
+                            self._save()
                     if thread is not None:
                         curiosity_seed_thread_id = thread.id
 
@@ -755,7 +757,7 @@ class ThoughtThreadEngine:
                 active.sort(key=lambda t: t.confidence)
                 for t in active[: len(active) - MAX_ACTIVE_THREADS]:
                     t.status = ThoughtThreadStatus.DEFERRED
-            self._save()
+                self._save()
 
         return self.active_threads()
 

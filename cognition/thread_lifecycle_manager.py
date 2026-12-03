@@ -1,7 +1,7 @@
 """
 PANDORABOX V32 — Phase 4.3 : Thread Lifecycle Manager
 ==================================================
-Handles threads that have exceeded their iteration budget.
+Handles threads that have exceeded their completed-action budget.
 Instead of just marking them 'deferred', extracts the key learning
 as a belief and properly retires the thread.
 
@@ -33,7 +33,7 @@ class ThreadLifecycleManager:
       - Repairs bidirectional thought↔goal links
     """
 
-    MAX_ITER_THRESHOLD = 15    # threads at or above this are "stuck"
+    MAX_ITER_THRESHOLD = 15    # distinct terminal action receipts
 
     def __init__(self, persona_dir: str = "data/persona"):
         self.persona_dir = Path(persona_dir)
@@ -70,7 +70,7 @@ class ThreadLifecycleManager:
         belief_candidates = []
         unverified_candidate_ids = set()
         for thread in threads:
-            iters  = thread.get('iteration_count', 0)
+            execution_count = self._completed_action_count(thread)
             status = thread.get('status', 'active')
 
             source_ref = str(thread.get('source_ref') or '').strip()
@@ -78,7 +78,8 @@ class ThreadLifecycleManager:
                 report['active_goal_threads_preserved'].append(thread['id'][:8])
                 continue
 
-            if iters >= self.MAX_ITER_THRESHOLD and status not in ('resolved', 'retired'):
+            if (execution_count >= self.MAX_ITER_THRESHOLD
+                    and status not in ('completed', 'failed', 'resolved', 'retired')):
                 belief = self._extract_belief(thread)
                 if belief:
                     belief_candidates.append(belief)
@@ -91,7 +92,9 @@ class ThreadLifecycleManager:
 
                 thread['status']      = 'retired'
                 thread['retired_at']  = _now()
-                thread['retire_reason'] = f"Exceeded {self.MAX_ITER_THRESHOLD} iterations"
+                thread['retire_reason'] = (
+                    f"Exceeded {self.MAX_ITER_THRESHOLD} completed action receipts"
+                )
                 retirement_candidates.append(thread)
 
         # The old loop rewrote the full multi-megabyte thread JSON file once
@@ -147,6 +150,23 @@ class ThreadLifecycleManager:
         report['links_repaired'] = self._repair_thought_goal_links()
 
         return report
+
+    @staticmethod
+    def _completed_action_count(thread: Dict[str, Any]) -> int:
+        """Count distinct terminal action receipts, never scheduler history."""
+        state = thread.get('current_state')
+        receipts = state.get('action_receipts') if isinstance(state, dict) else None
+        if not isinstance(receipts, list):
+            return 0
+        execution_ids = {
+            str(receipt.get('execution_id')).strip()
+            for receipt in receipts
+            if isinstance(receipt, dict)
+            and str(receipt.get('execution_id') or '').strip()
+            and isinstance(receipt.get('success'), bool)
+            and str(receipt.get('action') or '').strip()
+        }
+        return len(execution_ids)
 
     # ── Belief extraction ─────────────────────────────────────────────────────
 

@@ -141,8 +141,8 @@ class NarrativeArcWriter:
         self, thread: Any, narrative_identity: Any
     ) -> bool:
         """
-        Called when TTE.advance_thread() auto-completes or TTE.resolve_thread()
-        is explicitly called. Writes a narrative chapter for completed threads.
+        Called when TTE.resolve_thread() explicitly records a terminal outcome.
+        Writes a narrative chapter for completed threads.
         Returns True if a chapter was written.
         """
         if narrative_identity is None:
@@ -160,20 +160,31 @@ class NarrativeArcWriter:
         topic      = getattr(thread, "topic", "unknown")
         goal       = getattr(thread, "goal", "")
         confidence = getattr(thread, "confidence", 0.5)
-        n_advances = len(getattr(thread, "history", []))
+        state = getattr(thread, "current_state", {})
+        action_receipts = state.get("action_receipts") if isinstance(state, dict) else None
+        execution_ids = {
+            str(receipt.get("execution_id")).strip()
+            for receipt in action_receipts or []
+            if isinstance(receipt, dict)
+            and str(receipt.get("execution_id") or "").strip()
+            and isinstance(receipt.get("success"), bool)
+            and str(receipt.get("action") or "").strip()
+        } if isinstance(action_receipts, list) else set()
+        completed_actions = len(execution_ids)
         source     = getattr(thread, "source", "internal")
         age_hours  = thread.age_hours() if hasattr(thread, "age_hours") else 0.0
 
-        # Significance: confidence × effort (more advances = more effort)
-        effort_factor = min(1.0, n_advances / 8.0)
+        # Scheduler history is not effort evidence. Only terminal action
+        # receipts may affect the effort weighting in a narrative chapter.
+        effort_factor = min(1.0, completed_actions / 8.0)
         if status == ThoughtThreadStatus.COMPLETED:
             sig   = SIG_THREAD_COMPLETED * (0.6 + 0.4 * confidence) * (0.7 + 0.3 * effort_factor)
             verb  = "completed"
             title = f"I resolved: {topic[:50]}"
             desc  = (
                 f"I pursued the question of '{goal[:80]}' "
-                f"across {n_advances} reflection cycles "
-                f"({age_hours:.1f}h). "
+                f"with {completed_actions} recorded completed actions "
+                f"over {age_hours:.1f}h. "
                 f"I reached a conclusion with {confidence:.0%} confidence. "
                 f"Triggered by {source}."
             )
@@ -183,7 +194,8 @@ class NarrativeArcWriter:
             title = f"I attempted: {topic[:50]}"
             desc  = (
                 f"I tried to understand '{goal[:80]}' "
-                f"but could not reach resolution after {n_advances} cycles. "
+                f"but the recorded outcome is failure after {completed_actions} "
+                f"completed actions. "
                 f"Confidence at close: {confidence:.0%}. A lesson to carry forward."
             )
 

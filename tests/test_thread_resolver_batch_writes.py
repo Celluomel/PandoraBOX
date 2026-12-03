@@ -82,3 +82,37 @@ def test_resolver_reads_wrapped_current_tension_and_resolves_low_tension(tmp_pat
     assert result["status"] == "resolved"
     assert result["resolution_criteria_met"] is True
     assert "Tension below threshold (0.10 < 0.2)" in result["resolution_reason"]
+
+
+def test_resolver_does_not_defer_from_scheduler_history_or_legacy_count(tmp_path):
+    thread = _thread(
+        "thread-fake-iterations",
+        history=[{"action_status": "planned_not_executed"}] * 50,
+        iteration_count=50,
+    )
+    _write_thread_file(tmp_path, [thread])
+
+    assert ThreadResolver(tmp_path).resolve_stuck_threads() == (0, 0)
+    saved = json.loads((tmp_path / "thought_threads.json").read_text(encoding="utf-8"))
+    assert saved[thread["id"]]["status"] == "active"
+
+
+def test_resolver_defers_only_after_more_than_max_distinct_action_receipts(tmp_path):
+    resolver = ThreadResolver(tmp_path)
+    receipts = [
+        {"execution_id": f"exec-{index}", "action": "resolve_tension", "success": True}
+        for index in range(resolver.max_iterations + 1)
+    ]
+    thread = _thread(
+        "thread-real-iterations",
+        history=[{"action_status": "planned_not_executed"}] * 50,
+        iteration_count=50,
+        current_state={"action_receipts": receipts},
+    )
+    _write_thread_file(tmp_path, [thread])
+
+    assert resolver.resolve_stuck_threads() == (0, 1)
+    saved = json.loads((tmp_path / "thought_threads.json").read_text(encoding="utf-8"))
+    result = saved[thread["id"]]
+    assert result["status"] == "deferred"
+    assert "completed action receipts" in result["deferred_reason"]
