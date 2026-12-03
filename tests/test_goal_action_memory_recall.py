@@ -229,6 +229,24 @@ def test_self_question_does_not_substitute_an_unrelated_thought_for_plan_evidenc
     assert executor._append_prior_step_context("base", context) == "base"
 
 
+def test_self_question_appends_memory_after_topic_quality_prompt_rewrite():
+    context = {
+        "content": "The prior recall found a relation between curiosity and learning.",
+        "output_ref": "memory-output-42",
+        "cycle_id": 42,
+    }
+    # This represents the replacement prompt made by the topic-quality path.
+    rewritten_prompt = "Explore how I learn from curiosity."
+
+    final_prompt = GoalActionExecutor._finalize_self_question_prompt(
+        rewritten_prompt, context
+    )
+
+    assert final_prompt.startswith(rewritten_prompt)
+    assert "The prior recall found a relation" in final_prompt
+    assert "memory-output-42" not in final_prompt
+
+
 def test_self_question_recovers_legacy_output_ref_from_matching_audit_receipt():
     thought_id = "tht_legacy_recall"
     output_ref = hashlib.sha256(thought_id.encode()).hexdigest()[:20]
@@ -268,3 +286,33 @@ def test_self_question_recovers_legacy_output_ref_from_matching_audit_receipt():
         "output_ref": output_ref,
         "cycle_id": 73,
     }
+
+
+def test_self_question_does_not_recover_legacy_output_without_execution_identity():
+    thought_id = "tht_ambiguous_legacy_recall"
+    output_ref = hashlib.sha256(thought_id.encode()).hexdigest()[:20]
+    planner = SimpleNamespace(previous_completed_step_output=lambda key: {
+        "operation": "memory_recall", "output_ref": "",
+        "execution_id": "", "cycle_id": 73,
+    })
+    loop = SimpleNamespace(
+        _long_horizon_planner=planner,
+        cycle_evidence_snapshot=lambda limit: {"cycles": [{
+            "cycle_id": 73,
+            "stages": [{
+                "stage": "goal_action_executor.memory_recall",
+                "status": "succeeded",
+                "output_summary": {"thought_id_ref": output_ref},
+            }],
+        }]},
+    )
+    executor = GoalActionExecutor.__new__(GoalActionExecutor)
+    executor._o = SimpleNamespace(_loop=loop)
+
+    with patch("core.data.access.DataAccess") as data_access:
+        context = executor._load_previous_memory_recall_context(SimpleNamespace(
+            id="goal-73", topic="prior goal",
+        ))
+
+    assert context is None
+    data_access.assert_not_called()

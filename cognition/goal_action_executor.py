@@ -1674,6 +1674,11 @@ class GoalActionExecutor:
                 snapshot = snapshot_fn(limit=40) if callable(snapshot_fn) else {}
                 expected_execution = str(prior.get("execution_id") or "")
                 expected_cycle = prior.get("cycle_id")
+                # A cycle can contain multiple asynchronous actions. Without
+                # both identity fields there is no safe way to infer which
+                # memory result belongs to this plan step.
+                if not expected_execution or expected_cycle is None:
+                    return None
                 for cycle in (snapshot.get("cycles", []) if isinstance(snapshot, dict) else []):
                     if not isinstance(cycle, dict) or cycle.get("cycle_id") != expected_cycle:
                         continue
@@ -1744,6 +1749,13 @@ class GoalActionExecutor:
             "not support a conclusion.\n<recalled_thought>\n"
             f"{str(prior_context['content'])[:1200]}\n</recalled_thought>"
         )
+
+    @staticmethod
+    def _finalize_self_question_prompt(
+        prompt: str, prior_context: Optional[Dict[str, Any]],
+    ) -> str:
+        """Append plan evidence after all prompt rewrites have completed."""
+        return GoalActionExecutor._append_prior_step_context(prompt, prior_context)
 
     async def _action_self_question(
         self, goal, *, execution_id: str = "", cycle_id: Optional[int] = None
@@ -1848,7 +1860,6 @@ class GoalActionExecutor:
                     topic=topic
                 )
             prior_context = self._load_previous_memory_recall_context(goal)
-            prompt = self._append_prior_step_context(prompt, prior_context)
             # Posterior topic quality check: if the topic is semantically thin
             # (noise word from semantic memory, conversation fragment), substitute
             # it with a meaningful alternative derived from the goal's origin.
@@ -1898,6 +1909,10 @@ class GoalActionExecutor:
             except Exception as _tq_e:
                 logger.debug(f"[GoalActionExecutor] Topic quality check error: {_tq_e}")
 
+            # Topic-quality fallback may rebuild the prompt. Attach the exact
+            # prior-step evidence only after that rewrite, so the receipt's
+            # consumed_output_ref always corresponds to evidence in the prompt.
+            prompt = self._finalize_self_question_prompt(prompt, prior_context)
             self._frame_index[goal.id] = (frame_idx + 1) % len(_SELF_QUESTION_FRAMES)
 
             logger.info(f"[GoalActionExecutor] LLM call: \"{prompt[:100]}\"")
