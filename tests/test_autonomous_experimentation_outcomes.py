@@ -221,3 +221,59 @@ def test_load_restores_global_interaction_counter_for_persistence_deadlines(tmp_
     assert engine._state.interaction_count == 38
     assert len(engine._state.persistence_queue[0]["verify_measurements"]) == 1
     assert engine._state.persistence_queue[0]["status"] == "pending"
+
+
+def test_persistence_queue_updates_are_atomic_across_concurrent_turns():
+    engine, _ = _engine_with_belief()
+    queue_item = {
+        "status": "pending",
+        "evidence_status": "validated_randomized_controlled",
+        "metric": "response_length",
+        "verify_measurements": [1.0, 1.0, 1.0, 1.0],
+        "verify_at_count": 50,
+        "confirmed_mean": 10.0,
+        "hypothesis": "bounded test",
+        "hypothesis_belief": "curiosity",
+    }
+    engine._lock = threading.RLock()
+    engine._state = ExperimentState(
+        interaction_count=49,
+        persistence_queue=[queue_item],
+    )
+    save_count = []
+    belief_effects = []
+    engine._save = lambda: save_count.append(True)
+    engine._adjust_belief = lambda *args: belief_effects.append(args)
+
+    workers = [
+        threading.Thread(
+            target=engine.record_interaction,
+            args=("user turn", "x", {}),
+        )
+        for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=2)
+        assert not worker.is_alive()
+
+    assert engine._state.interaction_count == 51
+    assert queue_item["status"] == "observed_below_reference"
+    assert len(queue_item["verify_measurements"]) == 5
+    assert queue_item["followup_evidence_status"] == "observational_uncontrolled"
+    assert belief_effects == []
+    assert len(save_count) == 1
+
+
+def test_no_persistence_queue_does_not_write_state_every_turn():
+    engine, _ = _engine_with_belief()
+    engine._lock = threading.RLock()
+    engine._state = ExperimentState()
+    saves = []
+    engine._save = lambda: saves.append(True)
+
+    engine.record_interaction("user turn", "response", {})
+
+    assert engine._state.interaction_count == 1
+    assert saves == []

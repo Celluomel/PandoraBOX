@@ -329,67 +329,59 @@ class AutonomousExperimentationEngine:
         self, user_input: str, response: str, context: Dict
     ) -> None:
         """
-        v50 — Experiment persistence verifier.
-        Checks whether confirmed behavioral changes have held 50 interactions later.
+        Record descriptive follow-up measurements after 50 interactions.
 
-        Outcomes:
-          held    → SelfBelief.confidence += 0.03 (compounding, behavior is durable)
-          decayed → SelfBelief.confidence -= 0.05, logged as "behavioral decay"
-          partial → no change, noted in log
+        This post-period has no control assignment, so the comparison with the
+        treatment mean is observational and cannot update a self-belief.
         """
         try:
             count = int(getattr(self._state, "interaction_count", 0))
+            changed = False
             with self._lock:
-                queue = [
-                    p for p in self._state.persistence_queue
-                    if p.get("status") == "pending"
-                    and p.get("evidence_status") == "validated_randomized_controlled"
-                ]
+                for item in self._state.persistence_queue:
+                    if (
+                        item.get("status") != "pending"
+                        or item.get("evidence_status") != "validated_randomized_controlled"
+                    ):
+                        continue
 
-            for item in queue:
-                # Collect measurements for pending verifications
-                metric = item["metric"]
-                value  = self._measure(metric, user_input, response, context)
-                item["verify_measurements"].append(value)
+                    item.setdefault("verify_measurements", []).append(
+                        self._measure(item["metric"], user_input, response, context)
+                    )
+                    changed = True
 
-                # Evaluate when due
-                if count >= item["verify_at_count"] and len(item["verify_measurements"]) >= 5:
-                    verify_mean   = sum(item["verify_measurements"]) / len(item["verify_measurements"])
-                    original_mean = item["confirmed_mean"]
-                    delta         = verify_mean - original_mean
-
-                    if delta >= original_mean * 0.10:
-                        result = "held"
-                        conf_delta = +0.03
-                        logger.info(
-                            f"[AutoExperiment] 🔒 Persistence HELD: '{item['hypothesis'][:50]}' "
-                            f"original={original_mean:.2f} verify={verify_mean:.2f}"
+                    if count >= item["verify_at_count"] and len(item["verify_measurements"]) >= 5:
+                        verify_mean = (
+                            sum(item["verify_measurements"])
+                            / len(item["verify_measurements"])
                         )
-                    elif delta <= -original_mean * 0.10:
-                        result = "decayed"
-                        conf_delta = -0.05
-                        logger.info(
-                            f"[AutoExperiment] 📉 Behavioral DECAY: '{item['hypothesis'][:50]}' "
-                            f"original={original_mean:.2f} verify={verify_mean:.2f}"
-                        )
-                    else:
-                        result = "partial"
-                        conf_delta = 0.0
+                        original_mean = item["confirmed_mean"]
+                        delta = verify_mean - original_mean
 
-                    item["status"]      = result
-                    item["verify_mean"] = round(verify_mean, 4)
+                        if delta >= original_mean * 0.10:
+                            result = "observed_above_reference"
+                            logger.info(
+                                f"[AutoExperiment] Persistence follow-up above reference: "
+                                f"'{item['hypothesis'][:50]}' "
+                                f"original={original_mean:.2f} verify={verify_mean:.2f}"
+                            )
+                        elif delta <= -original_mean * 0.10:
+                            result = "observed_below_reference"
+                            logger.info(
+                                f"[AutoExperiment] Persistence follow-up below reference: "
+                                f"'{item['hypothesis'][:50]}' "
+                                f"original={original_mean:.2f} verify={verify_mean:.2f}"
+                            )
+                        else:
+                            result = "observed_near_reference"
 
-                    # Apply belief delta
-                    if conf_delta != 0.0 and item.get("hypothesis_belief"):
-                        self._adjust_belief(item["hypothesis_belief"], conf_delta,
-                                            f"persistence_{result}")
+                        item["status"] = result
+                        item["verify_mean"] = round(verify_mean, 4)
+                        item["followup_evidence_status"] = "observational_uncontrolled"
+                        changed = True
 
-                    with self._lock:
-                        for p in self._state.persistence_queue:
-                            if p["hypothesis"] == item["hypothesis"]:
-                                p.update(item)
-
-            self._save()
+            if changed:
+                self._save()
         except Exception as e:
             logger.debug(f"[AutoExperiment] _check_persistence_queue failed: {e}")
 
