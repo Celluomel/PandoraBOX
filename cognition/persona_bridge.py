@@ -1162,6 +1162,17 @@ def _minimal_current_focus_context_eligible(
     )
 
 
+def _current_focus_projection_eligible(
+    *, current_focus_query: bool, minimal_focus_only_context: bool,
+) -> bool:
+    """Use a deterministic focus-only answer only for a single-focus turn.
+
+    Composite requests may still route through current-focus context, but must
+    reach generation so every selected task can be answered.
+    """
+    return bool(current_focus_query and minimal_focus_only_context)
+
+
 def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> dict[str, Any]:
     """Attribute Workspace uncertainty and context origins to a prompt snapshot."""
     from cognition.cognitive_organism import _workspace_state_for_prompt
@@ -7074,7 +7085,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=tuple(_progress_consumers),
                     turn_id=_audit_turn_id,
                 )
-            if not _deterministic_response:
+            if (
+                _current_focus_projection_eligible(
+                    current_focus_query=_current_cognitive_focus_query,
+                    minimal_focus_only_context=_minimal_current_focus_context,
+                )
+                and not _deterministic_response
+            ):
                 try:
                     from managers.settings_manager import config as _focus_cfg
                     _focus_response_language = str(

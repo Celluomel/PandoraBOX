@@ -27,6 +27,7 @@ from cognition.persona_bridge import (
     _workspace_focus_state_provenance,
     _verified_workspace_focus_candidate,
     _minimal_current_focus_context_eligible,
+    _current_focus_projection_eligible,
     _current_focus_response,
     _current_focus_unavailable_response,
     _body_observation_gate_applies,
@@ -67,6 +68,18 @@ def test_minimal_focus_path_preserves_cognition_but_rejects_competing_routes():
         assert _minimal_current_focus_context_eligible(
             current_focus=True, **{competing_route: True},
         ) is False, competing_route
+
+
+def test_deterministic_focus_projection_requires_focus_only_context():
+    assert _current_focus_projection_eligible(
+        current_focus_query=True, minimal_focus_only_context=True,
+    ) is True
+    assert _current_focus_projection_eligible(
+        current_focus_query=True, minimal_focus_only_context=False,
+    ) is False
+    assert _current_focus_projection_eligible(
+        current_focus_query=False, minimal_focus_only_context=True,
+    ) is False
 
 
 def test_pipeline_validator_accepts_provenance_backed_focus_without_prompt_or_generation():
