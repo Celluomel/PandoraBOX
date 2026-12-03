@@ -157,6 +157,7 @@ class SemanticExtractor:
         uncertainty_candidate: bool = False,
         goal_commitment_candidate: bool = False,
         profile_claim_candidate_hint: bool = False,
+        user_id: str = "",
     ):
         """Queue a completed turn for semantic extraction.
 
@@ -174,6 +175,7 @@ class SemanticExtractor:
             str(turn_kind_hint or "").strip().casefold(),
             bool(uncertainty_candidate), 0, completion_future,
             bool(goal_commitment_candidate), bool(profile_claim_candidate_hint),
+            str(user_id or "").strip(),
         )
         with self._lock:
             self._queue.put_nowait(item)
@@ -205,6 +207,7 @@ class SemanticExtractor:
                         profile_claim_candidate_hint=(
                             bool(item[12]) if len(item) > 12 else False
                         ),
+                        user_id=(str(item[13] or "") if len(item) > 13 else ""),
                     )
                 except Exception as extraction_error:
                     # A malformed/provider-specific turn must resolve its
@@ -288,11 +291,12 @@ class SemanticExtractor:
                  observation_role="user_topic", turn_id="", completion_callback=None,
                  turn_kind_hint="", uncertainty_candidate=False,
                  goal_commitment_candidate=False,
-                 profile_claim_candidate_hint=False):
+                 profile_claim_candidate_hint=False, user_id=""):
         receipt = {
             "type": "semantic_extraction_receipt",
             "status": "failed",
             "turn_id": str(turn_id or "") or None,
+            "owner_user_id": str(user_id or "").strip() or None,
             "source_message_sha256": hashlib.sha256(
                 str(user_input or "").encode("utf-8")
             ).hexdigest(),
@@ -607,6 +611,7 @@ class SemanticExtractor:
                         if c == topic and observation_role == "user_topic"
                         else ""
                     ),
+                    user_id=(user_id if observation_role == "user_topic" else ""),
                 )
                 receipt["observation_calls_returned"] += 1
                 if observation_persisted is True:

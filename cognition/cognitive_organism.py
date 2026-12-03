@@ -1852,6 +1852,7 @@ class CognitiveOrganism:
         profile_learning_allowed: bool = False,
         semantic_uncertainty_hint: bool = False,
         semantic_commitment_hint: bool = False,
+        user_id: str = "",
     ) -> Dict[str, Any]:
         """Post-response processing: evaluate, learn, update state."""
         self._last_interaction_ts = time.time()
@@ -2014,6 +2015,7 @@ class CognitiveOrganism:
                 goal_commitment_candidate=(
                     bool(semantic_commitment_hint) and bool(human_interaction)
                 ),
+                user_id=(user_id if human_interaction else ""),
             )
             semantic_topic_receipt.update({
                 "status": "queued",

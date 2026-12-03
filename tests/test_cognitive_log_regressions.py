@@ -496,14 +496,16 @@ class CognitiveLogRegressionTests(unittest.TestCase):
                 "visual odometry", "conversation", "user_topic", 0.8,
                 turn_id="odometry-turn-1", goal_signal="continuing_commitment",
                 goal_signal_evidence="I am continuing work on visual odometry",
+                user_id="fred",
             )
-            self.assertNotIn("visual odometry", memory.recent_user_topics())
+            self.assertNotIn("visual odometry", memory.recent_user_topics(user_id="fred"))
             memory.record_observation(
                 "visual odometry", "conversation", "user_topic", 0.8,
                 turn_id="odometry-turn-2", goal_signal="continuing_commitment",
                 goal_signal_evidence="I am continuing work on visual odometry",
+                user_id="fred",
             )
-            self.assertIn("visual odometry", memory.recent_user_topics())
+            self.assertIn("visual odometry", memory.recent_user_topics(user_id="fred"))
 
     def test_repeated_extraction_of_one_turn_is_not_independent_goal_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -513,15 +515,17 @@ class CognitiveLogRegressionTests(unittest.TestCase):
                     "camera calibration", "conversation", "user_topic", 0.8,
                     turn_id="same-turn", goal_signal="continuing_commitment",
                     goal_signal_evidence="I will keep working on camera calibration",
+                    user_id="fred",
                 )
-            self.assertNotIn("camera calibration", memory.recent_user_topics())
+            self.assertNotIn("camera calibration", memory.recent_user_topics(user_id="fred"))
 
             memory.record_observation(
                 "camera calibration", "conversation", "user_topic", 0.8,
                 turn_id="second-turn", goal_signal="continuing_commitment",
                 goal_signal_evidence="I will keep working on camera calibration",
+                user_id="fred",
             )
-            evidence = memory.recent_user_topic_evidence()
+            evidence = memory.recent_user_topic_evidence(user_id="fred")
             self.assertEqual(len(evidence), 1)
             self.assertEqual(evidence[0]["turn_count"], 2)
             self.assertEqual(set(evidence[0]["turn_ids"]), {"same-turn", "second-turn"})
@@ -532,12 +536,14 @@ class CognitiveLogRegressionTests(unittest.TestCase):
             memory.record_observation(
                 "camera calibration", "conversation", "user_topic", 0.8,
                 turn_id="question-1", goal_signal="topic_only",
+                user_id="fred",
             )
             memory.record_observation(
                 "camera calibration", "conversation", "user_topic", 0.8,
                 turn_id="question-2", goal_signal="topic_only",
+                user_id="fred",
             )
-            self.assertNotIn("camera calibration", memory.recent_user_topics())
+            self.assertNotIn("camera calibration", memory.recent_user_topics(user_id="fred"))
 
     def test_continuing_commitment_without_quote_is_not_goal_evidence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -545,6 +551,7 @@ class CognitiveLogRegressionTests(unittest.TestCase):
             memory.record_observation(
                 "camera calibration", "conversation", "user_topic", 0.8,
                 turn_id="unquoted-commitment", goal_signal="continuing_commitment",
+                user_id="fred",
             )
             self.assertNotIn("camera calibration", memory.recent_user_topics(min_observations=1))
             with memory._conn() as conn:
@@ -590,9 +597,10 @@ class CognitiveLogRegressionTests(unittest.TestCase):
             self.assertNotIn("camera calibration", memory.recent_user_topics(min_observations=2))
             with memory._conn() as conn:
                 rows = conn.execute(
-                    "SELECT goal_signal_evidence FROM concept_observations ORDER BY id"
+                    "SELECT goal_signal_evidence, user_id FROM concept_observations ORDER BY id"
                 ).fetchall()
             self.assertEqual([row["goal_signal_evidence"] for row in rows], ["", ""])
+            self.assertEqual([row["user_id"] for row in rows], ["", ""])
 
     def test_legacy_observations_without_turn_ids_do_not_count_as_repeated_user_intent(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -613,12 +621,13 @@ class CognitiveLogRegressionTests(unittest.TestCase):
                 "Camera calibration is the current topic", "bounded answer",
                 None, None, turn_id="camera-turn-42",
                 goal_commitment_candidate=True,
+                user_id="fred",
             )
             self.assertEqual(receipt["status"], "completed")
             self.assertTrue(receipt["goal_signal_evidence_valid"])
             with memory._conn() as conn:
                 rows = conn.execute(
-                    "SELECT turn_id, goal_signal, goal_signal_evidence "
+                    "SELECT turn_id, goal_signal, goal_signal_evidence, user_id "
                     "FROM concept_observations WHERE role='user_topic'"
                 ).fetchall()
             self.assertEqual([row["turn_id"] for row in rows], ["camera-turn-42"])
@@ -627,7 +636,34 @@ class CognitiveLogRegressionTests(unittest.TestCase):
                 rows[0]["goal_signal_evidence"],
                 "Camera calibration is the current topic",
             )
-            self.assertIn("camera calibration", memory.recent_user_topics(min_observations=1))
+            self.assertEqual(rows[0]["user_id"], "fred")
+            self.assertIn(
+                "camera calibration",
+                memory.recent_user_topics(min_observations=1, user_id="fred"),
+            )
+
+    def test_user_topic_commitments_do_not_combine_across_owners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = SemanticMemory(str(Path(directory) / "semantic.sqlite"))
+            for turn_id, owner in (("fred-turn-1", "fred"), ("other-turn-1", "other")):
+                memory.record_observation(
+                    "robot navigation", "conversation", "user_topic", 0.8,
+                    turn_id=turn_id, goal_signal="continuing_commitment",
+                    goal_signal_evidence="I am continuing work on robot navigation",
+                    user_id=owner,
+                )
+            assert memory.recent_user_topics(user_id="fred") == []
+            memory.record_observation(
+                "robot navigation", "conversation", "user_topic", 0.8,
+                turn_id="fred-turn-2", goal_signal="continuing_commitment",
+                goal_signal_evidence="I am continuing work on robot navigation",
+                user_id="fred",
+            )
+            evidence = memory.recent_user_topic_evidence(user_id="fred")
+            assert len(evidence) == 1
+            assert evidence[0]["turn_ids"] == ["fred-turn-1", "fred-turn-2"]
+            assert evidence[0]["user_id"] == "fred"
+            assert memory.recent_user_topics() == []
 
     def test_question_cannot_become_durable_goal_from_exact_quote_alone(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -790,13 +826,18 @@ class CognitiveLogRegressionTests(unittest.TestCase):
     def test_goal_admission_uses_semantic_verdict_not_token_dictionary(self):
         engine = GoalEngine.__new__(GoalEngine)
         engine._topic_quality_cache = {}
+        engine._topic_quality_diagnostics_cache = {}
         engine._lock = threading.RLock()
         scores = {
             "module": (0.40, 0.50, False),
             "cognitive architecture": (0.62, 0.49, True),
         }
-        with patch("cognition.goal_semantics.batch_topic_quality",
-                   side_effect=lambda topics: {topic: scores[topic] for topic in topics}):
+        with patch(
+            "cognition.goal_semantics.batch_topic_quality_diagnostics",
+            side_effect=lambda topics: {
+                topic: {"accepted": scores[topic][2]} for topic in topics
+            },
+        ):
             self.assertFalse(engine._is_valid_goal_topic("module"))
             self.assertTrue(engine._is_valid_goal_topic("cognitive architecture"))
 

@@ -119,6 +119,9 @@ class Goal:
     # turns that independently established the topic.
     source_turn_id: str = ""
     source_evidence_turn_ids: List[str] = field(default_factory=list)
+    # Human-owned goals retain their owner so delayed internal actions do not
+    # inherit whichever user most recently spoke to the process.
+    source_user_id: str = ""
     # Autonomous thought-evaluator proposals retain their originating thought
     # across persistence so a committed goal can be traced to its evidence.
     source_thought_id: str = ""
@@ -718,6 +721,7 @@ class GoalEngine:
                                 "source_turn_id": str(gdata.get("source_turn_id", "") or ""),
                                 "source_evidence_turn_ids": list(
                                     gdata.get("source_evidence_turn_ids", []) or []),
+                                "source_user_id": str(gdata.get("source_user_id", "") or ""),
                                 "source_thought_id": str(gdata.get("source_thought_id", "") or ""),
                                 "source_thought_source": str(gdata.get("source_thought_source", "") or ""),
                                 "source_thought_type": str(gdata.get("source_thought_type", "") or ""),
@@ -1063,6 +1067,7 @@ class GoalEngine:
                 provenance_key = " ".join(t_lower.split())
                 provenance = (topic_source_provenance or {}).get(provenance_key, {})
                 source_turn_ids = list((topic_source_turns or {}).get(topic, []))
+                source_user_id = str(provenance.get("user_id", "") or "").strip()
                 source_record = {
                     "kind": str(provenance.get("kind", "unverified"))[:80],
                     "method": str(provenance.get("method", ""))[:120],
@@ -1070,6 +1075,7 @@ class GoalEngine:
                     "sha256": str(provenance.get("sha256", ""))[:64],
                     "source_turn_ids": source_turn_ids[-20:],
                     "source_thought_id": str(provenance.get("source_thought_id", ""))[:120],
+                    "user_id": source_user_id,
                 }
                 source_kind = source_record["kind"]
                 if source_kind == "user_semantic_commitment" and len(set(source_turn_ids)) < 2:
@@ -1099,6 +1105,7 @@ class GoalEngine:
                     source_evidence_turn_ids=list(
                         (topic_source_turns or {}).get(topic, [])
                     ),
+                    source_user_id=source_user_id,
                     source_concept_kind=str(provenance.get("kind", "unverified"))[:80],
                     source_concept_method=str(
                         provenance.get("method", "goal_engine.generate_candidates")
@@ -1411,6 +1418,7 @@ class GoalEngine:
         topic: str,
         success_criteria: str,
         source_turn_id: str,
+        source_user_id: str = "",
     ) -> Dict[str, object]:
         """Persist an explicitly requested goal and verify its stored record.
 
@@ -1439,6 +1447,7 @@ class GoalEngine:
             success_criteria=clean_criteria,
             subject=clean_topic,
             source_turn_id=turn_id,
+            source_user_id=str(source_user_id or "").strip()[:160],
             source_concept_kind="user_explicit_goal",
             source_concept_method="GoalEngine.create_user_requested_goal",
             source_concept_ref=f"turn:{turn_id}"[:240],
@@ -1448,6 +1457,7 @@ class GoalEngine:
                 "ref": f"turn:{turn_id}"[:240],
                 "source_turn_ids": [turn_id],
                 "source_turn_id": turn_id,
+                "user_id": str(source_user_id or "").strip()[:160],
             }],
         )
 
@@ -1477,6 +1487,8 @@ class GoalEngine:
                     and record.get("topic") == clean_topic
                     and record.get("success_criteria") == clean_criteria
                     and record.get("source_turn_id") == turn_id
+                    and str(record.get("source_user_id") or "")
+                        == str(source_user_id or "").strip()[:160]
                 )
             except Exception as exc:
                 logger.warning("[GoalEngine] explicit goal read-back failed: %s", exc)
@@ -1495,6 +1507,7 @@ class GoalEngine:
             "topic": clean_topic,
             "success_criteria": clean_criteria,
             "source_turn_id": turn_id,
+            "source_user_id": str(source_user_id or "").strip()[:160],
             "status": goal.status,
         }
 
@@ -2105,7 +2118,8 @@ class GoalEngine:
                     evidence_reader = getattr(sem, "recent_user_topic_evidence", None)
                     if callable(evidence_reader):
                         evidence = evidence_reader(
-                            limit=15, min_strength=0.5, min_observations=2
+                            limit=15, min_strength=0.5, min_observations=2,
+                            user_id=str(getattr(self.ai_system, "_active_user_id", "") or ""),
                         )
                         raw_topics = [item.get("topic", "") for item in evidence]
                         topic_source_turns = {
@@ -2117,12 +2131,14 @@ class GoalEngine:
                                 "kind": "user_semantic_commitment",
                                 "method": "semantic_memory.recent_user_topic_evidence",
                                 "ref": f"concept:{item.get('concept_id', item.get('topic', ''))}",
+                                "user_id": str(item.get("user_id", "") or ""),
                             }
                             for item in evidence if item.get("topic")
                         })
                     else:
                         raw_topics = sem.recent_user_topics(
-                            limit=15, min_strength=0.5, min_observations=2
+                            limit=15, min_strength=0.5, min_observations=2,
+                            user_id=str(getattr(self.ai_system, "_active_user_id", "") or ""),
                         )
                         topic_source_provenance.update({
                             " ".join(str(topic).casefold().split()): {

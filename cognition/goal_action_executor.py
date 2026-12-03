@@ -1174,14 +1174,14 @@ class GoalActionExecutor:
         ms = getattr(ai_sys, 'memory_system', None)
         if ms and keywords:
             query = goal.topic.replace('_', ' ')
-            owner_user_id = str(
-                getattr(ai_sys, "_active_user_id", None) or ""
-            ).strip() or None
+            # Delayed goals must use the owner captured from their source turn.
+            # The process-global active user may have changed since scheduling.
+            owner_user_id = str(getattr(goal, "source_user_id", "") or "").strip() or None
             if not owner_user_id:
                 if callable(progress_callback):
                     progress_callback(
                         "episodic_retrieval", "skipped",
-                        reason="active_user_unavailable", owner_scoped=False,
+                        reason="goal_owner_unavailable", owner_scoped=False,
                     )
             else:
                 if callable(progress_callback):

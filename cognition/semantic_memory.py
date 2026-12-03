@@ -75,7 +75,8 @@ CREATE TABLE IF NOT EXISTS concept_observations (
     observed_at REAL NOT NULL,
     turn_id TEXT NOT NULL DEFAULT '',
     goal_signal TEXT NOT NULL DEFAULT 'topic_only',
-    goal_signal_evidence TEXT NOT NULL DEFAULT ''
+    goal_signal_evidence TEXT NOT NULL DEFAULT '',
+    user_id TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_observation_role ON concept_observations(role, observed_at);
 """
@@ -167,6 +168,16 @@ class SemanticMemory:
                     "ALTER TABLE concept_observations "
                     "ADD COLUMN goal_signal_evidence TEXT NOT NULL DEFAULT ''"
                 )
+            if "user_id" not in observation_columns:
+                # Legacy evidence remains ownerless; never infer an owner from
+                # whichever user happens to be active after a restart.
+                conn.execute(
+                    "ALTER TABLE concept_observations ADD COLUMN user_id TEXT NOT NULL DEFAULT ''"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_observation_owner_role "
+                "ON concept_observations(user_id, role, observed_at)"
+            )
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_observation_turn_concept "
                 "ON concept_observations(concept_id, role, turn_id) WHERE turn_id <> ''"
@@ -202,7 +213,7 @@ class SemanticMemory:
     def record_observation(self, name: str, source: str = "unknown",
                            role: str = "context", confidence: float = 0.5,
                            turn_id: str = "", goal_signal: str = "topic_only",
-                           goal_signal_evidence: str = "") -> bool:
+                           goal_signal_evidence: str = "", user_id: str = "") -> bool:
         """Persist provenance separately from the shared concept graph.
 
         True is returned only after the observation transaction commits.
@@ -220,18 +231,20 @@ class SemanticMemory:
         goal_signal_evidence = " ".join(
             str(goal_signal_evidence or "").split()
         )[:500]
+        owner_user_id = " ".join(str(user_id or "").split())[:160]
         if goal_signal == "continuing_commitment" and not goal_signal_evidence:
             goal_signal = "topic_only"
         with self._conn() as conn:
             conn.execute(
                 """INSERT INTO concept_observations
                    (concept_id, source, role, confidence, observed_at, turn_id,
-                    goal_signal, goal_signal_evidence)
-                   VALUES (?,?,?,?,?,?,?,?)
+                    goal_signal, goal_signal_evidence, user_id)
+                   VALUES (?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(concept_id, role, turn_id) WHERE turn_id <> ''
                    DO UPDATE SET confidence=MAX(confidence, excluded.confidence),
                                  observed_at=MAX(observed_at, excluded.observed_at),
                                  source=excluded.source,
+                                 user_id=CASE WHEN user_id='' THEN excluded.user_id ELSE user_id END,
                                  goal_signal=CASE
                                    WHEN goal_signal='continuing_commitment'
                                      AND goal_signal_evidence<>'' THEN goal_signal
@@ -242,41 +255,47 @@ class SemanticMemory:
                                    ELSE excluded.goal_signal_evidence END""",
                 (concept_id, str(source)[:80], str(role)[:40], confidence,
                  time.time(), str(turn_id or "").strip()[:160], goal_signal,
-                 goal_signal_evidence if goal_signal == "continuing_commitment" else ""),
+                  goal_signal_evidence if goal_signal == "continuing_commitment" else "",
+                  owner_user_id),
             )
         return True
 
     def recent_user_topic_evidence(self, limit: int = 15, min_strength: float = 0.5,
-                                   min_observations: int = 2) -> List[Dict[str, object]]:
+                                   min_observations: int = 2,
+                                   user_id: str = "") -> List[Dict[str, object]]:
         """Return repeated user concepts with distinct, attributable source turns.
 
         Only explicit continuing-commitment signals qualify. Merely discussing a
         topic is retained as semantic memory but is not evidence of a durable goal.
         """
+        owner_user_id = " ".join(str(user_id or "").split())[:160]
+        if not owner_user_id:
+            return []
         with self._conn() as conn:
             rows = conn.execute(
                 """SELECT c.id AS concept_id, c.name, MAX(o.observed_at) AS observed_at,
                           MAX(o.confidence) AS confidence, c.strength,
                           COUNT(DISTINCT o.turn_id) AS turn_count
                    FROM concept_observations o JOIN concepts c ON c.id = o.concept_id
-                   WHERE o.role = 'user_topic' AND c.strength >= ? AND o.turn_id <> ''
+                    WHERE o.role = 'user_topic' AND o.user_id = ?
+                      AND c.strength >= ? AND o.turn_id <> ''
                      AND o.goal_signal='continuing_commitment'
                      AND o.goal_signal_evidence <> ''
                    GROUP BY c.id
                    HAVING COUNT(DISTINCT o.turn_id) >= ?
                    ORDER BY MAX(o.confidence) DESC, MAX(o.observed_at) DESC, c.strength DESC
-                   LIMIT ?""", (min_strength, max(1, int(min_observations)), limit)
+                    LIMIT ?""", (owner_user_id, min_strength, max(1, int(min_observations)), limit)
             ).fetchall()
         evidence = []
         for row in rows:
             with self._conn() as conn:
                 turns = conn.execute(
                     """SELECT turn_id FROM concept_observations
-                       WHERE concept_id=? AND role='user_topic' AND turn_id <> ''
+                       WHERE concept_id=? AND role='user_topic' AND user_id=? AND turn_id <> ''
                          AND goal_signal='continuing_commitment'
                          AND goal_signal_evidence <> ''
                        GROUP BY turn_id ORDER BY MAX(observed_at), MIN(id)""",
-                    (row["concept_id"],),
+                    (row["concept_id"], owner_user_id),
                 ).fetchall()
             evidence.append({
                 "topic": row["name"],
@@ -286,11 +305,12 @@ class SemanticMemory:
                 "strength": float(row["strength"] or 0),
                 "turn_count": int(row["turn_count"] or 0),
                 "turn_ids": [item["turn_id"] for item in turns],
+                "user_id": owner_user_id,
             })
         return evidence
 
     def recent_user_topics(self, limit: int = 15, min_strength: float = 0.5,
-                           min_observations: int = 2) -> List[str]:
+                           min_observations: int = 2, user_id: str = "") -> List[str]:
         """Return repeated concepts grounded in human-authored turns.
 
         A one-off utterance can guide an immediate response, but is insufficient
@@ -298,7 +318,7 @@ class SemanticMemory:
         """
         return [item["topic"] for item in self.recent_user_topic_evidence(
             limit=limit, min_strength=min_strength,
-            min_observations=min_observations,
+            min_observations=min_observations, user_id=user_id,
         )]
 
     def upsert_relation(self, source: str, target: str, rel_type: str,

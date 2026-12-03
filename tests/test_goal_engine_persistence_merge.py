@@ -242,14 +242,21 @@ def test_quality_filter_submits_new_tension_goal_through_goal_engine(tmp_path):
     user_evidence = [{
         "topic": "memory consolidation", "concept_id": 17,
         "turn_ids": ["turn-one", "turn-two"], "confidence": 0.9, "strength": 0.8,
+        "user_id": "fred",
     }]
+    semantic_query_args = {}
     fake_engine = SimpleNamespace(
         add_goal=lambda goal: submissions.append(goal) or True,
-        ai_system=SimpleNamespace(_organism=SimpleNamespace(
-            semantic_memory=SimpleNamespace(
-                recent_user_topic_evidence=lambda **_kwargs: user_evidence,
+        ai_system=SimpleNamespace(
+            _active_user_id="fred",
+            _organism=SimpleNamespace(
+                semantic_memory=SimpleNamespace(
+                    recent_user_topic_evidence=lambda **kwargs: (
+                        semantic_query_args.update(kwargs) or user_evidence
+                    ),
+                ),
             ),
-        )),
+        ),
     )
     generated = filter_._generate_tension_goals(
         {"curiosity_drive": 0.9}, [], _Dal(),
@@ -265,6 +272,8 @@ def test_quality_filter_submits_new_tension_goal_through_goal_engine(tmp_path):
     assert generated[0]["source_concept_method"] == submissions[0].source_concept_method
     assert submissions[0].source_concept_kind == "user_semantic_commitment"
     assert submissions[0].source_evidence_turn_ids == ["turn-one", "turn-two"]
+    assert submissions[0].source_user_id == "fred"
+    assert semantic_query_args["user_id"] == "fred"
     assert generated[0]["source_concept_kind"] == submissions[0].source_concept_kind
 
 

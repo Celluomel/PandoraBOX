@@ -236,13 +236,18 @@ def test_curiosity_fallback_rejects_legacy_latest_internal_source_without_lineag
 
 
 def test_goal_engine_carries_explicit_topic_turn_provenance_into_candidates():
+    query_args = {}
     semantic_memory = SimpleNamespace(
-        recent_user_topic_evidence=lambda **_kwargs: [{
-            "topic": "cognitive architecture",
-            "turn_ids": ["turn-a", "turn-b"],
-        }],
+        recent_user_topic_evidence=lambda **kwargs: (
+            query_args.update(kwargs) or [{
+                "topic": "cognitive architecture",
+                "turn_ids": ["turn-a", "turn-b"],
+                "user_id": "fred",
+            }]
+        ),
     )
     engine = make_engine()
+    engine.ai_system._active_user_id = "fred"
     engine.ai_system._organism = SimpleNamespace(
         semantic_memory=semantic_memory,
         curiosity=None,
@@ -273,6 +278,8 @@ def test_goal_engine_carries_explicit_topic_turn_provenance_into_candidates():
         "user_semantic_commitment"
     )
     assert captured["topic_source_provenance"]["cognitive architecture"]["ref"] == "concept:cognitive architecture"
+    assert captured["topic_source_provenance"]["cognitive architecture"]["user_id"] == "fred"
+    assert query_args["user_id"] == "fred"
 
 
 def test_semantically_admitted_topic_is_not_removed_by_word_length_or_token_rules():

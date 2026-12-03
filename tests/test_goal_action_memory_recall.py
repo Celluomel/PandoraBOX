@@ -38,7 +38,7 @@ def test_memory_recall_is_not_success_when_no_consumer_admits_thought():
     })
 
     result = executor._try_memory_recall(SimpleNamespace(
-        topic="audit cognitive memory retrieval"
+        topic="audit cognitive memory retrieval", source_user_id="fred"
     ))
 
     assert result["memory_retrieved"] is True
@@ -55,7 +55,7 @@ def test_memory_recall_success_requires_a_confirmed_consumer_admission():
     })
 
     result = executor._try_memory_recall(SimpleNamespace(
-        topic="audit cognitive memory retrieval"
+        topic="audit cognitive memory retrieval", source_user_id="fred"
     ))
 
     assert result["memory_retrieved"] is True
@@ -91,7 +91,7 @@ def test_memory_recall_reports_provider_and_publication_phases_without_content()
     phases = []
 
     result = executor._try_memory_recall(
-        SimpleNamespace(topic="audit cognitive memory retrieval"),
+        SimpleNamespace(topic="audit cognitive memory retrieval", source_user_id="fred"),
         progress_callback=lambda phase, status, **metrics: phases.append(
             (phase, status, metrics)
         ),
@@ -133,7 +133,7 @@ def test_memory_recall_reports_the_real_lexical_fallback_receipt():
     executor._o.ai_system.memory_system = _LexicalMemory()
     phases = []
     result = executor._try_memory_recall(
-        SimpleNamespace(topic="audit cognitive memory retrieval"),
+        SimpleNamespace(topic="audit cognitive memory retrieval", source_user_id="fred"),
         progress_callback=lambda phase, status, **metrics: phases.append(
             (phase, status, metrics)
         ),
@@ -149,25 +149,32 @@ def test_memory_recall_reports_the_real_lexical_fallback_receipt():
     assert episodic["returned_count"] == 1
 
 
-def test_memory_recall_does_not_search_personal_episodes_without_active_user():
-    class _MustNotSearch:
-        def retrieve_memories_with_receipt(self, *args, **kwargs):
-            raise AssertionError("unscoped personal retrieval must not run")
-
+def test_memory_recall_uses_goal_owner_after_active_user_changes():
     executor = _executor_with_publication({})
-    executor._o.ai_system.memory_system = _MustNotSearch()
-    executor._o.ai_system._active_user_id = None
-    phases = []
+    executor._o.ai_system._active_user_id = "other-user"
     result = executor._try_memory_recall(
+        SimpleNamespace(topic="audit cognitive memory retrieval", source_user_id="fred"),
+    )
+
+    assert result["success"] is False
+    assert executor._test_memory_backend.calls == [
+        ("audit cognitive memory retrieval", 3, "fred")
+    ]
+
+
+def test_legacy_goal_without_owner_never_inherits_active_user():
+    executor = _executor_with_publication({})
+    phases = []
+    executor._try_memory_recall(
         SimpleNamespace(topic="audit cognitive memory retrieval"),
         progress_callback=lambda phase, status, **metrics: phases.append(
             (phase, status, metrics)
         ),
     )
 
-    assert result["success"] is False
+    assert executor._test_memory_backend.calls == []
     assert ("episodic_retrieval", "skipped", {
-        "reason": "active_user_unavailable", "owner_scoped": False,
+        "reason": "goal_owner_unavailable", "owner_scoped": False,
     }) in phases
 
 

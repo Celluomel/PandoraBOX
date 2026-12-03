@@ -495,7 +495,13 @@ class GoalQualityFilter:
                     )
                     continue
                 try:
-                    evidence = evidence_reader(limit=15, min_strength=0.5, min_observations=2)
+                    active_user_id = str(
+                        getattr(ai_system, "_active_user_id", "") or ""
+                    ).strip()
+                    evidence = evidence_reader(
+                        limit=15, min_strength=0.5, min_observations=2,
+                        user_id=active_user_id,
+                    )
                 except Exception:
                     evidence = []
                 valid_evidence = [
@@ -529,6 +535,7 @@ class GoalQualityFilter:
                     "source_ref": f"concept:{selected.get('concept_id', topic)}",
                     "source_sha256": "",
                     "source_turn_ids": turn_ids,
+                    "source_user_id": str(selected.get("user_id", "") or ""),
                 }
             topic = topic_receipt.get("topic") or template["topic"]
             topic_source = topic_receipt.get("generator") or "cognition.tension_topics.TENSION_GOALS"
@@ -575,12 +582,14 @@ class GoalQualityFilter:
                 source_concept_sha256=new_goal["source_concept_sha256"],
                 source_turn_id=(topic_receipt.get("source_turn_ids") or [""])[-1],
                 source_evidence_turn_ids=list(topic_receipt.get("source_turn_ids") or []),
+                source_user_id=str(topic_receipt.get("source_user_id", "") or ""),
                 source_provenance_records=[{
                     "kind": new_goal["source_concept_kind"],
                     "method": topic_source,
                     "ref": new_goal["source_concept_ref"],
                     "sha256": new_goal["source_concept_sha256"],
                     "source_turn_ids": list(topic_receipt.get("source_turn_ids") or []),
+                    "user_id": str(topic_receipt.get("source_user_id", "") or ""),
                 }],
             ))
             if not admitted:

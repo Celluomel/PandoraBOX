@@ -3373,7 +3373,7 @@ class PersonaBridge:
         # returns an explicit failure without claiming success.
         _goal_turn = None
         if not _peer_scoped_turn:
-            _goal_turn = self._explicit_goal_write_gate(effective_input)
+            _goal_turn = self._explicit_goal_write_gate(effective_input, user_id=user_id)
         elif self._is_explicit_goal_persistence_request(effective_input):
             _goal_turn = {
                 "handled": True,
@@ -12117,6 +12117,7 @@ Memory honesty — two distinct cases:
                         profile_learning_allowed=profile_learning_allowed,
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
+                        user_id=user_id,
                         semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
                             receipt, audit_turn_id,
                             user_id=user_id,
@@ -12357,6 +12358,7 @@ Memory honesty — two distinct cases:
                         profile_learning_allowed=profile_learning_allowed,
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
+                        user_id=user_id,
                         semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
                             receipt, audit_turn_id,
                             user_id=user_id,
@@ -13837,7 +13839,7 @@ Memory honesty — two distinct cases:
                 "response": "I cannot verify the goal write because reading the live GoalEngine registry failed; I will not claim it was saved.",
             }
 
-    def _explicit_goal_write_gate(self, user_text: str) -> dict | None:
+    def _explicit_goal_write_gate(self, user_text: str, user_id: str = "") -> dict | None:
         if self._is_explicit_goal_persistence_request(user_text):
             is_french = bool(re.search(
                 r"\b(?:créer|crée|ajouter|enregistrer|sauvegarder|objectif|critère)\b",
@@ -13867,7 +13869,7 @@ Memory honesty — two distinct cases:
                         "I did not create or persist the goal: GoalEngine or this turn's audit ID is unavailable."
                     ),
                 }
-            result = create(topic, criteria, turn_id)
+            result = create(topic, criteria, turn_id, source_user_id=user_id)
             if result.get("created") and result.get("verified"):
                 return {
                     "handled": True,

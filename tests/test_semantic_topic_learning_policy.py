@@ -578,6 +578,7 @@ def test_ordinary_topic_turn_still_queues_semantic_learning():
         cycle_data={"emo_values": {}},
         decision=None,
         turn_id="ordinary-topic-turn",
+        user_id="fred",
     )
 
     organism._semantic_extractor.extract_async.assert_called_once_with(
@@ -590,6 +591,7 @@ def test_ordinary_topic_turn_still_queues_semantic_learning():
         turn_kind_hint="",
         profile_claim_candidate_hint=False,
         goal_commitment_candidate=False,
+        user_id="fred",
     )
     assert receipt["semantic_topic_learning"]["status"] == "queued"
     assert receipt["semantic_topic_learning"]["reason"] == "semantic_intent_classification"
@@ -622,6 +624,7 @@ def test_upstream_turn_kind_is_forwarded_without_disabling_topic_learning():
         turn_kind_hint="social",
         profile_claim_candidate_hint=False,
         goal_commitment_candidate=False,
+        user_id="",
     )
     assert receipt["semantic_topic_learning"]["status"] == "queued"
     update_profile.assert_called_once()

@@ -109,12 +109,14 @@ def test_explicit_goal_handler_executes_transaction_and_returns_verified_receipt
         "Give it a measurable success criterion and report whether it was actually saved."
     )
 
-    result = bridge._explicit_goal_write_gate(prompt)
+    result = bridge._explicit_goal_write_gate(prompt, user_id="fred")
     assert result["status"] == "persisted_verified"
     assert result["goal_write"]["verified"] is True
     assert result["goal_write"]["source_turn_id"] == "turn-explicit-goal-1"
+    assert result["goal_write"]["source_user_id"] == "fred"
     stored = json.loads((tmp_path / "goals.json").read_text(encoding="utf-8"))
     assert result["goal_write"]["id"] in stored["goals"]
+    assert stored["goals"][result["goal_write"]["id"]]["source_user_id"] == "fred"
 
 
 def test_goal_success_criterion_flows_into_downstream_plan(tmp_path):
