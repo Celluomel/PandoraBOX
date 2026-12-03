@@ -11532,6 +11532,146 @@ Memory honesty — two distinct cases:
                     error_type=type(exc).__name__, turn_id=audit_turn_id,
                 )
 
+        # MTE is produced by the internal loop, but the primary /next chat
+        # route does not pass through CognitivePreProcessor. Forward its
+        # bounded assessment only for a current-focus question, and only when
+        # the report belongs to the exact DTS selection being injected above.
+        if peer_name:
+            self._record_turn_context_source(
+                "meta_thread_assessment", "skipped_by_scope", turn_id=audit_turn_id,
+            )
+            self._record_turn_stage(
+                "meta_thread_context", "skipped_by_scope",
+                "internal thread assessment is not shared with peer LLM turns",
+                turn_id=audit_turn_id,
+            )
+        elif not include_dominant_thought:
+            self._record_turn_context_source(
+                "meta_thread_assessment", "not_requested", turn_id=audit_turn_id,
+            )
+            self._record_turn_stage(
+                "meta_thread_context", "skipped_not_requested",
+                "MTE context is limited to current-focus questions",
+                turn_id=audit_turn_id,
+            )
+        elif org is None:
+            self._record_turn_context_source(
+                "meta_thread_assessment", "unavailable", turn_id=audit_turn_id,
+            )
+            self._record_turn_stage(
+                "meta_thread_context", "skipped_unavailable", turn_id=audit_turn_id,
+            )
+        else:
+            try:
+                selection = getattr(org, "_dominant_thought", None)
+                dominant = getattr(selection, "dominant", None) if selection is not None else None
+                selected_cycle = int(getattr(org, "_dominant_thought_cycle", 0) or 0)
+                selected_at = float(getattr(org, "_dominant_thought_updated_at", 0.0) or 0.0)
+                selected_age_seconds = max(0.0, time.time() - selected_at) if selected_at else None
+                selection_fragment = (
+                    str(selection.to_prompt_block() or "").strip()
+                    if selection is not None else ""
+                )
+                selected_thread_id = str(getattr(dominant, "id", "") or "")[:100]
+                report = getattr(org, "_meta_thread_report", None)
+                report_cycle = getattr(report, "source_cycle_id", None)
+                report_thread_id = str(getattr(report, "dominant_thread_id", "") or "")[:100]
+                report_ref = str(getattr(report, "cycle_evidence_ref", "") or "")[:64]
+                report_at = float(getattr(report, "timestamp", 0.0) or 0.0)
+                age_seconds = max(0.0, time.time() - report_at) if report_at else None
+                max_age_seconds = 300.0
+                try:
+                    from core.internal_loop import SLOW_CYCLE_SECONDS
+                    max_age_seconds = max(180.0, min(600.0, 2 * float(SLOW_CYCLE_SECONDS) + 30.0))
+                except Exception:
+                    pass
+
+                valid_link = bool(
+                    report is not None
+                    and dominant is not None
+                    and selected_cycle > 0
+                    and selected_age_seconds is not None
+                    and selected_age_seconds <= max_age_seconds
+                    and bool(selection_fragment)
+                    and isinstance(report_cycle, int)
+                    and report_cycle == selected_cycle
+                    and selected_thread_id
+                    and report_thread_id == selected_thread_id
+                    and report_ref
+                    and age_seconds is not None
+                    and age_seconds <= max_age_seconds
+                )
+                if not valid_link:
+                    status = "unavailable" if report is None else "unverified_link"
+                    source_metadata = {
+                        "source_cycle": report_cycle if isinstance(report_cycle, int) else 0,
+                        "thread_id": report_thread_id,
+                        "source_evidence_ref": report_ref,
+                    }
+                    if age_seconds is not None:
+                        source_metadata["age_seconds"] = age_seconds
+                    self._record_turn_context_source(
+                        "meta_thread_assessment", status,
+                        turn_id=audit_turn_id, **source_metadata,
+                    )
+                    self._record_turn_stage(
+                        "meta_thread_context", "skipped_unverified_link",
+                        "MTE report does not match the fresh DTS cycle and dominant thread",
+                        output={
+                            "source_cycle": report_cycle if isinstance(report_cycle, int) else 0,
+                            "thread_id": report_thread_id,
+                            "source_evidence_ref": report_ref,
+                            "age_seconds": age_seconds,
+                            "selection_age_seconds": selected_age_seconds,
+                        },
+                        consumes=("dominant_thought_context",), turn_id=audit_turn_id,
+                    )
+                else:
+                    assessment = getattr(report, "dominant_assessment", None)
+                    observation = str(getattr(assessment, "observation", "") or "").strip()[:360]
+                    directive = str(getattr(assessment, "directive", "") or "").strip()[:360]
+                    outcome_status = str(
+                        getattr(assessment, "goal_outcome_status", "unverified") or "unverified"
+                    )[:48]
+                    evidence_status = str(
+                        getattr(assessment, "evidence_status", "unverified") or "unverified"
+                    )[:64]
+                    advisory = (
+                        "[META-THREAD ASSESSMENT — advisory, not a verified goal outcome]\n"
+                        f"Evidence status: {evidence_status}; goal outcome: {outcome_status}.\n"
+                        f"Observation: {observation or 'No assessment detail recorded.'}\n"
+                        f"Caution: {directive or 'Do not infer progress or completion without linked outcome evidence.'}"
+                    )
+                    system_prompt += f"\n\n{advisory}"
+                    self._record_turn_context_source(
+                        "meta_thread_assessment", "injected", turn_id=audit_turn_id,
+                        source_cycle=selected_cycle, thread_id=selected_thread_id,
+                        age_seconds=age_seconds, source_evidence_ref=report_ref,
+                    )
+                    self._record_turn_stage(
+                        "meta_thread_context", "injected",
+                        output={
+                            "source_cycle": selected_cycle,
+                            "thread_id": selected_thread_id,
+                            "source_evidence_ref": report_ref,
+                            "goal_outcome_status": outcome_status,
+                            "evidence_status": evidence_status,
+                            "observation": observation,
+                            "directive": directive,
+                            "prompt_fragment": advisory,
+                        },
+                        consumes=("dominant_thought_context",), turn_id=audit_turn_id,
+                    )
+            except Exception as exc:
+                self._record_turn_context_source(
+                    "meta_thread_assessment", "failed", turn_id=audit_turn_id,
+                    error_type=type(exc).__name__,
+                )
+                self._record_turn_stage(
+                    "meta_thread_context", "failed", str(exc),
+                    error_type=type(exc).__name__, turn_id=audit_turn_id,
+                )
+
         if org is None:
             self._record_turn_stage("self_model_context", "skipped_unavailable")
             self._record_turn_stage("personality_attractors_context", "skipped_unavailable")

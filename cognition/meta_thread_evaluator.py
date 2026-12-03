@@ -65,6 +65,9 @@ class ThreadAssessment:
 class MetaThreadReport:
     """Full output of one MetaThreadEvaluator cycle."""
     timestamp:          float         = field(default_factory=time.time)
+    source_cycle_id:    int | None    = None
+    dominant_thread_id: str           = ""
+    cycle_evidence_ref: str           = ""
     dominant_assessment: Optional[ThreadAssessment] = None
     secondary_assessments: List[ThreadAssessment]   = field(default_factory=list)
     ignored_threads:    List[str]                   = field(default_factory=list)
@@ -104,15 +107,19 @@ class MetaThreadEvaluator:
         selection_result: Any,          # DTS SelectionResult
         active_threads:   List[Any],    # ThoughtThread list from TTE
         meta_cognition:   Any = None,   # MetaCognition instance (optional)
+        cycle_id:         int | None = None,
     ) -> MetaThreadReport:
         """
         Run one evaluation cycle. Returns a MetaThreadReport.
         """
         self._cycle += 1
         report = MetaThreadReport()
+        report.source_cycle_id = cycle_id if isinstance(cycle_id, int) else None
 
         dominant = getattr(selection_result, "dominant", None)
         secondary = getattr(selection_result, "secondary", [])
+        if dominant is not None:
+            report.dominant_thread_id = str(getattr(dominant, "id", "") or "")[:100]
 
         # ── Assess dominant thread ────────────────────────────────────────────
         if dominant is not None:

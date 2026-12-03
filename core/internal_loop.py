@@ -3739,10 +3739,10 @@ class InternalThoughtLoop:
                             selection_result = result,
                             active_threads   = active_threads,
                             meta_cognition   = _meta_cog,
+                            cycle_id         = self._slow_cycle_count,
                         )
-                        o._meta_thread_report = _mte_report
                         _mte_payload = self._meta_thread_evidence_payload(_mte_report)
-                        self._record_cycle_stage(
+                        _mte_output_ref = self._record_cycle_stage(
                             "meta_thread_evaluator", "completed",
                             inputs={
                                 "selector_output_ref": _dts_evidence_ref,
@@ -3754,6 +3754,8 @@ class InternalThoughtLoop:
                                 if isinstance(value, (str, bool, int, float))
                             },
                         )
+                        _mte_report.cycle_evidence_ref = str(_mte_output_ref or "")[:64]
+                        o._meta_thread_report = _mte_report
                         if _mte_report.meta_directive:
                             logger.debug(
                                 f"[MTE] Directive: {_mte_report.meta_directive[:80]!r}"
