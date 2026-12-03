@@ -1,3 +1,4 @@
+import ast
 from types import SimpleNamespace
 import json
 import hashlib
@@ -845,6 +846,54 @@ def test_closed_world_report_route_is_forwarded_as_non_topic_learning_act():
         closed_world_report=False,
         explicit_profile_learning_opt_out=True,
     ) == "instruction"
+
+
+def test_current_focus_route_skips_reclassifying_non_topic_turn_after_response():
+    turn_kind = _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        current_cognitive_focus_query=True,
+    )
+    assert turn_kind == "other"
+
+    llm_fn = Mock(side_effect=AssertionError("route already classifies the focus query"))
+    extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=llm_fn)
+    receipt = extractor._extract(
+        "What's on your mind right now?",
+        "My current focus is: knowledge integration.",
+        None,
+        Mock(),
+        "user_topic",
+        "focus-query-turn",
+        None,
+        turn_kind,
+    )
+
+    llm_fn.assert_not_called()
+    assert receipt["classification_source"] == "upstream_turn_contract"
+    assert receipt["learning_status"] == "skipped_non_topic_turn"
+    assert receipt["turn_kind"] == "other"
+
+
+def test_current_focus_route_is_forwarded_to_post_turn_semantic_classification():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_semantic_turn_kind_for_route"
+    ]
+    keyword = next(
+        (item for call in calls for item in call.keywords
+         if item.arg == "current_cognitive_focus_query"),
+        None,
+    )
+
+    assert keyword is not None
+    assert isinstance(keyword.value, ast.Name)
+    assert keyword.value.id == "_current_cognitive_focus_query"
 
 
 def test_cross_lingual_semantic_act_is_used_only_when_upstream_confident():

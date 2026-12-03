@@ -771,6 +771,7 @@ def _semantic_turn_kind_for_route(
     explicit_memory_recall: bool,
     deterministic_affect_report: bool,
     closed_world_report: bool,
+    current_cognitive_focus_query: bool = False,
     affect_self_integration_query: bool = False,
     affect_self_evidence_query: bool = False,
     goal_means_decision: bool = False,
@@ -791,6 +792,11 @@ def _semantic_turn_kind_for_route(
     if deterministic_affect_report:
         return "social"
     if closed_world_report:
+        return "other"
+    if current_cognitive_focus_query:
+        # The semantic router already classified this as a workspace-state
+        # query. Post-turn extraction must not call Gemma just to rediscover
+        # that it is not a durable user topic.
         return "other"
     if goal_means_decision:
         return "decision"
@@ -8743,6 +8749,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         explicit_memory_recall=_explicit_memory_recall,
                         deterministic_affect_report=_deterministic_affect_report,
                         closed_world_report=_closed_world_cognitive_report_query,
+                        current_cognitive_focus_query=_current_cognitive_focus_query,
                         affect_self_integration_query=_affect_self_integration_query,
                         affect_self_evidence_query=_affect_self_evidence_query,
                         goal_means_decision=_goal_means_analysis is not None,
