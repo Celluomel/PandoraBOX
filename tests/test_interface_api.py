@@ -438,6 +438,18 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         valid = json.dumps({'payload': 'x' * 5200}, separators=(',', ':'))
         self.assertEqual(api._bounded_post_response_review_context(valid), valid)
 
+    def test_post_response_context_handoff_accepts_bounded_research_text_only_for_research_scope(self):
+        evidence = 'Retrieved paper title and source excerpt.'
+        self.assertEqual(
+            api._bounded_post_response_review_context(evidence, 'external_research'),
+            evidence,
+        )
+        self.assertEqual(api._bounded_post_response_review_context(evidence), '')
+        self.assertEqual(
+            api._bounded_post_response_review_context('x' * 8001, 'external_research'),
+            '',
+        )
+
     async def test_terminal_response_replaces_progressive_prefix_for_clients_and_learning(self):
         class ReplacingPersona(Persona):
             async def get_response_stream(self, text, **kwargs):

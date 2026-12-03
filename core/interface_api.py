@@ -89,16 +89,17 @@ async def audit_shutdown(request: Request):
     return {'ok': True, 'status': 'shutdown_scheduled'}
 
 
-def _bounded_post_response_review_context(value: Any) -> str:
-    """Keep affect review evidence intact across the SSE handoff.
+def _bounded_post_response_review_context(value: Any, evidence_scope: str = "") -> str:
+    """Keep typed review evidence intact across the SSE handoff.
 
-    The context is a structured JSON receipt produced for one turn. Truncating
-    it at the streaming boundary can silently remove learned dimensions;
-    preserve the full object within the shared bound or omit it entirely.
+    Structured affect evidence must remain whole. Retrieved research is plain
+    text and is accepted only for its typed scope, under a fixed size bound.
     """
+    text = str(value or '')
+    if str(evidence_scope or '') == 'external_research':
+        return text if text and len(text) <= 8000 else ''
     try:
         from cognition.self_description import AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
-        text = str(value or '')
         parsed = json.loads(text)
         if isinstance(parsed, dict) and len(text) <= AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS:
             return text
@@ -2200,14 +2201,14 @@ async def chat(payload: Turn, request: Request):
                             # Private bounded review evidence is consumed by
                             # the deferred local reviewer and never emitted to
                             # the browser/SSE client.
-                            review_context = chunk.get('semantic_validation_context')
-                            semantic_validation_context = _bounded_post_response_review_context(
-                                review_context
-                            )
                             review_scope = chunk.get('semantic_validation_evidence_scope')
                             semantic_validation_evidence_scope = (
                                 review_scope[:48]
                                 if isinstance(review_scope, str) else ""
+                            )
+                            review_context = chunk.get('semantic_validation_context')
+                            semantic_validation_context = _bounded_post_response_review_context(
+                                review_context, semantic_validation_evidence_scope,
                             )
                             cognitive_scope_id = str(
                                 chunk.get('cognitive_scope_id') or user_id

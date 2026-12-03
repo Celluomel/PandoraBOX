@@ -1791,7 +1791,6 @@ class PersonaBridge:
                         if not done():
                             return {
                                 "status": "predecessor_pending",
-                                "_future": predecessor,
                                 **({"predecessor_turn_id": predecessor_turn_id[:120]}
                                    if predecessor_turn_id else {}),
                             }
@@ -1835,7 +1834,6 @@ class PersonaBridge:
                             ),
                             "profile_learning_status": profile_status[:48],
                             "persisted": profile_persisted,
-                            "_future": predecessor,
                             **({"predecessor_turn_id": predecessor_turn_id[:120]}
                                if predecessor_turn_id else {}),
                         }
@@ -1877,6 +1875,13 @@ class PersonaBridge:
                 memory_learning_predecessor = prior_learning_status(
                     "_pending_memory_learning"
                 )
+                profile_entry = getattr(self, "_pending_profile_learning", {}).get(
+                    str(user_id or "default")
+                )
+                profile_predecessor_future = (
+                    profile_entry.get("future")
+                    if isinstance(profile_entry, dict) else profile_entry
+                )
                 implementation = self._get_response_stream_impl(
                     user_text,
                     user_id=user_id,
@@ -1892,6 +1897,9 @@ class PersonaBridge:
                     turn_id=audit_turn_id,
                     debug_introspection=debug_introspection,
                     profile_learning_predecessor=profile_learning_predecessor,
+                    _profile_learning_predecessor_future=(
+                        None if peer_name else profile_predecessor_future
+                    ),
                     memory_learning_predecessor=memory_learning_predecessor,
                 ).__aiter__()
 
@@ -3395,6 +3403,7 @@ class PersonaBridge:
         turn_id: str = "",
         debug_introspection: bool = False,
         profile_learning_predecessor: dict[str, Any] | None = None,
+        _profile_learning_predecessor_future: Any = None,
         memory_learning_predecessor: dict[str, Any] | None = None,
     ):
         """
@@ -4096,6 +4105,7 @@ class PersonaBridge:
             affect_evidence_review = str(evidence_scope or "") in {
                 "affect_self_integration", "affect_self_evidence",
             }
+            research_evidence_review = str(evidence_scope or "") == "external_research"
             if affect_evidence_review:
                 from cognition.self_description import AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
                 candidate_evidence = str(evidence_context or "")
@@ -4107,6 +4117,9 @@ class PersonaBridge:
                     if len(candidate_evidence) <= AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
                     else ""
                 )
+            elif research_evidence_review:
+                candidate_evidence = str(evidence_context or "")
+                bounded_evidence = candidate_evidence if len(candidate_evidence) <= 8000 else ""
             else:
                 bounded_evidence = ""
             review = review_response(
@@ -4130,6 +4143,14 @@ class PersonaBridge:
                     "numeric values has a concrete material omission. Do not fill in missing values. "
                     "This result cannot retract or replace the delivered answer."
                     if affect_evidence_review else
+                    "This is an asynchronous quality audit after delivery. The reference context is the "
+                    "current turn's retrieved external research excerpts. Check concrete paper claims "
+                    "against those excerpts and check that cited titles/identifiers match them. A title "
+                    "or search snippet alone does not establish a paper's methods or findings; mark "
+                    "those details insufficient when the excerpt does not state them. This is an "
+                    "advisory comparison, not independent verification of the linked paper, and cannot "
+                    "retract or replace the delivered answer."
+                    if research_evidence_review else
                     "This is an asynchronous quality audit after delivery. No current runtime, "
                     "sensor, memory, or source evidence is supplied. Assess relevance and explicit "
                     "constraints only; factual support must remain insufficient_evidence rather "
@@ -4141,7 +4162,8 @@ class PersonaBridge:
                 preserve_structured_context=affect_evidence_review,
                 max_context_chars=(
                     AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
-                    if affect_evidence_review else 4000
+                    if affect_evidence_review else 8000
+                    if research_evidence_review else 4000
                 ),
             )
             status = str(review.get("status") or "unavailable")
@@ -4155,6 +4177,8 @@ class PersonaBridge:
                 "scope": (
                     "post_response_affect_evidence_advisory"
                     if affect_evidence_review else
+                    "post_response_research_evidence_advisory"
+                    if research_evidence_review else
                     "post_response_relevance_and_constraints_only"
                 ),
                 "live_facts_verified": False,
@@ -4194,6 +4218,12 @@ class PersonaBridge:
                         "affective_state",
                     )
                     if affect_evidence_review else
+                    (
+                        "response_finalization", "turn_input",
+                        "external_research_prompt_delivery",
+                        "external_research_context",
+                    )
+                    if research_evidence_review else
                     ("response_finalization", "turn_input")
                 ),
                 turn_id=turn_id,
@@ -8776,6 +8806,19 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _affect_self_integration_query
                     else "affect_self_evidence"
                 )
+            elif (
+                _semantic_review_post_response
+                and isinstance(_research_receipt, dict)
+                and _research_receipt.get("sources")
+                and _research_receipt.get("source_context")
+            ):
+                # The asynchronous reviewer is advisory-only, but it can
+                # assess this answer against the same turn's retrieved source
+                # excerpts instead of declaring all factual support unknown.
+                _semantic_validation_context = str(
+                    _research_receipt.get("source_context") or ""
+                )
+                _semantic_validation_evidence_scope = "external_research"
         elif raw_response.strip() and not _generation_failed and _deterministic_affect_report:
             _semantic_status = "passed_deterministic_source_projection"
             self._record_turn_stage(
@@ -9898,7 +9941,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and profile_learning_predecessor.get("status") != "no_predecessor"
                 and profile_learning_predecessor.get("status") != "not_applicable_peer"
             ):
-                predecessor_future = profile_learning_predecessor.get("_future")
+                predecessor_future = _profile_learning_predecessor_future
                 settled = (
                     _await_profile_learning_for_lookup(
                         predecessor_future, is_profile_lookup=True,

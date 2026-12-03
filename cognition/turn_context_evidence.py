@@ -1062,6 +1062,7 @@ def audit_safe_turn_summary(
         scope = str(value.get("scope") or "")
         if scope not in {
             "post_response_affect_evidence_advisory",
+            "post_response_research_evidence_advisory",
             "post_response_relevance_and_constraints_only",
         }:
             scope = "post_response_relevance_and_constraints_only"

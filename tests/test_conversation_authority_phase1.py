@@ -355,6 +355,51 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertEqual(observed, ["trace-42"])
         self.assertEqual(current_turn_id.get(), "")
 
+    def test_research_review_receives_same_turn_sources_as_advisory_evidence(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "factual",
+            "evidence_support": "partially_supported",
+            "contract_compliant": True,
+            "material_issues": ["A result detail exceeds the supplied snippet."],
+        })
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-research-review"
+        evidence = (
+            "SOURCE 1: Title: Agent evaluation. URL: https://arxiv.org/abs/2612.00001\n"
+            "Snippet: The paper evaluates agents on a device telemetry benchmark."
+        )
+        answer = "The paper introduces an on-device telemetry benchmark."
+
+        result = bridge.run_deferred_semantic_validation(
+            "Summarize the latest research on agents.", answer, "fred",
+            turn_id="turn-research-review", reflection_epoch=3,
+            evidence_context=evidence, evidence_scope="external_research",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertEqual(manager.calls, 1)
+        self.assertIn(evidence, manager.last_prompt)
+        self.assertIn("current turn's retrieved external research excerpts", manager.last_prompt)
+        self.assertIn("does not establish a paper's methods or findings", manager.last_prompt)
+        self.assertEqual(answer, "The paper introduces an on-device telemetry benchmark.")
+        receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
+        self.assertEqual(receipt["status"], "flagged_advisory")
+        self.assertEqual(
+            receipt["output_summary"]["scope"],
+            "post_response_research_evidence_advisory",
+        )
+        self.assertTrue(receipt["output_summary"]["reference_evidence_available"])
+        self.assertEqual(receipt["output_summary"]["reference_evidence_chars"], len(evidence))
+        self.assertIs(receipt["output_summary"]["response_replaced"], False)
+        self.assertEqual(
+            [item["stage"] for item in receipt["consumes"]],
+            [
+                "response_finalization", "turn_input",
+                "external_research_prompt_delivery", "external_research_context",
+            ],
+        )
+
     def test_affect_integration_review_consumes_its_turn_evidence_after_delivery(self):
         manager = _ReviewManager({
             "relevant": True,
