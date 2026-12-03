@@ -4,11 +4,13 @@ import contextvars
 import inspect
 from pathlib import Path
 from types import MethodType, SimpleNamespace
+from unittest.mock import patch
 
 from cognition.ai_system import EnhancedAISystem
 from cognition.ai_system import generate_semantic_hash
 from cognition.persona_bridge import (
     PersonaBridge,
+    _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
     _should_schedule_semantic_review_post_response,
@@ -54,6 +56,34 @@ def _bridge():
     bridge._turn_trace_history = []
     bridge._turn_stage_health = {}
     return bridge
+
+
+def test_semantic_plan_report_initializes_and_reuses_the_loop_planner():
+    organism = SimpleNamespace(ai_system=object())
+    loop = SimpleNamespace(_long_horizon_planner=None)
+    expected = object()
+
+    with patch("cognition.long_horizon_planner.LongHorizonPlanner") as planner_type:
+        planner_type.return_value = expected
+        assert _get_or_initialize_long_horizon_planner(
+            organism, loop, active_plan_report=True,
+        ) is expected
+        assert loop._long_horizon_planner is expected
+        planner_type.assert_called_once_with(organism, organism.ai_system)
+
+        assert _get_or_initialize_long_horizon_planner(
+            organism, loop, active_plan_report=True,
+        ) is expected
+        planner_type.assert_called_once()
+
+
+def test_non_plan_turn_does_not_eagerly_initialize_the_loop_planner():
+    organism = SimpleNamespace(ai_system=object())
+    loop = SimpleNamespace(_long_horizon_planner=None)
+
+    with patch("cognition.long_horizon_planner.LongHorizonPlanner") as planner_type:
+        assert _get_or_initialize_long_horizon_planner(organism, loop) is None
+        planner_type.assert_not_called()
 
 
 def test_minimal_focus_path_preserves_cognition_but_rejects_competing_routes():

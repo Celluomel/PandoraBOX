@@ -912,6 +912,29 @@ def _is_factual_self_report_turn(
     )
 
 
+def _get_or_initialize_long_horizon_planner(
+    organism: Any, loop: Any, *, active_plan_report: bool = False,
+) -> Any:
+    """Return the shared planner, initializing it for a semantic plan report.
+
+    The internal loop normally delays planner construction until its warm-up
+    threshold. A semantic factual-plan route must still be answerable directly
+    after restart, so initialize the same persisted planner on demand and
+    store it on the loop for later cognitive cycles.
+    """
+    if loop is None:
+        return None
+    planner = getattr(loop, "_long_horizon_planner", None)
+    if planner is None and active_plan_report and organism is not None:
+        ai_system = getattr(organism, "ai_system", None)
+        if ai_system is None:
+            return None
+        from cognition.long_horizon_planner import LongHorizonPlanner
+        planner = LongHorizonPlanner(organism, ai_system)
+        loop._long_horizon_planner = planner
+    return planner
+
+
 def _semantic_turn_kind_for_route(
     *,
     explicit_memory_recall: bool,
@@ -7068,7 +7091,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         if _factual_self_report and not _runtime_execution_query:
             try:
                 _loop = getattr(self._organism, "_loop", None) if self._organism else None
-                _planner = getattr(_loop, "_long_horizon_planner", None)
+                _planner = _get_or_initialize_long_horizon_planner(
+                    self._organism, _loop,
+                    active_plan_report=_factual_plan_query,
+                )
                 if _planner is not None:
                     from managers.settings_manager import config as _report_cfg
                     _planner_snapshot = (
@@ -7127,6 +7153,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             consumes=("turn_input", "planner_factual_snapshot"),
                             turn_id=_audit_turn_id,
                         )
+                elif _factual_plan_query:
+                    self._record_turn_stage(
+                        "planner_factual_snapshot", "unavailable",
+                        output={"reason_code": "planner_or_ai_system_unavailable"},
+                        consumes=("turn_input",), turn_id=_audit_turn_id,
+                    )
+                    self._record_turn_stage(
+                        "planner_factual_answer", "unavailable",
+                        output={"reason_code": "planner_or_ai_system_unavailable"},
+                        consumes=("planner_factual_snapshot",),
+                        turn_id=_audit_turn_id,
+                    )
             except Exception as _report_error:
                 logger.debug("Factual goal report fallback unavailable: %s", _report_error)
 
