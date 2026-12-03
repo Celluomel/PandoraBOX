@@ -156,6 +156,7 @@ class ExperimentState:
     total_confirmed:    int = 0
     total_disconfirmed: int = 0
     total_inconclusive: int = 0
+    interaction_count:   int = 0
     current_overrides:  Dict[str, Any] = field(default_factory=dict)
     # v50: persistence queue — confirmed experiments awaiting +50 interaction check
     persistence_queue:  List[Dict]     = field(default_factory=list)
@@ -300,25 +301,22 @@ class AutonomousExperimentationEngine:
         """
         try:
             # v50: increment global interaction counter for persistence scheduling
-            self._interaction_count = getattr(self, '_interaction_count', 0) + 1
-
+            recorded = False
             with self._lock:
+                self._state.interaction_count += 1
                 active_pending = (
                     self._state.active_experiment is not None
                     and self._state.active_experiment.get("outcome") == "pending"
                 )
-
-            if active_pending:
-                with self._lock:
+                if active_pending:
                     exp_dict = self._state.active_experiment
-
-                metric  = exp_dict.get("metric", "")
-                value   = self._measure(metric, user_input, response, context or {})
-
-                with self._lock:
+                    metric = exp_dict.get("metric", "")
+                    value = self._measure(metric, user_input, response, context or {})
                     self._state.active_experiment["measurements"].append(value)
                     self._state.active_experiment["interactions_run"] += 1
+                    recorded = True
 
+            if recorded:
                 self._save()
 
             # v50: feed persistence verifications
@@ -340,7 +338,7 @@ class AutonomousExperimentationEngine:
           partial → no change, noted in log
         """
         try:
-            count = getattr(self, '_interaction_count', 0)
+            count = int(getattr(self._state, "interaction_count", 0))
             with self._lock:
                 queue = [
                     p for p in self._state.persistence_queue
@@ -837,60 +835,85 @@ class AutonomousExperimentationEngine:
     # ── Evaluation ────────────────────────────────────────────────────────────
 
     def _evaluate_active(self) -> None:
-        """Check if active experiment has enough data to evaluate."""
+        """Atomically reserve a stable measurement snapshot for evaluation."""
         with self._lock:
             exp_dict = self._state.active_experiment
-        if not exp_dict or exp_dict.get("outcome") != "pending":
+            if not exp_dict or exp_dict.get("outcome") != "pending":
+                return
+
+            interactions = int(exp_dict.get("interactions_run", 0))
+            measurements = list(exp_dict.get("measurements", []))
+            if (
+                interactions < exp_dict.get("max_interactions", MAX_INTERACTIONS_PER_EXP)
+                and len(measurements) < MIN_MEASUREMENTS_FOR_EVAL
+            ):
+                return
+
+            snapshot = dict(exp_dict)
+            snapshot["measurements"] = measurements
+            experiment_id = str(exp_dict.get("id", ""))
+            # record_interaction only collects while status is pending. Marking
+            # the live record under the same lock closes the snapshot race.
+            exp_dict["outcome"] = "evaluating"
+            self._state.current_overrides = {}
+
+        try:
+            exp = Experiment(**{
+                k: v for k, v in snapshot.items()
+                if k in Experiment.__dataclass_fields__
+            })
+            exp.outcome = "pending"
+            outcome, confidence_delta = self._compute_outcome(exp)
+            exp.outcome = outcome
+            exp.confidence_delta = confidence_delta
+            exp.completed_at = time.time()
+
+            with self._lock:
+                current = self._state.active_experiment
+                if (
+                    not current
+                    or str(current.get("id", "")) != experiment_id
+                    or current.get("outcome") != "evaluating"
+                ):
+                    return
+                self._state.active_experiment = asdict(exp)
+                self._state.experiment_log.append(asdict(exp))
+                if len(self._state.experiment_log) > MAX_EXPERIMENT_LOG:
+                    self._state.experiment_log = self._state.experiment_log[-MAX_EXPERIMENT_LOG:]
+                if outcome == "confirmed" and exp.evidence_status == "validated_randomized_controlled":
+                    self._state.total_confirmed += 1
+                    self._state.persistence_queue.append({
+                        "hypothesis": exp.hypothesis,
+                        "metric": exp.metric,
+                        "confirmed_mean": exp.mean_measurement(),
+                        "hypothesis_belief": exp.hypothesis_belief,
+                        "scheduled_at_count": self._state.interaction_count,
+                        "verify_at_count": self._state.interaction_count + 50,
+                        "verify_measurements": [],
+                        "status": "pending",
+                        "evidence_status": exp.evidence_status,
+                    })
+                elif outcome == "disconfirmed":
+                    self._state.total_disconfirmed += 1
+                else:
+                    self._state.total_inconclusive += 1
+
+            self._apply_experiment_result(exp)
+            self._save()
+        except Exception:
+            # A transient evaluation error must not strand the experiment in
+            # the in-progress state; restore it for a later safe retry.
+            with self._lock:
+                current = self._state.active_experiment
+                if (
+                    current
+                    and str(current.get("id", "")) == experiment_id
+                    and current.get("outcome") == "evaluating"
+                ):
+                    current["outcome"] = "pending"
+            logger.exception("[AutoExperiment] active evaluation failed")
             return
 
-        interactions = exp_dict.get("interactions_run", 0)
-        measurements = exp_dict.get("measurements", [])
-
-        if (interactions < exp_dict.get("max_interactions", MAX_INTERACTIONS_PER_EXP)
-                and len(measurements) < MIN_MEASUREMENTS_FOR_EVAL):
-            return
-
-        # Reconstruct Experiment object for evaluation
-        exp = Experiment(**{
-            k: v for k, v in exp_dict.items()
-            if k in Experiment.__dataclass_fields__
-        })
-
-        outcome, confidence_delta = self._compute_outcome(exp)
-        exp.outcome          = outcome
-        exp.confidence_delta = confidence_delta
-        exp.completed_at     = time.time()
-
-        self._apply_experiment_result(exp)
-
-        with self._lock:
-            self._state.active_experiment  = asdict(exp)
-            self._state.current_overrides  = {}   # clear behavioural overrides
-            self._state.experiment_log.append(asdict(exp))
-            if len(self._state.experiment_log) > MAX_EXPERIMENT_LOG:
-                self._state.experiment_log = self._state.experiment_log[-MAX_EXPERIMENT_LOG:]
-            if outcome == "confirmed" and exp.evidence_status == "validated_randomized_controlled":
-                self._state.total_confirmed += 1
-                # v50: schedule persistence check at +50 interactions.
-                # If the behavioral change holds, belief gets +0.03 (compounding).
-                # If it decays, belief loses -0.05 and we log "behavioral decay".
-                self._state.persistence_queue.append({
-                    "hypothesis":          exp.hypothesis,
-                    "metric":              exp.metric,
-                    "confirmed_mean":      exp.mean_measurement(),
-                    "hypothesis_belief":   exp.hypothesis_belief,
-                    "scheduled_at_count":  self._interaction_count,
-                    "verify_at_count":     self._interaction_count + 50,
-                    "verify_measurements": [],
-                    "status":              "pending",
-                    "evidence_status":     exp.evidence_status,
-                })
-            elif outcome == "disconfirmed":
-                self._state.total_disconfirmed += 1
-            else:
-                self._state.total_inconclusive += 1
-
-        self._save()
         logger.info(
             f"[AutoExperiment] {'✅' if outcome=='confirmed' else '❌' if outcome=='disconfirmed' else '❓'} "
             f"{outcome.upper()}: '{exp.hypothesis[:60]}' "
@@ -1080,8 +1103,17 @@ class AutonomousExperimentationEngine:
                     total_confirmed    = data.get("total_confirmed",   0),
                     total_disconfirmed = data.get("total_disconfirmed",0),
                     total_inconclusive = data.get("total_inconclusive",0),
+                    interaction_count = int(data.get(
+                        "interaction_count",
+                        max((int(item.get("scheduled_at_count", 0))
+                             for item in data.get("persistence_queue", [])), default=0),
+                    )),
                     current_overrides  = data.get("current_overrides", {}),
+                    persistence_queue = data.get("persistence_queue", []),
                 )
+                active = self._state.active_experiment
+                if active and active.get("outcome") == "evaluating":
+                    active["outcome"] = "pending"
         except Exception as e:
             logger.warning(f"[AutoExperiment] Load failed: {e}")
 

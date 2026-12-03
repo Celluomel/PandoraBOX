@@ -1,3 +1,5 @@
+import json
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -6,6 +8,7 @@ from cognition.autonomous_experimentation import (
     INCONCLUSIVE_DELTA,
     AutonomousExperimentationEngine,
     Experiment,
+    ExperimentState,
 )
 from cognition.cognitive_immune_system import CognitiveImmuneSystem
 
@@ -128,3 +131,93 @@ def test_immune_confirmation_rate_ignores_legacy_uncontrolled_outcomes():
     ))
 
     assert engine._measure_experiment_confirmation_rate() is None
+
+
+def test_interaction_recording_cannot_mutate_an_evaluation_snapshot():
+    engine, _ = _engine_with_belief()
+    experiment = Experiment(
+        id="race-test",
+        metric="response_length",
+        measurements=[10.0, 12.0, 14.0],
+        interactions_run=3,
+    )
+    engine._lock = threading.RLock()
+    engine._state = ExperimentState(active_experiment=experiment.__dict__.copy())
+    engine._state.active_experiment["measurements"] = list(experiment.measurements)
+    engine._save = lambda: None
+    evaluating = threading.Event()
+    resume = threading.Event()
+    original_compute = engine._compute_outcome
+
+    def blocked_compute(snapshot):
+        evaluating.set()
+        assert resume.wait(timeout=2)
+        return original_compute(snapshot)
+
+    engine._compute_outcome = blocked_compute
+    worker = threading.Thread(target=engine._evaluate_active)
+    worker.start()
+    assert evaluating.wait(timeout=2)
+
+    assert engine._state.active_experiment["outcome"] == "evaluating"
+    engine.record_interaction("new user turn", "a longer response", context={})
+    assert engine._state.active_experiment["interactions_run"] == 3
+    assert engine._state.active_experiment["measurements"] == [10.0, 12.0, 14.0]
+
+    resume.set()
+    worker.join(timeout=2)
+    assert not worker.is_alive()
+    assert engine._state.active_experiment["outcome"] == "inconclusive"
+    assert len(engine._state.experiment_log) == 1
+    assert engine._state.experiment_log[0]["measurements"] == [10.0, 12.0, 14.0]
+
+
+def test_load_restores_persistence_queue_and_recovers_interrupted_evaluation(tmp_path):
+    path = tmp_path / "experiment-state.json"
+    payload = {
+        "active_experiment": {"id": "interrupted", "outcome": "evaluating"},
+        "persistence_queue": [{
+            "status": "pending",
+            "evidence_status": "validated_randomized_controlled",
+            "verify_measurements": [],
+        }],
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    engine = AutonomousExperimentationEngine.__new__(AutonomousExperimentationEngine)
+    engine._path = path
+    engine._state = ExperimentState()
+
+    engine._load()
+
+    assert engine._state.active_experiment["outcome"] == "pending"
+    assert len(engine._state.persistence_queue) == 1
+    assert engine._state.persistence_queue[0]["status"] == "pending"
+
+
+def test_load_restores_global_interaction_counter_for_persistence_deadlines(tmp_path):
+    path = tmp_path / "experiment-state.json"
+    payload = {
+        "interaction_count": 37,
+        "persistence_queue": [{
+            "status": "pending",
+            "evidence_status": "validated_randomized_controlled",
+            "metric": "response_length",
+            "verify_measurements": [],
+            "verify_at_count": 50,
+            "confirmed_mean": 12.0,
+            "hypothesis": "bounded test",
+        }],
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    engine = AutonomousExperimentationEngine.__new__(AutonomousExperimentationEngine)
+    engine._path = path
+    engine._state = ExperimentState()
+    engine._lock = threading.RLock()
+    engine._save = lambda: None
+
+    engine._load()
+    engine.record_interaction("user turn", "a short response", context={})
+
+    assert engine._state.interaction_count == 38
+    assert len(engine._state.persistence_queue[0]["verify_measurements"]) == 1
+    assert engine._state.persistence_queue[0]["status"] == "pending"
