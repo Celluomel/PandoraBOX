@@ -1202,16 +1202,19 @@ class EmotionalStateManager:
                         emo.baseline = saved_baseline
                     emo.last_updated_ts = float(saved.get("last_updated_ts", time.time()))
             self._history = data.get("history", [])
-            self._affect_concept_learner = AffectConceptLearner(
-                data.get("learned_affect_concepts", {})
+            stored_affect_concepts = data.get("learned_affect_concepts", {})
+            self._affect_concept_learner = AffectConceptLearner(stored_affect_concepts)
+            affect_concepts_migrated = (
+                self._affect_concept_learner.snapshot() != stored_affect_concepts
             )
             self._recent_affect_events = data.get("recent_affect_events", [])[-20:]
             self._volatility = float(data.get("volatility", 0.0))
             self._mood_valence      = float(data.get("mood_valence", self._mood_valence))
             self._mood_arousal      = float(data.get("mood_arousal", self._mood_arousal))
             self._mood_last_updated = float(data.get("mood_last_updated", time.time()))
-            if needs_migration:
+            if needs_migration or affect_concepts_migrated:
                 self._save()
+            if needs_migration:
                 logger.info(
                     "Emotional state migrated from schema %s to %s with deviations preserved",
                     schema_version, EMOTIONAL_STATE_SCHEMA_VERSION,

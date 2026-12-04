@@ -109,6 +109,46 @@ class AffectConceptLearningTests(unittest.TestCase):
         self.assertEqual(pattern["quarantine_reason"], "legacy_pressure_pattern_missing_drive_scope")
         self.assertEqual(learner.active_channels(), {})
 
+    def test_emotional_state_persists_pressure_pattern_quarantine_on_load(self):
+        legacy_pattern = {
+            "centroid": {"drive_pressure_before": 0.7, "drive_pressure_reduction": 0.2},
+            "episodes": 3,
+            "contexts": ["cycle-1", "cycle-2"],
+            "sources": ["pressure_system"],
+            "episode_ids": ["event-1"],
+            "measurement_refs": {
+                "drive_pressure_before": "pressure_reservoir.level_before",
+                "drive_pressure_reduction": "pressure_reservoir.level_delta",
+            },
+            "episode_ledger": [{
+                "event_id": "event-1", "turn_id": "turn-1", "cycle_id": "cycle-1",
+                "source": "pressure_system",
+                "vector": {"drive_pressure_before": 0.7, "drive_pressure_reduction": 0.2},
+                "measurement_refs": {
+                    "drive_pressure_before": "pressure_reservoir.level_before",
+                    "drive_pressure_reduction": "pressure_reservoir.level_delta",
+                },
+            }],
+            "status": "consolidated",
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "affect.json"
+            path.write_text(json.dumps({
+                "schema_version": 2,
+                "emotions": {},
+                "learned_affect_concepts": {
+                    "next_id": 2, "concepts": {"affect_0001": legacy_pattern},
+                },
+            }), encoding="utf-8")
+
+            EmotionalStateManager(str(path))
+
+            persisted = json.loads(path.read_text(encoding="utf-8"))
+            saved = persisted["learned_affect_concepts"]["concepts"]["affect_0001"]
+            self.assertEqual(saved["status"], "needs_revalidation")
+            self.assertEqual(saved["quarantine_reason"], "legacy_pressure_pattern_missing_drive_scope")
+            self.assertEqual(saved["centroid"], legacy_pattern["centroid"])
+
     def test_new_channel_requires_repeated_independent_sourced_episodes(self):
         learner = AffectConceptLearner()
         appraisal = {"drive_pressure_before": 0.7, "drive_pressure_reduction": 0.2}
