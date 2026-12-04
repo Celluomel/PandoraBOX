@@ -11664,7 +11664,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and not _explicit_recall_query
                 )
                 _internal_cognitive_query = (
-                    is_internal_cognitive_query(user_input)
+                    is_internal_cognitive_query(
+                        user_input,
+                        semantic_affect_routing_resolved=True,
+                        affect_query_selected=bool(
+                            affect_self_integration_query
+                            or affect_self_evidence_query
+                            or affect_self_report_query
+                            or social_affect_status_query
+                        ),
+                    )
                     or _explicit_recall_query
                     or _api_route_query
                 )

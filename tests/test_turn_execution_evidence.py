@@ -3055,6 +3055,40 @@ def test_affect_integration_route_crosses_prompt_worker_boundary():
     assert builder_call.args[8].id == "debug_introspection"
 
 
+def test_prompt_worker_reuses_semantic_affect_route_for_internal_query():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    prompt_builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    call = next(
+        node for node in ast.walk(prompt_builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "is_internal_cognitive_query"
+    )
+    keywords = {item.arg: item.value for item in call.keywords}
+    assert isinstance(keywords["semantic_affect_routing_resolved"], ast.Constant)
+    assert keywords["semantic_affect_routing_resolved"].value is True
+    selected = keywords["affect_query_selected"]
+    assert isinstance(selected, ast.Call)
+    assert isinstance(selected.func, ast.Name) and selected.func.id == "bool"
+    selected_names = {
+        node.id for node in ast.walk(selected)
+        if isinstance(node, ast.Name)
+    }
+    assert {
+        "affect_self_integration_query", "affect_self_evidence_query",
+        "affect_self_report_query", "social_affect_status_query",
+    } <= selected_names
+
+
 def test_prompt_builder_failure_is_recorded_as_degraded_context():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))

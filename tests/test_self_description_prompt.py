@@ -1233,6 +1233,20 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "What emotions are commonly associated with curiosity?"
         ))
 
+    def test_resolved_semantic_affect_route_disables_lexical_fallback(self):
+        # A phrase that resembles self-affect intent must not override a
+        # resolved negative semantic route at a downstream context boundary.
+        self.assertFalse(is_internal_cognitive_query(
+            "Tell me about your feelings",
+            semantic_affect_routing_resolved=True,
+            affect_query_selected=False,
+        ))
+        self.assertTrue(is_internal_cognitive_query(
+            "Comment te sens-tu ?",
+            semantic_affect_routing_resolved=True,
+            affect_query_selected=True,
+        ))
+
     def test_social_status_greetings_route_to_affect_without_capturing_how_to_questions(self):
         for query in (
             "how are you doing Lumina",
