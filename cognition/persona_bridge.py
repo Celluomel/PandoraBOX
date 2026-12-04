@@ -9180,6 +9180,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         == "deferred_to_dialogue"
                         and not _current_focus_progress_evidence_query
                     ),
+                    previous_assistant_reply=(
+                        _response_revision_exchange.get("answer_text")
+                        if (
+                            _response_revision_exchange
+                            and _focus_route_dialogue_arbitration.get("status")
+                            == "deferred_to_dialogue"
+                            and not _current_focus_progress_evidence_query
+                        ) else None
+                    ),
                 )
                 if _turn_scope_note:
                     _semantic_turn_kind = _memory_profile_intent.get("semantic_turn_kind")
@@ -9231,11 +9240,23 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     and _recent_anchor
                                     and not _current_focus_progress_evidence_query
                                 ),
+                                "assistant_source_ref": (
+                                    _response_revision_exchange.get("assistant_source_ref")
+                                    if (
+                                        _response_revision_exchange
+                                        and _focus_route_dialogue_arbitration.get("status")
+                                        == "deferred_to_dialogue"
+                                        and not _current_focus_progress_evidence_query
+                                    ) else None
+                                ),
                             },
                             "history_retained": True,
                             "affect_status_query": _social_affect_status_query,
                         },
-                        consumes=("turn_input", "conversation_history", "memory_profile_intent"),
+                        consumes=(
+                            "turn_input", "conversation_history", "memory_profile_intent",
+                            "turn_evidence_routing",
+                        ),
                         turn_id=_audit_turn_id,
                     )
                 self._record_turn_stage(

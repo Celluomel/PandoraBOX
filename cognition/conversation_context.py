@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from typing import Any
 
@@ -77,6 +78,7 @@ def current_turn_scope_instruction(
     affect_status_query: bool = False,
     has_recent_dialogue: bool = False,
     focus_route_deferred: bool = False,
+    previous_assistant_reply: str | None = None,
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
     if current_focus_query or not isinstance(semantic_turn_kind, dict):
@@ -85,15 +87,24 @@ def current_turn_scope_instruction(
     status = str(semantic_turn_kind.get("status") or "").casefold()
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
     if focus_route_deferred and has_recent_dialogue:
+        prior_reply = str(previous_assistant_reply or "").strip()[:1200]
+        referent = (
+            "\n\nIMMEDIATE ASSISTANT REPLY TO CLARIFY (conversation reference, not verified fact):\n"
+            + json.dumps(prior_reply, ensure_ascii=False)
+            if prior_reply else ""
+        )
         return (
             "CURRENT TURN SCOPE: A specialized current-focus route was deferred because "
             "the dialogue evidence makes the user's intent ambiguous. Resolve the current "
             "message against the immediately preceding user/assistant exchange first. If "
-            "it asks what the preceding answer meant, explain that answer in its original "
-            "context before adding anything new. Do not replace that clarification with a "
-            "different report about your thoughts, feelings, or motives. If the current "
+            "it asks what the preceding answer meant, clarify the specific claim or label "
+            "in that answer before adding anything new. Do not treat the quoted answer as "
+            "verified evidence; explain only what its wording means in context. Do not "
+            "replace that clarification with a different report about your thoughts, "
+            "feelings, or motives. If the current "
             "message also asks a new question, answer it after resolving the prior reference; "
             "ask one concise clarification only if the referent remains genuinely unclear."
+            + referent
         )
     if status == "uncertain" and not has_recent_dialogue:
         return ""
@@ -357,6 +368,7 @@ def previous_assistant_exchange_context(
         return None
     return {
         "question_text": question,
+        "answer_text": answer,
         "user_source_ref": hashlib.sha256(question.encode("utf-8", errors="replace")).hexdigest()[:20],
         "assistant_source_ref": hashlib.sha256(answer.encode("utf-8", errors="replace")).hexdigest()[:20],
     }

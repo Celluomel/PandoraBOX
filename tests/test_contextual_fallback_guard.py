@@ -203,8 +203,10 @@ def test_ambiguous_focus_followup_preserves_exchange_through_provider_boundary()
         semantic_turn_kind,
         has_recent_dialogue=True,
         focus_route_deferred=(arbitration["status"] == "deferred_to_dialogue"),
+        previous_assistant_reply=history[-1]["content"],
     )
-    assert "explain that answer in its original context" in scope
+    assert "clarify the specific claim or label" in scope
+    assert history[-1]["content"] in scope
 
     provider = CaptureProvider()
     manager = LLMManager(provider, text_model="test-model")
@@ -218,4 +220,5 @@ def test_ambiguous_focus_followup_preserves_exchange_through_provider_boundary()
     assert provider.messages[-2:] == history[-2:]
     assert provider.messages[-1]["role"] == "assistant"
     assert "specialized current-focus route was deferred" in provider.system_prompt
-    assert "explain that answer in its original context" in provider.system_prompt
+    assert "clarify the specific claim or label" in provider.system_prompt
+    assert history[-1]["content"] in provider.system_prompt

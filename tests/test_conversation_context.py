@@ -247,10 +247,13 @@ def test_deferred_focus_route_gets_specific_clarification_scope():
         {"status": "uncertain", "kind": "uncertain"},
         has_recent_dialogue=True,
         focus_route_deferred=True,
+        previous_assistant_reply="My current focus is: social_drive.",
     )
     assert "specialized current-focus route was deferred" in note
     assert "immediately preceding user/assistant exchange" in note
-    assert "explain that answer in its original context" in note
+    assert "clarify the specific claim or label" in note
+    assert '"My current focus is: social_drive."' in note
+    assert "not verified fact" in note
     assert "different report about your thoughts, feelings, or motives" in note
 
 
