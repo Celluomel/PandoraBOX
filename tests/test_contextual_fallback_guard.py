@@ -3,7 +3,12 @@
 import ast
 from pathlib import Path
 
-from cognition.conversation_context import recent_dialogue_anchor
+from cognition.conversation_context import (
+    arbitrate_focus_route_with_dialogue,
+    current_turn_scope_instruction,
+    recent_dialogue_anchor,
+    recent_dialogue_messages,
+)
 from cognition.persona_bridge import PersonaBridge, _prompt_assembly_dependencies
 
 ROOT = Path(__file__).parents[1]
@@ -155,3 +160,62 @@ def test_llm_manager_passes_followup_history_to_provider_without_thinking_depend
     assert result == ["answer"]
     assert provider.messages == prior
     assert provider.messages[-1]["role"] == "assistant"
+
+
+def test_ambiguous_focus_followup_preserves_exchange_through_provider_boundary():
+    from managers.llm_manager import LLMManager
+
+    class CaptureProvider:
+        model = "test-model"
+
+        def __init__(self):
+            self.messages = None
+            self.system_prompt = None
+
+        def generate_with_history_stream(self, prompt, history, system_prompt=None, **_kwargs):
+            self.messages = [dict(item) for item in history]
+            self.system_prompt = system_prompt
+            yield "It refers to the previous answer."
+
+    history = [
+        {"role": "user", "content": "hi there"},
+        {"role": "assistant", "content": "Hello! How are things?"},
+        {"role": "user", "content": "what's on your mind"},
+        {"role": "assistant", "content": "No specific cognitive focus can be confirmed."},
+    ]
+    current = "meaning what's on your mind"
+    semantic_turn_kind = {
+        "status": "uncertain",
+        "kind": "uncertain",
+        "scores": {"self_report": 0.6495, "follow_up": 0.6348},
+        "minimum_margin": 0.03,
+    }
+
+    arbitration = arbitrate_focus_route_with_dialogue(
+        True, semantic_turn_kind, has_preceding_exchange=True,
+    )
+    assert arbitration["status"] == "deferred_to_dialogue"
+    assert arbitration["route"] is False
+
+    provider_history = recent_dialogue_messages(history, current)
+    assert provider_history == history
+    scope = current_turn_scope_instruction(
+        semantic_turn_kind,
+        has_recent_dialogue=True,
+        focus_route_deferred=(arbitration["status"] == "deferred_to_dialogue"),
+    )
+    assert "explain that answer in its original context" in scope
+
+    provider = CaptureProvider()
+    manager = LLMManager(provider, text_model="test-model")
+    assert list(manager.generate_stream(
+        current,
+        f"Resolve this turn from dialogue.\n\n{scope}",
+        history_override=provider_history,
+        record_history=False,
+    )) == ["It refers to the previous answer."]
+    assert provider.messages == history
+    assert provider.messages[-2:] == history[-2:]
+    assert provider.messages[-1]["role"] == "assistant"
+    assert "specialized current-focus route was deferred" in provider.system_prompt
+    assert "explain that answer in its original context" in provider.system_prompt

@@ -242,6 +242,18 @@ def test_uncertain_semantic_route_uses_recent_exchange_without_guessing_a_new_to
     ) == ""
 
 
+def test_deferred_focus_route_gets_specific_clarification_scope():
+    note = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "uncertain"},
+        has_recent_dialogue=True,
+        focus_route_deferred=True,
+    )
+    assert "specialized current-focus route was deferred" in note
+    assert "immediately preceding user/assistant exchange" in note
+    assert "explain that answer in its original context" in note
+    assert "different report about your thoughts, feelings, or motives" in note
+
+
 def test_classified_semantic_follow_up_resolves_against_recent_exchange():
     follow_up = {"status": "classified", "kind": "follow_up"}
     note = current_turn_scope_instruction(follow_up, has_recent_dialogue=True)

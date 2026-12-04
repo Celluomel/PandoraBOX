@@ -9175,6 +9175,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     current_focus_query=_current_cognitive_focus_query,
                     affect_status_query=_social_affect_status_query,
                     has_recent_dialogue=bool(_recent_anchor),
+                    focus_route_deferred=(
+                        _focus_route_dialogue_arbitration.get("status")
+                        == "deferred_to_dialogue"
+                        and not _current_focus_progress_evidence_query
+                    ),
                 )
                 if _turn_scope_note:
                     _semantic_turn_kind = _memory_profile_intent.get("semantic_turn_kind")
@@ -9215,6 +9220,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "semantic_turn_kind": _memory_profile_intent.get(
                                 "semantic_turn_kind"
                             ),
+                            "focus_route_arbitration": {
+                                "status": _focus_route_dialogue_arbitration.get("status"),
+                                "reason_code": _focus_route_dialogue_arbitration.get(
+                                    "reason_code"
+                                ),
+                                "scope_guidance_applied": bool(
+                                    _focus_route_dialogue_arbitration.get("status")
+                                    == "deferred_to_dialogue"
+                                    and _recent_anchor
+                                    and not _current_focus_progress_evidence_query
+                                ),
+                            },
                             "history_retained": True,
                             "affect_status_query": _social_affect_status_query,
                         },

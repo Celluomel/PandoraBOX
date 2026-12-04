@@ -76,6 +76,7 @@ def current_turn_scope_instruction(
     current_focus_query: bool = False,
     affect_status_query: bool = False,
     has_recent_dialogue: bool = False,
+    focus_route_deferred: bool = False,
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
     if current_focus_query or not isinstance(semantic_turn_kind, dict):
@@ -83,6 +84,17 @@ def current_turn_scope_instruction(
 
     status = str(semantic_turn_kind.get("status") or "").casefold()
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    if focus_route_deferred and has_recent_dialogue:
+        return (
+            "CURRENT TURN SCOPE: A specialized current-focus route was deferred because "
+            "the dialogue evidence makes the user's intent ambiguous. Resolve the current "
+            "message against the immediately preceding user/assistant exchange first. If "
+            "it asks what the preceding answer meant, explain that answer in its original "
+            "context before adding anything new. Do not replace that clarification with a "
+            "different report about your thoughts, feelings, or motives. If the current "
+            "message also asks a new question, answer it after resolving the prior reference; "
+            "ask one concise clarification only if the referent remains genuinely unclear."
+        )
     if status == "uncertain" and not has_recent_dialogue:
         return ""
 
