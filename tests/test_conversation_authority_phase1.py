@@ -3,6 +3,7 @@ import asyncio
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from cognition.persona_bridge import PersonaBridge
 from cognition.self_description import (
@@ -27,10 +28,35 @@ class _ReviewManager:
 
 
 class _DeferredReviewManager:
+    def __init__(self):
+        self.calls = 0
+
     def generate_bare_result(self, _prompt, **_kwargs):
+        self.calls += 1
         return {
             "text": "", "status": "deferred",
             "reason": "interactive turn active", "provider_call_count": 0,
+        }
+
+
+class _DeferredThenReviewManager:
+    def __init__(self):
+        self.calls = 0
+
+    def generate_bare_result(self, _prompt, **_kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            return {
+                "text": "", "status": "deferred",
+                "reason": "provider busy", "provider_call_count": 0,
+            }
+        return {
+            "status": "ok", "provider_call_count": 1,
+            "text": json.dumps({
+                "relevant": True, "claim_basis": "subjective_or_creative",
+                "evidence_support": "insufficient_evidence",
+                "contract_compliant": True, "material_issues": [],
+            }),
         }
 
 
@@ -54,13 +80,15 @@ def _bridge_for_review(manager):
 
 class ConversationAuthorityPhase1Tests(unittest.TestCase):
     def test_provider_contention_is_recorded_as_deferred_advisory(self):
-        bridge = _bridge_for_review(_DeferredReviewManager())
+        manager = _DeferredReviewManager()
+        bridge = _bridge_for_review(manager)
         bridge._last_turn_trace["turn_id"] = "turn-review-deferred"
 
-        result = bridge.run_deferred_semantic_validation(
-            "How are you?", "I am doing well.", "fred",
-            turn_id="turn-review-deferred", reflection_epoch=3,
-        )
+        with patch("cognition.persona_bridge.time.sleep", lambda _delay: None):
+            result = bridge.run_deferred_semantic_validation(
+                "How are you?", "I am doing well.", "fred",
+                turn_id="turn-review-deferred", reflection_epoch=3,
+            )
 
         self.assertEqual(result, {"status": "deferred"})
         stage = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
@@ -70,6 +98,26 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertEqual(summary["reviewer_status"], "deferred")
         self.assertEqual(summary["provider_reason"], "interactive turn active")
         self.assertEqual(summary["provider_call_count"], 0)
+        self.assertEqual(summary["deferred_retry_count"], 4)
+        self.assertEqual(manager.calls, 5)
+
+    def test_deferred_review_retries_without_an_inference_then_runs_once(self):
+        manager = _DeferredThenReviewManager()
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-review-retry"
+
+        with patch("cognition.persona_bridge.time.sleep", lambda _delay: None):
+            result = bridge.run_deferred_semantic_validation(
+                "What does this say?", "This is my interpretation.", "fred",
+                turn_id="turn-review-retry", reflection_epoch=3,
+            )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertEqual(manager.calls, 2)
+        summary = bridge._last_turn_trace["semantic_answer_validation"]
+        self.assertEqual(summary["status"], "reviewed_advisory")
+        self.assertEqual(summary["provider_call_count"], 1)
+        self.assertEqual(summary["deferred_retry_count"], 1)
 
     def test_affect_review_advisory_is_attached_to_same_turn_hypothesis_without_veto(self):
         manager = _ReviewManager({

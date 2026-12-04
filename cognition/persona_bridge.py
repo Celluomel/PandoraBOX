@@ -2964,6 +2964,13 @@ class PersonaBridge:
                 summary["provider_call_count"] = min(8, max(0, int(review["provider_call_count"])))
             except (TypeError, ValueError, OverflowError):
                 pass
+        if review.get("deferred_retry_count") is not None:
+            try:
+                summary["deferred_retry_count"] = min(
+                    4, max(0, int(review["deferred_retry_count"])),
+                )
+            except (TypeError, ValueError, OverflowError):
+                pass
         if isinstance(review.get("contract_compliant"), bool):
             summary["contract_compliant"] = review["contract_compliant"]
         summary["material_issue_count"] = min(
@@ -3381,7 +3388,7 @@ class PersonaBridge:
                     if isinstance(prior_semantic, dict):
                         for key in (
                             "relevant", "claim_basis", "evidence_support", "causal_claim_assessment",
-                            "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count",
+                            "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count", "deferred_retry_count",
                             "contract_compliant", "material_issue_count", "repair_rechecked",
                             "reviewer_status", "reviewer_reason", "repair_reviewer_status",
                             "repair_reviewer_issue_count", "validation_method", "source_ref",
@@ -3490,7 +3497,7 @@ class PersonaBridge:
                         ).items() if key in {
                             "status", "scope", "stage_status", "relevant", "claim_basis",
                             "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
-                            "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count",
+                            "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count", "deferred_retry_count",
                             "repair_rechecked", "reviewer_status", "reviewer_reason",
                             "repair_reviewer_status", "repair_reviewer_issue_count",
                             "validation_method", "source_ref", "source_status",
@@ -3580,7 +3587,7 @@ class PersonaBridge:
                     ).items() if key in {
                         "status", "scope", "stage_status", "relevant", "claim_basis",
                         "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
-                        "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count",
+                        "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count", "deferred_retry_count",
                         "repair_rechecked", "reviewer_status", "reviewer_reason",
                         "repair_reviewer_status", "repair_reviewer_issue_count",
                         "validation_method", "source_ref", "source_status",
@@ -4634,12 +4641,11 @@ class PersonaBridge:
                 bounded_evidence = candidate_evidence if len(candidate_evidence) <= 8000 else ""
             else:
                 bounded_evidence = ""
-            review = review_response(
-                review_fn,
-                request=user_text,
-                response=assistant_text,
-                context=bounded_evidence,
-                constraints=(
+            review_kwargs = {
+                "request": user_text,
+                "response": assistant_text,
+                "context": bounded_evidence,
+                "constraints": (
                     "This is an asynchronous quality audit after delivery. The reference context, "
                 "when present, is the structured affect snapshot supplied to this same turn; "
                 "for a social self-report, distinguish a modeled affect interpretation from a "
@@ -4671,16 +4677,36 @@ class PersonaBridge:
                     "constraints only; factual support must remain insufficient_evidence rather "
                     "than guessed. This result cannot retract or replace the delivered answer."
                 ),
-                require_evidence_support=affect_evidence_review,
-                allow_empty_stream_fallback=False,
-                audit_turn_id=turn_id,
-                preserve_structured_context=affect_evidence_review,
-                max_context_chars=(
+                "require_evidence_support": affect_evidence_review,
+                "allow_empty_stream_fallback": False,
+                "audit_turn_id": turn_id,
+                "preserve_structured_context": affect_evidence_review,
+                "max_context_chars": (
                     AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
                     if affect_evidence_review else 8000
                     if research_evidence_review else 4000
                 ),
-            )
+            }
+            review = {}
+            deferred_retry_count = 0
+            # Background review must not contend with an interactive turn or
+            # the internal loop. A zero-call `deferred` result is a scheduling
+            # collision, so retry briefly off the response path. This can
+            # produce at most one actual provider inference; retries that hit
+            # contention are explicitly reported as zero-call attempts.
+            retry_delays = (0.25, 0.75, 1.5, 3.0)
+            for attempt in range(len(retry_delays) + 1):
+                review = review_response(review_fn, **review_kwargs)
+                deferred_without_call = (
+                    review.get("status") == "deferred"
+                    and int(review.get("provider_call_count") or 0) == 0
+                )
+                if not deferred_without_call or attempt >= len(retry_delays):
+                    break
+                time.sleep(retry_delays[attempt])
+                deferred_retry_count += 1
+            if deferred_retry_count:
+                review["deferred_retry_count"] = deferred_retry_count
             status = str(review.get("status") or "unavailable")
             advisory_status = (
                 "reviewed_advisory" if status == "passed" else
@@ -4711,6 +4737,7 @@ class PersonaBridge:
                 "completion_reason": review.get("completion_reason"),
                 "completion_verified": review.get("completion_verified"),
                 "provider_call_count": review.get("provider_call_count"),
+                "deferred_retry_count": deferred_retry_count,
                 "relevant": review.get("relevant"),
                 "claim_basis": review.get("claim_basis"),
                 "evidence_support": review.get("evidence_support"),
