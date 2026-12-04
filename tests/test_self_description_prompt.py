@@ -1410,7 +1410,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("primary conversation model interprets the user's current intent", contract)
         self.assertIn("live affect channels and latest modeled update", contract)
         self.assertIn("configured response language", contract)
-        self.assertIn("do not turn the values into an event story", contract)
+        self.assertIn("Do not turn the values into an event story", contract)
+        self.assertIn("Do not say that things are going well", contract)
+        self.assertIn("Do not ask the user a return question", contract)
         self.assertIn("Do not repeat a sentence or paragraph", contract)
 
     def test_affect_self_integration_context_requests_grounded_multidimensional_synthesis(self):

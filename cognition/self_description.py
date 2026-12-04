@@ -3268,9 +3268,11 @@ def affect_social_checkin_answer_contract() -> str:
         "the live affect channels and latest modeled update already present in this prompt. "
         "Use only those supplied values and evidence. "
         "Describe the modeled dimensions that are actually present, in the configured response "
-        "language. Keep it natural and brief; do not turn the values into an event story, "
-        "explanation, motive, or claim about the user. If the snapshot has no usable dimensions, "
-        "say that the modeled state is unavailable. Do not repeat a sentence or paragraph."
+        "language. Use one or two short sentences. Do not turn the values into an event story, "
+        "explanation, motive, or claim that an outcome occurred. Do not say that things are "
+        "going well unless a separate recorded outcome supports that claim. Do not ask the user "
+        "a return question or redirect the check-in back to them. If the snapshot has no usable "
+        "dimensions, say that the modeled state is unavailable. Do not repeat a sentence or paragraph."
     )
 
 
