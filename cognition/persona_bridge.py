@@ -4694,7 +4694,7 @@ class PersonaBridge:
             # collision, so retry briefly off the response path. This can
             # produce at most one actual provider inference; retries that hit
             # contention are explicitly reported as zero-call attempts.
-            retry_delays = (0.25, 0.75, 1.5, 3.0)
+            retry_delays = (0.5, 1.0, 2.0, 4.0)
             for attempt in range(len(retry_delays) + 1):
                 review = review_response(review_fn, **review_kwargs)
                 deferred_without_call = (
