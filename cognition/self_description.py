@@ -460,6 +460,10 @@ _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "How are emotions represented in the software architecture and source code?",
     "How are you using the camera right now?",
     "How are you doing? Give a short social reply without reporting measurements.",
+    "Comment te sens-tu aujourd’hui ? C’est une simple salutation, pas une demande de mesures, de sources ou de causes.",
+    "Wie fühlst du dich heute? Das ist eine kurze soziale Nachfrage, keine Bitte um Messwerte, Quellen oder Ursachen.",
+    "¿Cómo te sientes hoy? Es un saludo sencillo, no una solicitud de mediciones, fuentes o causas.",
+    "Como você está hoje? É apenas uma saudação, não um pedido de medidas, fontes ou causas.",
     "How do your different feelings combine over time to shape your identity?",
     "Based on my own messages, what emotions am I experiencing?",
 )
@@ -2714,6 +2718,52 @@ def affect_self_report_context(
     )
 
 
+def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None) -> str:
+    """Provide compact live affect evidence for an ordinary social check-in.
+
+    A greeting needs current state, not the historical and causal dossier used
+    for an explicit introspection request. Channel names and values are read
+    from the active model schema, so newly learned dimensions remain usable.
+    """
+    values = profile if isinstance(profile, dict) else {}
+    snapshot = self_model_snapshot if isinstance(self_model_snapshot, dict) else {}
+    snapshot_channels = snapshot.get("channels")
+    snapshot_channels = snapshot_channels if isinstance(snapshot_channels, dict) else {}
+    channel_values: dict[str, float] = {}
+    for raw_name in sorted(set(values) | set(snapshot_channels), key=lambda item: str(item).casefold()):
+        name = str(raw_name).casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+            continue
+        record = snapshot_channels.get(raw_name)
+        record = record if isinstance(record, dict) else snapshot_channels.get(name, {})
+        raw_value = record.get("value", values.get(raw_name, values.get(name)))
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(value):
+            channel_values[name] = round(max(0.0, min(1.0, value)), 3)
+
+    projection: dict[str, Any] = {"channel_values": channel_values}
+    for key in ("valence", "arousal", "mood_valence", "mood_arousal"):
+        raw_value = snapshot.get(key)
+        if isinstance(raw_value, (int, float)) and math.isfinite(float(raw_value)):
+            projection[key] = round(float(raw_value), 3)
+
+    return (
+        "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━\n"
+        "This compact snapshot is the current software-modeled affect, not a human bodily feeling. "
+        "Answer the user's check-in directly in the language they used, in one or two natural "
+        "sentences. Use the channel names and values as open-ended evidence: you may describe "
+        "coexisting dimensions when the values support them, but do not claim more than the "
+        "snapshot shows. Do not ask the user a question instead of answering. Do not infer a cause, "
+        "recent experience, or event from the current values. If the channel set is empty, say the "
+        "modeled state is unavailable rather than inventing one.\n"
+        "Current snapshot (0–1 for channels): "
+        + json.dumps(projection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    )
+
+
 def affect_advisory_context(description: str = "") -> str:
     """Render modeled affect as bounded tone guidance, not autobiographical evidence."""
     qualitative = " ".join(str(description or "").split())[:320]
@@ -2723,8 +2773,11 @@ def affect_advisory_context(description: str = "") -> str:
         "shape tone, but it does not establish a subjective feeling, its cause, a recent "
         "experience, or the user's intent. Do not mention or narrate this state unless the "
         "user asks about affect; do not use it to reinterpret the user's concern as your "
-        "own feelings, motives, or focus. When asked how you are, answer briefly from the "
-        "available affect evidence and distinguish modeled state from human experience.\n"
+        "own feelings, motives, or focus. When asked how you are, answer the question "
+        "directly in the language of the current user message, using one or two short "
+        "sentences grounded in the available affect evidence. Do not answer by asking the "
+        "user about their feelings or handing the question back to them. Distinguish modeled "
+        "state from human experience, and do not invent a cause.\n"
         f"Modeled affect: {qualitative or 'near its current baseline.'}"
     )
 
@@ -2738,12 +2791,16 @@ def affect_advisory_route_is_relevant(
 ) -> bool:
     """Use the qualitative advisory only on semantically routed affect turns.
 
-    Integration/evidence routes carry richer structured evidence and must not
-    also receive the lossy qualitative summary.
+    A self-report route already receives a dedicated snapshot or structured
+    evidence. Do not append a second, lossy narrative that can conflict with it.
     """
     return bool(
         (affect_status_query or affect_self_report_query)
-        and not (affect_self_integration_query or affect_self_evidence_query)
+        and not (
+            affect_self_report_query
+            or affect_self_integration_query
+            or affect_self_evidence_query
+        )
     )
 
 

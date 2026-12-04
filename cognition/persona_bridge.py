@@ -12214,9 +12214,19 @@ Memory honesty — two distinct cases:
                 from cognition.self_description import (
                     affect_self_report_context,
                     affect_self_report_prompt_context,
+                    affect_social_checkin_context,
                     affect_self_report_value_receipt,
                 )
-                if _affect_self_evidence_query and not _affect_self_integration_query:
+                if (
+                    _social_affect_status_query
+                    and not _affect_self_evidence_query
+                    and not _affect_self_integration_query
+                ):
+                    _affect_prompt_context = affect_social_checkin_context(
+                        _affect_profile, _affect_self_model_snapshot,
+                    )
+                    _affect_context_mode = "compact_social_checkin_snapshot"
+                elif _affect_self_evidence_query and not _affect_self_integration_query:
                     _affect_prompt_context = affect_self_report_prompt_context(
                         _affect_profile,
                         _affect_self_model_snapshot,

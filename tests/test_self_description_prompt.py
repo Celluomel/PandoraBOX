@@ -9,10 +9,12 @@ from cognition.self_description import (
     ARCHITECTURE_ANSWER_CONTRACT,
     CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT,
     affect_report_mode,
+    affect_advisory_route_is_relevant,
     ComponentDesc,
     SelfDescription,
     affect_self_report_context,
     affect_self_report_review_evidence,
+    affect_social_checkin_context,
     is_architecture_query,
     is_affect_change_analysis_query,
     is_cognitive_audit_status_query,
@@ -1155,6 +1157,30 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "How do your affective signals shape your self-model?",
             debug_introspection=True, self_integration_query=True,
         ), "none")
+
+    def test_social_checkin_uses_compact_open_ended_live_channels_without_duplicate_advisory(self):
+        context = affect_social_checkin_context(
+            {"curiosity": 0.81, "relief": 0.62, "newly_learned_dimension": 0.44},
+            {
+                "valence": 0.31,
+                "arousal": 0.56,
+                "channels": {
+                    "curiosity": {"value": 0.84},
+                    "relief": {"value": 0.60},
+                    "newly_learned_dimension": {"value": 0.47},
+                },
+            },
+        )
+        self.assertIn('"curiosity":0.84', context)
+        self.assertIn('"newly_learned_dimension":0.47', context)
+        self.assertIn('"valence":0.31', context)
+        self.assertIn("language they used", context)
+        self.assertIn("Do not infer a cause", context)
+        self.assertNotIn("historical", context.casefold())
+        self.assertFalse(affect_advisory_route_is_relevant(
+            affect_status_query=True, affect_self_report_query=True,
+        ))
+        self.assertTrue(affect_advisory_route_is_relevant(affect_status_query=True))
 
     def test_affect_self_integration_context_requests_grounded_multidimensional_synthesis(self):
         context = affect_self_report_context(
