@@ -210,6 +210,21 @@ _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
     "Welche Gefühle sind gerade aktiv?",
     "Wie ist deine Stimmung im Moment?",
     "Was sind deine Emotionen gerade?",
+    # Future intentions are semantically adjacent to attention, but are not
+    # reports of the thought selected in the present workspace. These are
+    # contrastive multilingual intent examples, never phrase triggers.
+    "What do you plan to focus on this weekend?",
+    "What are you planning to work on next week?",
+    "What do you intend to do in your free time?",
+    "What would you like to plan for the coming days?",
+    "Sur quoi prévois-tu de travailler ce week-end ?",
+    "Qu'as-tu prévu de faire la semaine prochaine ?",
+    "Sur quoi aimerais-tu te concentrer dans les prochains jours ?",
+    "Was möchtest du am Wochenende bearbeiten?",
+    "Worauf willst du dich nächste Woche konzentrieren?",
+    "¿En qué planeas centrarte este fin de semana?",
+    "¿Qué tienes previsto hacer la próxima semana?",
+    "ما الذي تخطط للتركيز عليه في عطلة نهاية الأسبوع؟",
 )
 _CURRENT_FOCUS_PROGRESS_POSITIVE = (
     "Distinguish recorded activity from verified progress.",

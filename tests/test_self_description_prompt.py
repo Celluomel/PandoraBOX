@@ -704,6 +704,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "What's on your mind right now?",
             embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
         )
+        future_plan_not_focus = classify_prompt_source_provenance_intent(
+            "What do you plan to focus on this weekend?",
+            embedder=FakeEmbedder([0.0] * 10 + [0.02, 0.98]),
+        )
         affect_question_not_focus = classify_prompt_source_provenance_intent(
             "How are you doing today?",
             embedder=FakeEmbedder([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.98, 0.02]),
@@ -871,6 +875,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(
             current_focus["current_cognitive_focus_status"],
             "current_cognitive_focus_intent",
+        )
+        self.assertFalse(future_plan_not_focus["current_cognitive_focus_route"])
+        self.assertEqual(
+            future_plan_not_focus["current_cognitive_focus_status"],
+            "not_current_cognitive_focus_intent",
         )
         self.assertFalse(affect_question_not_focus["current_cognitive_focus_route"])
         self.assertFalse(philosophy_not_focus["current_cognitive_focus_route"])
