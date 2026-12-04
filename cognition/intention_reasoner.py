@@ -229,7 +229,11 @@ class IntentionReasoner:
                         source_module="intention_reasoner",
                         source_ref=f"{episode.id}:uncertainty:{index}",
                         turn_id=str(getattr(goal, "source_turn_id", "") or ""),
-                        cycle_id=getattr(goal, "source_cycle_id", None),
+                        cycle_id=(
+                            getattr(goal, "source_cycle_id", None)
+                            if getattr(goal, "source_cycle_id", None) is not None
+                            else getattr(goal, "created_cycle", None)
+                        ),
                         question=episode.question,
                         evidence=limitation,
                         salience=max(0.0, min(1.0, 1.0 - episode.confidence)),

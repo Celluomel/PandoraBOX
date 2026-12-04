@@ -958,7 +958,7 @@ def test_intention_reasoning_limits_enter_workspace_as_separate_evidence(tmp_pat
     reasoner = IntentionReasoner(organism, path=str(tmp_path / "episodes.json"))
     goal = SimpleNamespace(
         id="goal-a", topic="memory grounding", origin="user_semantic_commitment",
-        priority=0.8, source_turn_id="turn-goal", source_cycle_id=17,
+        priority=0.8, source_turn_id="turn-goal", created_cycle=17,
     )
 
     episode = reasoner.deliberate(goal, ["memory_recall", "self_question"])
