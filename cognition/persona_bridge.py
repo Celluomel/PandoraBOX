@@ -8683,7 +8683,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _prompt_ctx_limit = 4096
                 _protected_prompt_tail = ""
                 _protected_prompt_sections = [PERSONAL_STATE_EVIDENCE_CONTRACT]
-                from cognition.self_description import affect_social_checkin_answer_contract
+                from cognition.self_description import (
+                    affect_social_checkin_answer_contract,
+                    affect_social_checkin_prompt_retained,
+                )
                 _affect_checkin_contract = affect_social_checkin_answer_contract()
                 _protected_prompt_sections.append(_affect_checkin_contract)
                 _affect_checkin_snapshot_marker = "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━"
@@ -8822,14 +8825,28 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and _affect_checkin_contract in system_prompt
                     and _prompt_budget_receipt.get("protected_tail_preserved") is True
                 )
+                _affect_snapshot_stage = (
+                    getattr(self, "_last_turn_trace", {}).get("stages", {}).get(
+                        "affect_checkin_context", {}
+                    )
+                    if not peer_name else {}
+                )
+                _affect_snapshot_receipt = (
+                    _affect_snapshot_stage.get("output_summary", {})
+                    if isinstance(_affect_snapshot_stage, dict) else {}
+                )
+                _compact_affect_snapshot_retained = affect_social_checkin_prompt_retained(
+                    system_prompt, _affect_snapshot_receipt,
+                )
+                _structured_affect_snapshot_retained = (
+                    _affect_self_report_marker in system_prompt
+                    and "Affect channels:" in system_prompt
+                )
                 _live_affect_snapshot_retained = (
-                    "Live affect channels (0–1):" in system_prompt
-                    and "Latest modeled affect-update receipt" in system_prompt
+                    _compact_affect_snapshot_retained
+                    or _structured_affect_snapshot_retained
                 )
-                _affect_checkin_context_retained = (
-                    _affect_checkin_snapshot_marker in system_prompt
-                    or _affect_self_report_marker in system_prompt
-                )
+                _affect_checkin_context_retained = _live_affect_snapshot_retained
                 _affect_checkin_delivery_status = (
                     "skipped_by_scope" if peer_name else
                     "retained" if (
@@ -8846,8 +8863,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "type": "affect_checkin_prompt_delivery_receipt",
                         "semantic_route_required": False,
                         "guidance_retained": _affect_checkin_guidance_retained,
-                        "live_channels_retained": "Live affect channels (0–1):" in system_prompt,
-                        "latest_update_retained": "Latest modeled affect-update receipt" in system_prompt,
+                        "compact_snapshot_retained": _compact_affect_snapshot_retained,
+                        "structured_snapshot_retained": _structured_affect_snapshot_retained,
                         "compact_or_structured_context_retained": _affect_checkin_context_retained,
                         "route_selected": bool(_social_affect_status_query),
                         "protected_tail_preserved": bool(
@@ -11446,6 +11463,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     or _affect_self_report_query
                 )
             )
+            # Record the current affect source for every human turn, including
+            # ordinary check-ins that do not select a specialized intent route.
+            # The compact prompt context below consumes this receipt so its
+            # same-turn causal link is visible to the audit.
+            from cognition.self_description import affect_social_checkin_projection
+            _affect_snapshot_projection = affect_social_checkin_projection(
+                _affect_profile, _affect_self_model_snapshot,
+            )
+            _affect_snapshot_digest = hashlib.sha256(
+                json.dumps(
+                    _affect_snapshot_projection,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8", errors="replace")
+            ).hexdigest()
+            self._record_turn_stage(
+                "affective_state", "captured",
+                "Current modeled affect snapshot captured before optional intent routing.",
+                output={
+                    "type": "affective_state_snapshot_receipt",
+                    "source": "EmotionalStateManager.get_response_modifiers().affective_profile",
+                    "channel_count": len(_affect_snapshot_projection.get("channel_values", {})),
+                    "snapshot_sha256": _affect_snapshot_digest,
+                },
+                consumes=("turn_input",),
+                turn_id=audit_turn_id,
+            )
             _recent_affect_events = []
             _safe_affect_events = []
             _historical_self_affect_traces = []
@@ -11519,7 +11564,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         affect_recent_events=_safe_affect_events,
                     )
                     self._record_turn_stage(
-                        "affective_state", "captured",
+                        "affect_self_report_evidence", "captured",
                         "Current modeled affect channels and latest appraisal metadata captured from the emotional state manager.",
                         output={
                             "source": "EmotionalStateManager.get_response_modifiers().affective_profile",
@@ -11580,7 +11625,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 except Exception as _affect_capture_error:
                     logger.debug("Affective self evidence capture failed: %s", type(_affect_capture_error).__name__)
                     self._record_turn_stage(
-                        "affective_state", "failed",
+                        "affect_self_report_evidence", "failed",
                         error_type=type(_affect_capture_error).__name__,
                         turn_id=audit_turn_id,
                     )

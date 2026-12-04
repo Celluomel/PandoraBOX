@@ -17,6 +17,7 @@ from cognition.self_description import (
     affect_social_checkin_context,
     affect_social_checkin_answer_contract,
     affect_social_checkin_projection,
+    affect_social_checkin_prompt_retained,
     affect_social_checkin_receipt,
     is_architecture_query,
     is_affect_change_analysis_query,
@@ -1405,6 +1406,20 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(receipt["slow_mood"], {"valence": 0.12, "arousal": 0.34})
         self.assertNotIn("private", repr(projection).casefold())
         self.assertNotIn("private", repr(receipt).casefold())
+
+    def test_compact_checkin_delivery_receipt_requires_same_snapshot_values(self):
+        profile = {"curiosity": 0.81, "relief": 0.62}
+        snapshot = {"valence": 0.31, "arousal": 0.56}
+        context = affect_social_checkin_context(profile, snapshot)
+        receipt = affect_social_checkin_receipt(profile, snapshot)
+
+        self.assertTrue(affect_social_checkin_prompt_retained(context, receipt))
+        self.assertFalse(affect_social_checkin_prompt_retained(
+            context.replace('"curiosity":0.81', '"curiosity":0.18'), receipt,
+        ))
+        self.assertFalse(affect_social_checkin_prompt_retained(
+            context.replace("━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━", ""), receipt,
+        ))
 
     def test_social_checkin_has_a_final_non_narrative_prompt_contract(self):
         contract = affect_social_checkin_answer_contract()

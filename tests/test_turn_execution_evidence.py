@@ -1328,6 +1328,41 @@ def test_compact_affect_snapshot_is_injected_when_social_route_is_not_selected()
     )
 
 
+def test_affective_state_source_receipt_is_not_gated_by_self_report_route():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    parents = {
+        child: parent
+        for parent in ast.walk(builder)
+        for child in ast.iter_child_nodes(parent)
+    }
+    source_stage = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "affective_state"
+    )
+    current = source_stage
+    while current is not builder:
+        current = parents[current]
+        if isinstance(current, ast.If) and ast.unparse(current.test) == "_affect_self_report":
+            raise AssertionError("affective_state source capture is gated by self-report routing")
+    keywords = {kw.arg for kw in source_stage.keywords}
+    assert {"output", "consumes", "turn_id"} <= keywords
+
+
 def test_social_affect_report_tracks_only_injected_affect_contexts():
     assert _affect_status_report_dependencies({
         "affect_self_report_context": {

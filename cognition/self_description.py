@@ -3256,6 +3256,33 @@ def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None)
     }
 
 
+def affect_social_checkin_prompt_retained(prompt: Any, receipt: Any) -> bool:
+    """Verify that the compact prompt contains the exact projected snapshot."""
+    text = str(prompt or "")
+    if "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━" not in text:
+        return False
+    if not isinstance(receipt, dict):
+        return False
+    channel_values = receipt.get("channel_values")
+    if not isinstance(channel_values, dict):
+        return False
+    projection: dict[str, Any] = {"channel_values": channel_values}
+    instant = receipt.get("instant_affect")
+    if isinstance(instant, dict) and all(
+        isinstance(instant.get(key), (int, float)) for key in ("valence", "arousal")
+    ):
+        projection["valence"] = round(float(instant["valence"]), 3)
+        projection["arousal"] = round(float(instant["arousal"]), 3)
+    mood = receipt.get("slow_mood")
+    if isinstance(mood, dict) and all(
+        isinstance(mood.get(key), (int, float)) for key in ("valence", "arousal")
+    ):
+        projection["mood_valence"] = round(float(mood["valence"]), 3)
+        projection["mood_arousal"] = round(float(mood["arousal"]), 3)
+    expected = json.dumps(projection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return f"Current snapshot (0–1 for channels): {expected}" in text
+
+
 def affect_social_checkin_answer_contract() -> str:
     """Guide current-state replies without making a semantic route authoritative.
 
