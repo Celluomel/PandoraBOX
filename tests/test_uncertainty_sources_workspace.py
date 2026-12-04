@@ -17,6 +17,7 @@ from cognition.cognitive_organism import (
 from cognition.persona_bridge import (
     _render_global_workspace_snapshot,
     _workspace_prompt_uncertainty_receipt,
+    _should_include_workspace_uncertainty_context,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
 from cognition.prompt_context_budget import CATEGORY_BUDGETS, PromptContextBudget
@@ -110,6 +111,21 @@ def test_reasoning_episode_and_outcome_keep_workspace_uncertainty_lineage(tmp_pa
     assert outcome["consumed_output_ref"] == "question-input-1"
     # An execution receipt is not evidence that the source uncertainty is resolved.
     assert all(item["status"] == "open" for item in workspace.get_state().uncertainty_sources)
+
+
+def test_workspace_uncertainty_prompt_scope_uses_semantic_intents_and_excludes_peers():
+    assert not _should_include_workspace_uncertainty_context(
+        uncertainty_query=False, workspace_state_query=False,
+    )
+    assert _should_include_workspace_uncertainty_context(
+        uncertainty_query=True, workspace_state_query=False,
+    )
+    assert _should_include_workspace_uncertainty_context(
+        uncertainty_query=False, workspace_state_query=True,
+    )
+    assert not _should_include_workspace_uncertainty_context(
+        uncertainty_query=True, workspace_state_query=True, peer_name="Flux",
+    )
 
 
 def test_legacy_reasoning_episode_recovers_exact_uncertainty_refs(tmp_path):

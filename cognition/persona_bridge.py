@@ -1444,6 +1444,19 @@ def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> d
     }
 
 
+def _should_include_workspace_uncertainty_context(
+    *,
+    uncertainty_query: bool,
+    workspace_state_query: bool,
+    peer_name: str = "",
+) -> bool:
+    """Share the durable uncertainty ledger only on semantically relevant human turns."""
+    return bool(
+        not str(peer_name or "").strip()
+        and (uncertainty_query or workspace_state_query)
+    )
+
+
 def _prior_assistant_trace_evidence(
     manager: Any,
     trace: dict[str, Any],
@@ -10185,6 +10198,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         cycle_data, decision, user_input,
                         turn_id=audit_turn_id,
                         source_receipts=_prompt_source_receipts,
+                        include_workspace_uncertainties=_should_include_workspace_uncertainty_context(
+                            uncertainty_query=_user_uncertainty_candidate,
+                            workspace_state_query=_global_workspace_state_query,
+                            peer_name=peer_name,
+                        ),
                     )
                     _workspace_budget_receipt = {}
                     _workspace_context_receipt = {}

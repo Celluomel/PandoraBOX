@@ -1021,6 +1021,7 @@ class CognitiveOrganism:
         user_input: str,
         turn_id: Optional[str] = None,
         source_receipts: Optional[list[dict[str, Any]]] = None,
+        include_workspace_uncertainties: bool = True,
     ) -> str:
         """
         Assemble the cognitive context block to prepend to the system prompt.
@@ -1149,7 +1150,10 @@ class CognitiveOrganism:
                 )
                 if _gw_frag:
                     budget.add("global_workspace_context", "global_workspace", _gw_frag)
-                _uncertainty_frag = _global_workspace_uncertainty_fragment(_ws_state)
+                _uncertainty_frag = (
+                    _global_workspace_uncertainty_fragment(_ws_state)
+                    if include_workspace_uncertainties else ""
+                )
                 if _uncertainty_frag:
                     budget.add(
                         "epistemic_context", "global_workspace_uncertainty",
@@ -1564,13 +1568,23 @@ class CognitiveOrganism:
             workspace_selection = budget.selection_receipt(
                 "epistemic_context", "global_workspace_uncertainty",
             )
+            if not include_workspace_uncertainties:
+                uncertainty_status = "skipped_by_turn_scope"
+                uncertainty_reason = "semantic_route_not_selected"
+            else:
+                uncertainty_status = (
+                    "injected" if workspace_selection["selected"] else
+                    "omitted_by_prompt_budget" if workspace_selection["registered"] else
+                    "empty"
+                )
+                uncertainty_reason = workspace_selection["reason"]
             source_receipts.append({
                 "stage": "global_workspace_uncertainty_context",
-                "status": "injected" if workspace_selection["selected"] else (
-                    "omitted_by_prompt_budget" if workspace_selection["registered"]
-                    else "empty"
+                "status": uncertainty_status,
+                "context_included": bool(
+                    include_workspace_uncertainties and workspace_selection["selected"]
                 ),
-                "context_included": bool(workspace_selection["selected"]),
+                "scope_reason": uncertainty_reason,
                 "budget_reason": workspace_selection["reason"],
                 "budget_tokens": _safe_profile_count(workspace_selection["tokens"]),
             })
