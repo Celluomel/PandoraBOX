@@ -335,7 +335,17 @@ CANDIDATE ANSWER:
                 provider_calls = 0
             if provider_calls >= 0:
                 provider_metadata["provider_call_count"] = min(8, provider_calls)
-            raw = raw.get("text", "")
+            raw_text = raw.get("text", "")
+            if raw.get("reason") is not None:
+                provider_metadata["provider_reason"] = str(raw["reason"])[:80]
+            if provider_metadata.get("provider_status") == "deferred" and not str(raw_text or "").strip():
+                return {
+                    "status": "deferred",
+                    "scope": "probabilistic_semantic_consistency_not_truth_proof",
+                    "reason": str(raw.get("reason") or "provider_deferred")[:80],
+                    **provider_metadata,
+                }
+            raw = raw_text
         parsed = _parse_json(str(raw or ""))
     except Exception as exc:
         return {

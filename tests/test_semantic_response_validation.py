@@ -135,6 +135,23 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertTrue(result["completion_verified"])
         self.assertEqual(result["provider_call_count"], 2)
 
+    def test_provider_contention_is_deferred_not_misclassified_as_invalid_json(self):
+        result = semantic.review_response(
+            lambda *_args, **_kwargs: {
+                "text": "",
+                "status": "deferred",
+                "reason": "interactive turn active",
+                "provider_call_count": 0,
+            },
+            request="How are you?", response="I am doing well.",
+        )
+
+        self.assertEqual(result["status"], "deferred")
+        self.assertEqual(result["provider_status"], "deferred")
+        self.assertEqual(result["provider_reason"], "interactive turn active")
+        self.assertEqual(result["provider_call_count"], 0)
+        self.assertNotIn("invalid_review_output", result["status"])
+
     def test_review_can_disable_schema_breaking_stream_recovery(self):
         captured = {}
 

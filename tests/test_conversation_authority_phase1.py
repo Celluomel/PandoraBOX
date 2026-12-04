@@ -26,6 +26,14 @@ class _ReviewManager:
         return {"status": "ok", "text": json.dumps(self.payload)}
 
 
+class _DeferredReviewManager:
+    def generate_bare_result(self, _prompt, **_kwargs):
+        return {
+            "text": "", "status": "deferred",
+            "reason": "interactive turn active", "provider_call_count": 0,
+        }
+
+
 def _bridge_for_review(manager):
     bridge = PersonaBridge.__new__(PersonaBridge)
     bridge._external_llm_fn = manager.generate_bare_result
@@ -45,6 +53,24 @@ def _bridge_for_review(manager):
 
 
 class ConversationAuthorityPhase1Tests(unittest.TestCase):
+    def test_provider_contention_is_recorded_as_deferred_advisory(self):
+        bridge = _bridge_for_review(_DeferredReviewManager())
+        bridge._last_turn_trace["turn_id"] = "turn-review-deferred"
+
+        result = bridge.run_deferred_semantic_validation(
+            "How are you?", "I am doing well.", "fred",
+            turn_id="turn-review-deferred", reflection_epoch=3,
+        )
+
+        self.assertEqual(result, {"status": "deferred"})
+        stage = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
+        self.assertEqual(stage["status"], "deferred_advisory")
+        summary = bridge._last_turn_trace["semantic_answer_validation"]
+        self.assertEqual(summary["status"], "review_deferred_while_chat_active")
+        self.assertEqual(summary["reviewer_status"], "deferred")
+        self.assertEqual(summary["provider_reason"], "interactive turn active")
+        self.assertEqual(summary["provider_call_count"], 0)
+
     def test_affect_review_advisory_is_attached_to_same_turn_hypothesis_without_veto(self):
         manager = _ReviewManager({
             "relevant": True,

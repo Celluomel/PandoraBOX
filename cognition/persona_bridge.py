@@ -2903,6 +2903,8 @@ class PersonaBridge:
             if status == "reviewed_advisory"
             else "flagged_advisory"
             if status == "flagged_advisory"
+            else "review_deferred_while_chat_active"
+            if status == "deferred_advisory"
             else "review_unavailable_advisory"
             if status == "unavailable_advisory"
             else "review_incomplete",
@@ -2918,7 +2920,10 @@ class PersonaBridge:
                 else "deterministic_projection_of_persisted_planner_snapshot"
                 if status == "passed_factual_planner_projection"
                 else "post_response_advisory_not_proof_of_truth"
-                if status in {"reviewed_advisory", "flagged_advisory", "unavailable_advisory"}
+                if status in {
+                    "reviewed_advisory", "flagged_advisory",
+                    "unavailable_advisory", "deferred_advisory",
+                }
                 else "request_relevance_context_support_and_explicit_constraints; not proof of truth"
             ),
             "stage_status": str(status)[:48],
@@ -2927,7 +2932,10 @@ class PersonaBridge:
             # Exact text equality proves the selected source was reproduced;
             # it does not prove retrieval selected the correct source.
             summary["source_selection_quality"] = "not_assessed_by_exact_text_check"
-        if status in {"reviewed_advisory", "flagged_advisory", "unavailable_advisory"}:
+        if status in {
+            "reviewed_advisory", "flagged_advisory",
+            "unavailable_advisory", "deferred_advisory",
+        }:
             summary["response_replaced"] = False
         if isinstance(review.get("relevant"), bool):
             summary["relevant"] = review["relevant"]
@@ -2941,10 +2949,21 @@ class PersonaBridge:
             "none", "supported", "unsupported", "unassessed",
         }:
             summary["causal_claim_assessment"] = review["causal_claim_assessment"]
-        if review.get("status") in {"passed", "needs_revision", "unavailable", "invalid_review_output"}:
+        if review.get("status") in {
+            "passed", "needs_revision", "unavailable", "deferred", "invalid_review_output",
+        }:
             summary["reviewer_status"] = review["status"]
         if review.get("reason"):
             summary["reviewer_reason"] = str(review["reason"])[:80]
+        if review.get("provider_status"):
+            summary["provider_status"] = str(review["provider_status"])[:40]
+        if review.get("provider_reason"):
+            summary["provider_reason"] = str(review["provider_reason"])[:80]
+        if review.get("provider_call_count") is not None:
+            try:
+                summary["provider_call_count"] = min(8, max(0, int(review["provider_call_count"])))
+            except (TypeError, ValueError, OverflowError):
+                pass
         if isinstance(review.get("contract_compliant"), bool):
             summary["contract_compliant"] = review["contract_compliant"]
         summary["material_issue_count"] = min(
@@ -3362,7 +3381,7 @@ class PersonaBridge:
                     if isinstance(prior_semantic, dict):
                         for key in (
                             "relevant", "claim_basis", "evidence_support", "causal_claim_assessment",
-                            "provider_status", "completion_reason", "completion_verified", "provider_call_count",
+                            "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count",
                             "contract_compliant", "material_issue_count", "repair_rechecked",
                             "reviewer_status", "reviewer_reason", "repair_reviewer_status",
                             "repair_reviewer_issue_count", "validation_method", "source_ref",
@@ -3471,7 +3490,7 @@ class PersonaBridge:
                         ).items() if key in {
                             "status", "scope", "stage_status", "relevant", "claim_basis",
                             "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
-                            "provider_status", "completion_reason", "completion_verified", "provider_call_count",
+                            "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count",
                             "repair_rechecked", "reviewer_status", "reviewer_reason",
                             "repair_reviewer_status", "repair_reviewer_issue_count",
                             "validation_method", "source_ref", "source_status",
@@ -3561,7 +3580,7 @@ class PersonaBridge:
                     ).items() if key in {
                         "status", "scope", "stage_status", "relevant", "claim_basis",
                         "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
-                        "provider_status", "completion_reason", "completion_verified", "provider_call_count",
+                        "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count",
                         "repair_rechecked", "reviewer_status", "reviewer_reason",
                         "repair_reviewer_status", "repair_reviewer_issue_count",
                         "validation_method", "source_ref", "source_status",
@@ -4666,6 +4685,7 @@ class PersonaBridge:
             advisory_status = (
                 "reviewed_advisory" if status == "passed" else
                 "flagged_advisory" if status == "needs_revision" else
+                "deferred_advisory" if status == "deferred" else
                 "unavailable_advisory"
             )
             output = {
@@ -4687,6 +4707,7 @@ class PersonaBridge:
                 ),
                 "reviewer_status": status,
                 "provider_status": review.get("provider_status"),
+                "provider_reason": review.get("provider_reason"),
                 "completion_reason": review.get("completion_reason"),
                 "completion_verified": review.get("completion_verified"),
                 "provider_call_count": review.get("provider_call_count"),
