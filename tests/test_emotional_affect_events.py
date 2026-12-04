@@ -120,6 +120,19 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertIn("surprise detected", description)
             self.assertNotIn("time decay", description)
 
+    def test_slow_mood_divergence_does_not_invent_external_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            state._mood_valence = -1.0
+            negative_gap = state.get_state_description().casefold()
+            state._mood_valence = 1.0
+            positive_gap = state.get_state_description().casefold()
+
+        self.assertNotIn("harder stretch", negative_gap)
+        self.assertNotIn("things have been good", positive_gap)
+        self.assertNotIn("lately", negative_gap)
+        self.assertNotIn("lately", positive_gap)
+
     def test_unknown_event_does_not_mutate_affect(self):
         with tempfile.TemporaryDirectory() as folder:
             state = self.make_state(folder)

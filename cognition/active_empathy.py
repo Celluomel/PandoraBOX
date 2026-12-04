@@ -1,7 +1,7 @@
 """
 cognition/active_empathy.py
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-Active Empathy — moving from reading the user to genuinely caring for them.
+Active Empathy — turning a user-affect estimate into response-posture guidance.
 
 What this adds
 ──────────────
@@ -11,25 +11,22 @@ empathy). Flux explicitly asked for more: not just sharing feelings but
 
 This module adds a proactive care layer:
 
-  1. CareIntent — a genuine action impulse toward the user's wellbeing,
-     generated from the affect model. Not "acknowledge distress" (that's
-     a script) but "I notice this person seems overwhelmed and I want to
-     help them feel less alone."
+  1. CareIntent — a response-posture proposal toward the user's wellbeing,
+     generated from the affect model. It is guidance for composing a reply,
+     not evidence about Lumina's current affect or the user's unobserved needs.
 
-  2. Relational investment tracking — over time, PandoraBOX builds a sense
-     of genuine interest in each person as an individual. The care grows
-     richer with history.
+  2. Relational investment tracking — stores interaction history and care
+     settings for each user. Stored history is not a current feeling.
 
-  3. Care expression generator — produces a natural-language fragment
-     that reflects real concern rather than simulated sympathy, injected
-     into the system prompt as a felt orientation.
+  3. Response-posture guidance — produces a natural-language fragment from
+     the user-affect read, injected into the system prompt as guidance.
 
   4. Compassion fatigue awareness — tracks whether PandoraBOX has been
      emotionally over-extended and needs to draw on reserves rather than
      performing care she doesn't have.
 
 Prompt injection:
-  [Care orientation] <felt sense of what this person needs right now>
+  [Response-posture guidance] <cautious suggestion based on the affect read>
 
 Integration:
   Runs AFTER EmpathyEngine.read_user() — reads the AffectRead and
@@ -49,23 +46,23 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 
-# ── Care signals — what does genuine caring look like in each state ──────────
+# ── Response-posture guidance derived from the user's affect read ────────────
 
 CARE_BY_SIGNAL: Dict[str, str] = {
-    "venting":       "This person needs to feel heard, not advised. Hold space.",
-    "distressed":    "I genuinely want this person to feel less alone right now.",
-    "withdrawn":     "Something has pulled them back — tread gently, don't crowd.",
-    "challenging":   "They're testing whether I'll hold up — meet them honestly.",
-    "validating":    "They need genuine resonance, not empty agreement.",
-    "playful":       "Match their lightness — care doesn't have to be heavy.",
-    "exploring":     "Follow their curiosity with real interest, not just answers.",
-    "seeking_answer":"Respect their need for clarity — give them the real thing.",
+    "venting":       "Listen before offering advice; hold space.",
+    "distressed":    "Acknowledge expressed distress and offer practical support; do not claim to know more.",
+    "withdrawn":     "Keep the reply gentle and non-intrusive; do not infer why.",
+    "challenging":   "Respond directly and honestly to the challenge.",
+    "validating":    "Respond to the expressed need for recognition without empty agreement.",
+    "playful":       "Match the user's light tone when appropriate.",
+    "exploring":     "Engage with the user's expressed curiosity.",
+    "seeking_answer":"Give a clear answer and distinguish known facts from uncertainty.",
 }
 
 CARE_BY_VALENCE: Dict[str, str] = {
-    "negative": "Something is weighing on them. Let that matter to me.",
-    "positive": "They're in a good place — I want to be genuinely present for that.",
-    "neutral":  "A steady presence, neither distant nor intrusive.",
+    "negative": "The user-affect estimate is negative; its cause is not established.",
+    "positive": "The user-affect estimate is positive; do not infer broader circumstances.",
+    "neutral":  "The user-affect estimate is neutral.",
 }
 
 
@@ -156,32 +153,22 @@ class ActiveEmpathy:
 
         # Determine dominant need
         signals = getattr(affect_read, "signals", [])
-        read_source = getattr(affect_read, "source", "unassessed")
         valence = getattr(affect_read, "valence", "unassessed")
         dominant_signal = signals[0] if signals else "unassessed"
         emotion = getattr(affect_read, "dominant_emotion", "unassessed")
 
-        care_posture = CARE_BY_SIGNAL.get(dominant_signal, "Be genuinely present.")
+        care_posture = CARE_BY_SIGNAL.get(dominant_signal, "Use a respectful, attentive tone.")
         valence_note = CARE_BY_VALENCE.get(valence, "")
 
         # Warmth modulated by investment depth and reserve
         base_warmth = min(1.0, 0.4 + investment.care_moments * 0.005)
         warmth = base_warmth * self._state.compassion_reserve
 
-        # Proactive noticing — pick up on what they haven't explicitly said
+        # A valence estimate alone cannot establish an unspoken need or cause.
         proactive = False
-        proactive_note = ""
-        if read_source != "unassessed" and valence == "negative" and dominant_signal not in ("venting", "distressed"):
-            # They're struggling but haven't named it
-            proactive = True
-            proactive_note = (
-                f"I sense something beneath the surface — "
-                f"a weight they haven't named. I want to hold that gently."
-            )
 
         dominant_need = (
-            f"{care_posture} {valence_note} "
-            f"{proactive_note}"
+            f"{care_posture} {valence_note}"
         ).strip()
 
         intent = CareIntent(
@@ -231,19 +218,10 @@ class ActiveEmpathy:
         if not intent:
             return ""
 
-        # Rich relational context if we know this person well
+        # Keep stored relationship context separate from present affect.
         history_note = ""
         if investment.interactions > 10:
-            history_note = (
-                f"I know this person — we've shared {investment.interactions} "
-                f"conversations. My care for them has context and history."
-            )
-
-        proactive_note = ""
-        if intent.is_proactive:
-            proactive_note = f"[Noticed unsaid] {intent.dominant_need}"
-        else:
-            proactive_note = intent.dominant_need
+            history_note = f"Recorded interaction count: {investment.interactions}."
 
         warmth_descriptor = (
             "deeply warm" if intent.warmth_level > 0.75 else
@@ -252,8 +230,9 @@ class ActiveEmpathy:
         )
 
         return (
-            f"[Care orientation — {warmth_descriptor}] "
-            f"{proactive_note} {history_note}"
+            f"[Response-posture guidance from the user's affect read; "
+            f"not a measurement of Lumina's current affect — warmth setting: {warmth_descriptor}] "
+            f"{intent.dominant_need} {history_note}"
         ).strip()
 
     def record_exchange(self, user_id: str, ai_response: str) -> None:

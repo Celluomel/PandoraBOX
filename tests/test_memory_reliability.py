@@ -899,9 +899,29 @@ class MemoryReliabilityTests(unittest.TestCase):
 
             intent = engine.generate_care("fred", read, None)
 
-            self.assertEqual(intent.care_posture, "Be genuinely present.")
+            self.assertEqual(intent.care_posture, "Use a respectful, attentive tone.")
             self.assertFalse(intent.is_proactive)
             self.assertNotIn("curiosity", intent.dominant_need.casefold())
+
+    def test_active_empathy_guidance_does_not_claim_lumina_feels_or_infer_unspoken_need(self):
+        with tempfile.TemporaryDirectory() as directory:
+            engine = ActiveEmpathy(
+                type("Organism", (), {})(), str(Path(directory) / "active.json"),
+            )
+            read = type("AffectRead", (), {
+                "signals": ["challenging"], "valence": "negative",
+                "source": "multilingual_embedding", "dominant_emotion": "unassessed",
+            })()
+            intent = engine.generate_care("fred", read, None)
+            engine._state.investments["fred"]["interactions"] = 12
+            fragment = engine.prompt_fragment("fred").casefold()
+
+        self.assertFalse(intent.is_proactive)
+        self.assertIn("response-posture guidance", fragment)
+        self.assertIn("not a measurement of lumina's current affect", fragment)
+        self.assertIn("recorded interaction count: 12", fragment)
+        self.assertNotIn("i sense something beneath", fragment)
+        self.assertNotIn("my care for them", fragment)
 
     def test_newer_turn_is_not_overwritten_by_stale_multilingual_result(self):
         class _NeutralClassifier:

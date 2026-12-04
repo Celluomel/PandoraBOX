@@ -853,8 +853,6 @@ class EmotionalStateManager:
         injection into the system prompt. Subtle — describes how
         the state manifests in behavior, not raw numbers.
         """
-        vals = self.get_current_values()
-        valence, arousal = self.get_overall_valence_arousal()
         with self._lock:
             deviations = [
                 (name, round(self.emotions[name].value - self.emotions[name].baseline, 3))
@@ -893,16 +891,11 @@ class EmotionalStateManager:
             if cause:
                 base_desc += f"; the latest logged affect update is {cause}"
 
-        # v78: only mention mood when it genuinely diverges from the current
-        # moment — that divergence IS the point (a rough few days underneath
-        # one okay exchange, or the reverse). When they roughly agree,
-        # saying so twice would just be noise.
-        mood_v, _ = self.get_mood()
-        if abs(mood_v - valence) > 0.35:
-            if mood_v < valence:
-                base_desc += " — though it's been a harder stretch underneath this"
-            else:
-                base_desc += " — though generally things have been good lately"
+        # Slow mood and instantaneous valence are separate model estimates.
+        # Their numeric difference is not evidence of a recent life episode,
+        # success, hardship, or any other external cause. Keep this prompt
+        # description grounded in modeled channels and sourced events; mood
+        # remains available through its structured state/receipt.
 
         return base_desc
 
