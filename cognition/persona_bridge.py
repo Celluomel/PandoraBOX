@@ -448,6 +448,65 @@ def _select_affect_self_evidence_route(
     return True
 
 
+def _compact_affect_followup_source_evidence(
+    raw_evidence: str, source_turn_id: str, scope: str = "affect_self_report",
+) -> str:
+    """Keep only typed source-turn affect measurements needed by a follow-up."""
+    raw_evidence = str(raw_evidence or "")
+    if not raw_evidence or len(raw_evidence) > 8000:
+        return ""
+    try:
+        evidence = json.loads(raw_evidence)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(evidence, dict):
+        return ""
+
+    channel_values = evidence.get("channel_values")
+    channels: dict[str, float] = {}
+    if isinstance(channel_values, dict):
+        for name, value in list(channel_values.items())[:64]:
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if isinstance(name, str) and math.isfinite(number):
+                channels[name[:64]] = round(number, 6)
+
+    attribution = evidence.get("causal_attribution")
+    attribution = attribution if isinstance(attribution, dict) else {}
+    status = str(attribution.get("status") or "unavailable")
+    if status not in {"not_established", "established", "unknown", "unavailable"}:
+        status = "unavailable"
+    edges = []
+    raw_edges = attribution.get("causal_edges")
+    if isinstance(raw_edges, list):
+        for edge in raw_edges[:8]:
+            if not isinstance(edge, dict):
+                continue
+            safe_edge: dict[str, Any] = {}
+            for key in ("source_id", "target_id", "event_id", "turn_id", "evidence_ref"):
+                value = edge.get(key)
+                if isinstance(value, str) and value:
+                    safe_edge[key] = value[:120]
+            confidence = edge.get("confidence")
+            if isinstance(confidence, (int, float)) and math.isfinite(float(confidence)):
+                safe_edge["confidence"] = round(float(confidence), 6)
+            if safe_edge:
+                edges.append(safe_edge)
+
+    compact = {
+        "source_turn_id": str(source_turn_id or "")[:120],
+        "scope": scope if scope in {
+            "affect_self_report", "affect_self_evidence", "affect_self_integration",
+        } else "affect_self_report",
+        "channel_values": channels,
+        "causal_attribution": {"status": status, "causal_edges": edges},
+    }
+    serialized = json.dumps(compact, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return serialized if len(serialized) <= 4000 else ""
+
+
 def _turn_output_evidence(
     value: Any, *, current_turn_id: str = ""
 ) -> tuple[str, dict[str, Any]]:
@@ -1616,9 +1675,10 @@ class PersonaBridge:
         self._reflection_lock = threading.Lock()
         self._reflection_epochs: dict[str, int] = {}
         self._reflection_prompt_consumed: dict[str, bool] = {}
-        self._reflection_results: dict[str, tuple[int, str, str, str]] = {}
+        self._reflection_results: dict[str, tuple[int, str, str, str, str]] = {}
         self._reflection_for_turn: dict[str, str] = {}
         self._reflection_metadata_for_turn: dict[str, dict[str, Any]] = {}
+        self._reflection_source_evidence_for_turn: dict[str, str] = {}
         self._pending_body_plans: dict[str, dict] = {}
         self._turn_trace_lock = threading.Lock()
         self._turn_sequence = 0
@@ -4065,20 +4125,26 @@ class PersonaBridge:
             prior = self._reflection_results.pop(key, None)
             if prior is not None and prior[0] == epoch - 1:
                 self._reflection_for_turn[key] = prior[1]
+                self._reflection_source_evidence_for_turn[key] = prior[4]
                 self._reflection_metadata_for_turn[key] = {
                     "source_turn_ids": [prior[2]] if prior[2] else [],
                     "source_turn_epochs": [prior[0]],
                     "advisory_scopes": [prior[3]] if prior[3] else [],
+                    "source_evidence_chars": len(prior[4]),
+                    "source_evidence_sha256": hashlib.sha256(
+                        prior[4].encode("utf-8", errors="replace")
+                    ).hexdigest() if prior[4] else "",
                     "target_turn_epoch": epoch,
                 }
             else:
                 self._reflection_for_turn.pop(key, None)
+                self._reflection_source_evidence_for_turn.pop(key, None)
                 self._reflection_metadata_for_turn.pop(key, None)
             return epoch
 
     def _queue_semantic_followup_advisory(
         self, user_id: str, source_turn_id: str, source_epoch: int, note: str,
-        advisory_scope: str = "",
+        advisory_scope: str = "", source_evidence_context: str = "",
     ) -> dict[str, Any]:
         """Attach a completed post-response review to the immediate follow-up window.
 
@@ -4091,13 +4157,21 @@ class PersonaBridge:
         source_epoch = max(0, int(source_epoch or 0))
         source_turn_id = str(source_turn_id or "")[:120]
         advisory_scope = str(advisory_scope or "")[:64]
+        source_evidence = (
+            _compact_affect_followup_source_evidence(
+                source_evidence_context, source_turn_id, advisory_scope,
+            )
+            if advisory_scope in {
+                "affect_self_report", "affect_self_evidence", "affect_self_integration",
+            } else ""
+        )
         delivery = "missed_followup_window"
         target_epoch: int | None = None
         with self._reflection_lock:
             current_epoch = self._reflection_epochs.get(key, source_epoch)
             if current_epoch == source_epoch:
                 self._reflection_results[key] = (
-                    source_epoch, str(note), source_turn_id, advisory_scope,
+                    source_epoch, str(note), source_turn_id, advisory_scope, source_evidence,
                 )
                 delivery = "queued_for_next_turn"
                 target_epoch = source_epoch + 1
@@ -4123,6 +4197,12 @@ class PersonaBridge:
                 scopes = metadata.setdefault("advisory_scopes", [])
                 if advisory_scope and advisory_scope not in scopes:
                     scopes.append(advisory_scope)
+                if source_evidence:
+                    previous_evidence = self._reflection_source_evidence_for_turn.get(key, "")
+                    self._reflection_source_evidence_for_turn[key] = (
+                        f"{previous_evidence}\n{source_evidence}"
+                        if previous_evidence else source_evidence
+                    )[:8000]
                 delivery = "attached_to_active_followup"
                 target_epoch = current_epoch
 
@@ -4132,6 +4212,10 @@ class PersonaBridge:
             "source_turn_epoch": source_epoch,
             "target_turn_epoch": target_epoch,
             "advisory_scope": advisory_scope,
+            "source_evidence_chars": len(source_evidence),
+            "source_evidence_sha256": hashlib.sha256(
+                source_evidence.encode("utf-8", errors="replace")
+            ).hexdigest() if source_evidence else "",
         }
         receipt = {
             "type": "semantic_followup_advisory_receipt",
@@ -4169,6 +4253,7 @@ class PersonaBridge:
             return ""
         with self._reflection_lock:
             note = self._reflection_for_turn.pop(key, "")
+            source_evidence = self._reflection_source_evidence_for_turn.pop(key, "")
             metadata = self._reflection_metadata_for_turn.pop(key, {})
             epoch = self._reflection_epochs.get(key, 0)
             self._reflection_prompt_consumed[key] = True
@@ -4181,6 +4266,15 @@ class PersonaBridge:
         if not isinstance(advisory_scopes, list):
             advisory_scopes = []
         advisory_scopes = [str(item)[:64] for item in advisory_scopes[:4] if item]
+        source_evidence = str(source_evidence or "")[:8000]
+        if source_evidence:
+            note = (
+                f"{note}\n\nSOURCE-TURN STRUCTURED AFFECT EVIDENCE "
+                "(historical, not the current snapshot):\n"
+                f"{source_evidence}\n"
+                "Use this block only for claims about the source turn. A later/current snapshot "
+                "cannot explain that earlier state."
+            )
         note = str(note or "")
         output = {
             "type": "prior_turn_review_advisory_receipt",
@@ -4196,6 +4290,10 @@ class PersonaBridge:
             "advisory_sha256": hashlib.sha256(
                 note.encode("utf-8", errors="replace")
             ).hexdigest() if note else "",
+            "source_evidence_chars": len(source_evidence),
+            "source_evidence_sha256": hashlib.sha256(
+                source_evidence.encode("utf-8", errors="replace")
+            ).hexdigest() if source_evidence else "",
             "contains_private_note": False,
         }
         self._record_turn_stage(
@@ -4521,6 +4619,7 @@ class PersonaBridge:
                     self._queue_semantic_followup_advisory(
                         user_id, turn_id, reflection_epoch, note,
                         advisory_scope=evidence_scope,
+                        source_evidence_context=evidence_context,
                     )
             return {"status": "completed" if status in {"passed", "needs_revision"} else status}
         except Exception as exc:
@@ -11499,7 +11598,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _reflection_section = (
                 "━━ PRIOR-TURN CONTINUITY NOTE (BACKGROUND, TENTATIVE) ━━\n"
                 + _reflection_note
-                + "\nThis advisory concerns a specific prior answer. If this message continues that exchange or asks about that answer, re-check the relevant recorded evidence, correct any unsupported claim, and keep measured state separate from interpretation. Do not treat the reviewer as an independent witness; the originating evidence is authoritative. If the current topic is unrelated, ignore the advisory."
+                + "\nThe prose review is advisory, not an independent witness. If a structured source-turn evidence block is present, use it only for claims about that prior turn and keep it separate from current measurements. Do not retroactively explain the source-turn state with a later snapshot. Ignore this background when the current topic is unrelated."
                 if _reflection_note else ""
             )
 

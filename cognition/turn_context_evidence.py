@@ -1172,9 +1172,15 @@ def audit_safe_turn_summary(
         chars = value.get("advisory_chars")
         if isinstance(chars, int) and not isinstance(chars, bool):
             receipt["advisory_chars"] = max(0, min(8000, chars))
+        evidence_chars = value.get("source_evidence_chars")
+        if isinstance(evidence_chars, int) and not isinstance(evidence_chars, bool):
+            receipt["source_evidence_chars"] = max(0, min(4000, evidence_chars))
         digest = str(value.get("advisory_sha256") or "")
         if re.fullmatch(r"[a-f0-9]{64}", digest):
             receipt["advisory_sha256"] = digest
+        evidence_digest = str(value.get("source_evidence_sha256") or "")
+        if re.fullmatch(r"[a-f0-9]{64}", evidence_digest):
+            receipt["source_evidence_sha256"] = evidence_digest
         return receipt
 
     if value.get("type") in {

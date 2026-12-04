@@ -39,6 +39,7 @@ def _bridge_for_review(manager):
     bridge._reflection_prompt_consumed = {"fred": False}
     bridge._reflection_for_turn = {}
     bridge._reflection_metadata_for_turn = {}
+    bridge._reflection_source_evidence_for_turn = {}
     bridge._turn_stage_health = {}
     return bridge
 
@@ -580,13 +581,20 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
     def test_followup_advisory_queued_before_next_turn_is_consumed_with_provenance(self):
         bridge = _bridge_for_review(_ReviewManager({}))
         bridge._last_turn_trace["turn_id"] = "turn-affect-source"
+        source_evidence = json.dumps({
+            "channel_values": {"curiosity": 0.81, "satisfaction": 0.68},
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+            "private_unrelated": "must not enter the follow-up prompt",
+        })
         bridge._queue_semantic_followup_advisory(
             "fred", "turn-affect-source", 3, "The causal explanation is unsupported.",
             advisory_scope="affect_self_report",
+            source_evidence_context=source_evidence,
         )
         source_receipt = bridge._last_turn_trace["stages"]["semantic_followup_advisory"]
         self.assertEqual(source_receipt["status"], "queued_for_next_turn")
         self.assertNotIn("The causal explanation", str(source_receipt))
+        self.assertGreater(source_receipt["output_summary"]["source_evidence_chars"], 0)
 
         self.assertEqual(bridge.begin_interactive_reflection_turn("fred"), 4)
         bridge._last_turn_trace = {"turn_id": "turn-followup", "stages": {}, "stage_events": []}
@@ -595,7 +603,10 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         )
 
         receipt = bridge._last_turn_trace["stages"]["prior_turn_review_advisory_context"]
-        self.assertEqual(note, "The causal explanation is unsupported.")
+        self.assertTrue(note.startswith("The causal explanation is unsupported."))
+        self.assertIn('"source_turn_id":"turn-affect-source"', note)
+        self.assertIn('"status":"not_established"', note)
+        self.assertNotIn("must not enter", note)
         self.assertEqual(receipt["status"], "injected")
         self.assertEqual(receipt["output_summary"]["source_turn_ids"], ["turn-affect-source"])
         self.assertEqual(receipt["output_summary"]["source_turn_epochs"], [3])
@@ -612,6 +623,10 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         result = bridge._queue_semantic_followup_advisory(
             "fred", "turn-source", 3, "Recheck the cause against recorded evidence.",
             advisory_scope="affect_self_report",
+            source_evidence_context=json.dumps({
+                "channel_values": {"relief": 0.40},
+                "causal_attribution": {"status": "not_established", "causal_edges": []},
+            }),
         )
 
         self.assertEqual(result["delivery_status"], "attached_to_active_followup")
@@ -619,7 +634,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertTrue(bridge._has_prior_affect_review_advisory("fred"))
         bridge._last_turn_trace = {"turn_id": "turn-followup", "stages": {}, "stage_events": []}
         note = bridge._consume_prior_turn_review_advisory("fred", "turn-followup")
-        self.assertEqual(note, "Recheck the cause against recorded evidence.")
+        self.assertTrue(note.startswith("Recheck the cause against recorded evidence."))
         output = bridge._last_turn_trace["stages"]["prior_turn_review_advisory_context"]["output_summary"]
         self.assertEqual(output["source_turn_ids"], ["turn-source"])
         self.assertEqual(output["advisory_scopes"], ["affect_self_report"])
