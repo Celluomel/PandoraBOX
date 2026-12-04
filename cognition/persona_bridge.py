@@ -1004,6 +1004,7 @@ def _should_schedule_semantic_review_post_response(
     peer_name: str | None,
     state_signaled_depth_turn: bool,
     deterministic_answer: bool = False,
+    affect_self_report_query: bool = False,
     affect_self_integration_query: bool = False,
     affect_self_evidence_query: bool = False,
 ) -> bool:
@@ -1026,6 +1027,7 @@ def _should_schedule_semantic_review_post_response(
         and not peer_name
         and (
             state_signaled_depth_turn
+            or affect_self_report_query
             or affect_self_integration_query
             or affect_self_evidence_query
         )
@@ -4141,7 +4143,7 @@ class PersonaBridge:
         try:
             from cognition.semantic_response_validation import review_response
             affect_evidence_review = str(evidence_scope or "") in {
-                "affect_self_integration", "affect_self_evidence",
+                "affect_self_report", "affect_self_integration", "affect_self_evidence",
             }
             research_evidence_review = str(evidence_scope or "") == "external_research"
             if affect_evidence_review:
@@ -4167,7 +4169,10 @@ class PersonaBridge:
                 context=bounded_evidence,
                 constraints=(
                     "This is an asynchronous quality audit after delivery. The reference context, "
-                    "when present, is the structured affect snapshot supplied to this same turn; "
+                "when present, is the structured affect snapshot supplied to this same turn; "
+                "for a social self-report, distinguish a modeled affect interpretation from a "
+                "claim of human subjective experience, and flag named feelings that are not "
+                "reasonably supported by the recorded channel values; "
                     "assess claims against it and distinguish measured values, recorded events, "
                     "and interpretation. Specifically flag causal claims that channels drive "
                     "valence/arousal or mood, or that one channel drives another, unless a "
@@ -8908,6 +8913,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     or displayed_cognitive_trace is not None
                 ),
                 deterministic_answer=_answer_origin_stage == "deterministic_reasoning",
+                affect_self_report_query=bool(_affect_self_report_query),
                 affect_self_integration_query=_affect_self_integration_query,
                 affect_self_evidence_query=_affect_self_evidence_query,
             )
@@ -8923,7 +8929,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 turn_id=_audit_turn_id,
             )
             if _semantic_review_post_response and (
-                _affect_self_integration_query or _affect_self_evidence_query
+                _affect_self_report_query
+                or _affect_self_integration_query
+                or _affect_self_evidence_query
             ):
                 # Send only the structured affect evidence that grounded this
                 # answer to the asynchronous advisor. Do not forward the full
@@ -8937,6 +8945,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "affect_self_integration"
                     if _affect_self_integration_query
                     else "affect_self_evidence"
+                    if _affect_self_evidence_query
+                    else "affect_self_report"
                 )
             elif (
                 _semantic_review_post_response
@@ -11990,7 +12000,9 @@ Memory honesty — two distinct cases:
                 turn_id=audit_turn_id,
             )
             if not peer_name and (
-                _affect_self_integration_query or _affect_self_evidence_query
+                _affect_self_report_query
+                or _affect_self_integration_query
+                or _affect_self_evidence_query
             ):
                 from cognition.self_description import affect_self_report_review_evidence
                 _affect_review_evidence = affect_self_report_review_evidence(

@@ -2680,6 +2680,7 @@ def affect_self_report_context(
         f"{history_text + chr(10) if history_text else ''}"
         f"{recent_text + chr(10) if recent_text else ''}"
         + interpretation_rule
+        + "\nSELF-REPORT GROUNDING: these are software-modeled affect dimensions, not bodily measurements. Reply naturally in the user's language and preserve nuance, but describe them as the system's modeled state rather than as human bodily sensations. Use only affect dimensions present in this snapshot to support feeling words; positive valence or arousal alone does not establish a particular feeling. Do not invent a recent experience or cause without a matching recorded event and causal link."
         + "\nWhen asked about a recurring learned pattern, use only the LEARNED RECURRING APPRAISAL PATTERNS block for its episode count and dimensions. Do not substitute current live channel values. Keep any meaning as an explicitly provisional, non-causal interpretation grounded in those measures; an unavailable block means no learned pattern can be reported."
     )
 

@@ -501,6 +501,51 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             ],
         )
 
+    def test_social_affect_self_report_uses_same_turn_snapshot_advisory_only(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "mixed",
+            "evidence_support": "partially_supported",
+            "causal_claim_assessment": "unsupported",
+            "contract_compliant": True,
+            "material_issues": ["A human-like bodily sensation is not in the modeled snapshot."],
+            "repair": "Describe the recorded affect dimensions as modeled state.",
+        })
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-social-affect"
+        original_answer = "Relief is washing over me like a bodily sensation."
+        evidence = json.dumps({
+            "channel_values": {"curiosity": 0.81, "satisfaction": 0.74, "relief": 0.22},
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+            "latest_recorded_event": None,
+        }, separators=(",", ":"))
+
+        result = bridge.run_deferred_semantic_validation(
+            "How are you doing today?", original_answer, "fred",
+            turn_id="turn-social-affect", reflection_epoch=3,
+            evidence_context=evidence, evidence_scope="affect_self_report",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertEqual(manager.calls, 1)
+        self.assertIn(evidence, manager.last_prompt)
+        self.assertIn("modeled affect interpretation", manager.last_prompt)
+        self.assertIn("claim of human subjective experience", manager.last_prompt)
+        self.assertEqual(original_answer, "Relief is washing over me like a bodily sensation.")
+        note = bridge._reflection_results["fred"][1]
+        self.assertIn("unsupported or only partly supported", note)
+        receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
+        self.assertEqual(receipt["status"], "flagged_advisory")
+        self.assertIs(receipt["output_summary"]["response_replaced"], False)
+        self.assertEqual(
+            [item["stage"] for item in receipt["consumes"]],
+            [
+                "response_finalization", "turn_input",
+                "affect_self_report_context", "affect_self_review_evidence",
+                "affective_state",
+            ],
+        )
+
     def test_affect_review_preserves_complete_evidence_over_legacy_limit(self):
         manager = _ReviewManager({
             "relevant": True,

@@ -1111,6 +1111,19 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("baseline deviation is the current value relative to that channel's baseline", context)
         self.assertIn("it is not a temporal change", context)
 
+    def test_social_affect_self_report_grounds_narrative_in_modeled_dimensions(self):
+        context = affect_self_report_context(
+            {"curiosity": 0.81, "satisfaction": 0.74, "relief": 0.22},
+            "positive modeled state",
+        )
+
+        self.assertIn("SELF-REPORT GROUNDING", context)
+        self.assertIn("software-modeled affect dimensions", context)
+        self.assertIn("curiosity=0.810", context)
+        self.assertIn("satisfaction=0.740", context)
+        self.assertIn("relief=0.220", context)
+        self.assertIn("positive valence or arousal alone does not establish a particular feeling", context)
+
     def test_affect_self_report_receipt_matches_prompt_channel_values(self):
         from cognition.self_description import affect_self_report_value_receipt
 
