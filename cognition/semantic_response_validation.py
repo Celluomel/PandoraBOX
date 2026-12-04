@@ -304,18 +304,18 @@ CANDIDATE ANSWER:
                 "support, and stated constraints. Return valid JSON and never "
                 "claim certainty beyond the evidence."
             ),
-            # Live LM Studio traces showed that the configured Gemma model
-            # consumed the 768-token budget on hidden reasoning, then needed
-            # the manager's 1536-token retry to return a valid review. Start at
-            # the smallest observed successful budget to avoid paying for the
-            # same structured review twice.
+            # Start at the smallest budget that has produced a valid review.
+            # If LM Studio still ends this structured stream at the token
+            # limit, allow LLMManager's single bounded retry (1536 -> 2048).
+            # This review runs after delivery, so the retry never delays or
+            # changes the response the user already received.
             max_tokens=1536,
             temperature=0.0,
             timeout=20,
             reasoning_format="none",
             json_schema=_review_schema(require_evidence_support=require_evidence_support),
             _stream_structured_output=True,
-            _retry_structured_on_length=False,
+            _retry_structured_on_length=True,
             **({"audit_turn_id": str(audit_turn_id)} if audit_turn_id else {}),
             **({"_allow_empty_stream_fallback": False} if not allow_empty_stream_fallback else {}),
         )

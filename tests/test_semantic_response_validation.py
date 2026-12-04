@@ -79,7 +79,7 @@ class SemanticResponseValidationTests(unittest.TestCase):
             self.assertEqual(kwargs["temperature"], 0.0)
             self.assertEqual(kwargs["json_schema"], semantic.REVIEW_RESPONSE_SCHEMA)
             self.assertTrue(kwargs["_stream_structured_output"])
-            self.assertFalse(kwargs["_retry_structured_on_length"])
+            self.assertTrue(kwargs["_retry_structured_on_length"])
             return json.dumps({
                 "relevant": True,
                 "claim_basis": "factual",
