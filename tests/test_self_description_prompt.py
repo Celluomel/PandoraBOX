@@ -557,9 +557,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _AFFECT_SELF_EVIDENCE_POSITIVE, _AFFECT_SELF_EVIDENCE_NEGATIVE,
                     _CURRENT_FOCUS_PROGRESS_POSITIVE, _CURRENT_FOCUS_PROGRESS_NEGATIVE,
                     _ACTIVE_GOAL_PLAN_STATE_POSITIVE, _ACTIVE_GOAL_PLAN_STATE_NEGATIVE,
+                    _ACTIVE_GOAL_EXECUTION_REPORT_POSITIVE,
+                    _ACTIVE_GOAL_EXECUTION_REPORT_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 18 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 20 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -599,11 +601,15 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0] * 16 + [1.0, 0.0])
                     elif value in _ACTIVE_GOAL_PLAN_STATE_NEGATIVE:
                         vectors.append([0.0] * 16 + [0.0, 1.0])
+                    elif value in _ACTIVE_GOAL_EXECUTION_REPORT_POSITIVE:
+                        vectors.append([0.0] * 18 + [1.0, 0.0])
+                    elif value in _ACTIVE_GOAL_EXECUTION_REPORT_NEGATIVE:
+                        vectors.append([0.0] * 18 + [0.0, 1.0])
                     else:
-                        vectors.append([0.0] * 18)
+                        vectors.append([0.0] * 20)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 18 - len(vector))
+                    list(vector) + [0.0] * max(0, 20 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -692,6 +698,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Was beschäftigt dich gerade?",
             embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
         )
+        german_focus_borderline = classify_prompt_source_provenance_intent(
+            "Was beschäftigt dich gerade?",
+            # Strong positive match with a narrow positive semantic margin.
+            embedder=FakeEmbedder([0.0] * 10 + [0.70, 0.66]),
+        )
         internal_landscape_followup = classify_prompt_source_provenance_intent(
             "any of your internal landscape",
             embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
@@ -758,6 +769,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Should I walk or take the car to the car wash 150 metres away?",
             embedder=FakeEmbedder([0.0] * 16 + [0.02, 0.98]),
         )
+        execution_report = classify_prompt_source_provenance_intent(
+            "Quel résultat a réellement produit ta dernière action cognitive, et quelle preuve indique si elle a fait progresser le plan ?",
+            embedder=FakeEmbedder([0.0] * 18 + [0.98, 0.02]),
+        )
+        generic_plan_not_execution = classify_prompt_source_provenance_intent(
+            "What goal are you currently pursuing, and what step is scheduled next?",
+            embedder=FakeEmbedder([0.0] * 18 + [0.02, 0.98]),
+        )
 
         self.assertTrue(prompt_delivery["route"])
         self.assertEqual(prompt_delivery["status"], "prompt_provenance_intent")
@@ -818,6 +837,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(affect_question_not_focus["current_cognitive_focus_route"])
         self.assertFalse(philosophy_not_focus["current_cognitive_focus_route"])
         self.assertTrue(german_focus["current_cognitive_focus_route"])
+        self.assertTrue(german_focus_borderline["current_cognitive_focus_route"])
         self.assertTrue(internal_landscape_followup["current_cognitive_focus_route"])
         self.assertFalse(german_affect_not_focus["current_cognitive_focus_route"])
         self.assertFalse(evidence_affect_not_focus["current_cognitive_focus_route"])
@@ -862,6 +882,12 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
         self.assertFalse(current_focus_not_plan["active_goal_plan_state_route"])
         self.assertFalse(practical_choice_not_plan["active_goal_plan_state_route"])
+        self.assertTrue(execution_report["active_goal_execution_report_route"])
+        self.assertEqual(
+            execution_report["active_goal_execution_report_status"],
+            "active_goal_execution_report_intent",
+        )
+        self.assertFalse(generic_plan_not_execution["active_goal_execution_report_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],
             "nearest_semantic_prototype_margin",

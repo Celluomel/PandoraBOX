@@ -2017,7 +2017,10 @@ class IntentionPlanningTests(unittest.TestCase):
                 }],
             },
         }
-        report = planner.factual_goal_plan_response(question, "en")
+        report = planner.factual_goal_plan_response(
+            "Quel résultat a produit ta dernière opération, et quel reçu enregistre son effet sur le plan ?",
+            "en", allow_semantic_execution_report=True,
+        )
         self.assertIn("memory_recall, action executed; objective effect not measured", report)
         self.assertIn("cycle=12045", report)
         self.assertIn("receipt=act-123", report)
@@ -2033,8 +2036,48 @@ class IntentionPlanningTests(unittest.TestCase):
                 "completed_step_receipts": [],
             },
         }
-        report = planner.factual_goal_plan_response(question, "en")
+        report = planner.factual_goal_plan_response(
+            "What happened in the latest completed cognitive operation?",
+            "en", allow_semantic_execution_report=True,
+        )
         self.assertIn("unconfirmed", report)
+
+    def test_execution_report_renderer_requires_semantic_route_evidence(self):
+        planner = LongHorizonPlanner.__new__(LongHorizonPlanner)
+        snapshot = {
+            "active_goals": [], "active_goal_count": 0,
+            "dominant_plan": {
+                "objective": "cognitive harness",
+                "steps_completed": 1, "steps_total": 4,
+                "steps_with_execution_evidence": 1,
+                "completed_steps_without_execution_evidence": 0,
+                "steps_with_measured_effect": 0,
+                "success_criteria_status": "unverified",
+                "next_operation": "bisociative_hypothesis",
+                "next_operation_status": "pending",
+                "last_outcome": {
+                    "operation": "memory_recall", "success": True,
+                    "effect_measured": False, "execution_id": "act-456",
+                    "cycle_id": 81, "result": "recalled one source",
+                },
+                "completed_step_receipts": [],
+            },
+        }
+        execution_question = "Que s’est-il passé lors de la dernière étape cognitive exécutée ?"
+        generic = planner.factual_goal_plan_response(
+            execution_question, "en", snapshot=snapshot,
+            allow_semantic_active_plan_report=True,
+        )
+        semantic = planner.factual_goal_plan_response(
+            execution_question, "en", snapshot=snapshot,
+            allow_semantic_execution_report=True,
+        )
+
+        self.assertIn("1/4 steps complete", generic)
+        self.assertNotIn("act-456", generic)
+        self.assertIn("memory_recall", semantic)
+        self.assertIn("receipt=act-456", semantic)
+        self.assertIn("objective effect not measured", semantic)
 
     def test_architecture_audit_question_receives_live_plan_evidence(self):
         planner = LongHorizonPlanner.__new__(LongHorizonPlanner)

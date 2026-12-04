@@ -5116,6 +5116,7 @@ class PersonaBridge:
         _current_cognitive_focus_query = False
         _current_focus_progress_evidence_query = False
         _active_goal_plan_state_query = False
+        _active_goal_execution_report_query = False
         _global_workspace_state_intent: dict[str, Any] = {
             "global_workspace_state_status": "not_checked",
             "global_workspace_state_route": False,
@@ -5216,6 +5217,14 @@ class PersonaBridge:
                 and not _explicit_memory_recall
                 and not _explicit_named_profile_query
             )
+            _active_goal_execution_report_query = bool(
+                _prompt_source_provenance_intent.get(
+                    "active_goal_execution_report_route"
+                ) is True
+                and not peer_name
+                and not _explicit_memory_recall
+                and not _explicit_named_profile_query
+            )
             if _current_focus_progress_evidence_query and not peer_name:
                 _current_cognitive_focus_query = True
             _architecture_context_query = (
@@ -5233,6 +5242,7 @@ class PersonaBridge:
                 and (
                     LongHorizonPlanner.is_goal_plan_query(effective_input)
                     or _active_goal_plan_state_query
+                    or _active_goal_execution_report_query
                     or (
                         _architecture_context_query
                         and LongHorizonPlanner.is_plan_progress_interpretation_query(
@@ -5353,6 +5363,21 @@ class PersonaBridge:
                     "current_focus_route": _current_cognitive_focus_query,
                     "current_focus_progress_evidence_query": _current_focus_progress_evidence_query,
                     "active_goal_plan_state_query": _active_goal_plan_state_query,
+                    "active_goal_execution_report_query": _active_goal_execution_report_query,
+                    "active_goal_execution_report_status": str(
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_execution_report_status"
+                        ) or "unavailable"
+                    ),
+                    "active_goal_execution_report_positive_similarity": _prompt_source_provenance_intent.get(
+                        "active_goal_execution_report_positive_similarity"
+                    ),
+                    "active_goal_execution_report_negative_similarity": _prompt_source_provenance_intent.get(
+                        "active_goal_execution_report_negative_similarity"
+                    ),
+                    "active_goal_execution_report_margin": _prompt_source_provenance_intent.get(
+                        "active_goal_execution_report_margin"
+                    ),
                     "active_goal_plan_state_intent_status": str(
                         _prompt_source_provenance_intent.get(
                             "active_goal_plan_state_status"
@@ -5585,6 +5610,7 @@ class PersonaBridge:
             _current_cognitive_focus_query = False
             _current_focus_progress_evidence_query = False
             _active_goal_plan_state_query = False
+            _active_goal_execution_report_query = False
             _affect_self_integration_query = False
             _software_architecture_intent = {
                 "software_architecture_status": "router_unavailable",
@@ -5613,6 +5639,9 @@ class PersonaBridge:
                 "active_goal_plan_state_route": False,
                 "active_goal_plan_state_status": "router_unavailable",
                 "active_goal_plan_state_reason_code": type(_architecture_query_error).__name__,
+                "active_goal_execution_report_route": False,
+                "active_goal_execution_report_status": "router_unavailable",
+                "active_goal_execution_report_reason_code": type(_architecture_query_error).__name__,
             })
             logger.debug("Architecture query detection unavailable: %s", _architecture_query_error)
             self._record_turn_stage(
@@ -7541,10 +7570,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         snapshot=_planner_snapshot,
                         allow_architecture_progress_interpretation=_architecture_query,
                         allow_semantic_active_plan_report=_active_goal_plan_state_query,
+                        allow_semantic_execution_report=_active_goal_execution_report_query,
                     )
                     if _goal_report:
                         _planner_factual_response = str(_goal_report)
                         _deterministic_response = _goal_report
+                        _report_plan = (
+                            _planner_snapshot.get("dominant_plan")
+                            if isinstance(_planner_snapshot, dict) else None
+                        )
+                        _report_plan = _report_plan if isinstance(_report_plan, dict) else {}
+                        _report_outcome = _report_plan.get("last_outcome")
+                        _report_outcome = (
+                            _report_outcome if isinstance(_report_outcome, dict) else {}
+                        )
                         _snapshot_sha256 = (
                             hashlib.sha256(_snapshot_bytes).hexdigest()
                             if isinstance(_planner_snapshot, dict) else None
@@ -7556,6 +7595,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     str(_goal_report).encode("utf-8", errors="replace")
                                 ).hexdigest(),
                                 "snapshot_sha256": _snapshot_sha256,
+                                "report_kind": (
+                                    "goal_execution_outcome"
+                                    if _active_goal_execution_report_query
+                                    else "active_goal_plan_state"
+                                ),
+                                "operation": _report_outcome.get("operation"),
+                                "execution_id": _report_outcome.get("execution_id"),
+                                "effect_measured": _report_outcome.get("effect_measured"),
                             },
                             consumes=("turn_input", "planner_factual_snapshot"),
                             turn_id=_audit_turn_id,

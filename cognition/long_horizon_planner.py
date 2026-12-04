@@ -1966,10 +1966,12 @@ class LongHorizonPlanner:
         snapshot: Optional[Dict[str, Any]] = None,
         allow_architecture_progress_interpretation: bool = False,
         allow_semantic_active_plan_report: bool = False,
+        allow_semantic_execution_report: bool = False,
     ) -> str:
         """Render goal/plan telemetry from recorded state without LLM paraphrase."""
         if not self.is_goal_plan_query(user_input) and not (
             allow_semantic_active_plan_report
+            or allow_semantic_execution_report
             or allow_architecture_progress_interpretation
             and self.is_plan_progress_interpretation_query(user_input)
         ):
@@ -1979,7 +1981,7 @@ class LongHorizonPlanner:
         goals = [str(item["topic"]) for item in snapshot["active_goals"] if item.get("topic")]
         goal_count = int(snapshot.get("active_goal_count", len(goals)))
         plan = snapshot.get("dominant_plan")
-        if self.is_goal_execution_report_query(user_input):
+        if allow_semantic_execution_report:
             outcome = plan.get("last_outcome") if isinstance(plan, dict) else None
             outcome = outcome if isinstance(outcome, dict) else None
             if not outcome:
