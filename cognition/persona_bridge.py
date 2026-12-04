@@ -5378,6 +5378,11 @@ class PersonaBridge:
                     "active_goal_execution_report_margin": _prompt_source_provenance_intent.get(
                         "active_goal_execution_report_margin"
                     ),
+                    "active_goal_execution_report_reason": str(
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_execution_report_reason_code"
+                        ) or "unavailable"
+                    ),
                     "active_goal_plan_state_intent_status": str(
                         _prompt_source_provenance_intent.get(
                             "active_goal_plan_state_status"
@@ -5391,6 +5396,11 @@ class PersonaBridge:
                     ),
                     "active_goal_plan_state_margin": _prompt_source_provenance_intent.get(
                         "active_goal_plan_state_margin"
+                    ),
+                    "active_goal_plan_state_reason": str(
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_plan_state_reason_code"
+                        ) or "unavailable"
                     ),
                     "current_focus_progress_evidence_status": str(
                         _prompt_source_provenance_intent.get(

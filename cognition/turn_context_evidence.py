@@ -1370,6 +1370,41 @@ def audit_safe_turn_summary(
             receipt["social_affect_status_query"] = value["social_affect_status_query"]
         if isinstance(value.get("current_cognitive_focus_query"), bool):
             receipt["current_cognitive_focus_query"] = value["current_cognitive_focus_query"]
+        for key in (
+            "active_goal_plan_state_query",
+            "active_goal_execution_report_query",
+        ):
+            if isinstance(value.get(key), bool):
+                receipt[key] = value[key]
+        for route_name, status_key in (
+            ("active_goal_plan_state", "active_goal_plan_state_intent_status"),
+            ("active_goal_execution_report", "active_goal_execution_report_status"),
+        ):
+            route_status = str(value.get(status_key) or "")
+            accepted_statuses = {
+                f"{route_name}_intent",
+                f"not_{route_name}_intent",
+                f"{route_name}_intent_uncertain",
+                "router_unavailable", "empty_input", "not_checked",
+            }
+            if route_status in accepted_statuses:
+                receipt[status_key] = route_status
+            for suffix in (
+                "positive_similarity", "negative_similarity", "margin",
+            ):
+                key = f"{route_name}_{suffix}"
+                number = value.get(key)
+                if isinstance(number, (int, float)) and not isinstance(number, bool):
+                    numeric = float(number)
+                    if math.isfinite(numeric):
+                        receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+            reason_key = f"{route_name}_reason"
+            reason = str(value.get(reason_key) or "")
+            if reason in {
+                "nearest_semantic_prototype_margin",
+                "semantic_route_arbitration", "router_unavailable", "empty_input",
+            }:
+                receipt[reason_key] = reason
         current_focus_status = str(value.get("current_cognitive_focus_intent_status") or "")
         if current_focus_status in {
             "current_cognitive_focus_intent", "not_current_cognitive_focus_intent",
@@ -1427,7 +1462,7 @@ def audit_safe_turn_summary(
         allowed_routes = {
             "current_cognitive_focus", "affect_self_evidence",
             "affect_self_integration", "social_affect_status",
-            "prompt_source_provenance",
+            "prompt_source_provenance", "active_goal_plan_state",
         }
         if isinstance(arbitration, list):
             safe_decisions = []
@@ -1457,7 +1492,9 @@ def audit_safe_turn_summary(
                         "reason_code": "clearer_semantic_intent",
                     })
                 elif (
-                    score_basis == "route_margin"
+                    score_basis in {
+                        "route_margin", "nearest_positive_prototype_similarity",
+                    }
                     and isinstance(score_difference, (int, float))
                     and not isinstance(score_difference, bool)
                     and math.isfinite(float(score_difference))
@@ -1466,7 +1503,7 @@ def audit_safe_turn_summary(
                         "suppressed_route": suppressed,
                         "retained_route": retained,
                         "score_difference": round(max(0.0, min(2.0, float(score_difference))), 4),
-                        "score_basis": "route_margin",
+                        "score_basis": score_basis,
                         "reason_code": "clearer_semantic_intent",
                     })
             if safe_decisions:

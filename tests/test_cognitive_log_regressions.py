@@ -324,6 +324,26 @@ class CognitiveLogRegressionTests(unittest.TestCase):
             "cognitive_trace_query": False,
             "runtime_execution_query": False,
             "explicit_memory_recall": False,
+            "active_goal_plan_state_query": True,
+            "active_goal_plan_state_intent_status": "active_goal_plan_state_intent",
+            "active_goal_plan_state_positive_similarity": 0.7625,
+            "active_goal_plan_state_negative_similarity": 0.5297,
+            "active_goal_plan_state_margin": 0.2328,
+            "active_goal_plan_state_reason": "nearest_semantic_prototype_margin",
+            "active_goal_execution_report_query": True,
+            "active_goal_execution_report_status": "active_goal_execution_report_intent",
+            "active_goal_execution_report_positive_similarity": 0.8292,
+            "active_goal_execution_report_negative_similarity": 0.7445,
+            "active_goal_execution_report_margin": 0.0847,
+            "active_goal_execution_report_reason": "nearest_semantic_prototype_margin",
+            "semantic_route_arbitration": [{
+                "suppressed_route": "active_goal_plan_state",
+                "retained_route": "current_cognitive_focus",
+                "first_score": 0.7625, "second_score": 0.8747,
+                "score_difference": 0.1122,
+                "score_basis": "nearest_positive_prototype_similarity",
+                "reason_code": "clearer_semantic_intent",
+            }],
             "api_route_query": False,
             "api_route_intent_status": "non_api_route_intent",
             "api_route_intent_positive_similarity": 0.5375,
@@ -356,6 +376,26 @@ class CognitiveLogRegressionTests(unittest.TestCase):
         self.assertTrue(summary["factual_plan_query"])
         self.assertTrue(summary["closed_world_report"])
         self.assertFalse(summary["explicit_memory_recall"])
+        self.assertTrue(summary["active_goal_execution_report_query"])
+        self.assertEqual(
+            summary["active_goal_execution_report_status"],
+            "active_goal_execution_report_intent",
+        )
+        self.assertEqual(summary["active_goal_execution_report_margin"], 0.0847)
+        self.assertEqual(
+            summary["active_goal_execution_report_reason"],
+            "nearest_semantic_prototype_margin",
+        )
+        self.assertEqual(
+            summary["semantic_route_arbitration"],
+            [{
+                "suppressed_route": "active_goal_plan_state",
+                "retained_route": "current_cognitive_focus",
+                "score_difference": 0.1122,
+                "score_basis": "nearest_positive_prototype_similarity",
+                "reason_code": "clearer_semantic_intent",
+            }],
+        )
         self.assertFalse(summary["prompt_source_provenance_query"])
         self.assertEqual(summary["api_route_intent_status"], "non_api_route_intent")
         self.assertEqual(summary["api_route_intent_margin"], -0.0884)
