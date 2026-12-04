@@ -21,14 +21,18 @@ from managers.session_manager import get_session_manager
 logger = logging.getLogger(__name__)
 
 
-def _init_persona(llm_generate_fn=None, llm_stream_fn=None):
+def _init_persona(llm_generate_fn=None, llm_stream_fn=None, structured_llm=None):
     """
     Bootstrap PandoraBOX's EnhancedAISystem via PersonaBridge.
     Returns a PersonaBridge instance, or None on failure.
     """
     try:
         from cognition.persona_bridge import PersonaBridge
-        persona = PersonaBridge(external_llm_fn=llm_generate_fn, external_llm_stream_fn=llm_stream_fn)
+        persona = PersonaBridge(
+            external_llm_fn=llm_generate_fn,
+            external_llm_stream_fn=llm_stream_fn,
+            structured_llm=structured_llm,
+        )
         if persona.is_ready:
             logger.info("✅ Persona (PandoraBOX cognitive engine) ready")
         else:
@@ -126,7 +130,11 @@ class AppState:
                 llm_fn = getattr(self.llm, "generate", None) if self.llm else None
                 if llm_fn:
                     logger.warning("generate_bare not found on LLMManager — falling back to generate (history may be polluted by cognitive tasks)")
-            self.persona = _init_persona(llm_generate_fn=llm_fn, llm_stream_fn=llm_stream_fn)
+            self.persona = _init_persona(
+                llm_generate_fn=llm_fn,
+                llm_stream_fn=llm_stream_fn,
+                structured_llm=self.llm,
+            )
         except Exception as e:
             logger.error(f"Persona init failed (non-fatal): {e}")
 

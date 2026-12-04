@@ -89,13 +89,19 @@ class IntentionReasoner:
     def __init__(self, organism: Any, path: str = SAVE_PATH, *, operation_llm: Any = None):
         self._organism = organism
         self._path = Path(path)
-        self._operation_llm = operation_llm or getattr(
-            organism, "goal_operation_llm", None,
+        candidates = (
+            operation_llm,
+            getattr(organism, "goal_operation_llm", None),
+            getattr(getattr(organism, "ai_system", None), "goal_operation_llm", None),
+            getattr(getattr(organism, "ai_system", None), "llm", None),
         )
-        if self._operation_llm is None:
-            self._operation_llm = getattr(
-                getattr(organism, "ai_system", None), "llm", None,
-            )
+        self._operation_llm = next(
+            (
+                candidate for candidate in candidates
+                if callable(getattr(candidate, "generate_bare_result", None))
+            ),
+            None,
+        )
         self._lock = RLock()
         self._episodes: Dict[str, ReasoningEpisode] = {}
         self._archive_path = self._path.with_name(f"{self._path.stem}_archive.jsonl")

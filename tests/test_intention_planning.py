@@ -430,6 +430,28 @@ class IntentionPlanningTests(unittest.TestCase):
             self.assertEqual(plan.decision_rationale, initial_decision)
             self.assertEqual(episode.decision_rationale, plan.current_decision)
 
+    def test_goal_planner_uses_structured_manager_not_persona_string_adapter(self):
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, _ = self._planner(folder)
+            # Production's EnhancedAISystem.llm is an ExternalLLMAdapter that
+            # returns strings. The shared AppState LLMManager is separately
+            # injected on the organism and owns verified structured results.
+            planner._ai = NS(llm=NS(generate_bare=lambda *_args, **_kwargs: "text only"))
+            goal = NS(
+                id="g-structured-manager", topic="compare evidence for an objective",
+                origin="resolve_uncertainty", created_cycle=41,
+                source_turn_id="turn-structured-manager",
+            )
+
+            plan = planner.ensure_goal_plan(goal)
+            episode = planner._get_reasoner().get(plan.reasoning_episode_id)
+            llm = planner._organism.goal_operation_llm
+
+        self.assertEqual(episode.operation_selection["status"], "planned")
+        self.assertEqual(episode.operation_selection["provider_call_count"], 1)
+        self.assertEqual(len(llm.calls), 1)
+        self.assertIn("language-model plan", plan.decision_rationale)
+
     def test_goal_outcome_persists_action_execution_provenance(self):
         with tempfile.TemporaryDirectory() as folder:
             planner, _, _ = self._planner(folder)

@@ -1678,11 +1678,17 @@ class PersonaBridge:
                        interaction counter — identical to standalone get_response()
     """
 
-    def __init__(self, external_llm_fn=None, external_llm_stream_fn=None):
+    def __init__(
+        self, external_llm_fn=None, external_llm_stream_fn=None,
+        structured_llm=None,
+    ):
         self._system          = None
         self._ready           = False
         self._external_llm_fn = external_llm_fn   # stored for _llm_should_search + cognitive tasks
         self._llm_stream_fn   = external_llm_stream_fn
+        # Internal planners that require verified structured completions must
+        # use the shared LLMManager, not EnhancedAISystem's string-only adapter.
+        self._structured_llm = structured_llm
         self._last_emo_dict: dict = {}
         self._last_cond_dict: dict = {}
         self._research_receipt_lock = threading.RLock()
@@ -1736,6 +1742,8 @@ class PersonaBridge:
                 except Exception:
                     _data_dir = "data/persona"
                 self._organism = CognitiveOrganism(self._system, data_dir=_data_dir)
+                if callable(getattr(self._structured_llm, "generate_bare_result", None)):
+                    self._organism.goal_operation_llm = self._structured_llm
                 # Give ai_system a back-reference to organism for dream cycle
                 self._system._organism = self._organism
                 # Wire the already configured history-free provider into

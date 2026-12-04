@@ -865,12 +865,13 @@ class LongHorizonPlanner:
         try:
             from cognition.intention_reasoner import IntentionReasoner
             reasoning_path = self._path.parent / "reasoning_episodes.json"
+            operation_llm = getattr(self._organism, "goal_operation_llm", None)
+            if not callable(getattr(operation_llm, "generate_bare_result", None)):
+                operation_llm = getattr(self._ai, "goal_operation_llm", None)
             self._reasoner = IntentionReasoner(
                 self._organism,
                 path=str(reasoning_path),
-                operation_llm=getattr(
-                    getattr(self._organism, "ai_system", None), "llm", None,
-                ),
+                operation_llm=operation_llm,
             )
         except Exception as exc:
             logger.debug("[LongHorizonPlanner] reasoner init failed: %s", exc)
