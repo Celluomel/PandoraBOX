@@ -1755,7 +1755,7 @@ class PersonaBridge:
         self._reflection_lock = threading.Lock()
         self._reflection_epochs: dict[str, int] = {}
         self._reflection_prompt_consumed: dict[str, bool] = {}
-        self._reflection_results: dict[str, tuple[int, str, str, str, str]] = {}
+        self._reflection_results: dict[str, list[tuple[int, str, str, str, str]]] = {}
         self._reflection_for_turn: dict[str, str] = {}
         self._reflection_metadata_for_turn: dict[str, dict[str, Any]] = {}
         self._reflection_source_evidence_for_turn: dict[str, str] = {}
@@ -4291,18 +4291,36 @@ class PersonaBridge:
             epoch = self._reflection_epochs.get(key, 0) + 1
             self._reflection_epochs[key] = epoch
             self._reflection_prompt_consumed[key] = False
-            prior = self._reflection_results.pop(key, None)
-            if prior is not None and prior[0] == epoch - 1:
-                self._reflection_for_turn[key] = prior[1]
-                self._reflection_source_evidence_for_turn[key] = prior[4]
+            pending = self._reflection_results.pop(key, [])
+            # Accept the previous single-tuple shape during in-process upgrades
+            # and tests, although this queue is normally memory-only.
+            if isinstance(pending, tuple):
+                pending = [pending]
+            ready = [item for item in pending if item[0] <= epoch - 1]
+            future = [item for item in pending if item[0] > epoch - 1]
+            if future:
+                self._reflection_results[key] = future
+            # Reviews can finish after one or more fast user turns. Preserve
+            # each source turn, rather than overwriting an earlier review in a
+            # one-slot dictionary, and inject the batch once at this boundary.
+            if ready:
+                self._reflection_for_turn[key] = "\n\n".join(
+                    str(item[1]) for item in ready if item[1]
+                )
+                evidence_parts = [str(item[4]) for item in ready if item[4]]
+                self._reflection_source_evidence_for_turn[key] = "\n".join(evidence_parts)[:8000]
                 self._reflection_metadata_for_turn[key] = {
-                    "source_turn_ids": [prior[2]] if prior[2] else [],
-                    "source_turn_epochs": [prior[0]],
-                    "advisory_scopes": [prior[3]] if prior[3] else [],
-                    "source_evidence_chars": len(prior[4]),
+                    "source_turn_ids": list(dict.fromkeys(
+                        str(item[2]) for item in ready if item[2]
+                    )),
+                    "source_turn_epochs": list(dict.fromkeys(item[0] for item in ready)),
+                    "advisory_scopes": list(dict.fromkeys(
+                        str(item[3]) for item in ready if item[3]
+                    )),
+                    "source_evidence_chars": len(self._reflection_source_evidence_for_turn[key]),
                     "source_evidence_sha256": hashlib.sha256(
-                        prior[4].encode("utf-8", errors="replace")
-                    ).hexdigest() if prior[4] else "",
+                        self._reflection_source_evidence_for_turn[key].encode("utf-8", errors="replace")
+                    ).hexdigest() if self._reflection_source_evidence_for_turn[key] else "",
                     "target_turn_epoch": epoch,
                 }
             else:
@@ -4315,12 +4333,13 @@ class PersonaBridge:
         self, user_id: str, source_turn_id: str, source_epoch: int, note: str,
         advisory_scope: str = "", source_evidence_context: str = "",
     ) -> dict[str, Any]:
-        """Attach a completed post-response review to the immediate follow-up window.
+        """Deliver a completed post-response review at the next safe prompt boundary.
 
-        The review is advisory and asynchronous. If the next turn has started
-        but has not assembled its prompt yet, attach the note to that turn. If
-        prompt assembly already consumed its context, do not leak the stale
-        note into a later, unrelated exchange.
+        The review is advisory and asynchronous. If the immediate next turn
+        has not assembled its prompt, attach the note there. If that prompt was
+        already consumed, retain the source-bound note for exactly one later
+        prompt boundary; the injected note explicitly tells generation to
+        ignore it when the current topic is unrelated.
         """
         key = str(user_id or "default")
         source_epoch = max(0, int(source_epoch or 0))
@@ -4339,9 +4358,9 @@ class PersonaBridge:
         with self._reflection_lock:
             current_epoch = self._reflection_epochs.get(key, source_epoch)
             if current_epoch == source_epoch:
-                self._reflection_results[key] = (
+                self._reflection_results.setdefault(key, []).append((
                     source_epoch, str(note), source_turn_id, advisory_scope, source_evidence,
-                )
+                ))
                 delivery = "queued_for_next_turn"
                 target_epoch = source_epoch + 1
             elif (
@@ -4374,6 +4393,17 @@ class PersonaBridge:
                     )[:8000]
                 delivery = "attached_to_active_followup"
                 target_epoch = current_epoch
+            else:
+                # The asynchronous reviewer may finish after the next turn's
+                # context was already consumed. Keep its provenance and queue
+                # it for the next turn; begin_interactive_reflection_turn()
+                # accepts any older source epoch and consumes it only once.
+                self._reflection_results.setdefault(key, []).append((
+                    source_epoch, str(note), source_turn_id,
+                    advisory_scope, source_evidence,
+                ))
+                delivery = "deferred_to_next_turn"
+                target_epoch = current_epoch + 1
 
         result = {
             "delivery_status": delivery,
@@ -4398,7 +4428,7 @@ class PersonaBridge:
         self._record_turn_stage(
             "semantic_followup_advisory",
             delivery,
-            "Post-response review advisory attached to the immediate follow-up window; it never changes the delivered answer.",
+            "Post-response review advisory is attached or deferred to the next safe prompt boundary; it never changes the already delivered answer.",
             output=receipt,
             consumes=("semantic_answer_validation",),
             turn_id=source_turn_id,

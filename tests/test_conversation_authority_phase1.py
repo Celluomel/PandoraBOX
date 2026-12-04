@@ -328,7 +328,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
         self.assertEqual(receipt["status"], "flagged_advisory")
         self.assertNotIn(original_answer, repr(receipt))
-        self.assertIn("unverified advisory", bridge._reflection_results["fred"][1])
+        self.assertIn("unverified advisory", bridge._reflection_results["fred"][0][1])
         summary = bridge._last_turn_trace["semantic_answer_validation"]
         self.assertEqual(summary["status"], "flagged_advisory")
         self.assertEqual(summary["stage_status"], "flagged_advisory")
@@ -489,7 +489,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             manager.last_prompt,
         )
         self.assertEqual(original_answer, "I feel relief because a difficult task just succeeded.")
-        note = bridge._reflection_results["fred"][1]
+        note = bridge._reflection_results["fred"][0][1]
         self.assertIn("unsupported or only partly supported", note)
         self.assertIn("unverified advisory", note)
         receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
@@ -537,7 +537,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertIn("modeled affect interpretation", manager.last_prompt)
         self.assertIn("claim of human subjective experience", manager.last_prompt)
         self.assertEqual(original_answer, "Relief is washing over me like a bodily sensation.")
-        note = bridge._reflection_results["fred"][1]
+        note = bridge._reflection_results["fred"][0][1]
         self.assertIn("unsupported or only partly supported", note)
         receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
         self.assertEqual(receipt["status"], "flagged_advisory")
@@ -575,8 +575,8 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         )
 
         self.assertEqual(result, {"status": "completed"})
-        self.assertIn("cause remains unknown", bridge._reflection_results["fred"][1])
-        self.assertIn("advisory", bridge._reflection_results["fred"][1])
+        self.assertIn("cause remains unknown", bridge._reflection_results["fred"][0][1])
+        self.assertIn("advisory", bridge._reflection_results["fred"][0][1])
 
     def test_followup_advisory_queued_before_next_turn_is_consumed_with_provenance(self):
         bridge = _bridge_for_review(_ReviewManager({}))
@@ -639,7 +639,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertEqual(output["source_turn_ids"], ["turn-source"])
         self.assertEqual(output["advisory_scopes"], ["affect_self_report"])
 
-    def test_late_review_after_prompt_consumption_is_not_leaked_to_future_turn(self):
+    def test_late_review_after_prompt_consumption_is_deferred_to_next_turn_once(self):
         bridge = _bridge_for_review(_ReviewManager({}))
         bridge._reflection_epochs["fred"] = 4
         bridge._reflection_prompt_consumed["fred"] = True
@@ -648,11 +648,64 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             "fred", "turn-source", 3, "This note arrived too late."
         )
 
-        self.assertEqual(result["delivery_status"], "missed_followup_window")
+        self.assertEqual(result["delivery_status"], "deferred_to_next_turn")
+        self.assertIn("fred", bridge._reflection_results)
+        self.assertEqual(bridge._reflection_results["fred"][0][0], 3)
+        self.assertEqual(result["target_turn_epoch"], 5)
+        self.assertNotIn("fred", bridge._reflection_for_turn)
+        self.assertEqual(bridge.begin_interactive_reflection_turn("fred"), 5)
+        bridge._last_turn_trace = {"turn_id": "later-followup", "stages": {}, "stage_events": []}
+        note = bridge._consume_prior_turn_review_advisory("fred", "later-followup")
+        self.assertEqual(note, "This note arrived too late.")
+        receipt = bridge._last_turn_trace["stages"]["prior_turn_review_advisory_context"]
+        self.assertEqual(receipt["status"], "injected")
+        self.assertEqual(receipt["output_summary"]["source_turn_ids"], ["turn-source"])
         self.assertNotIn("fred", bridge._reflection_results)
-        self.assertNotIn("fred", bridge._reflection_for_turn)
+
+    def test_multiple_late_reviews_keep_each_source_and_deliver_together(self):
+        bridge = _bridge_for_review(_ReviewManager({}))
+        bridge._reflection_epochs["fred"] = 6
+        bridge._reflection_prompt_consumed["fred"] = True
+
+        bridge._queue_semantic_followup_advisory(
+            "fred", "turn-a", 4, "Review A note.", advisory_scope="affect_self_report",
+        )
+        bridge._queue_semantic_followup_advisory(
+            "fred", "turn-b", 5, "Review B note.", advisory_scope="affect_self_evidence",
+        )
+
+        self.assertEqual(len(bridge._reflection_results["fred"]), 2)
         bridge.begin_interactive_reflection_turn("fred")
-        self.assertNotIn("fred", bridge._reflection_for_turn)
+        bridge._last_turn_trace = {"turn_id": "later-followup", "stages": {}, "stage_events": []}
+        note = bridge._consume_prior_turn_review_advisory("fred", "later-followup")
+
+        self.assertIn("Review A note.", note)
+        self.assertIn("Review B note.", note)
+        receipt = bridge._last_turn_trace["stages"]["prior_turn_review_advisory_context"]
+        summary = receipt["output_summary"]
+        self.assertEqual(summary["source_turn_ids"], ["turn-a", "turn-b"])
+        self.assertEqual(summary["advisory_scopes"], ["affect_self_report", "affect_self_evidence"])
+        self.assertEqual(summary["source_turn_epochs"], [4, 5])
+
+    def test_review_late_by_multiple_turn_epochs_is_still_delivered_once(self):
+        bridge = _bridge_for_review(_ReviewManager({}))
+        bridge._reflection_epochs["fred"] = 7
+        bridge._reflection_prompt_consumed["fred"] = True
+
+        result = bridge._queue_semantic_followup_advisory(
+            "fred", "turn-source", 3, "Recheck the source-turn evidence.",
+            advisory_scope="affect_self_report",
+        )
+
+        self.assertEqual(result["delivery_status"], "deferred_to_next_turn")
+        self.assertEqual(bridge.begin_interactive_reflection_turn("fred"), 8)
+        bridge._last_turn_trace = {"turn_id": "later-followup", "stages": {}, "stage_events": []}
+        note = bridge._consume_prior_turn_review_advisory("fred", "later-followup")
+        self.assertTrue(note.startswith("Recheck the source-turn evidence."))
+        self.assertEqual(
+            bridge._last_turn_trace["stages"]["prior_turn_review_advisory_context"]["output_summary"]["source_turn_epochs"],
+            [3],
+        )
 
     def test_affect_review_preserves_complete_evidence_over_legacy_limit(self):
         manager = _ReviewManager({
@@ -816,7 +869,9 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
     def test_affect_advisory_requires_semantic_affect_route(self):
         self.assertFalse(affect_advisory_route_is_relevant())
         self.assertTrue(affect_advisory_route_is_relevant(affect_status_query=True))
-        self.assertTrue(affect_advisory_route_is_relevant(affect_self_report_query=True))
+        # A self-report route already receives structured state/evidence; the
+        # qualitative advisory is intentionally not duplicated on that path.
+        self.assertFalse(affect_advisory_route_is_relevant(affect_self_report_query=True))
         self.assertFalse(affect_advisory_route_is_relevant(
             affect_self_report_query=True, affect_self_evidence_query=True,
         ))
