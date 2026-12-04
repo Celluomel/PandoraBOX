@@ -36,6 +36,10 @@ def _bridge_for_review(manager):
     bridge._reflection_lock = threading.RLock()
     bridge._reflection_epochs = {"fred": 3}
     bridge._reflection_results = {}
+    bridge._reflection_prompt_consumed = {"fred": False}
+    bridge._reflection_for_turn = {}
+    bridge._reflection_metadata_for_turn = {}
+    bridge._turn_stage_health = {}
     return bridge
 
 
@@ -572,6 +576,63 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertEqual(result, {"status": "completed"})
         self.assertIn("cause remains unknown", bridge._reflection_results["fred"][1])
         self.assertIn("advisory", bridge._reflection_results["fred"][1])
+
+    def test_followup_advisory_queued_before_next_turn_is_consumed_with_provenance(self):
+        bridge = _bridge_for_review(_ReviewManager({}))
+        bridge._last_turn_trace["turn_id"] = "turn-affect-source"
+        bridge._queue_semantic_followup_advisory(
+            "fred", "turn-affect-source", 3, "The causal explanation is unsupported."
+        )
+        source_receipt = bridge._last_turn_trace["stages"]["semantic_followup_advisory"]
+        self.assertEqual(source_receipt["status"], "queued_for_next_turn")
+        self.assertNotIn("The causal explanation", str(source_receipt))
+
+        self.assertEqual(bridge.begin_interactive_reflection_turn("fred"), 4)
+        bridge._last_turn_trace = {"turn_id": "turn-followup", "stages": {}, "stage_events": []}
+        note = bridge._consume_prior_turn_review_advisory(
+            "fred", "turn-followup", peer_name=""
+        )
+
+        receipt = bridge._last_turn_trace["stages"]["prior_turn_review_advisory_context"]
+        self.assertEqual(note, "The causal explanation is unsupported.")
+        self.assertEqual(receipt["status"], "injected")
+        self.assertEqual(receipt["output_summary"]["source_turn_ids"], ["turn-affect-source"])
+        self.assertEqual(receipt["output_summary"]["source_turn_epochs"], [3])
+        self.assertEqual(receipt["output_summary"]["target_turn_epoch"], 4)
+        self.assertNotIn(note, str(receipt))
+
+    def test_late_review_attaches_to_active_followup_before_prompt_consumption(self):
+        bridge = _bridge_for_review(_ReviewManager({}))
+        bridge._reflection_epochs["fred"] = 4
+        bridge._reflection_prompt_consumed["fred"] = False
+        bridge._last_turn_trace = {"turn_id": "turn-source", "stages": {}, "stage_events": []}
+
+        result = bridge._queue_semantic_followup_advisory(
+            "fred", "turn-source", 3, "Recheck the cause against recorded evidence."
+        )
+
+        self.assertEqual(result["delivery_status"], "attached_to_active_followup")
+        self.assertEqual(result["target_turn_epoch"], 4)
+        bridge._last_turn_trace = {"turn_id": "turn-followup", "stages": {}, "stage_events": []}
+        note = bridge._consume_prior_turn_review_advisory("fred", "turn-followup")
+        self.assertEqual(note, "Recheck the cause against recorded evidence.")
+        output = bridge._last_turn_trace["stages"]["prior_turn_review_advisory_context"]["output_summary"]
+        self.assertEqual(output["source_turn_ids"], ["turn-source"])
+
+    def test_late_review_after_prompt_consumption_is_not_leaked_to_future_turn(self):
+        bridge = _bridge_for_review(_ReviewManager({}))
+        bridge._reflection_epochs["fred"] = 4
+        bridge._reflection_prompt_consumed["fred"] = True
+
+        result = bridge._queue_semantic_followup_advisory(
+            "fred", "turn-source", 3, "This note arrived too late."
+        )
+
+        self.assertEqual(result["delivery_status"], "missed_followup_window")
+        self.assertNotIn("fred", bridge._reflection_results)
+        self.assertNotIn("fred", bridge._reflection_for_turn)
+        bridge.begin_interactive_reflection_turn("fred")
+        self.assertNotIn("fred", bridge._reflection_for_turn)
 
     def test_affect_review_preserves_complete_evidence_over_legacy_limit(self):
         manager = _ReviewManager({

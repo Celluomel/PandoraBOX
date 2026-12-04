@@ -1118,6 +1118,53 @@ def audit_safe_turn_summary(
         return receipt
 
     if value.get("type") in {
+        "semantic_followup_advisory_receipt",
+        "prior_turn_review_advisory_receipt",
+    }:
+        receipt_type = str(value.get("type"))
+        receipt = {
+            "type": receipt_type,
+            "quality": "present",
+            "contains_private_note": False,
+            "contains_advisory_text": False,
+        }
+        delivery = str(value.get("delivery_status") or "")
+        if delivery in {
+            "queued_for_next_turn", "attached_to_active_followup",
+            "missed_followup_window",
+        }:
+            receipt["delivery_status"] = delivery
+        status = str(value.get("status") or "")
+        if status in {"injected", "no_prior_advisory"}:
+            receipt["status"] = status
+        source_turn_id = str(value.get("source_turn_id") or "")
+        if source_turn_id and len(source_turn_id) <= 120:
+            receipt["source_turn_id"] = source_turn_id
+        source_ids = value.get("source_turn_ids")
+        if isinstance(source_ids, list):
+            receipt["source_turn_ids"] = [
+                str(item)[:120] for item in source_ids[:4]
+                if isinstance(item, str) and item
+            ]
+        for key in ("source_turn_epoch", "target_turn_epoch"):
+            number = value.get(key)
+            if isinstance(number, int) and not isinstance(number, bool) and number >= 0:
+                receipt[key] = number
+        source_epochs = value.get("source_turn_epochs")
+        if isinstance(source_epochs, list):
+            receipt["source_turn_epochs"] = [
+                item for item in source_epochs[:4]
+                if isinstance(item, int) and not isinstance(item, bool) and item >= 0
+            ]
+        chars = value.get("advisory_chars")
+        if isinstance(chars, int) and not isinstance(chars, bool):
+            receipt["advisory_chars"] = max(0, min(8000, chars))
+        digest = str(value.get("advisory_sha256") or "")
+        if re.fullmatch(r"[a-f0-9]{64}", digest):
+            receipt["advisory_sha256"] = digest
+        return receipt
+
+    if value.get("type") in {
         "profile_learning_predecessor_receipt", "memory_learning_predecessor_receipt",
     }:
         receipt_type = str(value.get("type"))

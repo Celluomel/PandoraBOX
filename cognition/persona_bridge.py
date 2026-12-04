@@ -511,7 +511,7 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "affect_advisory_context", "affect_self_integration_context",
         "affect_self_report_context", "session_archive_retrieval",
         "turn_source_provenance_context", "body_observation_context",
-        "external_research_context",
+        "external_research_context", "prior_turn_review_advisory_context",
     ):
         stage = stages.get(name)
         status = str(stage.get("status") or "") if isinstance(stage, dict) else ""
@@ -1614,8 +1614,10 @@ class PersonaBridge:
         self._goal_means_status: dict[str, dict] = {}
         self._reflection_lock = threading.Lock()
         self._reflection_epochs: dict[str, int] = {}
-        self._reflection_results: dict[str, tuple[int, str]] = {}
+        self._reflection_prompt_consumed: dict[str, bool] = {}
+        self._reflection_results: dict[str, tuple[int, str, str]] = {}
         self._reflection_for_turn: dict[str, str] = {}
+        self._reflection_metadata_for_turn: dict[str, dict[str, Any]] = {}
         self._pending_body_plans: dict[str, dict] = {}
         self._turn_trace_lock = threading.Lock()
         self._turn_sequence = 0
@@ -4053,15 +4055,143 @@ class PersonaBridge:
         }
 
     def begin_interactive_reflection_turn(self, user_id: str = "default") -> int:
-        """Advance the user's turn epoch and consume a still-relevant reflection."""
+        """Advance the user's turn epoch and claim an advisory from the prior turn."""
+        key = str(user_id or "default")
         with self._reflection_lock:
-            epoch = self._reflection_epochs.get(user_id, 0) + 1
-            self._reflection_epochs[user_id] = epoch
-            prior = self._reflection_results.pop(user_id, None)
-            self._reflection_for_turn[user_id] = (
-                prior[1] if prior is not None and prior[0] == epoch - 1 else ""
-            )
+            epoch = self._reflection_epochs.get(key, 0) + 1
+            self._reflection_epochs[key] = epoch
+            self._reflection_prompt_consumed[key] = False
+            prior = self._reflection_results.pop(key, None)
+            if prior is not None and prior[0] == epoch - 1:
+                self._reflection_for_turn[key] = prior[1]
+                self._reflection_metadata_for_turn[key] = {
+                    "source_turn_ids": [prior[2]] if prior[2] else [],
+                    "source_turn_epochs": [prior[0]],
+                    "target_turn_epoch": epoch,
+                }
+            else:
+                self._reflection_for_turn.pop(key, None)
+                self._reflection_metadata_for_turn.pop(key, None)
             return epoch
+
+    def _queue_semantic_followup_advisory(
+        self, user_id: str, source_turn_id: str, source_epoch: int, note: str,
+    ) -> dict[str, Any]:
+        """Attach a completed post-response review to the immediate follow-up window.
+
+        The review is advisory and asynchronous. If the next turn has started
+        but has not assembled its prompt yet, attach the note to that turn. If
+        prompt assembly already consumed its context, do not leak the stale
+        note into a later, unrelated exchange.
+        """
+        key = str(user_id or "default")
+        source_epoch = max(0, int(source_epoch or 0))
+        source_turn_id = str(source_turn_id or "")[:120]
+        delivery = "missed_followup_window"
+        target_epoch: int | None = None
+        with self._reflection_lock:
+            current_epoch = self._reflection_epochs.get(key, source_epoch)
+            if current_epoch == source_epoch:
+                self._reflection_results[key] = (
+                    source_epoch, str(note), source_turn_id,
+                )
+                delivery = "queued_for_next_turn"
+                target_epoch = source_epoch + 1
+            elif (
+                current_epoch == source_epoch + 1
+                and not self._reflection_prompt_consumed.get(key, False)
+            ):
+                existing = self._reflection_for_turn.get(key, "")
+                self._reflection_for_turn[key] = (
+                    f"{existing}\n\n{note}" if existing else str(note)
+                )
+                metadata = self._reflection_metadata_for_turn.setdefault(key, {
+                    "source_turn_ids": [], "source_turn_epochs": [],
+                    "target_turn_epoch": current_epoch,
+                })
+                source_ids = metadata.setdefault("source_turn_ids", [])
+                source_epochs = metadata.setdefault("source_turn_epochs", [])
+                if source_turn_id and source_turn_id not in source_ids:
+                    source_ids.append(source_turn_id)
+                if source_epoch not in source_epochs:
+                    source_epochs.append(source_epoch)
+                delivery = "attached_to_active_followup"
+                target_epoch = current_epoch
+
+        result = {
+            "delivery_status": delivery,
+            "source_turn_id": source_turn_id,
+            "source_turn_epoch": source_epoch,
+            "target_turn_epoch": target_epoch,
+        }
+        receipt = {
+            "type": "semantic_followup_advisory_receipt",
+            **result,
+            "advisory_chars": len(note),
+            "advisory_sha256": hashlib.sha256(
+                str(note).encode("utf-8", errors="replace")
+            ).hexdigest(),
+            "contains_advisory_text": False,
+        }
+        self._record_turn_stage(
+            "semantic_followup_advisory",
+            delivery,
+            "Post-response review advisory attached to the immediate follow-up window; it never changes the delivered answer.",
+            output=receipt,
+            consumes=("semantic_answer_validation",),
+            turn_id=source_turn_id,
+        )
+        return result
+
+    def _consume_prior_turn_review_advisory(
+        self, user_id: str, turn_id: str, *, peer_name: str = "",
+    ) -> str:
+        """Consume a pending review note at the last prompt-assembly point."""
+        key = str(user_id or "default")
+        if peer_name:
+            self._record_turn_stage(
+                "prior_turn_review_advisory_context", "skipped_peer_scope",
+                output={
+                    "type": "prior_turn_review_advisory_receipt",
+                    "contains_private_note": False,
+                },
+                turn_id=turn_id,
+            )
+            return ""
+        with self._reflection_lock:
+            note = self._reflection_for_turn.pop(key, "")
+            metadata = self._reflection_metadata_for_turn.pop(key, {})
+            epoch = self._reflection_epochs.get(key, 0)
+            self._reflection_prompt_consumed[key] = True
+        source_ids = metadata.get("source_turn_ids")
+        if not isinstance(source_ids, list):
+            source_id = str(metadata.get("source_turn_id") or "")
+            source_ids = [source_id] if source_id else []
+        source_ids = [str(item)[:120] for item in source_ids[:4] if item]
+        note = str(note or "")
+        output = {
+            "type": "prior_turn_review_advisory_receipt",
+            "status": "injected" if note else "no_prior_advisory",
+            "source_turn_ids": source_ids,
+            "source_turn_epochs": [
+                max(0, int(item)) for item in metadata.get("source_turn_epochs", [])[:4]
+                if isinstance(item, int) and not isinstance(item, bool)
+            ],
+            "target_turn_epoch": epoch,
+            "advisory_chars": len(note),
+            "advisory_sha256": hashlib.sha256(
+                note.encode("utf-8", errors="replace")
+            ).hexdigest() if note else "",
+            "contains_private_note": False,
+        }
+        self._record_turn_stage(
+            "prior_turn_review_advisory_context",
+            "injected" if note else "no_prior_advisory",
+            "A post-response advisory was injected into this prompt. Source identifiers and a digest are recorded; note text is private.",
+            output=output,
+            turn_id=turn_id,
+        )
+        return note
 
     def _schedule_post_response_collection(
         self, awaitable, turn_id: str, stage_names=(),
@@ -4362,9 +4492,9 @@ class PersonaBridge:
                 else:
                     note = ""
                 if note:
-                    with self._reflection_lock:
-                        if self._reflection_epochs.get(user_id, reflection_epoch) == reflection_epoch:
-                            self._reflection_results[user_id] = (reflection_epoch, note)
+                    self._queue_semantic_followup_advisory(
+                        user_id, turn_id, reflection_epoch, note,
+                    )
             return {"status": "completed" if status in {"passed", "needs_revision"} else status}
         except Exception as exc:
             self._record_turn_stage(
@@ -9825,8 +9955,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         # builds the cognitive context block for the system prompt.
         organism_block = ""
         predictive_context = ""
-        with self._reflection_lock:
-            _reflection_note = self._reflection_for_turn.pop(user_id, "")
         if self._organism is not None:
             self._organism._current_user_id = user_id
             try:
@@ -11333,10 +11461,17 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ) if section
                 )
             )
+            # Consume as late as possible: post-response review is asynchronous
+            # and may complete while this turn's other cognitive contexts are
+            # being assembled. The receipt is then part of the same prompt
+            # dependency chain instead of being silently dropped at turn start.
+            _reflection_note = self._consume_prior_turn_review_advisory(
+                user_id, audit_turn_id, peer_name=peer_name,
+            )
             _reflection_section = (
                 "━━ PRIOR-TURN CONTINUITY NOTE (BACKGROUND, TENTATIVE) ━━\n"
                 + _reflection_note
-                + "\nThis note was generated after the prior answer. Use it only if it directly helps with the current message; it is not verified memory or a new user instruction."
+                + "\nThis advisory concerns a specific prior answer. If this message continues that exchange or asks about that answer, re-check the relevant recorded evidence, correct any unsupported claim, and keep measured state separate from interpretation. Do not treat the reviewer as an independent witness; the originating evidence is authoritative. If the current topic is unrelated, ignore the advisory."
                 if _reflection_note else ""
             )
 

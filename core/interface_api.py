@@ -2255,16 +2255,22 @@ async def chat(payload: Turn, request: Request):
                 set_interactive_priority(False)
             except Exception:
                 pass
-            _turn_lock.release()
-            if turn_completed:
-                state.schedule_deferred_cognitive_stages(
-                    text, ''.join(assistant_parts), user_id, reflection_epoch,
-                    turn_id=completed_turn_id,
-                    cognitive_scope_id=cognitive_scope_id,
-                    semantic_validation=semantic_validation_post_response,
-                    semantic_validation_context=semantic_validation_context,
-                    semantic_validation_evidence_scope=semantic_validation_evidence_scope,
-                )
+            try:
+                # Submit deferred review before admitting the next interactive
+                # turn. The scheduler only creates a background task; it does
+                # not await review, so this closes the epoch race without
+                # adding reviewer latency to response delivery.
+                if turn_completed:
+                    state.schedule_deferred_cognitive_stages(
+                        text, ''.join(assistant_parts), user_id, reflection_epoch,
+                        turn_id=completed_turn_id,
+                        cognitive_scope_id=cognitive_scope_id,
+                        semantic_validation=semantic_validation_post_response,
+                        semantic_validation_context=semantic_validation_context,
+                        semantic_validation_evidence_scope=semantic_validation_evidence_scope,
+                    )
+            finally:
+                _turn_lock.release()
 
     worker = asyncio.create_task(produce())
     _workers.add(worker)
