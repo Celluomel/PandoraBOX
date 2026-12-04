@@ -147,6 +147,11 @@ class AffectConceptLearner:
             legacy_unverifiable = (
                 len(safe_refs) < 2 or len(set(safe_refs.values())) < 2 or not safe_ledger
             )
+            legacy_pressure_scope_ambiguous = (
+                "pressure_system" in {_safe_id(x, 80) for x in sources}
+                and safe_refs.get("drive_pressure_before") == "pressure_reservoir.level_before"
+                and safe_refs.get("drive_pressure_reduction") == "pressure_reservoir.level_delta"
+            )
             self.concepts[concept_id] = {
                 "centroid": centroid,
                 "episodes": self._count(item.get("episodes", 1), minimum=1),
@@ -165,12 +170,14 @@ class AffectConceptLearner:
                 ),
                 "last_updated": self._finite(item.get("last_updated", 0.0)),
                 "status": (
-                    "needs_revalidation" if legacy_unverifiable else
+                    "needs_revalidation" if legacy_unverifiable or legacy_pressure_scope_ambiguous else
                     ("consolidated" if item.get("status") == "consolidated" else "provisional")
                 ),
                 "quarantine_reason": (
-                    "legacy_pattern_missing_independent_measurement_provenance"
-                    if legacy_unverifiable else ""
+                    "legacy_pressure_pattern_missing_drive_scope"
+                    if legacy_pressure_scope_ambiguous else
+                    ("legacy_pattern_missing_independent_measurement_provenance"
+                     if legacy_unverifiable else "")
                 ),
             }
         existing_ids = [

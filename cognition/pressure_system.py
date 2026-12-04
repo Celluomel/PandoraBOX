@@ -338,8 +338,11 @@ class PressureSystem:
                             "drive_pressure_reduction": round(min(1.0, max(0.0, before - after)), 4),
                         },
                         "affect_appraisal_measurement_refs": {
-                            "drive_pressure_before": "pressure_reservoir.level_before",
-                            "drive_pressure_reduction": "pressure_reservoir.level_delta",
+                            # The drive is part of the measurement identity:
+                            # equal scalar readings from distinct needs are
+                            # not interchangeable appraisal evidence.
+                            "drive_pressure_before": f"pressure_reservoir.{drive}.level_before",
+                            "drive_pressure_reduction": f"pressure_reservoir.{drive}.level_delta",
                         },
                     }
                     bus.emit(DRIVE_SATISFIED, payload, source="pressure_system")

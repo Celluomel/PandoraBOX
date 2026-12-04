@@ -42,6 +42,72 @@ class AffectConceptLearningTests(unittest.TestCase):
         self.assertEqual(appraisal["drive_pressure_before"], payload["before"])
         self.assertEqual(appraisal["drive_pressure_reduction"], payload["amount"])
         self.assertNotEqual(appraisal["drive_pressure_before"], appraisal["drive_pressure_reduction"])
+        self.assertIn("pressure_reservoir.social.", refs["drive_pressure_before"])
+        self.assertIn("pressure_reservoir.social.", refs["drive_pressure_reduction"])
+
+    def test_equal_pressure_appraisals_from_distinct_drives_do_not_merge(self):
+        class Bus:
+            def __init__(self):
+                self.events = []
+
+            def emit(self, event_type, payload, source=""):
+                self.events.append((event_type, dict(payload), source))
+
+        with tempfile.TemporaryDirectory() as folder:
+            organism = type("Organism", (), {})()
+            organism.event_bus = Bus()
+            pressure = PressureSystem(organism, str(Path(folder) / "pressure.json"))
+            for drive, cycle in (("social", "cycle-social"), ("epistemic", "cycle-epistemic")):
+                pressure.reservoirs[drive].level = 0.8
+                pressure.satiate(drive, amount=0.2, turn_id=f"turn-{drive}", cycle_id=cycle)
+
+        payloads = [organism.event_bus.events[index][1] for index in (0, 2)]
+        self.assertEqual(payloads[0]["affect_appraisal"], payloads[1]["affect_appraisal"])
+        self.assertNotEqual(
+            payloads[0]["affect_appraisal_measurement_refs"],
+            payloads[1]["affect_appraisal_measurement_refs"],
+        )
+        learner = AffectConceptLearner()
+        for payload in payloads:
+            learner.observe(
+                payload["affect_appraisal"], source="pressure_system",
+                turn_id=payload["turn_id"], cycle_id=payload["cycle_id"],
+                source_event_id=f"event-{payload['drive']}", timestamp=100.0,
+                measurement_refs=payload["affect_appraisal_measurement_refs"],
+            )
+        self.assertEqual(len(learner.concepts), 2)
+
+    def test_legacy_pressure_pattern_without_drive_scope_needs_revalidation(self):
+        learner = AffectConceptLearner({
+            "concepts": {
+                "affect_0001": {
+                    "centroid": {"drive_pressure_before": 0.7, "drive_pressure_reduction": 0.2},
+                    "episodes": 3,
+                    "contexts": ["cycle-1", "cycle-2"],
+                    "sources": ["pressure_system"],
+                    "episode_ids": ["event-1"],
+                    "measurement_refs": {
+                        "drive_pressure_before": "pressure_reservoir.level_before",
+                        "drive_pressure_reduction": "pressure_reservoir.level_delta",
+                    },
+                    "episode_ledger": [{
+                        "event_id": "event-1", "turn_id": "turn-1", "cycle_id": "cycle-1",
+                        "source": "pressure_system",
+                        "vector": {"drive_pressure_before": 0.7, "drive_pressure_reduction": 0.2},
+                        "measurement_refs": {
+                            "drive_pressure_before": "pressure_reservoir.level_before",
+                            "drive_pressure_reduction": "pressure_reservoir.level_delta",
+                        },
+                    }],
+                    "status": "consolidated",
+                }
+            },
+        })
+
+        pattern = learner.concepts["affect_0001"]
+        self.assertEqual(pattern["status"], "needs_revalidation")
+        self.assertEqual(pattern["quarantine_reason"], "legacy_pressure_pattern_missing_drive_scope")
+        self.assertEqual(learner.active_channels(), {})
 
     def test_new_channel_requires_repeated_independent_sourced_episodes(self):
         learner = AffectConceptLearner()
