@@ -8,8 +8,10 @@ conversation-class dynamics into operation-specific predictions.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -96,6 +98,8 @@ class IntentionReasoner:
             )
         self._lock = RLock()
         self._episodes: Dict[str, ReasoningEpisode] = {}
+        self._archive_path = self._path.with_name(f"{self._path.stem}_archive.jsonl")
+        self._archived_episode_ids = self._load_archive_ids()
         self._load()
 
     def deliberate(self, goal: Any, operations: List[str]) -> ReasoningEpisode:
@@ -233,6 +237,7 @@ class IntentionReasoner:
                     episode.uncertainty_sources.append({
                         "uncertainty_id": str(receipt.get("uncertainty_id") or ""),
                         "source_ref": f"{episode.id}:uncertainty:{index}",
+                        "claim": limitation,
                         "status": str(receipt.get("status") or "unknown"),
                         "persistence_status": str(
                             receipt.get("persistence_status") or "not_reported"
@@ -339,21 +344,156 @@ class IntentionReasoner:
         rationale: str,
         uncertainties: List[str],
         status: str,
+        *,
+        execution_id: str = "",
+        cycle_id: Any = None,
+        turn_id: str = "",
     ) -> Optional[ReasoningEpisode]:
         """Synchronize the recorded reasoning with the planner's operative decision."""
         with self._lock:
             episode = self._episodes.get(episode_id)
             if episode is None:
                 return None
+            previous_uncertainties = list(episode.uncertainties)
+            workspace = getattr(self._organism, "workspace", None)
+            workspace_records = []
+            get_workspace_state = getattr(workspace, "get_state", None)
+            if callable(get_workspace_state):
+                try:
+                    workspace_records = list(
+                        getattr(get_workspace_state(), "uncertainty_sources", []) or []
+                    )
+                except Exception as exc:
+                    logger.debug(
+                        "[IntentionReasoner] source claim lookup unavailable (%s)",
+                        type(exc).__name__,
+                    )
+            evidence_by_ref = {
+                str(item.get("source_ref") or ""): str(item.get("evidence") or "").strip()
+                for item in workspace_records
+                if isinstance(item, dict) and item.get("source_ref")
+            }
+            links_by_ref = {
+                str(link.get("source_ref") or ""): link
+                for link in episode.uncertainty_sources
+                if link.get("source_ref")
+            }
+            initial_linked_claims = set()
+            for link in episode.uncertainty_sources:
+                claim = str(link.get("claim") or "").strip()
+                source_ref = str(link.get("source_ref") or "")
+                if not claim:
+                    claim = evidence_by_ref.get(source_ref, "")
+                if not claim and source_ref.startswith(f"{episode.id}:uncertainty:"):
+                    try:
+                        index = int(source_ref.rsplit(":", 1)[1])
+                        claim = previous_uncertainties[index]
+                    except (ValueError, IndexError):
+                        claim = ""
+                if claim:
+                    link["claim"] = claim
+                    if source_ref.startswith(f"{episode.id}:uncertainty:"):
+                        initial_linked_claims.add(claim)
+
+            requested_uncertainties = list(dict.fromkeys(
+                str(item).strip() for item in uncertainties if str(item).strip()
+            ))[:6]
+            record_uncertainty = getattr(workspace, "record_uncertainty", None)
+            for claim in requested_uncertainties:
+                if claim in initial_linked_claims:
+                    continue
+                digest = hashlib.sha256(claim.encode("utf-8", errors="replace")).hexdigest()[:16]
+                execution_ref = str(execution_id or "").strip()[:64]
+                source_ref = f"{episode.id}:decision:{execution_ref or 'update'}:{digest}"
+                existing_link = links_by_ref.get(source_ref)
+                if existing_link and existing_link.get("uncertainty_id"):
+                    continue
+                link = existing_link or {
+                    "uncertainty_id": "",
+                    "source_ref": source_ref,
+                    "claim": claim,
+                    "status": "record_failed",
+                    "persistence_status": "not_recorded",
+                }
+                if callable(record_uncertainty):
+                    try:
+                        receipt = record_uncertainty(
+                            source_type="decision_reasoning_limit",
+                            source_module="intention_reasoner",
+                            source_ref=source_ref,
+                            turn_id=turn_id,
+                            cycle_id=cycle_id,
+                            question=episode.question,
+                            evidence=claim,
+                            salience=max(0.0, min(1.0, 1.0 - episode.confidence)),
+                        )
+                        link.update({
+                            "uncertainty_id": str(receipt.get("uncertainty_id") or ""),
+                            "status": str(receipt.get("status") or "unknown"),
+                            "persistence_status": str(
+                                receipt.get("persistence_status") or "not_reported"
+                            ),
+                        })
+                    except Exception as exc:
+                        logger.warning(
+                            "[IntentionReasoner] decision uncertainty handoff failed (%s)",
+                            type(exc).__name__,
+                        )
+                if existing_link is None:
+                    episode.uncertainty_sources.append(link)
+                    links_by_ref[source_ref] = link
+                if link["uncertainty_id"]:
+                    for outcome in reversed(episode.outcomes):
+                        if (
+                            execution_ref
+                            and str(outcome.get("execution_id") or "")[:64] == execution_ref
+                        ):
+                            ids = list(outcome.get("uncertainty_ids") or [])
+                            if link["uncertainty_id"] not in ids:
+                                ids.append(link["uncertainty_id"])
+                                outcome["uncertainty_ids"] = ids
+                            break
             episode.decision_rationale = str(rationale)[:500]
-            episode.uncertainties = list(dict.fromkeys(uncertainties))[:6]
+            episode.uncertainties = requested_uncertainties
             episode.status = status
             episode.updated_at = time.time()
             self._save_locked()
             return episode
 
     def get(self, episode_id: str) -> Optional[ReasoningEpisode]:
-        return self._episodes.get(episode_id)
+        with self._lock:
+            return self._episodes.get(episode_id)
+
+    def get_archived(self, episode_id: str) -> Optional[ReasoningEpisode]:
+        """Read a pruned episode from the append-only archive without mutating it."""
+        with self._lock:
+            if not self._archive_path.is_file():
+                return None
+            try:
+                with self._archive_path.open("r", encoding="utf-8") as source:
+                    for line in source:
+                        try:
+                            archived = json.loads(line)
+                        except (TypeError, ValueError):
+                            continue
+                        if str(archived.get("episode_id") or "") != episode_id:
+                            continue
+                        value = archived.get("episode")
+                        if not isinstance(value, dict):
+                            return None
+                        value["evidence"] = [
+                            ReasoningEvidence(**item) for item in value.get("evidence", [])
+                        ]
+                        value["hypotheses"] = [
+                            ReasoningHypothesis(**item)
+                            for item in value.get("hypotheses", [])
+                        ]
+                        value.setdefault("initial_confidence", value.get("confidence", 0.0))
+                        value.setdefault("uncertainty_sources", [])
+                        return ReasoningEpisode(**value)
+            except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:
+                logger.warning("[IntentionReasoner] archive read failed (%s)", type(exc).__name__)
+            return None
 
     def latest_summary(self) -> str:
         if not self._episodes:
@@ -412,7 +552,47 @@ class IntentionReasoner:
             return
         oldest = sorted(self._episodes.values(), key=lambda item: item.updated_at)
         for episode in oldest[:len(self._episodes) - MAX_EPISODES]:
+            if episode.id not in self._archived_episode_ids:
+                try:
+                    self._archive_path.parent.mkdir(parents=True, exist_ok=True)
+                    payload = {
+                        "archive_schema": 1,
+                        "episode_id": episode.id,
+                        "archived_at": time.time(),
+                        "episode": asdict(episode),
+                    }
+                    with self._archive_path.open("a", encoding="utf-8", newline="\n") as output:
+                        output.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                        output.flush()
+                        os.fsync(output.fileno())
+                    self._archived_episode_ids.add(episode.id)
+                except (OSError, TypeError, ValueError) as exc:
+                    logger.error(
+                        "[IntentionReasoner] could not archive episode %s (%s); keeping it active",
+                        episode.id, type(exc).__name__,
+                    )
+                    continue
             self._episodes.pop(episode.id, None)
+
+    def _load_archive_ids(self) -> set[str]:
+        archived = set()
+        if not self._archive_path.is_file():
+            return archived
+        try:
+            with self._archive_path.open("r", encoding="utf-8") as source:
+                for line in source:
+                    try:
+                        value = json.loads(line)
+                    except (TypeError, ValueError):
+                        continue
+                    if not isinstance(value, dict):
+                        continue
+                    episode_id = str(value.get("episode_id") or "").strip()
+                    if episode_id:
+                        archived.add(episode_id)
+        except OSError as exc:
+            logger.warning("[IntentionReasoner] archive index unavailable (%s)", type(exc).__name__)
+        return archived
 
     def _save_locked(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)

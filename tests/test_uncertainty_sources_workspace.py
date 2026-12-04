@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import cognition.intention_reasoner as intention_reasoner_module
+
 from cognition.global_workspace import GlobalWorkspace
 from cognition.semantic_extractor import SemanticExtractor
 from cognition.intention_reasoner import IntentionReasoner
@@ -101,16 +103,91 @@ def test_reasoning_episode_and_outcome_keep_workspace_uncertainty_lineage(tmp_pa
         execution_id="exec-lineage-1", cycle_id=13,
         output_ref="recall-output-1", consumed_output_ref="question-input-1",
     )
+    reasoner.record_outcome(
+        episode.id, "user_question", False, "topic on cooldown",
+        execution_id="exec-lineage-2", cycle_id=14,
+    )
+    reasoner.update_decision(
+        episode.id,
+        "user_question failed once; retry remains pending",
+        [*episode.uncertainties, "user_question has failed once and remains pending retry"],
+        "outcome_unverified",
+        execution_id="exec-lineage-2", cycle_id=14,
+    )
     reloaded = IntentionReasoner(organism, path=str(tmp_path / "reasoning.json"))
     restored = reloaded.get(episode.id)
-    outcome = restored.outcomes[-1]
+    outcome = restored.outcomes[0]
     assert set(outcome["uncertainty_ids"]) == ids
     assert outcome["execution_id"] == "exec-lineage-1"
     assert outcome["cycle_id"] == 13
     assert outcome["output_ref"] == "recall-output-1"
     assert outcome["consumed_output_ref"] == "question-input-1"
-    # An execution receipt is not evidence that the source uncertainty is resolved.
-    assert all(item["status"] == "open" for item in workspace.get_state().uncertainty_sources)
+    failed_outcome = restored.outcomes[-1]
+    assert len(failed_outcome["uncertainty_ids"]) == len(ids) + 1
+    updated_records = workspace.get_state().uncertainty_sources
+    new_record = next(
+        item for item in updated_records
+        if item["evidence"] == "user_question has failed once and remains pending retry"
+    )
+    assert new_record["cycle_id"] == 14
+    assert new_record["source_ref"].startswith(f"{episode.id}:decision:exec-lineage-2:")
+    assert new_record["uncertainty_id"] in failed_outcome["uncertainty_ids"]
+    assert all(item["status"] == "open" for item in updated_records)
+    assert any(item.get("claim") == new_record["evidence"] for item in restored.uncertainty_sources)
+    reasoner.update_decision(
+        episode.id,
+        "user_question failed once; retry remains pending",
+        [*episode.uncertainties, "user_question has failed once and remains pending retry"],
+        "outcome_unverified",
+        execution_id="exec-lineage-2", cycle_id=14,
+    )
+    assert len(workspace.get_state().uncertainty_sources) == len(updated_records)
+
+
+def test_pruned_reasoning_episodes_remain_retrievable_with_uncertainty_provenance(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setattr(intention_reasoner_module, "MAX_EPISODES", 2)
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "workspace.json")
+    organism = SimpleNamespace(workspace=workspace, _loop=None)
+    episode_path = tmp_path / "reasoning.json"
+    reasoner = IntentionReasoner(organism, path=str(episode_path))
+    episodes = []
+
+    for index in range(3):
+        episode = reasoner.deliberate(
+            SimpleNamespace(
+                id=f"goal-{index}", topic=f"retain source lineage {index}",
+                origin="user_exchange", priority=0.6,
+            ),
+            ["memory_recall"],
+        )
+        episodes.append(episode)
+        with reasoner._lock:
+            episode.updated_at = float(index + 1)
+            reasoner._save_locked()
+
+    active = json.loads(episode_path.read_text(encoding="utf-8"))["episodes"]
+    archive_path = tmp_path / "reasoning_archive.jsonl"
+    assert len(active) == 2
+    assert archive_path.is_file()
+    archive_entries = [
+        json.loads(line)
+        for line in archive_path.read_text(encoding="utf-8").splitlines()
+    ]
+    archived = next(item for item in archive_entries if item["episode_id"] == episodes[0].id)
+    assert archived["episode"]["uncertainty_sources"]
+
+    restarted = IntentionReasoner(organism, path=str(episode_path))
+    recovered = restarted.get_archived(episodes[0].id)
+    assert recovered is not None
+    assert recovered.id == episodes[0].id
+    assert recovered.uncertainty_sources == episodes[0].uncertainty_sources
+    refs = {item["source_ref"] for item in workspace.get_state().uncertainty_sources}
+    assert all(item["source_ref"] in refs for item in recovered.uncertainty_sources)
+    assert len([
+        item for item in archive_entries if item["episode_id"] == episodes[0].id
+    ]) == 1
 
 
 def test_workspace_uncertainty_prompt_scope_uses_semantic_intents_and_excludes_peers():

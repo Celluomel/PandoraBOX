@@ -829,6 +829,8 @@ class LongHorizonPlanner:
                 (
                     "validated" if success else "revision_needed"
                 ) if step.effect_measured else "outcome_unverified",
+                execution_id=step.execution_id,
+                cycle_id=step.cycle_id,
             )
         else:
             plan.uncertainties = uncertainties
