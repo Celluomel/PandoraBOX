@@ -2313,6 +2313,46 @@ def affect_self_report_prompt_context(
     )
 
 
+def affect_causal_answer_contract(evidence_json: str) -> str:
+    """Project the source's causal status into a short, protected prompt fact."""
+    try:
+        evidence = json.loads(str(evidence_json or ""))
+    except (TypeError, ValueError):
+        evidence = None
+    attribution = evidence.get("causal_attribution") if isinstance(evidence, dict) else None
+    attribution = attribution if isinstance(attribution, dict) else {}
+    status = str(attribution.get("status") or "unavailable")
+    raw_edges = attribution.get("causal_edges")
+    edges = [edge for edge in raw_edges if isinstance(edge, dict)] if isinstance(raw_edges, list) else []
+    if status == "not_established" and not edges:
+        return (
+            "FINAL AFFECT CAUSAL FACT: status=not_established; causal_edges=0. "
+            "No recorded event is established as the cause of this affect state. "
+            "When asked for a cause, say that none is recorded. Do not infer one from "
+            "the current question, conversation timing, an operation label, producer, "
+            "internal drive tag, or channel changes."
+        )
+    if status != "established" or not edges:
+        return (
+            "FINAL AFFECT CAUSAL FACT: status=unavailable. The source does not establish "
+            "whether a cause was recorded; do not claim a cause or claim that records were checked."
+        )
+    edge_refs = []
+    for edge in edges[:8]:
+        ref = next((
+            str(edge.get(key) or "")[:96]
+            for key in ("event_id", "evidence_ref", "source_id", "target_id")
+            if edge.get(key)
+        ), "")
+        if ref:
+            edge_refs.append(ref)
+    refs = ", ".join(edge_refs) if edge_refs else "recorded edges present"
+    return (
+        "FINAL AFFECT CAUSAL FACT: status=established; only cite recorded edge(s): "
+        f"{refs}. Do not broaden an edge into a cause it does not identify."
+    )
+
+
 def affect_evidence_generation_controls(
     temperature: Any, max_tokens: Any,
 ) -> dict[str, float | int]:

@@ -1558,6 +1558,33 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             {"temperature": 0.25, "max_tokens": 64},
         )
 
+    def test_protected_affect_causal_contract_projects_only_recorded_edges(self):
+        import json
+        from cognition.self_description import affect_causal_answer_contract
+
+        no_cause = affect_causal_answer_contract(json.dumps({
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+            "recorded_events": [{"operation_label": "drive_satisfied", "drive_tag": "expression"}],
+        }))
+        assert "status=not_established; causal_edges=0" in no_cause
+        assert "No recorded event is established as the cause" in no_cause
+        assert "internal drive tag" in no_cause
+        assert "drive_satisfied" not in no_cause
+
+        unavailable = affect_causal_answer_contract("not-json")
+        assert "status=unavailable" in unavailable
+        assert "do not claim a cause" in unavailable
+
+        established = affect_causal_answer_contract(json.dumps({
+            "causal_attribution": {
+                "status": "established",
+                "causal_edges": [{"event_id": "event-7", "target_id": "affect-2"}],
+            },
+        }))
+        assert "status=established" in established
+        assert "event-7" in established
+        assert "affect-2" not in established
+
     def test_internal_drive_tag_is_explicitly_not_a_trigger_or_goal_outcome(self):
         context = affect_self_report_context(
             {"relief": 0.8},

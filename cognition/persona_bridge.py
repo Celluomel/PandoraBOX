@@ -425,18 +425,23 @@ def _select_affect_self_evidence_route(
     if not semantic_candidate or peer_name or explicit_memory_recall:
         return False
     # A same-conversation follow-up can refer to an affect report without
-    # being classified as a new self-report. In that case the typed source
-    # receipt plus this turn's independent semantic route candidate is enough.
+    # being classified as a new self-report. A clearly separated semantic
+    # evidence-route margin can also stand on its own; the turn-kind model is
+    # corroborating evidence, not a second veto over the selected semantic act.
     classified_self_report = (
         isinstance(semantic_turn_kind, dict)
         and semantic_turn_kind.get("status") == "classified"
         and str(semantic_turn_kind.get("kind") or "").strip().casefold() == "self_report"
     )
-    if not classified_self_report and not prior_affect_review_advisory:
+    try:
+        evidence_margin = float(affect_evidence_margin)
+    except (TypeError, ValueError, OverflowError):
+        evidence_margin = float("nan")
+    strong_semantic_evidence = math.isfinite(evidence_margin) and evidence_margin >= 0.05
+    if not classified_self_report and not prior_affect_review_advisory and not strong_semantic_evidence:
         return False
     if affect_integration_selected:
         try:
-            evidence_margin = float(affect_evidence_margin)
             integration_margin = float(affect_integration_margin)
         except (TypeError, ValueError):
             return False
@@ -8249,6 +8254,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _protected_prompt_tail = ""
                 _protected_prompt_sections = []
                 _protected_affect_prompt = ""
+                _protected_affect_causal_contract = ""
                 _body_protected_prompt = ""
                 _turn_research_context = (
                     str(_research_receipt.get("source_context") or "")
@@ -8288,7 +8294,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "from inference; do not claim universal module access or collapse sources."
                         )
                 if _affect_self_integration_query or _affect_self_evidence_query:
-                    from cognition.self_description import AFFECT_SELF_REPORT_PROMPT_MARKER
+                    from cognition.self_description import (
+                        AFFECT_SELF_REPORT_PROMPT_MARKER,
+                        affect_causal_answer_contract,
+                    )
                     _affect_match = re.search(
                         re.escape(AFFECT_SELF_REPORT_PROMPT_MARKER) + r".*?(?=\n━━ |\Z)",
                         system_prompt,
@@ -8297,6 +8306,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _affect_match:
                         _protected_affect_prompt = _affect_match.group(0).strip()
                         _protected_prompt_sections.append(_protected_affect_prompt)
+                        _protected_affect_causal_contract = affect_causal_answer_contract(
+                            str(_affect_review_evidence or "")
+                        )
+                        if _protected_affect_causal_contract:
+                            _protected_prompt_sections.append(
+                                _protected_affect_causal_contract
+                            )
                 if _current_focus_prompt_contract:
                     _protected_prompt_sections.append(_current_focus_prompt_contract.strip())
                 _research_candidate_contract = _research_candidate_grounding_instruction(
@@ -8424,8 +8440,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _affect_delivery_status,
                         "Checks whether affect/self evidence was created, protected, and retained in the final prompt sent to inference.",
                         output={
+                            "type": "affect_self_report_prompt_delivery_receipt",
                             "marker_retained": _affect_prompt_retained,
                             "full_affect_block_retained": _affect_prompt_retained,
+                            "causal_contract_retained": bool(
+                                _protected_affect_causal_contract
+                                and _protected_affect_causal_contract in system_prompt
+                                and _prompt_budget_receipt.get("protected_tail_preserved") is True
+                            ),
+                            "causal_status": (
+                                "not_established" if _protected_affect_causal_contract
+                                and "status=not_established" in _protected_affect_causal_contract
+                                else "established" if _protected_affect_causal_contract
+                                else "unavailable"
+                            ),
                             "protected_tail_requested": bool(_protected_prompt_tail),
                             "protected_tail_preserved": bool(
                                 _prompt_budget_receipt.get("protected_tail_preserved")

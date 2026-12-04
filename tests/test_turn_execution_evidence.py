@@ -532,6 +532,20 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         explicit_memory_recall=False,
         semantic_turn_kind={"status": "uncertain", "kind": "self_report"},
     )
+    # A strong independent semantic margin must survive an uncertain turn-kind
+    # classification; the second classifier is corroboration, not a veto.
+    assert _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={"status": "uncertain", "kind": "instruction"},
+        affect_evidence_margin=0.0711,
+    )
+    assert not _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={"status": "uncertain", "kind": "instruction"},
+        affect_evidence_margin=0.0499,
+    )
     assert _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
@@ -1953,6 +1967,24 @@ def test_current_cognitive_focus_delivery_receipt_is_bounded_and_provenanced():
     assert receipt["source_age_seconds"] == 12.75
     assert "private_focus_text" not in repr(receipt)
     assert "must not be copied" not in repr(receipt)
+
+
+def test_affect_prompt_delivery_receipt_proves_causal_contract_retention():
+    receipt = audit_safe_turn_summary({
+        "type": "affect_self_report_prompt_delivery_receipt",
+        "marker_retained": True,
+        "full_affect_block_retained": True,
+        "causal_contract_retained": True,
+        "causal_status": "not_established",
+        "protected_tail_requested": True,
+        "protected_tail_preserved": True,
+        "private_prompt": "must not be copied",
+    })
+
+    assert receipt["causal_contract_retained"] is True
+    assert receipt["causal_status"] == "not_established"
+    assert receipt["protected_tail_preserved"] is True
+    assert "private_prompt" not in repr(receipt)
 
 
 def test_current_cognitive_focus_routing_fields_are_preserved_without_text():

@@ -669,6 +669,21 @@ def audit_safe_turn_summary(
             "source_age_seconds": age,
         }
 
+    if value.get("type") == "affect_self_report_prompt_delivery_receipt":
+        causal_status = str(value.get("causal_status") or "unavailable")
+        if causal_status not in {"not_established", "established", "unavailable"}:
+            causal_status = "unavailable"
+        return {
+            "type": "affect_self_report_prompt_delivery_receipt",
+            "quality": "present",
+            "marker_retained": bool(value.get("marker_retained")),
+            "full_affect_block_retained": bool(value.get("full_affect_block_retained")),
+            "causal_contract_retained": bool(value.get("causal_contract_retained")),
+            "causal_status": causal_status,
+            "protected_tail_requested": bool(value.get("protected_tail_requested")),
+            "protected_tail_preserved": bool(value.get("protected_tail_preserved")),
+        }
+
     if value.get("type") == "current_observation_availability_receipt":
         availability = str(value.get("availability") or "unavailable")
         if availability not in {
