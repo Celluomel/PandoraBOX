@@ -1094,16 +1094,21 @@ def classify_prompt_source_provenance_intent(
             ]
             affect_positive = normalized[workspace_negative_end:affect_positive_end].mean(axis=0)
             affect_negative = normalized[affect_positive_end:affect_negative_end].mean(axis=0)
-            social_affect_positive = normalized[affect_negative_end:social_affect_positive_end].mean(axis=0)
-            social_affect_negative = normalized[social_affect_positive_end:social_affect_negative_end].mean(axis=0)
+            # Keep each social-intent prototype. The centroid under-scored a
+            # clear greeting with an added style request because unrelated
+            # negative concepts diluted its positive class.
+            social_affect_positive = normalized[
+                affect_negative_end:social_affect_positive_end
+            ]
+            social_affect_negative = normalized[
+                social_affect_positive_end:social_affect_negative_end
+            ]
             positive /= max(float(np.linalg.norm(positive)), 1e-12)
             negative /= max(float(np.linalg.norm(negative)), 1e-12)
             architecture_positive /= max(float(np.linalg.norm(architecture_positive)), 1e-12)
             architecture_negative /= max(float(np.linalg.norm(architecture_negative)), 1e-12)
             affect_positive /= max(float(np.linalg.norm(affect_positive)), 1e-12)
             affect_negative /= max(float(np.linalg.norm(affect_negative)), 1e-12)
-            social_affect_positive /= max(float(np.linalg.norm(social_affect_positive)), 1e-12)
-            social_affect_negative /= max(float(np.linalg.norm(social_affect_negative)), 1e-12)
             # Keep individual examples for this narrow intent. A centroid
             # blended distinct languages and nearby affect questions together;
             # nearest positive/negative semantic examples preserve that boundary.
@@ -1219,8 +1224,12 @@ def classify_prompt_source_provenance_intent(
             affect_status, affect_route = "not_affect_self_integration_intent", False
         else:
             affect_status, affect_route = "affect_self_integration_intent_uncertain", False
-        social_affect_positive_score = float(query @ social_affect_positive)
-        social_affect_negative_score = float(query @ social_affect_negative)
+        social_affect_positive_score = _mean_top_k_similarity(
+            query, social_affect_positive,
+        )
+        social_affect_negative_score = _mean_top_k_similarity(
+            query, social_affect_negative,
+        )
         social_affect_margin = social_affect_positive_score - social_affect_negative_score
         if social_affect_positive_score >= 0.68 and social_affect_margin >= 0.10:
             social_affect_status, social_affect_route = "social_affect_status_intent", True
@@ -1377,19 +1386,17 @@ def classify_prompt_source_provenance_intent(
             social_affect_route = False
             social_affect_status = "not_social_affect_status_intent"
             social_affect_reason_code = "semantic_route_arbitration"
-        # A short "how are you feeling?" question can score as both a social
-        # greeting and an evidence-seeking affect report. Compare the routes'
-        # positive-minus-negative semantic margins so the clearer social intent
-        # keeps its concise response, while an explicit request for modeled
-        # signals/evidence retains the detailed self-report route.
+        # Both routes use the same top-three prototype reducer here. Preserve
+        # a concise social reply for greetings while explicit requests for
+        # modeled signals/evidence retain the detailed self-report route.
         affect_evidence_route, social_affect_route, affect_social_arbitration = (
             _arbitrate_semantic_route_pair(
                 "affect_self_evidence", affect_evidence_route,
                 affect_evidence_margin,
                 "social_affect_status", social_affect_route,
                 social_affect_margin,
-                dominance_margin=0.01,
-                score_basis="route_margin",
+                dominance_margin=0.03,
+                score_basis="mean_top_3_positive_similarity_margin",
             )
         )
         if affect_social_arbitration:

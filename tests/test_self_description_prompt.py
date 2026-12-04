@@ -659,6 +659,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Comment vas-tu aujourd'hui ?",
             embedder=FakeEmbedder([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.98, 0.02]),
         )
+        social_status_with_style = classify_prompt_source_provenance_intent(
+            "How are you doing today? Give a short social reply without reporting measurements.",
+            embedder=FakeEmbedder([0.0] * 8 + [0.98, 0.02]),
+        )
         affect_detail_not_social = classify_prompt_source_provenance_intent(
             "What emotions are active in you right now?",
             embedder=FakeEmbedder([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.02, 0.98, 0.0, 0.0]),
@@ -797,6 +801,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
         self.assertTrue(social_status["social_affect_status_route"])
         self.assertTrue(social_status_french["social_affect_status_route"])
+        self.assertTrue(social_status_with_style["social_affect_status_route"])
         self.assertEqual(social_status["social_affect_status"], "social_affect_status_intent")
         self.assertFalse(affect_detail_not_social["social_affect_status_route"])
         self.assertFalse(camera_usage_not_social["social_affect_status_route"])

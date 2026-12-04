@@ -5789,6 +5789,7 @@ class PersonaBridge:
             or _cognitive_trace_query
             or _runtime_execution_query
             or _cognitive_audit_status_query
+            or _prompt_source_provenance_query
             or _factual_plan_query
             or _software_architecture_query
             or (_internal_cognitive_query and not _architecture_query)
@@ -7079,6 +7080,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     workspace_state_report=bool(
                         _global_workspace_state_query and _deterministic_response
                     ),
+                    affect_status_report=bool(
+                        _deterministic_affect_report and _deterministic_response
+                    ),
                 ),
                 *(("research_unavailable_response",) if (
                     _research_abstention_selected
@@ -7804,6 +7808,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     ),
                                     workspace_state_report=bool(
                                         _global_workspace_state_query and _deterministic_response
+                                    ),
+                                    affect_status_report=bool(
+                                        _deterministic_affect_report and _deterministic_response
                                     ),
                                 ) + (
                                     ("research_unavailable_response",)
