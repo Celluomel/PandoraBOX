@@ -1185,6 +1185,21 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             debug_introspection=True, self_integration_query=True,
         ), "none")
 
+    def test_generic_feeling_checkins_are_separated_from_evidence_requests_multilingually(self):
+        from cognition import self_description as sd
+
+        checkins = (
+            "How do you feel right now?",
+            "Comment te sens-tu en ce moment ?",
+            "Wie fühlst du dich gerade?",
+            "¿Cómo te sientes en este momento?",
+            "Como você se sente agora?",
+        )
+        for checkin in checkins:
+            with self.subTest(checkin=checkin):
+                self.assertIn(checkin, sd._AFFECT_SELF_EVIDENCE_NEGATIVE)
+                self.assertIn(checkin, sd._SOCIAL_AFFECT_STATUS_POSITIVE)
+
     def test_social_checkin_uses_compact_open_ended_live_channels_without_duplicate_advisory(self):
         context = affect_social_checkin_context(
             {"curiosity": 0.81, "relief": 0.62, "newly_learned_dimension": 0.44},
