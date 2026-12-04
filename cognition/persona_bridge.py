@@ -4340,6 +4340,17 @@ class PersonaBridge:
                         "separate them from interpretation; the already delivered answer was not changed."
                     )
                 elif (
+                    affect_evidence_review
+                    and review.get("causal_claim_assessment") in {"unsupported", "unassessed"}
+                ):
+                    note = (
+                        "A post-response affect review flagged an unsupported or unassessed causal claim "
+                        "in the prior self-report. The measured affect dimensions may be supported while "
+                        "their cause remains unknown. On a follow-up, separate the recorded state from "
+                        "its interpretation and attribute a cause only if the originating receipt records "
+                        "a causal link; this review is advisory and the delivered answer was not changed."
+                    )
+                elif (
                     review.get("relevant") is False
                     or review.get("contract_compliant") is False
                 ):

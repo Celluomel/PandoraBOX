@@ -546,6 +546,33 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             ],
         )
 
+    def test_supported_affect_channels_with_unsupported_cause_create_followup_advisory(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "mixed",
+            "evidence_support": "supported",
+            "causal_claim_assessment": "unsupported",
+            "contract_compliant": True,
+            "material_issues": ["No recorded causal edge supports the explanation."],
+            "repair": "The signal is present; its cause is not recorded.",
+        })
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-affect-causal-only"
+
+        result = bridge.run_deferred_semantic_validation(
+            "How are you?", "My modeled relief comes from our conversation.", "fred",
+            turn_id="turn-affect-causal-only", reflection_epoch=3,
+            evidence_context=json.dumps({
+                "channel_values": {"relief": 0.7},
+                "causal_attribution": {"status": "not_established", "causal_edges": []},
+            }),
+            evidence_scope="affect_self_report",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertIn("cause remains unknown", bridge._reflection_results["fred"][1])
+        self.assertIn("advisory", bridge._reflection_results["fred"][1])
+
     def test_affect_review_preserves_complete_evidence_over_legacy_limit(self):
         manager = _ReviewManager({
             "relevant": True,
