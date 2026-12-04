@@ -15,6 +15,7 @@ from cognition.self_description import (
     affect_self_report_context,
     affect_self_report_review_evidence,
     affect_social_checkin_context,
+    affect_social_checkin_answer_contract,
     affect_social_checkin_projection,
     affect_social_checkin_receipt,
     is_architecture_query,
@@ -1245,6 +1246,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(receipt["slow_mood"], {"valence": 0.12, "arousal": 0.34})
         self.assertNotIn("private", repr(projection).casefold())
         self.assertNotIn("private", repr(receipt).casefold())
+
+    def test_social_checkin_has_a_final_non_narrative_prompt_contract(self):
+        contract = affect_social_checkin_answer_contract()
+        self.assertIn("FINAL AFFECTIVE CHECK-IN CONTRACT", contract)
+        self.assertIn("compact current affect snapshot", contract)
+        self.assertIn("configured response language", contract)
+        self.assertIn("do not turn the values into an event story", contract)
+        self.assertIn("Do not repeat a sentence or paragraph", contract)
 
     def test_affect_self_integration_context_requests_grounded_multidimensional_synthesis(self):
         context = affect_self_report_context(

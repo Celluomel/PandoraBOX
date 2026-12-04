@@ -2796,6 +2796,18 @@ def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None)
     }
 
 
+def affect_social_checkin_answer_contract() -> str:
+    """Keep the current-state check-in authoritative after prompt budgeting."""
+    return (
+        "FINAL AFFECTIVE CHECK-IN CONTRACT\n"
+        "Answer the user's present-state question using only the compact current affect snapshot. "
+        "Describe the modeled dimensions that are actually present, in the configured response "
+        "language. Keep it natural and brief; do not turn the values into an event story, "
+        "explanation, motive, or claim about the user. If the snapshot has no usable dimensions, "
+        "say that the modeled state is unavailable. Do not repeat a sentence or paragraph."
+    )
+
+
 def affect_advisory_context(description: str = "") -> str:
     """Render modeled affect as bounded tone guidance, not autobiographical evidence."""
     qualitative = " ".join(str(description or "").split())[:320]

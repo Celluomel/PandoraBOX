@@ -8293,6 +8293,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "FINAL ARCHITECTURE EVIDENCE CONTRACT: distinguish implemented facts "
                             "from inference; do not claim universal module access or collapse sources."
                         )
+                if (
+                    _social_affect_status_query
+                    and not _affect_self_evidence_query
+                    and not _affect_self_integration_query
+                ):
+                    from cognition.self_description import affect_social_checkin_answer_contract
+                    _protected_prompt_sections.append(
+                        affect_social_checkin_answer_contract()
+                    )
                 if _affect_self_integration_query or _affect_self_evidence_query:
                     from cognition.self_description import (
                         AFFECT_SELF_REPORT_PROMPT_MARKER,
