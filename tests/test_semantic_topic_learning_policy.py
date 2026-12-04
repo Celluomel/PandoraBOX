@@ -2,6 +2,7 @@ import ast
 from types import SimpleNamespace
 import json
 import hashlib
+from concurrent.futures import Future
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -542,6 +543,42 @@ def test_deferred_semantic_turn_exhaustion_is_reported_and_worker_continues():
         "learning_status": "deferred_retry_exhausted",
         "retry_exhausted": True,
     }]
+    assert extractor._queue.unfinished_tasks == 0
+
+
+def test_deferred_semantic_retry_preserves_user_provenance():
+    class ImmediateTimer:
+        def __init__(self, _delay, callback):
+            self.callback = callback
+            self.daemon = False
+
+        def start(self):
+            self.callback()
+
+    extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=None)
+    extractor._extract = Mock(side_effect=[
+        {"status": "deferred", "learning_status": "provider_busy"},
+        {"status": "completed", "learning_status": "accepted_topic_turn"},
+    ])
+    completion = Future()
+    item = (
+        "Explain the current project goal.", "The goal is the cognitive audit.",
+        None, None, "user_topic", "deferred-user-turn", None, "topic", False,
+        0, completion, False, False, "fred",
+    )
+    extractor._queue.put(item)
+    extractor._worker_running = True
+
+    with patch("cognition.semantic_extractor._MAX_DEFERRED_RETRIES", 1), \
+         patch("cognition.semantic_extractor.threading.Timer", ImmediateTimer):
+        extractor._drain_queue()
+
+    assert extractor._extract.call_count == 2
+    assert extractor._extract.call_args_list[1].kwargs["user_id"] == "fred"
+    assert extractor._extract.call_args_list[1].args[5] == "deferred-user-turn"
+    assert completion.result(timeout=0) == {
+        "status": "completed", "learning_status": "accepted_topic_turn",
+    }
     assert extractor._queue.unfinished_tasks == 0
 
 

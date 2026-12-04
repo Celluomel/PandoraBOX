@@ -239,6 +239,7 @@ class SemanticExtractor:
                             item[10] if len(item) > 10 else None,
                             item[11] if len(item) > 11 else False,
                             item[12] if len(item) > 12 else False,
+                            item[13] if len(item) > 13 else "",
                         ))
                         continue
                     receipt.update({
