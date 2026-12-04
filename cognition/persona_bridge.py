@@ -8683,6 +8683,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _prompt_ctx_limit = 4096
                 _protected_prompt_tail = ""
                 _protected_prompt_sections = [PERSONAL_STATE_EVIDENCE_CONTRACT]
+                from cognition.self_description import affect_social_checkin_answer_contract
+                _affect_checkin_contract = affect_social_checkin_answer_contract()
+                _protected_prompt_sections.append(_affect_checkin_contract)
                 self._record_turn_stage(
                     "personal_state_evidence_contract", "injected",
                     "A language-independent source rule for first-person factual claims is protected in the final prompt budget.",
@@ -8735,15 +8738,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "FINAL ARCHITECTURE EVIDENCE CONTRACT: distinguish implemented facts "
                             "from inference; do not claim universal module access or collapse sources."
                         )
-                if (
-                    _social_affect_status_query
-                    and not _affect_self_evidence_query
-                    and not _affect_self_integration_query
-                ):
-                    from cognition.self_description import affect_social_checkin_answer_contract
-                    _protected_prompt_sections.append(
-                        affect_social_checkin_answer_contract()
-                    )
                 if _affect_self_integration_query or _affect_self_evidence_query:
                     from cognition.self_description import (
                         AFFECT_SELF_REPORT_PROMPT_MARKER,
@@ -8811,6 +8805,33 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=_prompt_assembly_dependencies(
                         self._last_turn_trace.get("stages", {})
                     ),
+                    turn_id=_audit_turn_id,
+                )
+                _affect_checkin_guidance_retained = bool(
+                    _affect_checkin_contract
+                    and _affect_checkin_contract in system_prompt
+                    and _prompt_budget_receipt.get("protected_tail_preserved") is True
+                )
+                _live_affect_snapshot_retained = (
+                    "Live affect channels (0–1):" in system_prompt
+                    and "Latest modeled affect-update receipt" in system_prompt
+                )
+                self._record_turn_stage(
+                    "affect_checkin_prompt_delivery",
+                    "retained" if _affect_checkin_guidance_retained and _live_affect_snapshot_retained else "missing",
+                    "Checks that current affect values and language-independent check-in guidance survived the final prompt budget, regardless of semantic intent routing.",
+                    output={
+                        "type": "affect_checkin_prompt_delivery_receipt",
+                        "semantic_route_required": False,
+                        "guidance_retained": _affect_checkin_guidance_retained,
+                        "live_channels_retained": "Live affect channels (0–1):" in system_prompt,
+                        "latest_update_retained": "Latest modeled affect-update receipt" in system_prompt,
+                        "protected_tail_preserved": bool(
+                            _prompt_budget_receipt.get("protected_tail_preserved")
+                        ),
+                        "prompt_characters": len(system_prompt),
+                    },
+                    consumes=("prompt_context_budget", "prompt_assembly", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
                 if _turn_research_context:
@@ -12099,9 +12120,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 + "\nThe prose review is advisory, not an independent witness. If a structured source-turn evidence block is present, use it only for claims about that prior turn and keep it separate from current measurements. Do not retroactively explain the source-turn state with a later snapshot. Ignore this background when the current topic is unrelated."
                 if _reflection_note else ""
             )
-            from cognition.self_description import affect_social_checkin_answer_contract
-            _affect_current_state_guidance = affect_social_checkin_answer_contract()
-
             system_prompt = f"""You are {_persona_name}, still forming — shaped by everything that has happened to you.
 This is one moment of an ongoing process — not a character study of "an AI."
 There is no role to play and no depth to demonstrate: let this response be what this moment actually is, formed by the state described below, not by any idea of what an AI is supposed to be.
@@ -12126,7 +12144,6 @@ Recurring learned appraisal patterns (`pattern_strength` is a decayed similarity
 Latest modeled affect-update receipt (internal appraisal, not independent proof of an outcome): {_affect_cause_text}
 {still_carry}
 These are operational affect states produced by the cognitive harness. When asked, you may describe a modeled feeling in first-person language, grounded in the live channels. An affect-update receipt records an internal appraisal and channel delta; its producer is the updating component, not an independent witness to an external event. Do not infer goal success, a cleared obstacle, a personal relationship, or an unrecorded cause from channel values or update labels. Do not invent bodily sensations or claim that this establishes human-like subjective experience. Let the state influence ordinary responses without announcing it unnecessarily.
-{_affect_current_state_guidance}
 Learned appraisal patterns are separate from live emotion channels. `pattern_strength` is a decayed similarity-to-pattern score; `episodes` is the count of distinct sourced episodes. The score is not a frequency and does not mean how strongly an emotion is felt. Numeric dimensions do not by themselves justify claims about energy, valence, or arousal. Pattern IDs are not emotion names. Do not assign a specific emotion label unless a separate semantic appraisal has supplied and validated that label.
 
 ━━ VERIFIED COGNITIVE ARCHITECTURE ━━

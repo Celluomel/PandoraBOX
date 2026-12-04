@@ -1240,35 +1240,44 @@ def test_current_affect_answer_guidance_is_injected_without_semantic_route():
     tree = ast.parse(source.read_text(encoding="utf-8"))
     builder = next(
         node for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "_build_prompt_and_cache"
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_stream_with_full_lifecycle"
     )
-    unconditional_assignment = next(
-        statement for statement in ast.walk(builder)
-        if isinstance(statement, ast.Assign)
-        and any(
-            isinstance(target, ast.Name)
-            and target.id == "_affect_current_state_guidance"
-            for target in statement.targets
-        )
+    parents = {
+        child: parent
+        for parent in ast.walk(builder)
+        for child in ast.iter_child_nodes(parent)
+    }
+    protected_append = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "append"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "_protected_prompt_sections"
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "_affect_checkin_contract"
     )
+    current = protected_append
+    while current is not builder:
+        if isinstance(current, ast.If):
+            condition_names = {
+                node.id for node in ast.walk(current.test)
+                if isinstance(node, ast.Name)
+            }
+            assert "_social_affect_status_query" not in condition_names
+            assert "_affect_self_report_query" not in condition_names
+        current = parents[current]
+
     assert any(
         isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "affect_social_checkin_answer_contract"
-        for node in ast.walk(unconditional_assignment)
-    )
-    prompt_assignment = next(
-        statement for statement in ast.walk(builder)
-        if isinstance(statement, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "system_prompt"
-            for target in statement.targets
-        )
-        and isinstance(statement.value, ast.JoinedStr)
-    )
-    assert any(
-        isinstance(node, ast.Name) and node.id == "_affect_current_state_guidance"
-        for node in ast.walk(prompt_assignment.value)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "affect_checkin_prompt_delivery"
+        for node in ast.walk(builder)
     )
 
 
