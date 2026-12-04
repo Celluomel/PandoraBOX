@@ -1699,7 +1699,11 @@ def affect_report_mode(
     if debug_introspection or is_structured_affect_status_query(user_input):
         return "detailed"
     if semantic_evidence_query:
-        return "grounded"
+        # A question routed to recorded affect evidence has a closed-world
+        # answer surface. Project the live snapshot and causal-edge status
+        # directly; the generative social path remains available for ordinary
+        # check-ins and richer self-integration questions.
+        return "detailed"
     # Social status questions need a natural-language synthesis grounded in
     # the complete affect snapshot. A fixed valence/arousal greeting hides the
     # learned channels and appraisal context, so do not project it directly.

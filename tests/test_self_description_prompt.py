@@ -1076,7 +1076,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(affect_report_mode(
             "Describe your affective signals and their sources.",
             semantic_evidence_query=True,
-        ), "grounded")
+        ), "detailed")
         self.assertEqual(affect_report_mode(
             "What emotions are active in you now?",
             semantic_evidence_query=True,
