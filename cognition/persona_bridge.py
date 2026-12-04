@@ -1070,6 +1070,7 @@ def _semantic_turn_kind_for_route(
     *,
     explicit_memory_recall: bool,
     deterministic_affect_report: bool,
+    social_affect_status_query: bool = False,
     closed_world_report: bool,
     current_cognitive_focus_query: bool = False,
     affect_self_integration_query: bool = False,
@@ -1089,7 +1090,7 @@ def _semantic_turn_kind_for_route(
         return "instruction"
     if affect_self_integration_query or affect_self_evidence_query:
         return "self_report"
-    if deterministic_affect_report:
+    if deterministic_affect_report or social_affect_status_query:
         return "social"
     if closed_world_report:
         return "other"
@@ -10180,6 +10181,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _semantic_turn_kind_for_route(
                         explicit_memory_recall=_explicit_memory_recall,
                         deterministic_affect_report=_deterministic_affect_report,
+                        social_affect_status_query=_social_affect_status_query,
                         closed_world_report=_closed_world_cognitive_report_query,
                         current_cognitive_focus_query=_current_cognitive_focus_query,
                         affect_self_integration_query=_affect_self_integration_query,

@@ -879,6 +879,55 @@ def test_current_focus_route_skips_reclassifying_non_topic_turn_after_response()
     assert receipt["turn_kind"] == "other"
 
 
+def test_semantic_social_affect_route_skips_reclassifying_checkin_after_response():
+    turn_kind = _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        social_affect_status_query=True,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+    )
+    assert turn_kind == "social"
+
+    llm_fn = Mock(side_effect=AssertionError("semantic route already classified a social check-in"))
+    extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=llm_fn)
+    receipt = extractor._extract(
+        "Et en français, comment vas-tu aujourd'hui ?",
+        "Mon état modélisé est positif.",
+        None,
+        Mock(),
+        "user_topic",
+        "social-affect-checkin-turn",
+        None,
+        turn_kind,
+    )
+
+    llm_fn.assert_not_called()
+    assert receipt["classification_source"] == "upstream_turn_contract"
+    assert receipt["learning_status"] == "skipped_non_topic_turn"
+    assert receipt["turn_kind"] == "social"
+
+
+def test_social_affect_route_is_forwarded_to_post_turn_semantic_classification():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_semantic_turn_kind_for_route"
+    ]
+    keyword = next(
+        (item for call in calls for item in call.keywords
+         if item.arg == "social_affect_status_query"),
+        None,
+    )
+
+    assert keyword is not None
+    assert isinstance(keyword.value, ast.Name)
+    assert keyword.value.id == "_social_affect_status_query"
+
+
 def test_current_focus_route_is_forwarded_to_post_turn_semantic_classification():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
