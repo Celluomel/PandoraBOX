@@ -414,6 +414,27 @@ class CognitiveLogRegressionTests(unittest.TestCase):
         self.assertNotIn("private_query", str(summary))
         self.assertNotIn("do not expose", str(summary))
 
+    def test_planner_answer_receipt_preserves_report_kind_and_execution_provenance(self):
+        summary = audit_safe_turn_summary({
+            "type": "planner_factual_answer_receipt",
+            "report_kind": "goal_execution_outcome",
+            "operation": "memory_recall",
+            "execution_id": "act_db103ab2635a4850a9ea06626e15b49d",
+            "effect_measured": False,
+            "response_sha256": "a" * 64,
+            "snapshot_sha256": "b" * 64,
+            "private_response_text": "must not be exposed",
+        })
+
+        self.assertEqual(summary["report_kind"], "goal_execution_outcome")
+        self.assertEqual(summary["operation"], "memory_recall")
+        self.assertEqual(
+            summary["execution_id"], "act_db103ab2635a4850a9ea06626e15b49d"
+        )
+        self.assertFalse(summary["effect_measured"])
+        self.assertNotIn("private_response_text", str(summary))
+        self.assertNotIn("must not be exposed", str(summary))
+
     def test_legacy_text_evaluation_cannot_promote_a_goal_without_structured_topic(self):
         class _Dal:
             def get_thoughts(self, **kwargs):

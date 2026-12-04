@@ -433,6 +433,20 @@ def _arbitrate_factual_plan_routes(
     return selected, suppressed
 
 
+def _factual_plan_route_requested(
+    *,
+    active_goal_plan_state: bool,
+    active_goal_execution_report: bool,
+    architecture_progress_interpretation: bool,
+) -> bool:
+    """Use already-resolved route evidence; do not reclassify the user text lexically."""
+    return bool(
+        active_goal_plan_state
+        or active_goal_execution_report
+        or architecture_progress_interpretation
+    )
+
+
 def _body_observation_gate_applies(availability: str, intent: dict[str, Any]) -> bool:
     """Require source-backed abstention only for a clear observation-dependent turn."""
     return bool(
@@ -5239,16 +5253,15 @@ class PersonaBridge:
             _factual_plan_query = (
                 not _explicit_memory_recall
                 and not _explicit_named_profile_query
-                and (
-                    LongHorizonPlanner.is_goal_plan_query(effective_input)
-                    or _active_goal_plan_state_query
-                    or _active_goal_execution_report_query
-                    or (
+                and _factual_plan_route_requested(
+                    active_goal_plan_state=_active_goal_plan_state_query,
+                    active_goal_execution_report=_active_goal_execution_report_query,
+                    architecture_progress_interpretation=(
                         _architecture_context_query
                         and LongHorizonPlanner.is_plan_progress_interpretation_query(
                             effective_input
                         )
-                    )
+                    ),
                 )
             )
             _selected_semantic_routes, _preempted_semantic_routes = (
@@ -7601,6 +7614,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         self._record_turn_stage(
                             "planner_factual_answer", "rendered",
                             output={
+                                "type": "planner_factual_answer_receipt",
                                 "response_sha256": hashlib.sha256(
                                     str(_goal_report).encode("utf-8", errors="replace")
                                 ).hexdigest(),
@@ -10373,6 +10387,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         turn_id=audit_turn_id,
                         source_receipts=_prompt_source_receipts,
                         include_workspace_uncertainties=include_workspace_uncertainties,
+                        semantic_self_report=_factual_plan_query,
                     )
                     _workspace_budget_receipt = {}
                     _workspace_context_receipt = {}

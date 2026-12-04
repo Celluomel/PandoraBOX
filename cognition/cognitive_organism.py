@@ -1022,6 +1022,7 @@ class CognitiveOrganism:
         turn_id: Optional[str] = None,
         source_receipts: Optional[list[dict[str, Any]]] = None,
         include_workspace_uncertainties: bool = True,
+        semantic_self_report: bool = False,
     ) -> str:
         """
         Assemble the cognitive context block to prepend to the system prompt.
@@ -1481,11 +1482,7 @@ class CognitiveOrganism:
             lhp  = getattr(loop, '_long_horizon_planner', None) if loop else None
             if lhp is None and loop is not None:
                 from cognition.long_horizon_planner import LongHorizonPlanner
-                from cognition.self_description import is_architecture_query
-                if (
-                    LongHorizonPlanner.is_self_report_query(user_input)
-                    or is_architecture_query(user_input)
-                ):
+                if semantic_self_report:
                     lhp = LongHorizonPlanner(self, self.ai_system)
                     loop._long_horizon_planner = lhp
                     logger.info(
@@ -1493,7 +1490,10 @@ class CognitiveOrganism:
                         "on demand for factual self-report"
                     )
             if lhp and hasattr(lhp, 'prompt_fragment_for'):
-                lhp_frag = lhp.prompt_fragment_for(user_input)
+                lhp_frag = lhp.prompt_fragment_for(
+                    user_input,
+                    allow_semantic_self_report=semantic_self_report,
+                )
                 if lhp_frag:
                     budget.add("factual_telemetry", "long_horizon_plan", lhp_frag)
         except Exception as exc:

@@ -1464,7 +1464,9 @@ class LongHorizonPlanner:
             return True
         return False
 
-    def prompt_fragment_for(self, user_input: str) -> str:
+    def prompt_fragment_for(
+        self, user_input: str, *, allow_semantic_self_report: bool = False,
+    ) -> str:
         """Return strict plan telemetry for self-reports and architecture queries.
 
         Aspiration steps currently have no autonomous executor route. Injecting
@@ -1483,6 +1485,9 @@ class LongHorizonPlanner:
                 return ""
         except Exception:
             logger.debug("Memory recall intent check unavailable", exc_info=True)
+        if allow_semantic_self_report:
+            self._self_report_grounding_until = time.time() + 300.0
+            return self.factual_self_report_fragment(user_input)
         if self.should_ground_self_report(user_input):
             return self.factual_self_report_fragment(user_input)
         # Architecture and harness questions are also about Lumina's own

@@ -2094,6 +2094,25 @@ class IntentionPlanningTests(unittest.TestCase):
         self.assertIn("progress 2/4", fragment)
         self.assertGreater(planner._self_report_grounding_until, 0.0)
 
+    def test_semantically_routed_self_report_injects_planner_context_without_text_match(self):
+        planner = LongHorizonPlanner.__new__(LongHorizonPlanner)
+        planner._self_report_grounding_until = 0.0
+        planner.factual_self_report_fragment = lambda _text: (
+            "[Cognitive telemetry - factual self-report] semantic route"
+        )
+
+        with patch(
+            "cognition.memory_retrieval.is_explicit_memory_recall_query",
+            return_value=False,
+        ):
+            fragment = planner.prompt_fragment_for(
+                "ما آخر حالة مسجلة؟",
+                allow_semantic_self_report=True,
+            )
+
+        self.assertIn("semantic route", fragment)
+        self.assertGreater(planner._self_report_grounding_until, 0.0)
+
     def test_historical_recall_does_not_inject_current_planner_state(self):
         planner = LongHorizonPlanner.__new__(LongHorizonPlanner)
         planner._self_report_grounding_until = 0.0

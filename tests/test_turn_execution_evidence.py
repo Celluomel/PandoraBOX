@@ -36,6 +36,7 @@ from cognition.persona_bridge import (
     _current_focus_progress_response,
     _select_planner_or_focus_progress_answer,
     _arbitrate_factual_plan_routes,
+    _factual_plan_route_requested,
     _current_focus_unavailable_response,
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
@@ -192,6 +193,24 @@ def test_factual_plan_route_suppresses_competing_focus_and_affect_routes():
     assert selected["current_focus_progress_evidence_query"] is False
     assert selected["current_cognitive_focus_query"] is False
     assert selected["unrelated_route"] is True
+
+
+def test_factual_plan_turn_activation_uses_resolved_routes_not_text_patterns():
+    assert not _factual_plan_route_requested(
+        active_goal_plan_state=False,
+        active_goal_execution_report=False,
+        architecture_progress_interpretation=False,
+    )
+    assert _factual_plan_route_requested(
+        active_goal_plan_state=True,
+        active_goal_execution_report=False,
+        architecture_progress_interpretation=False,
+    )
+    assert _factual_plan_route_requested(
+        active_goal_plan_state=False,
+        active_goal_execution_report=True,
+        architecture_progress_interpretation=False,
+    )
 
 
 def test_route_arbitration_preserves_state_routes_without_plan_report():

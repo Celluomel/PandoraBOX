@@ -1322,6 +1322,30 @@ def audit_safe_turn_summary(
             receipt["routes_sha256"] = digest
         return receipt
 
+    if value.get("type") == "planner_factual_answer_receipt":
+        report_kind = str(value.get("report_kind") or "unknown")
+        if report_kind not in {"goal_execution_outcome", "active_goal_plan_state"}:
+            report_kind = "unknown"
+        receipt: dict[str, Any] = {
+            "type": "planner_factual_answer_receipt",
+            "quality": "present",
+            "report_kind": report_kind,
+        }
+        operation = str(value.get("operation") or "")
+        if re.fullmatch(r"[a-z][a-z0-9_]{0,79}", operation):
+            receipt["operation"] = operation
+        execution_id = str(value.get("execution_id") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", execution_id):
+            receipt["execution_id"] = execution_id
+        effect_measured = value.get("effect_measured")
+        if isinstance(effect_measured, bool):
+            receipt["effect_measured"] = effect_measured
+        for key in ("response_sha256", "snapshot_sha256"):
+            digest = str(value.get(key) or "")
+            if re.fullmatch(r"[a-f0-9]{64}", digest):
+                receipt[key] = digest
+        return receipt
+
     if value.get("type") == "conversation_history_write_receipt":
         receipt = {
             "type": "conversation_history_write_receipt",
