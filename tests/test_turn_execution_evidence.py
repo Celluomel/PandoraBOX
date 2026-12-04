@@ -34,6 +34,7 @@ from cognition.persona_bridge import (
     _verified_current_focus_progress_status,
     _current_focus_response,
     _current_focus_progress_response,
+    _select_planner_or_focus_progress_answer,
     _current_focus_unavailable_response,
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
@@ -147,6 +148,29 @@ def test_current_focus_progress_response_distinguishes_action_execution_from_goa
     assert "Progress is unverified" in answer
     assert "action execution only" in answer
     assert "effect on the goal" in answer
+
+
+def test_source_backed_planner_answer_preempts_ambiguous_focus_progress_answer():
+    selected, source = _select_planner_or_focus_progress_answer(
+        "Latest plan outcome: operation X; effect not measured.",
+        "My current focus is Y. Progress is unverified.",
+    )
+
+    assert selected == "Latest plan outcome: operation X; effect not measured."
+    assert source == "planner_factual_answer"
+
+
+def test_focus_progress_answer_is_used_when_no_planner_report_was_rendered():
+    selected, source = _select_planner_or_focus_progress_answer(
+        "", "My current focus is Y. Progress is unverified.",
+    )
+
+    assert selected == "My current focus is Y. Progress is unverified."
+    assert source == "current_focus_progress_answer"
+
+
+def test_deterministic_answer_selection_handles_both_sources_unavailable():
+    assert _select_planner_or_focus_progress_answer(None, "   ") == ("", "none")
 
 
 def test_focus_progress_is_verified_only_by_linked_terminal_outcome_receipt():

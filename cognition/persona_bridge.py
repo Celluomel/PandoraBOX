@@ -398,6 +398,20 @@ def _current_focus_progress_response(
     return f"{focus_line}{provenance} {progress}"
 
 
+def _select_planner_or_focus_progress_answer(
+    planner_answer: Any,
+    focus_progress_answer: Any,
+) -> tuple[str, str]:
+    """Keep a source-backed plan report authoritative over an ambiguous focus route."""
+    planner_text = str(planner_answer or "").strip()
+    if planner_text:
+        return planner_text, "planner_factual_answer"
+    focus_text = str(focus_progress_answer or "").strip()
+    if focus_text:
+        return focus_text, "current_focus_progress_answer"
+    return "", "none"
+
+
 def _body_observation_gate_applies(availability: str, intent: dict[str, Any]) -> bool:
     """Require source-backed abstention only for a clear observation-dependent turn."""
     return bool(
@@ -5627,6 +5641,7 @@ class PersonaBridge:
         # Initialize before routing: the eligibility check below must not read
         # this local before its later deterministic-answer selection block.
         _deterministic_response = ""
+        _planner_factual_response = ""
         _conversation_recall_delegated = False
         try:
             from cognition.goal_means_reasoning import goal_means_scope_skip_status
@@ -7468,6 +7483,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         allow_semantic_active_plan_report=_active_goal_plan_state_query,
                     )
                     if _goal_report:
+                        _planner_factual_response = str(_goal_report)
                         _deterministic_response = _goal_report
                         _snapshot_sha256 = (
                             hashlib.sha256(_snapshot_bytes).hexdigest()
@@ -7726,7 +7742,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                 except Exception:
                     _progress_response_language = "en"
-                _deterministic_response = _current_focus_progress_response(
+                _focus_progress_answer = _current_focus_progress_response(
                     _current_focus_subject if _focus_source_verified else "",
                     source_kind=_current_focus_source_kind,
                     source_origin=_current_focus_source_origin,
@@ -7736,26 +7752,46 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     evidence_status=_mte_evidence_status,
                     response_language=_progress_response_language,
                 )
+                _deterministic_response, _selected_answer_source = (
+                    _select_planner_or_focus_progress_answer(
+                        _planner_factual_response,
+                        _focus_progress_answer,
+                    )
+                )
+                _planner_answer_selected = (
+                    _selected_answer_source == "planner_factual_answer"
+                )
                 self._record_turn_stage(
-                    "current_focus_progress_answer", "rendered_from_linked_evidence",
+                    "current_focus_progress_answer",
+                    "not_selected_planner_factual_answer_preserved"
+                    if _planner_answer_selected
+                    else "rendered_from_linked_evidence",
+                    "The plan outcome report remains the selected answer; focus progress evidence is retained without replacing it."
+                    if _planner_answer_selected else
                     "Rendered focus and outcome status from attributed focus and MTE evidence; no unsupported progress claim is generated.",
                     output={
+                        "selected_answer_source": _selected_answer_source,
                         "source_verified": _focus_source_verified,
                         "progress_status": _progress_status,
                         "assessment_status": _assessment_status,
                         "goal_outcome_status": _mte_outcome_status,
                         "evidence_status": _mte_evidence_status,
                     },
-                    consumes=("current_cognitive_focus_context", "current_focus_progress_evidence_context"),
+                    consumes=(
+                        "current_cognitive_focus_context",
+                        "current_focus_progress_evidence_context",
+                        *(("planner_factual_answer",) if _planner_answer_selected else ()),
+                    ),
                     turn_id=_audit_turn_id,
                 )
-                self._record_turn_stage(
-                    "deterministic_reasoning", "selected_direct",
-                    "Rendered the compound focus/progress report from linked cognitive evidence.",
-                    output={"type": "current_focus_progress_answer_receipt"},
-                    consumes=("current_focus_progress_answer",),
-                    turn_id=_audit_turn_id,
-                )
+                if not _planner_answer_selected:
+                    self._record_turn_stage(
+                        "deterministic_reasoning", "selected_direct",
+                        "Rendered the focus/progress report from linked cognitive evidence.",
+                        output={"type": "current_focus_progress_answer_receipt"},
+                        consumes=("current_focus_progress_answer",),
+                        turn_id=_audit_turn_id,
+                    )
             elif (
                 _current_focus_projection_eligible(
                     current_focus_query=_current_cognitive_focus_query,
