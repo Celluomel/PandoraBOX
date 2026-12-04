@@ -179,3 +179,107 @@ def test_lmstudio_final_answer_recovery_disables_reasoning_by_default():
 
     assert answer == "recovered answer"
     assert provider._generate_messages.call_args.kwargs["reasoning_format"] == "none"
+
+
+def test_native_interactive_chat_disables_reasoning_and_preserves_chat_roles():
+    class Response:
+        status_code = 200
+
+        def __init__(self):
+            self.closed = False
+
+        def json(self):
+            return {"output": [{"type": "message", "content": "Recovered answer"}]}
+
+        def close(self):
+            self.closed = True
+
+    response = Response()
+    provider = LMStudioProvider(model="gemma", base_url="http://localhost:1234/v1")
+    with patch("managers.llm_manager.requests.post", return_value=response) as post:
+        answer = provider._generate_messages(
+            [
+                {"role": "system", "content": "System rules"},
+                {"role": "user", "content": "Earlier question"},
+                {"role": "assistant", "content": "Earlier answer"},
+                {"role": "user", "content": "Current question"},
+            ],
+            reasoning_format="none",
+            temperature=0.2,
+            max_tokens=123,
+        )
+
+    assert answer == "Recovered answer"
+    assert response.closed is True
+    assert post.call_args.args[0] == "http://localhost:1234/api/v1/chat"
+    payload = post.call_args.kwargs["json"]
+    assert payload["reasoning"] == "off"
+    assert payload["system_prompt"] == "System rules"
+    assert payload["input"] == (
+        "USER:\nEarlier question\n\nASSISTANT:\nEarlier answer"
+        "\n\nUSER:\nCurrent question"
+    )
+    assert payload["max_output_tokens"] == 123
+
+
+def test_native_interactive_stream_emits_message_deltas_not_reasoning_or_duplicate_end():
+    class Response:
+        status_code = 200
+
+        def __init__(self):
+            self.closed = False
+
+        def iter_lines(self, chunk_size=512):
+            assert chunk_size == 1
+            yield b'event: reasoning.delta'
+            yield b'data: {"type":"reasoning.delta","content":"private thought"}'
+            yield b''
+            yield b'event: message.delta'
+            yield b'data: {"type":"message.delta","content":"Hello"}'
+            yield b''
+            yield b'event: chat.end'
+            yield b'data: {"type":"chat.end","result":{"output":[{"type":"message","content":"Hello"}]}}'
+            yield b''
+
+        def close(self):
+            self.closed = True
+
+    response = Response()
+    provider = LMStudioProvider(model="gemma", base_url="http://localhost:1234/v1")
+    with patch("managers.llm_manager.requests.post", return_value=response) as post:
+        result = list(provider._generate_messages_stream(
+            [{"role": "user", "content": "Say hello"}],
+            reasoning_format="none",
+            audit_turn_id="turn-native-test",
+        ))
+
+    assert result == ["Hello", {"type": "finish", "reason": "stop"}]
+    assert response.closed is True
+    assert post.call_args.args[0] == "http://localhost:1234/api/v1/chat"
+    assert post.call_args.kwargs["json"]["reasoning"] == "off"
+    assert post.call_args.kwargs["json"]["stream"] is True
+    assert post.call_args.kwargs["json"]["input"] == "Say hello"
+    assert post.call_args.kwargs["stream"] is True
+
+
+def test_native_chat_404_falls_back_to_compatible_nonstream_endpoint():
+    native_response = Mock(status_code=404)
+    native_response.close = Mock()
+    compat_response = Mock(status_code=200)
+    compat_response.json.return_value = {
+        "choices": [{"message": {"content": "compatible answer"}}]
+    }
+    provider = LMStudioProvider(model="gemma", base_url="http://localhost:1234/v1")
+    with patch(
+        "managers.llm_manager.requests.post",
+        side_effect=[native_response, compat_response],
+    ) as post:
+        answer = provider._generate_messages(
+            [{"role": "user", "content": "question"}],
+            reasoning_format="none",
+        )
+
+    assert answer == "compatible answer"
+    assert native_response.close.called
+    assert post.call_count == 2
+    assert post.call_args_list[1].args[0] == "http://localhost:1234/v1/chat/completions"

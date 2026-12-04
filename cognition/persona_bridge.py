@@ -532,6 +532,21 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
     return tuple(dependencies)
 
 
+def _affect_status_report_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
+    """Link an affect report to the affect contexts actually injected this turn."""
+    dependencies = ["affective_state"]
+    for name in ("affect_self_report_context", "affect_advisory_context"):
+        stage = stages.get(name)
+        if (
+            isinstance(stage, dict)
+            and str(stage.get("status") or "").startswith("injected")
+            and stage.get("output_fingerprint")
+        ):
+            dependencies.append(name)
+    dependencies.append("turn_input")
+    return tuple(dependencies)
+
+
 def _prompt_fragment_receipt(fragment: str) -> dict[str, Any]:
     """Fingerprint a prompt fragment without putting its private text in a trace."""
     value = str(fragment or "")
@@ -6171,6 +6186,7 @@ class PersonaBridge:
                 logger.warning("Could not render deterministic affect greeting: %s", _affect_render_error)
                 _deterministic_affect_report = False
         elif _affect_self_report_query:
+            _affect_stages = self._last_turn_trace.get("stages", {})
             self._record_turn_stage(
                 "affect_status_report", "grounded_generation",
                 "Semantic affect-evidence route supplied structured sources to primary generation; this is not a deterministic projection.",
@@ -6179,7 +6195,9 @@ class PersonaBridge:
                     "projection": _affect_report_mode,
                     "deterministic_response": False,
                 },
-                consumes=("affective_state", "affect_self_report_context", "turn_input"),
+                consumes=_affect_status_report_dependencies(
+                    _affect_stages if isinstance(_affect_stages, dict) else {}
+                ),
                 turn_id=_audit_turn_id,
             )
         if peer_name:
@@ -11909,21 +11927,28 @@ Memory honesty — two distinct cases:
                         current_turn_id=audit_turn_id,
                         learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
                     )
-                    _affect_context_mode = "integrated_narrative_evidence"
-                system_prompt += "\n\n" + _affect_prompt_context
-                if _affect_self_integration_query or _affect_self_evidence_query:
-                    _affect_context_stage = (
-                        "affect_self_integration_context"
-                        if _affect_self_integration_query
-                        else "affect_self_report_context"
+                    _affect_context_mode = (
+                        "integrated_narrative_evidence"
+                        if _affect_self_integration_query or _affect_self_evidence_query
+                        else "affect_profile_narrative"
                     )
-                    self._record_turn_stage(
-                        _affect_context_stage, "injected",
-                        "Current affect profile and timestamped source receipts appended for evidence-grounded self-reporting.",
-                        output={
-                            "type": "affect_self_report_context_receipt",
-                            "source": "affective_state plus cognitive_prompt_context",
-                            "context_mode": _affect_context_mode,
+                system_prompt += "\n\n" + _affect_prompt_context
+                _affect_context_stage = (
+                    "affect_self_integration_context"
+                    if _affect_self_integration_query
+                    else "affect_self_report_context"
+                )
+                _affect_context_output = {
+                    "type": "affect_self_report_context_receipt",
+                    "source": "affective_state plus cognitive_prompt_context",
+                    "context_mode": _affect_context_mode,
+                    "context_chars": len(_affect_prompt_context),
+                    "context_sha256": hashlib.sha256(
+                        _affect_prompt_context.encode("utf-8", errors="replace")
+                    ).hexdigest(),
+                }
+                if _affect_self_integration_query or _affect_self_evidence_query:
+                    _affect_context_output.update({
                             **affect_self_report_value_receipt(
                                 _affect_profile,
                                 _affect_self_model_snapshot,
@@ -11943,14 +11968,14 @@ Memory honesty — two distinct cases:
                                 isinstance(_affect_self_model_snapshot.get(key), (int, float))
                                 for key in ("mood_valence", "mood_arousal")
                             ),
-                            "context_chars": len(_affect_prompt_context),
-                            "context_sha256": hashlib.sha256(
-                                _affect_prompt_context.encode("utf-8", errors="replace")
-                            ).hexdigest(),
-                        },
-                        consumes=("affective_state", "cognitive_prompt_context", "turn_input"),
-                        turn_id=audit_turn_id,
-                    )
+                    })
+                self._record_turn_stage(
+                    _affect_context_stage, "injected",
+                    "Affect profile context was appended to this turn's prompt; detailed channel receipts are limited to explicit evidence or integration requests.",
+                    output=_affect_context_output,
+                    consumes=("affective_state", "cognitive_prompt_context", "turn_input"),
+                    turn_id=audit_turn_id,
+                )
 
             _context_stage_outputs = self._last_turn_trace.get("stages", {})
             self._record_turn_stage(

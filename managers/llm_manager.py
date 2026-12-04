@@ -360,8 +360,156 @@ class LMStudioProvider(BaseLLMProvider):
         messages.append({"role": "user", "content": prompt})
         yield from self._generate_messages_stream(messages, **kwargs)
 
+    @staticmethod
+    def _native_chat_input(messages: List[Dict]) -> tuple[str, str]:
+        """Convert role-tagged chat messages to LM Studio's native chat input.
+
+        The native endpoint accepts one input string plus a separate system
+        prompt. Preserve every non-system message's role and order when
+        adapting the OpenAI-style message list used by Lumina.
+        """
+        system_parts: List[str] = []
+        dialogue_parts: List[tuple[str, str]] = []
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            role = str(message.get("role") or "user").strip().upper()
+            content = message.get("content", "")
+            if not isinstance(content, str):
+                content = json.dumps(content, ensure_ascii=False, default=str)
+            if not content.strip():
+                continue
+            if role == "SYSTEM":
+                system_parts.append(content.strip())
+            else:
+                dialogue_parts.append((role, content.strip()))
+        input_text = (
+            dialogue_parts[0][1]
+            if len(dialogue_parts) == 1
+            else "\n\n".join(f"{role}:\n{content}" for role, content in dialogue_parts)
+        )
+        return "\n\n".join(system_parts), input_text
+
+    def _native_chat_request(self, messages: List[Dict], **kwargs) -> requests.Response:
+        native_base = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+        system_prompt, input_text = self._native_chat_input(messages)
+        payload: Dict[str, Any] = {
+            "model": kwargs.get("model", self.model),
+            "input": input_text,
+            "reasoning": "off",
+            "max_output_tokens": kwargs.get("max_tokens", 600),
+            "temperature": kwargs.get("temperature", 0.7),
+            "stream": bool(kwargs.get("_stream_native_chat")),
+            "store": False,
+        }
+        if system_prompt:
+            payload["system_prompt"] = system_prompt
+        return requests.post(
+            f"{native_base}/api/v1/chat",
+            json=payload,
+            stream=bool(kwargs.get("_stream_native_chat")),
+            timeout=_lmstudio_request_timeout(kwargs, 60.0),
+        )
+
+    @staticmethod
+    def _iter_native_chat_stream(response: requests.Response, turn_id: str, message_count: int):
+        """Yield native LM Studio message deltas without exposing reasoning."""
+        emitted = 0
+        event_name = ""
+        data_lines: List[str] = []
+
+        def process_event(name: str, raw_data: str) -> tuple[List[str], bool]:
+            if not raw_data:
+                return [], False
+            try:
+                event = json.loads(raw_data)
+            except json.JSONDecodeError:
+                return [], False
+            event_type = str(event.get("type") or name or "")
+            if event_type == "message.delta":
+                content = str(event.get("content") or "")
+                return ([content] if content else []), False
+            if event_type == "error":
+                detail = event.get("error")
+                if isinstance(detail, dict):
+                    detail = detail.get("message") or detail.get("type")
+                return ([f"Error: LM Studio native chat: {detail or 'stream failed'}"]), True
+            if event_type == "chat.end":
+                result = event.get("result") if isinstance(event.get("result"), dict) else {}
+                final_text = "".join(
+                    str(item.get("content") or "")
+                    for item in result.get("output", [])
+                    if isinstance(item, dict) and item.get("type") == "message"
+                )
+                return ([final_text] if final_text else []), True
+            return [], False
+
+        try:
+            for raw_line in response.iter_lines(chunk_size=1):
+                if not raw_line:
+                    if data_lines:
+                        parts, done = process_event(event_name, "\n".join(data_lines))
+                        for part in parts:
+                            # chat.end repeats the aggregate response; emit it
+                            # only when no message.delta was delivered.
+                            if event_name == "chat.end" and emitted:
+                                continue
+                            emitted += len(part)
+                            yield part
+                        if done and event_name == "chat.end":
+                            yield {"type": "finish", "reason": "stop"}
+                            return
+                    event_name, data_lines = "", []
+                    continue
+                line = raw_line.decode("utf-8") if isinstance(raw_line, bytes) else str(raw_line)
+                if line.startswith("event:"):
+                    event_name = line[6:].strip()
+                elif line.startswith("data:"):
+                    data_lines.append(line[5:].lstrip())
+            if data_lines:
+                parts, done = process_event(event_name, "\n".join(data_lines))
+                for part in parts:
+                    if event_name == "chat.end" and emitted:
+                        continue
+                    emitted += len(part)
+                    yield part
+                if done and event_name == "chat.end":
+                    yield {"type": "finish", "reason": "stop"}
+            if emitted == 0:
+                logger.warning(
+                    "LMStudio native stream completed without visible content "
+                    "(turn_id=%s, messages=%d)", turn_id, message_count,
+                )
+        finally:
+            response.close()
+
     def _generate_messages(self, messages: List[Dict], **kwargs) -> str:
         try:
+            # LM Studio's OpenAI-compatible `reasoning_format=none` controls
+            # how reasoning is returned, but some reasoning-capable models
+            # still spend the whole completion in the hidden channel. The
+            # native API's `reasoning: off` disables that work for ordinary
+            # conversational/recovery calls. Structured output remains on
+            # Chat Completions because the native API has no response schema.
+            if (
+                kwargs.get("reasoning_format") == "none"
+                and not _structured_response_format(kwargs)
+            ):
+                r = self._native_chat_request(messages, **kwargs)
+                if r.status_code == 200:
+                    try:
+                        result = r.json()
+                    finally:
+                        r.close()
+                    return "".join(
+                        str(item.get("content") or "")
+                        for item in result.get("output", [])
+                        if isinstance(item, dict) and item.get("type") == "message"
+                    )
+                native_status = r.status_code
+                r.close()
+                if native_status not in {404, 405}:
+                    return f"Error: LM Studio native chat status {native_status}"
             request_body = {
                 "model":       kwargs.get("model", self.model),
                 "messages":    messages,
@@ -478,6 +626,24 @@ class LMStudioProvider(BaseLLMProvider):
 
     def _generate_messages_stream(self, messages: List[Dict], **kwargs) -> Iterator[str]:
         try:
+            if (
+                kwargs.get("reasoning_format") == "none"
+                and not _structured_response_format(kwargs)
+            ):
+                native_kwargs = dict(kwargs)
+                native_kwargs["_stream_native_chat"] = True
+                response = self._native_chat_request(messages, **native_kwargs)
+                if response.status_code == 200:
+                    yield from self._iter_native_chat_stream(
+                        response,
+                        str(kwargs.get("audit_turn_id") or ""),
+                        len(messages),
+                    )
+                    return
+                response.close()
+                if response.status_code not in {404, 405}:
+                    yield f"Error: LM Studio native chat status {response.status_code}"
+                    return
             emitted = 0
             finish_reason = None
             request_body = {

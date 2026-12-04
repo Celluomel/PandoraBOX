@@ -19,6 +19,7 @@ from cognition.persona_bridge import (
     _prior_assistant_trace_evidence,
     _deterministic_projection_label,
     _prompt_assembly_dependencies,
+    _affect_status_report_dependencies,
     _prompt_fragment_receipt,
     _turn_data_flow_issues,
     _prompt_source_provenance,
@@ -1053,6 +1054,28 @@ def test_grounded_affect_self_report_is_a_prompt_assembly_dependency():
     })
 
     assert dependencies == ("turn_input", "affect_self_report_context")
+
+
+def test_social_affect_report_tracks_only_injected_affect_contexts():
+    assert _affect_status_report_dependencies({
+        "affect_self_report_context": {
+            "status": "injected", "output_fingerprint": "a" * 64,
+        },
+        "affect_advisory_context": {
+            "status": "injected", "output_fingerprint": "b" * 64,
+        },
+        "unrelated_context": {
+            "status": "injected", "output_fingerprint": "c" * 64,
+        },
+    }) == (
+        "affective_state", "affect_self_report_context",
+        "affect_advisory_context", "turn_input",
+    )
+    assert _affect_status_report_dependencies({
+        "affect_advisory_context": {
+            "status": "skipped_no_affect_route", "output_fingerprint": "d" * 64,
+        },
+    }) == ("affective_state", "turn_input")
 
 
 def test_abstract_reasoning_context_is_a_prompt_assembly_dependency():
