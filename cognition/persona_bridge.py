@@ -1423,6 +1423,11 @@ def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> d
         "uncertainty_synthesis_included": bool(
             "[Open uncertainty synthesis]" in str(prompt_block or "")
             or "[Open Workspace uncertainty:" in str(prompt_block or "")
+            # The compact origin-count form is selected when the detailed
+            # question inventory exceeds the epistemic-context category cap.
+            # It is still an included synthesis; omitting this marker here
+            # made live receipts contradict PromptContextBudget's selection.
+            or "[Open uncertainty " in str(prompt_block or "")
         ),
         "uncertainty_source_refs": refs,
         "uncertainty_source_turn_ids": sorted({

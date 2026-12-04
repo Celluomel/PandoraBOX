@@ -791,6 +791,11 @@ def test_live_scale_uncertainty_origin_inventory_fits_reserved_prompt_category()
     assert "dichotomous choice required for resolution×1" in fragment
     assert "liberty_contradiction:belief_conflict×2" in fragment
     assert "all open" in fragment
+    assert fragment.startswith("[Open uncertainty ")
+    receipt = _workspace_prompt_uncertainty_receipt(
+        SimpleNamespace(workspace=workspace), fragment,
+    )
+    assert receipt["uncertainty_synthesis_included"] is True
     assert selection["selected"] is True
     assert workspace_selection["selected"] is True
     assert budget._total_used <= 900
