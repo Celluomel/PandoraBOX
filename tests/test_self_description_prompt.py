@@ -559,9 +559,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _ACTIVE_GOAL_PLAN_STATE_POSITIVE, _ACTIVE_GOAL_PLAN_STATE_NEGATIVE,
                     _ACTIVE_GOAL_EXECUTION_REPORT_POSITIVE,
                     _ACTIVE_GOAL_EXECUTION_REPORT_NEGATIVE,
+                    _ACTIVE_GOAL_PROGRESS_INTERPRETATION_POSITIVE,
+                    _ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 20 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 22 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -605,11 +607,15 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0] * 18 + [1.0, 0.0])
                     elif value in _ACTIVE_GOAL_EXECUTION_REPORT_NEGATIVE:
                         vectors.append([0.0] * 18 + [0.0, 1.0])
+                    elif value in _ACTIVE_GOAL_PROGRESS_INTERPRETATION_POSITIVE:
+                        vectors.append([0.0] * 20 + [1.0, 0.0])
+                    elif value in _ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE:
+                        vectors.append([0.0] * 20 + [0.0, 1.0])
                     else:
-                        vectors.append([0.0] * 20)
+                        vectors.append([0.0] * 22)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 20 - len(vector))
+                    list(vector) + [0.0] * max(0, 22 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -777,6 +783,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "What goal are you currently pursuing, and what step is scheduled next?",
             embedder=FakeEmbedder([0.0] * 18 + [0.02, 0.98]),
         )
+        progress_interpretation = classify_prompt_source_provenance_intent(
+            "Beweist der aufgezeichnete Fortschritt deines aktuellen Ziels, dass es erreicht wurde?",
+            embedder=FakeEmbedder([0.0] * 20 + [0.98, 0.02]),
+        )
+        user_owned_progress_interpretation = classify_prompt_source_provenance_intent(
+            "My project plan has three of four tasks complete; does that prove my project objective succeeded?",
+            embedder=FakeEmbedder([0.0] * 20 + [0.02, 0.98]),
+        )
 
         self.assertTrue(prompt_delivery["route"])
         self.assertEqual(prompt_delivery["status"], "prompt_provenance_intent")
@@ -888,6 +902,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "active_goal_execution_report_intent",
         )
         self.assertFalse(generic_plan_not_execution["active_goal_execution_report_route"])
+        self.assertTrue(
+            progress_interpretation["active_goal_progress_interpretation_route"]
+        )
+        self.assertEqual(
+            progress_interpretation["active_goal_progress_interpretation_status"],
+            "active_goal_progress_interpretation_intent",
+        )
+        self.assertFalse(
+            user_owned_progress_interpretation[
+                "active_goal_progress_interpretation_route"
+            ]
+        )
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],
             "nearest_semantic_prototype_margin",

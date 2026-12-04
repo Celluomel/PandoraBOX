@@ -1918,11 +1918,33 @@ class IntentionPlanningTests(unittest.TestCase):
                     "success_criteria_status": "unverified",
                 },
             },
-            allow_architecture_progress_interpretation=True,
+            allow_semantic_progress_interpretation=True,
         )
         self.assertIn("pas une mesure de l’atteinte", answer)
         self.assertIn("critère de réussite enregistré est « unverified »", answer)
         self.assertNotIn("provisoirement atteint", answer)
+
+    def test_semantically_selected_progress_interpretation_does_not_need_language_pattern(self):
+        planner = LongHorizonPlanner.__new__(LongHorizonPlanner)
+        answer = planner.factual_goal_plan_response(
+            "Kann der aufgezeichnete Fortschritt deines aktuellen Ziels dessen Erreichen beweisen?",
+            "fr",
+            snapshot={
+                "active_goals": [],
+                "active_goal_count": 0,
+                "dominant_plan": {
+                    "objective": "cognitive harness",
+                    "steps_completed": 2,
+                    "steps_total": 4,
+                    "steps_with_measured_effect": 0,
+                    "success_criteria_status": "unverified",
+                },
+            },
+            allow_semantic_progress_interpretation=True,
+        )
+        self.assertIn("ne prouve pas à lui seul l’atteinte", answer)
+        self.assertIn("2/4", answer)
+        self.assertIn("unverified", answer)
 
     def test_explicitly_user_owned_plan_does_not_route_to_lumina_self_report(self):
         question = (
@@ -1950,7 +1972,10 @@ class IntentionPlanningTests(unittest.TestCase):
             "Cela signifie-t-il que l’objectif est atteint ?"
         )
 
-        answer = planner.factual_goal_plan_response(question, "fr", snapshot=snapshot)
+        answer = planner.factual_goal_plan_response(
+            question, "fr", snapshot=snapshot,
+            allow_semantic_progress_interpretation=True,
+        )
 
         self.assertIn("3/4 cité dans la question", answer)
         self.assertIn("pas une mesure de l’atteinte de l’objectif", answer)
@@ -1971,7 +1996,10 @@ class IntentionPlanningTests(unittest.TestCase):
         }
         question = "Le plan actif indique 3/4 étapes terminées. Cela prouve-t-il que l’objectif est atteint ?"
 
-        answer = planner.factual_goal_plan_response(question, "fr", snapshot=snapshot)
+        answer = planner.factual_goal_plan_response(
+            question, "fr", snapshot=snapshot,
+            allow_semantic_progress_interpretation=True,
+        )
 
         self.assertIn("Le 3/4 cité", answer)
         self.assertIn("critère de réussite enregistré est « unverified »", answer)

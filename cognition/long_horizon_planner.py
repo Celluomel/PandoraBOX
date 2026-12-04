@@ -1969,17 +1969,17 @@ class LongHorizonPlanner:
         language: str = "auto",
         *,
         snapshot: Optional[Dict[str, Any]] = None,
-        allow_architecture_progress_interpretation: bool = False,
+        allow_semantic_progress_interpretation: bool = False,
         allow_semantic_active_plan_report: bool = False,
         allow_semantic_execution_report: bool = False,
     ) -> str:
         """Render goal/plan telemetry from recorded state without LLM paraphrase."""
-        if not self.is_goal_plan_query(user_input) and not (
+        semantic_route_selected = bool(
             allow_semantic_active_plan_report
             or allow_semantic_execution_report
-            or allow_architecture_progress_interpretation
-            and self.is_plan_progress_interpretation_query(user_input)
-        ):
+            or allow_semantic_progress_interpretation
+        )
+        if not semantic_route_selected and not self.is_goal_plan_query(user_input):
             return ""
         if snapshot is None:
             snapshot = self.factual_self_report_snapshot()
@@ -2053,7 +2053,31 @@ class LongHorizonPlanner:
             r"|\b(\d+)\s+(?:out\s+of|of)\s+(\d+)\s+(?:steps?|étapes?)\b",
             query,
         )
-        if self.is_plan_progress_interpretation_query(query) and progress_claim:
+        if allow_semantic_progress_interpretation and not progress_claim:
+            lang = str(language or "auto").casefold().replace("_", "-")
+            if not isinstance(plan, dict):
+                return (
+                    "Aucun plan actif enregistré ne permet d’évaluer l’atteinte de l’objectif."
+                    if lang.startswith("fr") else
+                    "No active recorded plan is available to assess goal attainment."
+                )
+            done = int(plan.get("steps_completed", 0) or 0)
+            total = int(plan.get("steps_total", 0) or 0)
+            measured = int(plan.get("steps_with_measured_effect", 0) or 0)
+            criteria = str(plan.get("success_criteria_status") or "unknown")
+            if lang.startswith("fr"):
+                return (
+                    f"Le nombre d’étapes enregistrées ({done}/{total}) décrit l’exécution du plan; "
+                    f"il ne prouve pas à lui seul l’atteinte de l’objectif. Le snapshot indique "
+                    f"{measured} étape(s) avec effet mesuré et un critère de réussite au statut "
+                    f"« {criteria} »."
+                )
+            return (
+                f"The recorded step count ({done}/{total}) describes plan execution; it does not "
+                f"by itself prove goal attainment. The snapshot reports {measured} step(s) with "
+                f"measured effects and a success criterion with status '{criteria}'."
+            )
+        if allow_semantic_progress_interpretation and progress_claim:
             numbers = next(
                 (pair for pair in zip(progress_claim.groups()[::2], progress_claim.groups()[1::2])
                  if pair[0] is not None and pair[1] is not None),
@@ -2061,7 +2085,7 @@ class LongHorizonPlanner:
             )
             if numbers is None:
                 progress_claim = None
-        if self.is_plan_progress_interpretation_query(query) and progress_claim:
+        if allow_semantic_progress_interpretation and progress_claim:
             claimed_done, claimed_total = map(int, numbers)
             current_progress = (
                 f"{plan.get('steps_completed', 0)}/{plan.get('steps_total', 0)}"

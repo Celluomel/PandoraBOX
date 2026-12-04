@@ -437,13 +437,13 @@ def _factual_plan_route_requested(
     *,
     active_goal_plan_state: bool,
     active_goal_execution_report: bool,
-    architecture_progress_interpretation: bool,
+    active_goal_progress_interpretation: bool,
 ) -> bool:
-    """Use already-resolved route evidence; do not reclassify the user text lexically."""
+    """Use resolved semantic route evidence; never infer activation from phrasing."""
     return bool(
         active_goal_plan_state
         or active_goal_execution_report
-        or architecture_progress_interpretation
+        or active_goal_progress_interpretation
     )
 
 
@@ -5131,6 +5131,7 @@ class PersonaBridge:
         _current_focus_progress_evidence_query = False
         _active_goal_plan_state_query = False
         _active_goal_execution_report_query = False
+        _active_goal_progress_interpretation_query = False
         _global_workspace_state_intent: dict[str, Any] = {
             "global_workspace_state_status": "not_checked",
             "global_workspace_state_route": False,
@@ -5239,6 +5240,14 @@ class PersonaBridge:
                 and not _explicit_memory_recall
                 and not _explicit_named_profile_query
             )
+            _active_goal_progress_interpretation_query = bool(
+                _prompt_source_provenance_intent.get(
+                    "active_goal_progress_interpretation_route"
+                ) is True
+                and not peer_name
+                and not _explicit_memory_recall
+                and not _explicit_named_profile_query
+            )
             if _current_focus_progress_evidence_query and not peer_name:
                 _current_cognitive_focus_query = True
             _architecture_context_query = (
@@ -5256,11 +5265,8 @@ class PersonaBridge:
                 and _factual_plan_route_requested(
                     active_goal_plan_state=_active_goal_plan_state_query,
                     active_goal_execution_report=_active_goal_execution_report_query,
-                    architecture_progress_interpretation=(
-                        _architecture_context_query
-                        and LongHorizonPlanner.is_plan_progress_interpretation_query(
-                            effective_input
-                        )
+                    active_goal_progress_interpretation=(
+                        _active_goal_progress_interpretation_query
                     ),
                 )
             )
@@ -5377,6 +5383,9 @@ class PersonaBridge:
                     "current_focus_progress_evidence_query": _current_focus_progress_evidence_query,
                     "active_goal_plan_state_query": _active_goal_plan_state_query,
                     "active_goal_execution_report_query": _active_goal_execution_report_query,
+                    "active_goal_progress_interpretation_query": (
+                        _active_goal_progress_interpretation_query
+                    ),
                     "active_goal_execution_report_status": str(
                         _prompt_source_provenance_intent.get(
                             "active_goal_execution_report_status"
@@ -5394,6 +5403,31 @@ class PersonaBridge:
                     "active_goal_execution_report_reason": str(
                         _prompt_source_provenance_intent.get(
                             "active_goal_execution_report_reason_code"
+                        ) or "unavailable"
+                    ),
+                    "active_goal_progress_interpretation_status": str(
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_progress_interpretation_status"
+                        ) or "unavailable"
+                    ),
+                    "active_goal_progress_interpretation_positive_similarity": (
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_progress_interpretation_positive_similarity"
+                        )
+                    ),
+                    "active_goal_progress_interpretation_negative_similarity": (
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_progress_interpretation_negative_similarity"
+                        )
+                    ),
+                    "active_goal_progress_interpretation_margin": (
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_progress_interpretation_margin"
+                        )
+                    ),
+                    "active_goal_progress_interpretation_reason": str(
+                        _prompt_source_provenance_intent.get(
+                            "active_goal_progress_interpretation_reason_code"
                         ) or "unavailable"
                     ),
                     "active_goal_plan_state_intent_status": str(
@@ -7592,7 +7626,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         effective_input,
                         getattr(_report_cfg, "RESPONSE_LANGUAGE", "auto"),
                         snapshot=_planner_snapshot,
-                        allow_architecture_progress_interpretation=_architecture_query,
+                        allow_semantic_progress_interpretation=(
+                            _active_goal_progress_interpretation_query
+                        ),
                         allow_semantic_active_plan_report=_active_goal_plan_state_query,
                         allow_semantic_execution_report=_active_goal_execution_report_query,
                     )
@@ -7623,6 +7659,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 "report_kind": (
                                     "goal_execution_outcome"
                                     if _active_goal_execution_report_query
+                                    else "goal_progress_interpretation"
+                                    if _active_goal_progress_interpretation_query
                                     else "active_goal_plan_state"
                                 ),
                                 "operation": _report_outcome.get("operation"),

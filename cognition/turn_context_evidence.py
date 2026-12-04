@@ -1397,12 +1397,17 @@ def audit_safe_turn_summary(
         for key in (
             "active_goal_plan_state_query",
             "active_goal_execution_report_query",
+            "active_goal_progress_interpretation_query",
         ):
             if isinstance(value.get(key), bool):
                 receipt[key] = value[key]
         for route_name, status_key in (
             ("active_goal_plan_state", "active_goal_plan_state_intent_status"),
             ("active_goal_execution_report", "active_goal_execution_report_status"),
+            (
+                "active_goal_progress_interpretation",
+                "active_goal_progress_interpretation_status",
+            ),
         ):
             route_status = str(value.get(status_key) or "")
             accepted_statuses = {
@@ -1429,6 +1434,34 @@ def audit_safe_turn_summary(
                 "semantic_route_arbitration", "router_unavailable", "empty_input",
             }:
                 receipt[reason_key] = reason
+        progress_status = str(
+            value.get("active_goal_progress_interpretation_status") or ""
+        )
+        if progress_status in {
+            "active_goal_progress_interpretation_intent",
+            "not_active_goal_progress_interpretation_intent",
+            "active_goal_progress_interpretation_intent_uncertain",
+            "router_unavailable", "empty_input", "not_checked",
+        }:
+            receipt["active_goal_progress_interpretation_status"] = progress_status
+        for key in (
+            "active_goal_progress_interpretation_positive_similarity",
+            "active_goal_progress_interpretation_negative_similarity",
+            "active_goal_progress_interpretation_margin",
+        ):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+        progress_reason = str(
+            value.get("active_goal_progress_interpretation_reason") or ""
+        )
+        if progress_reason in {
+            "nearest_semantic_prototype_margin", "router_unavailable",
+            "empty_input", "semantic_route_arbitration",
+        }:
+            receipt["active_goal_progress_interpretation_reason"] = progress_reason
         current_focus_status = str(value.get("current_cognitive_focus_intent_status") or "")
         if current_focus_status in {
             "current_cognitive_focus_intent", "not_current_cognitive_focus_intent",

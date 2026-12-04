@@ -199,18 +199,54 @@ def test_factual_plan_turn_activation_uses_resolved_routes_not_text_patterns():
     assert not _factual_plan_route_requested(
         active_goal_plan_state=False,
         active_goal_execution_report=False,
-        architecture_progress_interpretation=False,
+        active_goal_progress_interpretation=False,
     )
     assert _factual_plan_route_requested(
         active_goal_plan_state=True,
         active_goal_execution_report=False,
-        architecture_progress_interpretation=False,
+        active_goal_progress_interpretation=False,
     )
     assert _factual_plan_route_requested(
         active_goal_plan_state=False,
         active_goal_execution_report=True,
-        architecture_progress_interpretation=False,
+        active_goal_progress_interpretation=False,
     )
+    assert _factual_plan_route_requested(
+        active_goal_plan_state=False,
+        active_goal_execution_report=False,
+        active_goal_progress_interpretation=True,
+    )
+
+
+def test_progress_interpretation_route_receipt_keeps_semantic_scores_without_query_text():
+    receipt = audit_safe_turn_summary({
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": True,
+        "closed_world_report": True,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": False,
+        "active_goal_progress_interpretation_query": True,
+        "active_goal_progress_interpretation_status": (
+            "active_goal_progress_interpretation_intent"
+        ),
+        "active_goal_progress_interpretation_positive_similarity": 0.841,
+        "active_goal_progress_interpretation_negative_similarity": 0.712,
+        "active_goal_progress_interpretation_margin": 0.129,
+        "active_goal_progress_interpretation_reason": "nearest_semantic_prototype_margin",
+        "private_query": "must not be copied",
+    })
+
+    assert receipt["active_goal_progress_interpretation_query"] is True
+    assert receipt["active_goal_progress_interpretation_status"] == (
+        "active_goal_progress_interpretation_intent"
+    )
+    assert receipt["active_goal_progress_interpretation_margin"] == 0.129
+    assert receipt["active_goal_progress_interpretation_reason"] == (
+        "nearest_semantic_prototype_margin"
+    )
+    assert "must not be copied" not in repr(receipt)
 
 
 def test_route_arbitration_preserves_state_routes_without_plan_report():
