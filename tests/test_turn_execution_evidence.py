@@ -2835,6 +2835,19 @@ def test_empty_continuity_context_is_auditable_as_an_absence_receipt():
     }
 
 
+def test_personal_state_evidence_receipt_is_a_prompt_assembly_dependency():
+    contract = {
+        "status": "injected",
+        "output_fingerprint": "a" * 64,
+        "output_quality": "present",
+    }
+    dependencies = _prompt_assembly_dependencies({
+        "personal_state_evidence_contract": contract,
+    })
+
+    assert "personal_state_evidence_contract" in dependencies
+
+
 def test_memory_and_profile_receipts_can_be_attached_to_their_originating_turn():
     bridge = _bridge()
     previous = {"turn_id": "turn-memory-profile", "stages": {}}

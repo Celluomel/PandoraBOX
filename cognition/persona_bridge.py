@@ -75,6 +75,7 @@ from cognition.factual_self_report_context import (
 )
 from cognition.conversation_context import (
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
+    PERSONAL_STATE_EVIDENCE_CONTRACT,
     RECENT_DIALOGUE_INSTRUCTIONS,
     contextual_memory_query,
     previous_assistant_exchange_context,
@@ -626,6 +627,7 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "affect_self_report_context", "session_archive_retrieval",
         "turn_source_provenance_context", "body_observation_context",
         "external_research_context", "prior_turn_review_advisory_context",
+        "personal_state_evidence_contract",
     ):
         stage = stages.get(name)
         status = str(stage.get("status") or "") if isinstance(stage, dict) else ""
@@ -8592,7 +8594,19 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 except Exception:
                     _prompt_ctx_limit = 4096
                 _protected_prompt_tail = ""
-                _protected_prompt_sections = []
+                _protected_prompt_sections = [PERSONAL_STATE_EVIDENCE_CONTRACT]
+                self._record_turn_stage(
+                    "personal_state_evidence_contract", "injected",
+                    "A language-independent source rule for first-person factual claims is protected in the final prompt budget.",
+                    output={
+                        "type": "personal_state_evidence_contract_receipt",
+                        "version": 1,
+                        "scope": "all_first_person_factual_claims",
+                        "protected_from_prompt_trimming": True,
+                        "unrecorded_state_handling": "report_absence_or_label_as_suggestion",
+                    },
+                    consumes=("turn_input",), turn_id=_audit_turn_id,
+                )
                 _protected_affect_prompt = ""
                 _protected_affect_causal_contract = ""
                 _body_protected_prompt = ""

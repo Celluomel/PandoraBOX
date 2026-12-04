@@ -347,3 +347,14 @@ def test_current_turn_authority_keeps_external_subject_primary():
     assert "imagined recent action or experience" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "require a current-turn or retrieved record" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "Training knowledge and generated prose are not evidence" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+
+
+def test_personal_state_evidence_contract_covers_unrecorded_intentions_without_language_gates():
+    from cognition.conversation_context import PERSONAL_STATE_EVIDENCE_CONTRACT
+
+    assert "plans, intentions, commitments" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "active cognitive goal" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "time-specific personal schedule" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "record is absent, stale, or ambiguous" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "clearly labeled as a suggestion" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "explicit creative or role-play requests" in PERSONAL_STATE_EVIDENCE_CONTRACT

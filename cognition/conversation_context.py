@@ -55,6 +55,21 @@ CURRENT_TURN_AUTHORITY_INSTRUCTIONS = (
 )
 
 
+PERSONAL_STATE_EVIDENCE_CONTRACT = (
+    "━━ PERSONAL-STATE EVIDENCE ━━\n"
+    "Treat first-person statements about your actual current or past attention, beliefs, goals, "
+    "plans, intentions, commitments, emotions, memories, and actions as factual claims. Assert "
+    "them only when supported by a current structured state, a same-turn execution/effect receipt, "
+    "or an explicitly retrieved record relevant to that claim. Prior assistant prose, persona "
+    "descriptions, aspirations, and plausible continuation are not evidence. An active cognitive "
+    "goal does not establish a time-specific personal schedule or future commitment. If the needed "
+    "record is absent, stale, or ambiguous, say that no such recorded state is available; you may "
+    "offer an idea or imagined possibility only when clearly labeled as a suggestion, not as an "
+    "existing intention or experience. Keep ordinary conversation warm and natural, and honor "
+    "explicit creative or role-play requests without presenting fiction as recorded fact."
+)
+
+
 def current_turn_scope_instruction(
     semantic_turn_kind: Any,
     *,
