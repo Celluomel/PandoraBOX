@@ -454,16 +454,21 @@ _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "Welche Messwerte deines wiederkehrenden Affektmusters liegen vor, worauf beziehen sie sich, und was lässt sich daraus nicht folgern?",
     "¿Qué miden los valores de tu patrón afectivo recurrente, qué registros los respaldan y qué no permiten concluir?",
     "O que medem os valores do teu padrão afetivo recorrente, quais registos os sustentam e que conclusões não permitem tirar?",
+    "Dis-moi comment tu te sens maintenant et si un événement de notre conversation est enregistré comme la cause de cet état.",
+    "Tell me how you feel now and whether a recorded event from our conversation is identified as the cause of that state.",
+    "Sag mir, wie du dich gerade fühlst und ob ein aufgezeichnetes Ereignis aus unserem Gespräch als Ursache dieses Zustands belegt ist.",
+    "Dime cómo te sientes ahora y si algún evento registrado de nuestra conversación figura como causa de ese estado.",
+    "Diz-me como te sentes agora e se algum evento registado da nossa conversa está identificado como causa desse estado.",
 )
 _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "What emotions do people commonly experience, and how are they defined in psychology?",
     "How are emotions represented in the software architecture and source code?",
     "How are you using the camera right now?",
     "How are you doing? Give a short social reply without reporting measurements.",
-    "Comment te sens-tu aujourd’hui ? C’est une simple salutation, pas une demande de mesures, de sources ou de causes.",
-    "Wie fühlst du dich heute? Das ist eine kurze soziale Nachfrage, keine Bitte um Messwerte, Quellen oder Ursachen.",
-    "¿Cómo te sientes hoy? Es un saludo sencillo, no una solicitud de mediciones, fuentes o causas.",
-    "Como você está hoje? É apenas uma saudação, não um pedido de medidas, fontes ou causas.",
+    "Comment te sens-tu aujourd’hui ?",
+    "Wie fühlst du dich heute?",
+    "¿Cómo te sientes hoy?",
+    "Como você está hoje?",
     "How do your different feelings combine over time to shape your identity?",
     "Based on my own messages, what emotions am I experiencing?",
 )
@@ -2725,31 +2730,7 @@ def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None)
     for an explicit introspection request. Channel names and values are read
     from the active model schema, so newly learned dimensions remain usable.
     """
-    values = profile if isinstance(profile, dict) else {}
-    snapshot = self_model_snapshot if isinstance(self_model_snapshot, dict) else {}
-    snapshot_channels = snapshot.get("channels")
-    snapshot_channels = snapshot_channels if isinstance(snapshot_channels, dict) else {}
-    channel_values: dict[str, float] = {}
-    for raw_name in sorted(set(values) | set(snapshot_channels), key=lambda item: str(item).casefold()):
-        name = str(raw_name).casefold()
-        if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
-            continue
-        record = snapshot_channels.get(raw_name)
-        record = record if isinstance(record, dict) else snapshot_channels.get(name, {})
-        raw_value = record.get("value", values.get(raw_name, values.get(name)))
-        try:
-            value = float(raw_value)
-        except (TypeError, ValueError, OverflowError):
-            continue
-        if math.isfinite(value):
-            channel_values[name] = round(max(0.0, min(1.0, value)), 3)
-
-    projection: dict[str, Any] = {"channel_values": channel_values}
-    for key in ("valence", "arousal", "mood_valence", "mood_arousal"):
-        raw_value = snapshot.get(key)
-        if isinstance(raw_value, (int, float)) and math.isfinite(float(raw_value)):
-            projection[key] = round(float(raw_value), 3)
-
+    projection = affect_social_checkin_projection(profile, self_model_snapshot)
     return (
         "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━\n"
         "This compact snapshot is the current software-modeled affect, not a human bodily feeling. "
@@ -2762,6 +2743,57 @@ def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None)
         "Current snapshot (0–1 for channels): "
         + json.dumps(projection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     )
+
+
+def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = None) -> dict[str, Any]:
+    """Return the bounded, dynamically named current-state projection."""
+    values = profile if isinstance(profile, dict) else {}
+    snapshot = self_model_snapshot if isinstance(self_model_snapshot, dict) else {}
+    snapshot_channels = snapshot.get("channels")
+    snapshot_channels = snapshot_channels if isinstance(snapshot_channels, dict) else {}
+    channel_values: dict[str, float] = {}
+    for raw_name in sorted(set(values) | set(snapshot_channels), key=lambda item: str(item).casefold()):
+        name = str(raw_name).casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+            continue
+        record = snapshot_channels.get(raw_name)
+        record = record if isinstance(record, dict) else snapshot_channels.get(name, {})
+        raw_value = record.get("value")
+        if raw_value is None:
+            raw_value = values.get(raw_name, values.get(name))
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(value):
+            channel_values[name] = round(max(0.0, min(1.0, value)), 3)
+
+    projection: dict[str, Any] = {"channel_values": channel_values}
+    for key in ("valence", "arousal", "mood_valence", "mood_arousal"):
+        raw_value = snapshot.get(key)
+        if isinstance(raw_value, (int, float)) and math.isfinite(float(raw_value)):
+            projection[key] = round(float(raw_value), 3)
+    return projection
+
+
+def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None) -> dict[str, Any]:
+    """Build redacted audit evidence matching the compact check-in prompt."""
+    projection = affect_social_checkin_projection(profile, self_model_snapshot)
+    return {
+        "type": "affect_self_report_context_receipt",
+        "source": "EmotionalStateManager.affective_profile",
+        "context_mode": "compact_social_checkin_snapshot",
+        "channel_values": projection.get("channel_values", {}),
+        "channel_baselines": {},
+        "instant_affect": (
+            {"valence": projection["valence"], "arousal": projection["arousal"]}
+            if "valence" in projection and "arousal" in projection else None
+        ),
+        "slow_mood": (
+            {"valence": projection["mood_valence"], "arousal": projection["mood_arousal"]}
+            if "mood_valence" in projection and "mood_arousal" in projection else None
+        ),
+    }
 
 
 def affect_advisory_context(description: str = "") -> str:

@@ -12215,6 +12215,7 @@ Memory honesty — two distinct cases:
                     affect_self_report_context,
                     affect_self_report_prompt_context,
                     affect_social_checkin_context,
+                    affect_social_checkin_receipt,
                     affect_self_report_value_receipt,
                 )
                 if (
@@ -12290,6 +12291,12 @@ Memory honesty — two distinct cases:
                                 for key in ("mood_valence", "mood_arousal")
                             ),
                     })
+                elif _affect_context_mode == "compact_social_checkin_snapshot":
+                    _affect_context_output.update(
+                        affect_social_checkin_receipt(
+                            _affect_profile, _affect_self_model_snapshot,
+                        )
+                    )
                 self._record_turn_stage(
                     _affect_context_stage, "injected",
                     "Affect profile context was appended to this turn's prompt; detailed channel receipts are limited to explicit evidence or integration requests.",

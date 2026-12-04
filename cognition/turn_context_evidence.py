@@ -920,7 +920,11 @@ def audit_safe_turn_summary(
             "source": "EmotionalStateManager.affective_profile",
         }
         context_mode = str(value.get("context_mode") or "")
-        if context_mode in {"typed_evidence_snapshot", "integrated_narrative_evidence"}:
+        if context_mode in {
+            "typed_evidence_snapshot",
+            "integrated_narrative_evidence",
+            "compact_social_checkin_snapshot",
+        }:
             receipt["context_mode"] = context_mode
         for source_key, receipt_key in (
             ("channel_values", "channel_values"),

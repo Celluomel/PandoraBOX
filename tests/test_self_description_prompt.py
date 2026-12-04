@@ -15,6 +15,8 @@ from cognition.self_description import (
     affect_self_report_context,
     affect_self_report_review_evidence,
     affect_social_checkin_context,
+    affect_social_checkin_projection,
+    affect_social_checkin_receipt,
     is_architecture_query,
     is_affect_change_analysis_query,
     is_cognitive_audit_status_query,
@@ -878,23 +880,47 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 # live failure: evidence margin .18 (max reducer) and social
                 # margin .24 (top-three reducer). These are not comparable as
                 # raw margins, and both answer intents should remain selected.
-                scores = {}
+                def values_for(examples, first=0.10, next_values=None):
+                    values = [first] * len(examples)
+                    if next_values:
+                        values[:len(next_values)] = next_values
+                    return values
+
+                ordered_scores = []
                 for examples, values in (
-                    (sd._AFFECT_SELF_EVIDENCE_POSITIVE,
-                     [0.69, 0.68, 0.67] + [0.65] * (len(sd._AFFECT_SELF_EVIDENCE_POSITIVE) - 3)),
-                    (sd._AFFECT_SELF_EVIDENCE_NEGATIVE,
-                     [0.51, 0.50, 0.49] + [0.45] * (len(sd._AFFECT_SELF_EVIDENCE_NEGATIVE) - 3)),
-                    (sd._SOCIAL_AFFECT_STATUS_POSITIVE,
-                     [0.92, 0.91, 0.90] + [0.88] * (len(sd._SOCIAL_AFFECT_STATUS_POSITIVE) - 3)),
-                    (sd._SOCIAL_AFFECT_STATUS_NEGATIVE,
-                     [0.68, 0.67, 0.66] + [0.64] * (len(sd._SOCIAL_AFFECT_STATUS_NEGATIVE) - 3)),
+                    (sd._PROMPT_PROVENANCE_POSITIVE, values_for(sd._PROMPT_PROVENANCE_POSITIVE)),
+                    (sd._PROMPT_PROVENANCE_NEGATIVE, values_for(sd._PROMPT_PROVENANCE_NEGATIVE)),
+                    (sd._SOFTWARE_ARCHITECTURE_POSITIVE, values_for(sd._SOFTWARE_ARCHITECTURE_POSITIVE)),
+                    (sd._SOFTWARE_ARCHITECTURE_NEGATIVE, values_for(sd._SOFTWARE_ARCHITECTURE_NEGATIVE)),
+                    (sd._GLOBAL_WORKSPACE_STATE_POSITIVE, values_for(sd._GLOBAL_WORKSPACE_STATE_POSITIVE)),
+                    (sd._GLOBAL_WORKSPACE_STATE_NEGATIVE, values_for(sd._GLOBAL_WORKSPACE_STATE_NEGATIVE)),
+                    (sd._AFFECT_SELF_INTEGRATION_POSITIVE, values_for(sd._AFFECT_SELF_INTEGRATION_POSITIVE)),
+                    (sd._AFFECT_SELF_INTEGRATION_NEGATIVE, values_for(sd._AFFECT_SELF_INTEGRATION_NEGATIVE)),
+                    (sd._SOCIAL_AFFECT_STATUS_POSITIVE, values_for(
+                        sd._SOCIAL_AFFECT_STATUS_POSITIVE, 0.88, [0.92, 0.91, 0.90],
+                    )),
+                    (sd._SOCIAL_AFFECT_STATUS_NEGATIVE, values_for(
+                        sd._SOCIAL_AFFECT_STATUS_NEGATIVE, 0.64, [0.68, 0.67, 0.66],
+                    )),
+                    (sd._CURRENT_COGNITIVE_FOCUS_POSITIVE, values_for(sd._CURRENT_COGNITIVE_FOCUS_POSITIVE)),
+                    (sd._CURRENT_COGNITIVE_FOCUS_NEGATIVE, values_for(sd._CURRENT_COGNITIVE_FOCUS_NEGATIVE)),
+                    (sd._AFFECT_SELF_EVIDENCE_POSITIVE, values_for(
+                        sd._AFFECT_SELF_EVIDENCE_POSITIVE, 0.65, [0.69, 0.68, 0.67],
+                    )),
+                    (sd._AFFECT_SELF_EVIDENCE_NEGATIVE, values_for(
+                        sd._AFFECT_SELF_EVIDENCE_NEGATIVE, 0.45, [0.51, 0.50, 0.49],
+                    )),
+                    (sd._CURRENT_FOCUS_PROGRESS_POSITIVE, values_for(sd._CURRENT_FOCUS_PROGRESS_POSITIVE)),
+                    (sd._CURRENT_FOCUS_PROGRESS_NEGATIVE, values_for(sd._CURRENT_FOCUS_PROGRESS_NEGATIVE)),
+                    (sd._ACTIVE_GOAL_PLAN_STATE_POSITIVE, values_for(sd._ACTIVE_GOAL_PLAN_STATE_POSITIVE)),
+                    (sd._ACTIVE_GOAL_PLAN_STATE_NEGATIVE, values_for(sd._ACTIVE_GOAL_PLAN_STATE_NEGATIVE)),
                 ):
-                    scores.update(zip(examples, values))
+                    ordered_scores.extend(values)
 
                 width = len(texts) + 1
                 vectors = np.zeros((len(texts), width), dtype="float64")
-                for index, phrase in enumerate(texts[:-1]):
-                    score = float(scores.get(phrase, 0.10))
+                for index, score in enumerate(ordered_scores):
+                    score = float(score)
                     vectors[index, 0] = score
                     vectors[index, index + 1] = (1.0 - score * score) ** 0.5
                 vectors[-1, 0] = 1.0  # query vector
@@ -1181,6 +1207,44 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             affect_status_query=True, affect_self_report_query=True,
         ))
         self.assertTrue(affect_advisory_route_is_relevant(affect_status_query=True))
+
+    def test_social_checkin_projection_and_receipt_match_dynamic_live_channels(self):
+        profile = {
+            "curiosity": 0.81,
+            "relief": 0.62,
+            "newly_learned_dimension": 0.44,
+            "private text": "must not leak",
+        }
+        snapshot = {
+            "valence": 0.31,
+            "arousal": 0.56,
+            "mood_valence": 0.12,
+            "mood_arousal": 0.34,
+            "channels": {
+                "curiosity": {"value": 0.84},
+                "relief": {"value": 0.60},
+                "newly_learned_dimension": {"value": 0.47},
+                "invalid name!": {"value": 0.99},
+            },
+            "private_text": "must not leak",
+        }
+
+        projection = affect_social_checkin_projection(profile, snapshot)
+        receipt = affect_social_checkin_receipt(profile, snapshot)
+
+        self.assertEqual(projection["channel_values"], {
+            "curiosity": 0.84,
+            "newly_learned_dimension": 0.47,
+            "relief": 0.6,
+        })
+        self.assertEqual(projection["valence"], 0.31)
+        self.assertEqual(projection["mood_arousal"], 0.34)
+        self.assertEqual(receipt["context_mode"], "compact_social_checkin_snapshot")
+        self.assertEqual(receipt["channel_values"], projection["channel_values"])
+        self.assertEqual(receipt["instant_affect"], {"valence": 0.31, "arousal": 0.56})
+        self.assertEqual(receipt["slow_mood"], {"valence": 0.12, "arousal": 0.34})
+        self.assertNotIn("private", repr(projection).casefold())
+        self.assertNotIn("private", repr(receipt).casefold())
 
     def test_affect_self_integration_context_requests_grounded_multidimensional_synthesis(self):
         context = affect_self_report_context(

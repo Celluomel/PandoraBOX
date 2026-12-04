@@ -1252,6 +1252,7 @@ def test_current_observation_receipt_is_bounded_and_drops_private_fields():
 def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_text():
     receipt = audit_safe_turn_summary({
         "type": "affect_self_report_context_receipt",
+        "context_mode": "compact_social_checkin_snapshot",
         "channel_values": {"curiosity": 0.8861, "warmth": 1.5, "bad name!": 0.5},
         "channel_baselines": {"curiosity": {"baseline": 0.42, "deviation": 0.31}},
         "instant_affect": {"valence": 0.6, "arousal": 0.7},
@@ -1308,6 +1309,7 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
     }, current_turn_id="turn-current")
 
     assert receipt["channel_values"] == {"curiosity": 0.886, "warmth": 1.0}
+    assert receipt["context_mode"] == "compact_social_checkin_snapshot"
     assert receipt["channel_baselines"]["curiosity"] == {
         "baseline": 0.42, "deviation": 0.31,
     }
