@@ -1357,7 +1357,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn('"curiosity":0.84', context)
         self.assertIn('"newly_learned_dimension":0.47', context)
         self.assertIn('"valence":0.31', context)
-        self.assertIn("language they used", context)
+        self.assertIn("available on this turn regardless of language or semantic route", context)
+        self.assertIn("Use it only if the user asks about Lumina's current state or affect", context)
+        self.assertIn("ignore this section and answer the user's actual topic", context)
+        self.assertIn("answer directly in the user's language", context)
         self.assertIn("Do not infer a cause", context)
         self.assertNotIn("historical", context.casefold())
         self.assertFalse(affect_advisory_route_is_relevant(

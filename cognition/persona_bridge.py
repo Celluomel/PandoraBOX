@@ -8686,6 +8686,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 from cognition.self_description import affect_social_checkin_answer_contract
                 _affect_checkin_contract = affect_social_checkin_answer_contract()
                 _protected_prompt_sections.append(_affect_checkin_contract)
+                _affect_checkin_snapshot_marker = "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━"
+                _affect_self_report_marker = "━━ AFFECT SELF-REPORT EVIDENCE ━━"
+                if not peer_name:
+                    _snapshot_match = re.search(
+                        re.escape(_affect_checkin_snapshot_marker) + r".*?(?=\n━━ |\Z)",
+                        system_prompt,
+                        flags=re.DOTALL,
+                    )
+                    if _snapshot_match:
+                        _protected_prompt_sections.append(_snapshot_match.group(0).strip())
                 self._record_turn_stage(
                     "personal_state_evidence_contract", "injected",
                     "A language-independent source rule for first-person factual claims is protected in the final prompt budget.",
@@ -8816,16 +8826,30 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "Live affect channels (0–1):" in system_prompt
                     and "Latest modeled affect-update receipt" in system_prompt
                 )
+                _affect_checkin_context_retained = (
+                    _affect_checkin_snapshot_marker in system_prompt
+                    or _affect_self_report_marker in system_prompt
+                )
+                _affect_checkin_delivery_status = (
+                    "skipped_by_scope" if peer_name else
+                    "retained" if (
+                        _affect_checkin_guidance_retained
+                        and _live_affect_snapshot_retained
+                        and _affect_checkin_context_retained
+                    ) else "missing"
+                )
                 self._record_turn_stage(
                     "affect_checkin_prompt_delivery",
-                    "retained" if _affect_checkin_guidance_retained and _live_affect_snapshot_retained else "missing",
-                    "Checks that current affect values and language-independent check-in guidance survived the final prompt budget, regardless of semantic intent routing.",
+                    _affect_checkin_delivery_status,
+                    "Checks that route-independent live affect evidence and language-independent check-in guidance survived the final prompt budget.",
                     output={
                         "type": "affect_checkin_prompt_delivery_receipt",
                         "semantic_route_required": False,
                         "guidance_retained": _affect_checkin_guidance_retained,
                         "live_channels_retained": "Live affect channels (0–1):" in system_prompt,
                         "latest_update_retained": "Latest modeled affect-update receipt" in system_prompt,
+                        "compact_or_structured_context_retained": _affect_checkin_context_retained,
+                        "route_selected": bool(_social_affect_status_query),
                         "protected_tail_preserved": bool(
                             _prompt_budget_receipt.get("protected_tail_preserved")
                         ),
@@ -12790,6 +12814,37 @@ Memory honesty — two distinct cases:
                 self._record_turn_stage(
                     _affect_context_stage, "injected",
                     "Affect profile context was appended to this turn's prompt; detailed channel receipts are limited to explicit evidence or integration requests.",
+                    output=_affect_context_output,
+                    consumes=("affective_state", "cognitive_prompt_context", "turn_input"),
+                    turn_id=audit_turn_id,
+                )
+            elif not peer_name:
+                # The current affect evidence must not depend on Nomic's
+                # social-intent route. Give the primary model the same compact
+                # cross-lingual evidence on ordinary human turns; the block
+                # explicitly tells it to ignore the data when unrelated.
+                from cognition.self_description import (
+                    affect_social_checkin_context,
+                    affect_social_checkin_receipt,
+                )
+                _affect_prompt_context = affect_social_checkin_context(
+                    _affect_profile, _affect_self_model_snapshot,
+                )
+                system_prompt += "\n\n" + _affect_prompt_context
+                _affect_context_output = affect_social_checkin_receipt(
+                    _affect_profile, _affect_self_model_snapshot,
+                )
+                _affect_context_output.update({
+                    "semantic_route_required": False,
+                    "route_selected": False,
+                    "context_chars": len(_affect_prompt_context),
+                    "context_sha256": hashlib.sha256(
+                        _affect_prompt_context.encode("utf-8", errors="replace")
+                    ).hexdigest(),
+                })
+                self._record_turn_stage(
+                    "affect_checkin_context", "injected",
+                    "Compact live affect evidence is available independent of semantic intent routing; the model is instructed to ignore it for unrelated topics.",
                     output=_affect_context_output,
                     consumes=("affective_state", "cognitive_prompt_context", "turn_input"),
                     turn_id=audit_turn_id,

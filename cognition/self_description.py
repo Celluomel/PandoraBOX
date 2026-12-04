@@ -3180,18 +3180,22 @@ def affect_self_report_context(
 
 
 def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None) -> str:
-    """Provide compact live affect evidence for an ordinary social check-in.
+    """Provide compact live affect evidence without making it an intent gate.
 
-    A greeting needs current state, not the historical and causal dossier used
-    for an explicit introspection request. Channel names and values are read
-    from the active model schema, so newly learned dimensions remain usable.
+    The context may be available on any human turn so the primary model can
+    interpret a check-in in any language. It must be ignored when unrelated.
+    Channel names and values are read from the active model schema, so newly
+    learned dimensions remain usable.
     """
     projection = affect_social_checkin_projection(profile, self_model_snapshot)
     return (
         "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━\n"
-        "This compact snapshot is the current software-modeled affect, not a human bodily feeling. "
-        "Answer the user's check-in directly in the language they used, in one or two natural "
-        "sentences. Use the channel names and values as open-ended evidence: you may describe "
+        "This is compact evidence about Lumina's current software-modeled affect, not a human bodily feeling "
+        "and not a statement about the user. It is available on this turn regardless of language or "
+        "semantic route. Use it only if the user asks about Lumina's current state or affect; otherwise "
+        "ignore this section and answer the user's actual topic. If asked, answer directly in the user's "
+        "language in one or two natural sentences. Use channel names and values as open-ended evidence: "
+        "you may describe "
         "coexisting dimensions when the values support them, but do not claim more than the "
         "snapshot shows. Do not ask the user a question instead of answering. Do not infer a cause, "
         "recent experience, or event from the current values. If the channel set is empty, say the "

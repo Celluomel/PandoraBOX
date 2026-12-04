@@ -1281,6 +1281,53 @@ def test_current_affect_answer_guidance_is_injected_without_semantic_route():
     )
 
 
+def test_compact_affect_snapshot_is_injected_when_social_route_is_not_selected():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    parents = {
+        child: parent
+        for parent in ast.walk(builder)
+        for child in ast.iter_child_nodes(parent)
+    }
+    stage_call = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "affect_checkin_context"
+    )
+    branch = stage_call
+    while branch is not builder:
+        branch = parents[branch]
+        if isinstance(branch, ast.If) and ast.unparse(branch.test) == "not peer_name":
+            break
+    assert isinstance(branch, ast.If)
+    body = list(ast.walk(ast.Module(body=branch.body, type_ignores=[])))
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "affect_social_checkin_context"
+        for node in body
+    )
+    assert any(
+        isinstance(node, ast.AugAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "system_prompt"
+        for node in body
+    )
+
+
 def test_social_affect_report_tracks_only_injected_affect_contexts():
     assert _affect_status_report_dependencies({
         "affect_self_report_context": {
