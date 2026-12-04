@@ -700,6 +700,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "How are you using the camera?",
             embedder=FakeEmbedder([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.02, 0.98]),
         )
+        database_status_not_social = classify_prompt_source_provenance_intent(
+            "How is your database performing right now?",
+            embedder=FakeEmbedder([0.0] * 8 + [0.02, 0.98]),
+        )
         current_focus = classify_prompt_source_provenance_intent(
             "What's on your mind right now?",
             embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
@@ -871,6 +875,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(social_status["social_affect_status"], "social_affect_status_intent")
         self.assertFalse(affect_detail_not_social["social_affect_status_route"])
         self.assertFalse(camera_usage_not_social["social_affect_status_route"])
+        self.assertFalse(database_status_not_social["social_affect_status_route"])
         self.assertTrue(current_focus["current_cognitive_focus_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_status"],
@@ -1272,6 +1277,40 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "How do your affective signals shape your self-model?",
             debug_introspection=True, self_integration_query=True,
         ), "none")
+
+    def test_resolved_semantic_route_is_authoritative_over_affect_text_patterns(self):
+        # A phrase matching the legacy English/French patterns must not
+        # activate an affect report when the multilingual semantic router has
+        # already resolved this turn as a different intent.
+        for query in (
+            "What emotions are active in you right now?",
+            "Quelles émotions sont actives en toi maintenant ?",
+            "How are you doing today?",
+            "Comment vas-tu aujourd'hui ?",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(affect_report_mode(
+                    query, semantic_routing_resolved=True,
+                ), "none")
+
+        self.assertEqual(affect_report_mode(
+            "What is the current affect evidence?",
+            semantic_routing_resolved=True, semantic_evidence_query=True,
+        ), "detailed")
+        self.assertEqual(affect_report_mode(
+            "A socially phrased check-in in an unrepresented language",
+            semantic_routing_resolved=True, social_status_query=True,
+        ), "grounded")
+        self.assertFalse(is_internal_cognitive_query(
+            "What emotions are active in you right now?",
+            semantic_affect_routing_resolved=True,
+            affect_query_selected=False,
+        ))
+        self.assertTrue(is_internal_cognitive_query(
+            "A check-in phrased in an unrepresented language",
+            semantic_affect_routing_resolved=True,
+            affect_query_selected=True,
+        ))
 
     def test_generic_feeling_checkins_are_separated_from_evidence_requests_multilingually(self):
         from cognition import self_description as sd

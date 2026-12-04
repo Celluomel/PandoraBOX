@@ -5409,7 +5409,15 @@ class PersonaBridge:
                 and not _explicit_named_profile_query
             )
             _internal_cognitive_query = (
-                is_internal_cognitive_query(effective_input)
+                is_internal_cognitive_query(
+                    effective_input,
+                    semantic_affect_routing_resolved=True,
+                    affect_query_selected=bool(
+                        _affect_self_integration_query
+                        or _affect_self_evidence_query
+                        or _social_affect_status_query
+                    ),
+                )
                 or _explicit_memory_recall
                 or _explicit_named_profile_query
                 or _api_route_query
@@ -6358,6 +6366,7 @@ class PersonaBridge:
             self_integration_query=_affect_self_integration_query,
             social_status_query=_social_affect_status_query,
             semantic_evidence_query=_affect_self_evidence_query,
+            semantic_routing_resolved=True,
         )
         _structured_affect_status = _affect_report_mode == "detailed"
         _affect_self_report_query = _affect_report_mode != "none"

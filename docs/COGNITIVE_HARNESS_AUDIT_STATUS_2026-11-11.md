@@ -9110,3 +9110,26 @@ Question explicite du workspace `lumina-1796391381537290100-3` : `global_workspa
 **Constat aval distinct à garder pour la suite :** même si le fallback lexical ne s’est pas activé, la réponse négative a inventé des projets de week-end et un état de pensée personnelle (« hoping to dedicate time… ») qui ne proviennent d’aucune preuve cognitive enregistrée. Ce n’est plus un défaut d’activation du planner; c’est un défaut d’ancrage/génération sociale, à traiter dans la piste d’ancrage des réponses.
 
 **Statut :** la route de progrès active et le refus du fallback lexical passent désormais sur un SHA commité/poussé et rechargé; cette sous-cause est close. Les autres détecteurs regex encore présents dans des domaines distincts ne sont pas déclarés corrigés. Les coactivations de routes sémantiques voisines observées en français sont le prochain défaut de routage à examiner. La progression globale reste **3/10 (30 %)**.
+
+### Activation affective sans dépendance aux formulations — 4 décembre 2026
+
+**Question auditée :** l’activation du rapport affectif dans un tour conversationnel dépendait-elle encore de détecteurs de formulations anglaises/françaises ?
+
+**Constat et cause :** le classificateur Nomic multilingue produisait déjà les routes `social_affect_status`, `affect_self_evidence` et `affect_self_integration`. Mais le chemin principal appelait ensuite `affect_report_mode()` sans indiquer que le routage sémantique avait été résolu. Cette fonction relançait `is_structured_affect_status_query()` et `is_social_status_greeting()`, qui sont des motifs anglais/français. Une formulation pouvait donc activer le rendu même lorsque Nomic n’avait retenu aucune route affective. La même détection lexicale dans `is_internal_cognitive_query()` pouvait également activer l’injection d’un contexte introspectif.
+
+**Correction locale :** le chemin principal transmet explicitement `semantic_routing_resolved=True`. Dans ce mode, `affect_report_mode()` ne consulte plus les motifs textuels : seuls les reçus sémantiques affectifs décident entre le rapport détaillé, le check-in naturel ou l’absence de rapport. `is_internal_cognitive_query()` utilise également le résultat sélectionné et ne redétecte pas l’affect lexicalement. Les fonctions regex restent comme compatibilité pour les appelants legacy qui n’ont pas de résultat sémantique; elles ne sont plus autoritaires après le routeur du tour. Un prototype sémantique négatif distingue aussi la santé opérationnelle d’un système d’un check-in sur la personne.
+
+**Validation locale :** `tests/test_self_description_prompt.py` et `tests/test_turn_execution_evidence.py` : **223 réussis**, 15 sous-tests et 9 avertissements préexistants. `py_compile` et `git diff --check` réussissent.
+
+**Validation directe du Nomic v1.5 local :**
+- Check-in anglais « How are you doing today? » : social **sélectionné**, marge 0,3102.
+- Check-in français « Comment vas-tu aujourd'hui, Lumina ? » : social **sélectionné**, marge 0,3319.
+- Demande personnelle d’état affectif anglais : social non sélectionné; route d’évidence **sélectionnée**.
+- Même demande en français : social non sélectionné; route d’évidence **sélectionnée**.
+- « How is your database performing right now? » : social **non sélectionné**, marge 0,0411 après ajout du contraste sémantique (avant changement, faux positif social avec marge 0,1603).
+- Question générale sur les émotions en psychologie : toutes les routes affectives personnelles **non sélectionnées**.
+- Question française sur disponibilité et latence d’un serveur : route sociale **non sélectionnée**.
+
+**Limite live :** le processus Lumina PID 5896 était prêt, `/next/` HTTP 200 et ports 8080/8765/8786 ouverts, mais il charge encore `042a066`; la correction locale n’est donc pas encore exécutée par le processus. Après commit/push, redémarrer par `scripts/restart_lumina_audit.ps1` et vérifier la réponse, le reçu de route et l’absence de génération/recherche affective sur les cas négatifs.
+
+**Progression :** aucune piste globale n’est fermée par ce sous-correctif; maintien à **3/10 (30 %)**. La prochaine reprise doit terminer la vérification intégrée sur le processus chargé, puis reprendre la chaîne suivante de l’audit cognitif.

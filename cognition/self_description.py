@@ -528,7 +528,7 @@ _SOCIAL_AFFECT_STATUS_NEGATIVE = (
     "How do your modeled feelings interact and shape your identity over time?",
     "What emotions are active in your system? Give their measured values.",
     "What caused your modeled affect to change? Report only recorded events.",
-    "How is the project progressing?",
+    "How is the database performing right now? I mean its uptime and query latency, not anyone's mood.",
     "How does this character feel in the story?",
     "Based on what I told you earlier, how did I say I was feeling?",
     "Explain the current affective state and its recorded causes in detail.",
@@ -1983,7 +1983,10 @@ def is_runtime_execution_evidence_query(user_input: str) -> bool:
     return refers_to_receipt and asks_about_evidence
 
 
-def is_internal_cognitive_query(user_input: str) -> bool:
+def is_internal_cognitive_query(
+    user_input: str, *, semantic_affect_routing_resolved: bool = False,
+    affect_query_selected: bool = False,
+) -> bool:
     """Route questions about Lumina's own behavior through closed-world evidence.
 
     This is an intent boundary, not an answer lookup: it keeps external search
@@ -1999,7 +2002,10 @@ def is_internal_cognitive_query(user_input: str) -> bool:
     # must use the live emotional channels/appraisal receipt, not the generic
     # web-search judge (which can mistake French question words such as
     # "quelles" for a request about grammar).
-    if is_self_affect_query(text):
+    if semantic_affect_routing_resolved:
+        if affect_query_selected:
+            return True
+    elif is_self_affect_query(text):
         return True
     asks_cause_or_mechanism = bool(re.search(
         r"\b(?:why|pourquoi|how|comment|what changed|what caused|"
@@ -2120,12 +2126,27 @@ def is_self_affect_query(user_input: str) -> bool:
 def affect_report_mode(
     user_input: str, *, debug_introspection: bool = False, peer_dialogue: bool = False,
     self_integration_query: bool = False, social_status_query: bool = False,
-    semantic_evidence_query: bool = False,
+    semantic_evidence_query: bool = False, semantic_routing_resolved: bool = False,
 ) -> str:
-    """Choose the affect evidence projection for this conversational turn."""
+    """Choose the affect evidence projection for this conversational turn.
+
+    The main chat path passes ``semantic_routing_resolved=True`` after its
+    multilingual intent router has run. In that path, text-pattern helpers
+    must not independently activate affect reporting; the resolved route is
+    authoritative. The lexical fallback remains only for legacy callers that
+    have not supplied a semantic routing result.
+    """
     if peer_dialogue or self_integration_query:
         return "none"
-    if debug_introspection or is_structured_affect_status_query(user_input):
+    if debug_introspection:
+        return "detailed"
+    if semantic_routing_resolved:
+        if semantic_evidence_query:
+            return "detailed"
+        if social_status_query:
+            return "grounded"
+        return "none"
+    if is_structured_affect_status_query(user_input):
         return "detailed"
     if semantic_evidence_query:
         # A question routed to recorded affect evidence has a closed-world
