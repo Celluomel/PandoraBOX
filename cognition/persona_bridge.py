@@ -6297,6 +6297,7 @@ class PersonaBridge:
             explicit_memory_recall=_explicit_memory_recall,
             api_route_intent=_api_route_intent,
             api_route_query=_api_route_query,
+            factual_plan_query=_factual_plan_query,
             architecture_context_query=_architecture_context_query,
             affect_self_integration_query=_affect_self_integration_query,
             affect_self_evidence_query=_affect_self_evidence_query,
@@ -10173,6 +10174,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         explicit_memory_recall: bool = False,
         api_route_intent: dict[str, Any] | None = None,
         api_route_query: bool = False,
+        factual_plan_query: bool = False,
         architecture_context_query: bool = False,
         affect_self_integration_query: bool = False,
         affect_self_evidence_query: bool = False,
@@ -10387,7 +10389,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         turn_id=audit_turn_id,
                         source_receipts=_prompt_source_receipts,
                         include_workspace_uncertainties=include_workspace_uncertainties,
-                        semantic_self_report=_factual_plan_query,
+                        semantic_self_report=factual_plan_query,
                     )
                     _workspace_budget_receipt = {}
                     _workspace_context_receipt = {}
