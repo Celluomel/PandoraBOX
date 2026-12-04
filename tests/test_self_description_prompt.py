@@ -862,6 +862,68 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "nearest_semantic_prototype_margin",
         )
 
+    def test_compound_affect_check_in_keeps_recorded_evidence_route(self):
+        import numpy as np
+        from cognition import self_description as sd
+
+        class CompoundAffectEmbedder:
+            embedding_space_id = (
+                "unit-test:compound-affect-route-v1:text-embedding-nomic-embed-text-v1.5"
+            )
+
+            def encode_interactive_with_metadata(self, texts):
+                # Construct controlled cosine similarities to reproduce the
+                # live failure: evidence margin .18 (max reducer) and social
+                # margin .24 (top-three reducer). These are not comparable as
+                # raw margins, and both answer intents should remain selected.
+                scores = {}
+                for examples, values in (
+                    (sd._AFFECT_SELF_EVIDENCE_POSITIVE,
+                     [0.69, 0.68, 0.67] + [0.65] * (len(sd._AFFECT_SELF_EVIDENCE_POSITIVE) - 3)),
+                    (sd._AFFECT_SELF_EVIDENCE_NEGATIVE,
+                     [0.51, 0.50, 0.49] + [0.45] * (len(sd._AFFECT_SELF_EVIDENCE_NEGATIVE) - 3)),
+                    (sd._SOCIAL_AFFECT_STATUS_POSITIVE,
+                     [0.92, 0.91, 0.90] + [0.88] * (len(sd._SOCIAL_AFFECT_STATUS_POSITIVE) - 3)),
+                    (sd._SOCIAL_AFFECT_STATUS_NEGATIVE,
+                     [0.68, 0.67, 0.66] + [0.64] * (len(sd._SOCIAL_AFFECT_STATUS_NEGATIVE) - 3)),
+                ):
+                    scores.update(zip(examples, values))
+
+                width = len(texts) + 1
+                vectors = np.zeros((len(texts), width), dtype="float64")
+                for index, phrase in enumerate(texts[:-1]):
+                    score = float(scores.get(phrase, 0.10))
+                    vectors[index, 0] = score
+                    vectors[index, index + 1] = (1.0 - score * score) ** 0.5
+                vectors[-1, 0] = 1.0  # query vector
+                return vectors, self.embedding_space_id
+
+        intent = classify_prompt_source_provenance_intent(
+            "Dis-moi comment tu te sens maintenant et si un événement de notre "
+            "conversation est enregistré comme la cause de cet état.",
+            embedder=CompoundAffectEmbedder(),
+        )
+
+        self.assertAlmostEqual(intent["affect_self_evidence_margin"], 0.18, places=4)
+        self.assertAlmostEqual(intent["social_affect_status_margin"], 0.24, places=4)
+        self.assertTrue(intent["affect_self_evidence_route"])
+        self.assertTrue(intent["social_affect_status_route"])
+        self.assertEqual(
+            sd.affect_report_mode(
+                "Dis-moi comment tu te sens maintenant et si un événement de notre "
+                "conversation est enregistré comme la cause de cet état.",
+                social_status_query=True,
+                semantic_evidence_query=True,
+            ),
+            "detailed",
+        )
+        self.assertEqual(
+            sd.affect_report_mode(
+                "How are you doing today?", social_status_query=True,
+            ),
+            "grounded",
+        )
+
     def test_global_workspace_registry_describes_real_merge_and_provenance_limits(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             description = SelfDescription(str(Path(temp_dir) / "self.json"))

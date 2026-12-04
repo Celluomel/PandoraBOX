@@ -1386,27 +1386,12 @@ def classify_prompt_source_provenance_intent(
             social_affect_route = False
             social_affect_status = "not_social_affect_status_intent"
             social_affect_reason_code = "semantic_route_arbitration"
-        # Both routes use the same top-three prototype reducer here. Preserve
-        # a concise social reply for greetings while explicit requests for
-        # modeled signals/evidence retain the detailed self-report route.
-        affect_evidence_route, social_affect_route, affect_social_arbitration = (
-            _arbitrate_semantic_route_pair(
-                "affect_self_evidence", affect_evidence_route,
-                affect_evidence_margin,
-                "social_affect_status", social_affect_route,
-                social_affect_margin,
-                dominance_margin=0.03,
-                score_basis="mean_top_3_positive_similarity_margin",
-            )
-        )
-        if affect_social_arbitration:
-            semantic_route_arbitration.extend(affect_social_arbitration)
-            if not affect_evidence_route:
-                affect_evidence_status = "not_affect_self_evidence_intent"
-                affect_evidence_reason_code = "semantic_route_arbitration"
-            if not social_affect_route:
-                social_affect_status = "not_social_affect_status_intent"
-                social_affect_reason_code = "semantic_route_arbitration"
+        # These answer intents are compatible: a user can ask for a natural
+        # affect check-in and whether a causal event is actually recorded in
+        # the same turn. Keep both independently selected routes. The evidence
+        # renderer provides the fuller answer when that route is selected;
+        # comparing the legacy max-similarity evidence margin with the social
+        # top-three margin incorrectly discarded evidence on compound queries.
         route, affect_evidence_route, _provenance_affect_arbitration = (
             _arbitrate_semantic_route_pair(
                 "prompt_source_provenance", route,
