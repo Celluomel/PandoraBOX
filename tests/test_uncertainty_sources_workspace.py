@@ -87,7 +87,9 @@ def test_reasoning_episode_and_outcome_keep_workspace_uncertainty_lineage(tmp_pa
         source_turn_id="turn-source-1", source_cycle_id=12,
     )
 
-    episode = reasoner.deliberate(goal, ["memory_recall", "self_question"])
+    episode = reasoner.deliberate(
+        goal, ["memory_recall", "self_question"], planning_cycle_id=33,
+    )
     records = workspace.get_state().uncertainty_sources
     ids = {item["uncertainty_id"] for item in records}
     assert len(records) == len(episode.uncertainties)
@@ -96,7 +98,12 @@ def test_reasoning_episode_and_outcome_keep_workspace_uncertainty_lineage(tmp_pa
     assert all(item["persistence_status"] == "persisted" for item in episode.uncertainty_sources)
     assert all(item["status"] == "open" for item in records)
     assert all(item["turn_id"] == "turn-source-1" for item in records)
-    assert all(item["cycle_id"] == 12 for item in records)
+    assert all(item["cycle_id"] == 33 for item in records)
+    assert episode.planning_cycle_id == 33
+    assert episode.goal_source_cycle_id == 12
+    assert episode.source_turn_id == "turn-source-1"
+    assert episode.operation_selection["planning_cycle_id"] == 33
+    assert episode.operation_selection["goal_source_cycle_id"] == 12
 
     reasoner.record_outcome(
         episode.id, "memory_recall", True, "execution finished; effect unmeasured",

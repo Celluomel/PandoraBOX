@@ -383,7 +383,7 @@ class IntentionPlanningTests(unittest.TestCase):
                 origin="resolve_uncertainty", created_cycle=17,
                 source_turn_id="turn-goal-source",
             )
-            plan = planner.ensure_goal_plan(goal)
+            plan = planner.ensure_goal_plan(goal, planning_cycle_id=33)
 
             self.assertEqual(
                 [step.operation for step in plan.steps],
@@ -391,12 +391,20 @@ class IntentionPlanningTests(unittest.TestCase):
             )
             self.assertTrue(plan.reasoning_episode_id)
             self.assertGreater(plan.reasoning_confidence, 0.0)
+            self.assertEqual(plan.planning_cycle_id, 33)
+            self.assertEqual(plan.goal_source_cycle_id, 17)
+            self.assertEqual(plan.source_turn_id, "turn-goal-source")
             self.assertIn("language-model plan", plan.decision_rationale)
             planner_llm = planner._organism.goal_operation_llm
             self.assertEqual(len(planner_llm.calls), 1)
             _, planning_kwargs = planner_llm.calls[0]
-            self.assertEqual(planning_kwargs["_audit_cycle_id"], 17)
+            self.assertEqual(planning_kwargs["_audit_cycle_id"], 33)
             self.assertEqual(planning_kwargs["audit_turn_id"], "turn-goal-source")
+            episode = planner._get_reasoner().get(plan.reasoning_episode_id)
+            self.assertEqual(episode.planning_cycle_id, 33)
+            self.assertEqual(episode.goal_source_cycle_id, 17)
+            self.assertEqual(episode.operation_selection["planning_cycle_id"], 33)
+            self.assertEqual(episode.operation_selection["goal_source_cycle_id"], 17)
             initial_decision = plan.decision_rationale
             initial_confidence = plan.reasoning_confidence
             _reserve_step(planner, goal, "exec-g-1-fail")
@@ -429,6 +437,50 @@ class IntentionPlanningTests(unittest.TestCase):
             self.assertEqual(plan.decision_revision, 2)
             self.assertEqual(plan.decision_rationale, initial_decision)
             self.assertEqual(episode.decision_rationale, plan.current_decision)
+
+    def test_tick_goal_plan_job_keeps_scheduling_cycle_into_episode(self):
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, _ = self._planner(folder)
+            goal = NS(
+                id="g-background-cycle", topic="understand a live planning event",
+                origin="explore", status="active", priority=0.7, created_cycle=None,
+                source_turn_id="",
+            )
+            goal_engine = NS(
+                get_active_goals=lambda min_activation=0.1: [goal],
+                get_goal_by_id=lambda goal_id: goal if goal_id == goal.id else None,
+            )
+            planner._ai = NS(goal_engine=goal_engine)
+            captured_threads = []
+
+            class CapturedThread:
+                def __init__(self, *, target, args=(), daemon=None, name=None):
+                    self.target = target
+                    self.args = args
+                    self.daemon = daemon
+                    self.name = name
+
+                def start(self):
+                    captured_threads.append(self)
+
+            with patch("cognition.long_horizon_planner.threading.Thread", CapturedThread):
+                tick = planner.tick(87)
+            goal_job = next(
+                item for item in captured_threads
+                if item.target == planner._prepare_goal_plans_job
+            )
+            self.assertEqual(goal_job.args, ([goal], 87))
+            self.assertEqual(tick["goal_plan_schedule_status"], "scheduled")
+            goal_job.target(*goal_job.args)
+            plan = planner._plans["goal:g-background-cycle"]
+            episode = planner._get_reasoner().get(plan.reasoning_episode_id)
+            llm = planner._organism.goal_operation_llm
+
+        self.assertEqual(plan.planning_cycle_id, 87)
+        self.assertEqual(episode.planning_cycle_id, 87)
+        self.assertEqual(episode.goal_source_cycle_id, None)
+        self.assertEqual(episode.operation_selection["planning_cycle_id"], 87)
+        self.assertEqual(llm.calls[0][1]["_audit_cycle_id"], 87)
 
     def test_goal_planner_uses_structured_manager_not_persona_string_adapter(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1321,8 +1373,8 @@ class IntentionPlanningTests(unittest.TestCase):
         )
         executor._select_eligible_goal = lambda active: goal
         executor._last_action_time = {}
-        executor._planned_action = lambda selected: None
-        executor._plan_has_pending_step = lambda selected: True
+        executor._planned_action = lambda selected, **_kwargs: None
+        executor._plan_has_pending_step = lambda selected, **_kwargs: True
         executor._choose_action_rotating = lambda selected: self.fail(
             "rotation must not bypass an unavailable planned step"
         )
@@ -1670,8 +1722,11 @@ class IntentionPlanningTests(unittest.TestCase):
         executor._async_actions_lock = threading.Lock()
         executor._get_goal_engine = lambda: goal_engine
         executor._select_eligible_goal = lambda _active: goal
-        executor._planned_action = lambda _goal: "memory_recall"
-        executor._plan_has_pending_step = lambda _goal: False
+        planned_cycles = []
+        executor._planned_action = lambda _goal, **kwargs: (
+            planned_cycles.append(kwargs.get("cycle_id")) or "memory_recall"
+        )
+        executor._plan_has_pending_step = lambda _goal, **_kwargs: False
         loop_thread_id = threading.get_ident()
         recall_thread_ids = []
         def fake_memory_recall(_goal, *, progress_callback=None):
@@ -1701,6 +1756,7 @@ class IntentionPlanningTests(unittest.TestCase):
             report = executor.run_tick(cycle_id=91)
 
         self.assertEqual(report["outcome_status"], "dispatched")
+        self.assertEqual(planned_cycles, [91])
         self.assertIsNone(report["success"])
         executor._action_memory_recall_with_fallback.assert_not_called()
         self.assertTrue(callable(captured["action"]))

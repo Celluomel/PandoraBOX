@@ -566,10 +566,10 @@ class GoalActionExecutor:
         # Prefer the persistent intention plan. Rotation is a fallback only
         # when no active plan step exists; it must not bypass an unavailable
         # or unsupported operation and then pretend to follow that plan.
-        planned_action = self._planned_action(goal)
+        planned_action = self._planned_action(goal, cycle_id=cycle_id)
         if planned_action:
             action_type = planned_action
-        elif self._plan_has_pending_step(goal):
+        elif self._plan_has_pending_step(goal, cycle_id=cycle_id):
             logger.warning(
                 "[GoalActionExecutor] Planned step for goal %s is unavailable; "
                 "suppressing unrelated rotation fallback",
@@ -2848,26 +2848,30 @@ class GoalActionExecutor:
             )
             return False
 
-    def _planned_action(self, goal) -> Optional[str]:
+    def _planned_action(self, goal, *, cycle_id: Optional[int] = None) -> Optional[str]:
         try:
             loop = getattr(self._o, "_loop", None)
             planner = getattr(loop, "_long_horizon_planner", None) if loop else None
             if planner is None:
                 return None
             available = list(_ACTION_ROTATION)
-            return planner.next_action_for_goal(goal, available)
+            return planner.next_action_for_goal(
+                goal, available, planning_cycle_id=cycle_id,
+            )
         except Exception as e:
             logger.debug("[GoalActionExecutor] planned action unavailable: %s", e)
             return None
 
-    def _plan_has_pending_step(self, goal) -> bool:
+    def _plan_has_pending_step(
+        self, goal, *, cycle_id: Optional[int] = None,
+    ) -> bool:
         """Whether a live intention plan exists but offers no executable step."""
         try:
             loop = getattr(self._o, "_loop", None)
             planner = getattr(loop, "_long_horizon_planner", None) if loop else None
             if planner is None:
                 return False
-            plan = planner.ensure_goal_plan(goal)
+            plan = planner.ensure_goal_plan(goal, planning_cycle_id=cycle_id)
             return bool(
                 plan is not None
                 and plan.status == "active"

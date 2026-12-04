@@ -97,6 +97,9 @@ class Plan:
     success_criteria:  str = "Generate and verify the planned cognitive steps"
     status:            str = "active"
     reasoning_episode_id: str = ""
+    planning_cycle_id: Optional[int] = None
+    goal_source_cycle_id: Optional[int] = None
+    source_turn_id: str = ""
     decision_rationale:   str = ""
     reasoning_confidence: float = 0.0
     uncertainties:        List[str] = field(default_factory=list)
@@ -194,7 +197,7 @@ class LongHorizonPlanner:
                     goal_plan_schedule_status = "schedule_failed"
                     worker = threading.Thread(
                         target=self._prepare_goal_plans_job,
-                        args=(reserved,), daemon=True, name="lhp-goal-plan",
+                        args=(reserved, slow_cycle), daemon=True, name="lhp-goal-plan",
                     )
                     try:
                         worker.start()
@@ -255,10 +258,12 @@ class LongHorizonPlanner:
             "aspiration_action": autonomous_action,
         }
 
-    def _prepare_goal_plans_job(self, goals: List[Any]) -> None:
+    def _prepare_goal_plans_job(
+        self, goals: List[Any], planning_cycle_id: Optional[int] = None,
+    ) -> None:
         goal_ids = [str(getattr(goal, "id", "")) for goal in goals]
         try:
-            self._prepare_goal_plans(goals)
+            self._prepare_goal_plans(goals, planning_cycle_id=planning_cycle_id)
         finally:
             with self._jobs_lock:
                 self._pending_goal_plan_ids.difference_update(goal_ids)
@@ -407,11 +412,13 @@ class LongHorizonPlanner:
             "execution_dispatched": False,
         }
 
-    def _prepare_goal_plans(self, goals: List[Any]) -> None:
+    def _prepare_goal_plans(
+        self, goals: List[Any], planning_cycle_id: Optional[int] = None,
+    ) -> None:
         """Materialize autonomous goal plans without holding the slow-loop lock."""
         for goal in goals:
             try:
-                self.ensure_goal_plan(goal)
+                self.ensure_goal_plan(goal, planning_cycle_id=planning_cycle_id)
             except Exception as exc:
                 logger.debug(
                     "[LongHorizonPlanner] could not prepare plan for %s: %s",
@@ -447,7 +454,9 @@ class LongHorizonPlanner:
                 "cycle_id": previous.cycle_id,
             }
 
-    def ensure_goal_plan(self, goal: Any) -> Optional[Plan]:
+    def ensure_goal_plan(
+        self, goal: Any, *, planning_cycle_id: Optional[int] = None,
+    ) -> Optional[Plan]:
         """Create or return the persistent intention plan for a live goal."""
         goal_id = str(getattr(goal, "id", ""))
         if not goal_id or str(getattr(goal, "status", "active")) != "active":
@@ -470,7 +479,12 @@ class LongHorizonPlanner:
         episode = None
         try:
             reasoner = self._get_reasoner()
-            episode = reasoner.deliberate(goal, operations) if reasoner else None
+            episode = (
+                reasoner.deliberate(
+                    goal, operations, planning_cycle_id=planning_cycle_id,
+                )
+                if reasoner else None
+            )
             if episode is not None:
                 operations = episode.recommended_sequence
         except Exception as exc:
@@ -494,6 +508,17 @@ class LongHorizonPlanner:
             objective=topic,
             source="goal",
             source_id=goal_id,
+            planning_cycle_id=(
+                episode.planning_cycle_id if episode is not None
+                else planning_cycle_id
+            ),
+            goal_source_cycle_id=(
+                episode.goal_source_cycle_id if episode is not None else None
+            ),
+            source_turn_id=(
+                episode.source_turn_id if episode is not None else
+                str(getattr(goal, "source_turn_id", "") or "")
+            ),
             success_criteria=(
                 str(getattr(goal, "success_criteria", "") or "").strip()
                 or "A grounded insight or externally observable result is recorded"
@@ -520,8 +545,11 @@ class LongHorizonPlanner:
         )
         return plan
 
-    def next_action_for_goal(self, goal: Any, available: Optional[List[str]] = None) -> Optional[str]:
-        plan = self.ensure_goal_plan(goal)
+    def next_action_for_goal(
+        self, goal: Any, available: Optional[List[str]] = None, *,
+        planning_cycle_id: Optional[int] = None,
+    ) -> Optional[str]:
+        plan = self.ensure_goal_plan(goal, planning_cycle_id=planning_cycle_id)
         if not plan:
             return None
         step = self.current_step(plan.aspiration_domain)

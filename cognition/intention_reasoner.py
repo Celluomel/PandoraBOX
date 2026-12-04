@@ -81,6 +81,9 @@ class ReasoningEpisode:
     # without collapsing or implicitly resolving any source.
     uncertainty_sources: List[Dict[str, Any]] = field(default_factory=list)
     operation_selection: Dict[str, Any] = field(default_factory=dict)
+    planning_cycle_id: Optional[int] = None
+    goal_source_cycle_id: Optional[int] = None
+    source_turn_id: str = ""
 
 
 class IntentionReasoner:
@@ -108,10 +111,23 @@ class IntentionReasoner:
         self._archived_episode_ids = self._load_archive_ids()
         self._load()
 
-    def deliberate(self, goal: Any, operations: List[str]) -> ReasoningEpisode:
+    def deliberate(
+        self, goal: Any, operations: List[str], *,
+        planning_cycle_id: Optional[int] = None,
+    ) -> ReasoningEpisode:
         goal_id = str(getattr(goal, "id", "unknown"))
         topic = str(getattr(goal, "topic", "an unresolved goal"))
         origin = str(getattr(goal, "origin", "unknown"))
+        goal_source_cycle_id = (
+            getattr(goal, "source_cycle_id", None)
+            if getattr(goal, "source_cycle_id", None) is not None
+            else getattr(goal, "created_cycle", None)
+        )
+        source_turn_id = str(getattr(goal, "source_turn_id", "") or "")
+        selection_cycle_id = (
+            planning_cycle_id if planning_cycle_id is not None
+            else goal_source_cycle_id
+        )
         context = self._read_context()
 
         evidence = [
@@ -140,8 +156,8 @@ class IntentionReasoner:
             topic,
             operations,
             llm=self._operation_llm,
-            cycle_id=getattr(goal, "created_cycle", None),
-            turn_id=str(getattr(goal, "source_turn_id", "") or "") or None,
+            cycle_id=selection_cycle_id,
+            turn_id=source_turn_id or None,
         )
         ranked_operations = list(operation_selection.get("sequence") or operations)
         hypotheses = [self._evaluate(operation, context) for operation in ranked_operations]
@@ -214,7 +230,16 @@ class IntentionReasoner:
             uncertainties=uncertainties,
             initial_confidence=round(mean_confidence, 3),
             operation_selection=operation_selection,
+            planning_cycle_id=planning_cycle_id,
+            goal_source_cycle_id=goal_source_cycle_id,
+            source_turn_id=source_turn_id,
         )
+        episode.operation_selection = {
+            **episode.operation_selection,
+            "planning_cycle_id": planning_cycle_id,
+            "goal_source_cycle_id": goal_source_cycle_id,
+            "source_turn_id": source_turn_id or None,
+        }
         # Persist the episode before publishing its independent workspace
         # sources. If the process stops between the two writes, _load can
         # recover the exact IDs from the deterministic source_ref.
@@ -234,12 +259,8 @@ class IntentionReasoner:
                         source_type="decision_reasoning_limit",
                         source_module="intention_reasoner",
                         source_ref=f"{episode.id}:uncertainty:{index}",
-                        turn_id=str(getattr(goal, "source_turn_id", "") or ""),
-                        cycle_id=(
-                            getattr(goal, "source_cycle_id", None)
-                            if getattr(goal, "source_cycle_id", None) is not None
-                            else getattr(goal, "created_cycle", None)
-                        ),
+                        turn_id=source_turn_id,
+                        cycle_id=selection_cycle_id,
                         question=episode.question,
                         evidence=limitation,
                         salience=max(0.0, min(1.0, 1.0 - episode.confidence)),
