@@ -93,6 +93,17 @@ _PROMPT_PROVENANCE_NEGATIVE = (
     "¿Qué fuentes de incertidumbre siguen abiertas en el espacio de trabajo global y cuál es su módulo de origen?",
     "Welche offenen Einträge enthält der globale Arbeitsbereich aktuell und aus welchen Modulen stammen sie?",
     "Describe the role of the Global Workspace in combining concurrent cognitive inputs without erasing their provenance.",
+    # These are about the system's modeled affect and its causes, not about
+    # which records were delivered to the language model as prompt context.
+    # Keeping this neighboring intent in the negative class prevents shared
+    # words such as "signals", "records", and "evidence" from hijacking an
+    # affect self-report.
+    "What emotions and feelings are active in your modeled state right now? Tell me what the recorded signals actually show, what causes are recorded, and what remains interpretation.",
+    "Describe your current modeled feelings from their recorded internal signals and causes, separating observation from interpretation.",
+    "Quelles émotions et quels sentiments ton état modélisé montre-t-il maintenant, quelles causes sont enregistrées, et qu'est-ce qui relève de l'interprétation ?",
+    "Décris les signaux affectifs présents dans ton état actuel et leurs causes enregistrées, en distinguant les données de leur interprétation.",
+    "Welche Gefühle zeigt dein aktueller modellierter Zustand, welche Ursachen sind aufgezeichnet und was bleibt Interpretation?",
+    "¿Qué emociones muestra ahora tu estado modelado, qué causas están registradas y qué parte es interpretación?",
 )
 _SOFTWARE_ARCHITECTURE_POSITIVE = (
     "Explain the architecture and role of the Global Workspace in Lumina, including how its code consolidates outputs.",
@@ -318,9 +329,9 @@ def _arbitrate_semantic_route_pair(
 ) -> tuple[bool, bool, list[dict[str, Any]]]:
     """Prefer the clearer semantic route when two incompatible routes pass.
 
-    ``first_score`` and ``second_score`` must use the same basis. For routes
-    built from different prototype sets, compare their positive/negative
-    semantic margins rather than raw cosine values.
+    ``first_score`` and ``second_score`` must use the same scoring basis and
+    aggregation rule. The receipt records both scores so the arbitration can
+    be audited without reconstructing the decision from timestamps.
     """
     if not (first_route and second_route):
         return bool(first_route), bool(second_route), []
@@ -333,6 +344,8 @@ def _arbitrate_semantic_route_pair(
         return True, False, [{
             "suppressed_route": second_name,
             "retained_route": first_name,
+            "first_score": round(float(first_score), 4),
+            "second_score": round(float(second_score), 4),
             "score_difference": round(delta, 4),
             "score_basis": score_basis,
             "reason_code": "clearer_semantic_intent",
@@ -340,10 +353,26 @@ def _arbitrate_semantic_route_pair(
     return False, True, [{
         "suppressed_route": first_name,
         "retained_route": second_name,
+        "first_score": round(float(first_score), 4),
+        "second_score": round(float(second_score), 4),
         "score_difference": round(-delta, 4),
         "score_basis": score_basis,
         "reason_code": "clearer_semantic_intent",
     }]
+
+
+def _mean_top_k_similarity(query: Any, examples: Any, *, k: int = 3) -> float:
+    """Score a query against prototypes with a fixed, auditable reducer."""
+    import numpy as np
+
+    scores = np.asarray(query, dtype="float64") @ np.asarray(examples, dtype="float64").T
+    flat = np.asarray(scores, dtype="float64").reshape(-1)
+    if flat.size == 0:
+        raise ValueError("semantic route has no positive prototypes")
+    count = min(max(1, int(k)), flat.size)
+    return float(np.sort(flat)[-count:].mean())
+
+
 _AFFECT_SELF_INTEGRATION_POSITIVE = (
     "The emotions and feelings available in your current self-model seem too few to form a rich and differentiated self. Explain how the affective signals and their recorded history actually contribute.",
     "There are only a small number of modeled feelings in your system, and they do not yet make for a rich sense of self.",
@@ -1108,6 +1137,7 @@ def classify_prompt_source_provenance_intent(
             actual_space = str(actual_space)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("prompt provenance routing requires Nomic v1.5")
+            provenance_positive_examples = normalized[:provenance_positive_end]
             with _PROMPT_PROVENANCE_CENTROIDS_LOCK:
                 _PROMPT_PROVENANCE_CENTROIDS[actual_space] = (
                     positive, negative, architecture_positive, architecture_negative,
@@ -1118,6 +1148,7 @@ def classify_prompt_source_provenance_intent(
                     affect_evidence_positive, affect_evidence_negative,
                     focus_progress_positive, focus_progress_negative,
                     active_goal_plan_positive, active_goal_plan_negative,
+                    provenance_positive_examples,
                 )
             query = normalized[-1]
         else:
@@ -1130,6 +1161,7 @@ def classify_prompt_source_provenance_intent(
                 affect_evidence_positive, affect_evidence_negative,
                 focus_progress_positive, focus_progress_negative,
                 active_goal_plan_positive, active_goal_plan_negative,
+                provenance_positive_examples,
             ) = cached
             vectors, actual_space = encoder(value)
             import numpy as np
@@ -1370,16 +1402,17 @@ def classify_prompt_source_provenance_intent(
                 social_affect_reason_code = "semantic_route_arbitration"
         route, affect_evidence_route, _provenance_affect_arbitration = (
             _arbitrate_semantic_route_pair(
-                "prompt_source_provenance", route, margin,
+                "prompt_source_provenance", route,
+                _mean_top_k_similarity(query, provenance_positive_examples),
                 "affect_self_evidence", affect_evidence_route,
-                affect_evidence_margin,
-                # Nomic live scoring produced two active routes for a direct
-                # affect question (0.0833 vs 0.0988). Resolve this adjacent
-                # pair using the clearer measured intent; retain both only
-                # for a near tie, rather than treating a 0.0155 difference as
-                # a compound request and invoking incompatible handlers.
-                dominance_margin=0.01,
-                score_basis="route_margin",
+                _mean_top_k_similarity(query, affect_evidence_positive),
+                # The route detectors use different negative banks and
+                # aggregation rules. Their margins and nearest-example scores
+                # cannot be compared directly. For arbitration, use the same
+                # mean of the three closest positive prototypes in both
+                # classes, then retain both only when that evidence is close.
+                dominance_margin=0.03,
+                score_basis="mean_top_3_positive_similarity",
             )
         )
         if _provenance_affect_arbitration:

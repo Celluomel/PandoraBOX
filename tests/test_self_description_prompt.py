@@ -37,16 +37,69 @@ from cognition.self_description import (
     trace_grounded_architecture_answer,
     _arbitrate_focus_adjacent_intents,
     _arbitrate_semantic_route_pair,
+    _mean_top_k_similarity,
 )
 
 
 class SelfDescriptionPromptTests(unittest.TestCase):
+    def test_route_competition_uses_same_top_k_similarity_reducer(self):
+        import numpy as np
+
+        query = np.asarray([1.0, 0.0])
+        prototypes = np.asarray([
+            [0.2, 0.98],
+            [0.6, 0.8],
+            [0.8, 0.6],
+            [0.9, 0.4],
+        ])
+        self.assertAlmostEqual(
+            _mean_top_k_similarity(query, prototypes),
+            (0.6 + 0.8 + 0.9) / 3,
+        )
+
     def test_current_focus_contract_reports_recorded_subject_without_inferred_state(self):
         self.assertIn("one concise sentence using its recorded subject", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
         self.assertIn("Do not explain what that subject means", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
         self.assertIn("emotional state, motivation, cause, or history", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
 
     def test_competing_prompt_provenance_and_affect_routes_keep_the_clearer_intent(self):
+        # Compare scores only after putting both intents on the same reduction
+        # rule. The production classifier uses the mean of each route's three
+        # closest positive prototypes for this arbitration.
+        provenance, affect_evidence, decisions = _arbitrate_semantic_route_pair(
+            "prompt_source_provenance", True, 0.75,
+            "affect_self_evidence", True, 0.84,
+            dominance_margin=0.03,
+            score_basis="mean_top_3_positive_similarity",
+        )
+        self.assertFalse(provenance)
+        self.assertTrue(affect_evidence)
+        self.assertEqual(decisions[0]["retained_route"], "affect_self_evidence")
+        self.assertEqual(decisions[0]["score_basis"], "mean_top_3_positive_similarity")
+        self.assertEqual(decisions[0]["first_score"], 0.75)
+        self.assertEqual(decisions[0]["second_score"], 0.84)
+        self.assertAlmostEqual(decisions[0]["score_difference"], 0.09)
+
+        provenance, affect_evidence, decisions = _arbitrate_semantic_route_pair(
+            "prompt_source_provenance", True, 0.90,
+            "affect_self_evidence", True, 0.72,
+            dominance_margin=0.03,
+            score_basis="mean_top_3_positive_similarity",
+        )
+        self.assertTrue(provenance)
+        self.assertFalse(affect_evidence)
+        self.assertEqual(decisions[0]["retained_route"], "prompt_source_provenance")
+
+        provenance, affect_evidence, decisions = _arbitrate_semantic_route_pair(
+            "prompt_source_provenance", True, 0.88,
+            "affect_self_evidence", True, 0.87,
+            dominance_margin=0.03,
+            score_basis="mean_top_3_positive_similarity",
+        )
+        self.assertTrue(provenance)
+        self.assertTrue(affect_evidence)
+        self.assertEqual(decisions, [])
+
         first, second, decisions = _arbitrate_semantic_route_pair(
             "prompt_source_provenance", True, 0.0721,
             "affect_self_evidence", True, 0.1632,
