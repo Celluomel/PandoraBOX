@@ -416,6 +416,49 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    if value.get("type") == "goal_persistence_intent_receipt":
+        receipt: dict[str, Any] = {
+            "type": "goal_persistence_intent_receipt",
+            "quality": "present",
+        }
+        for route in ("write", "verification", "progress"):
+            route_flag = value.get(f"{route}_route")
+            if isinstance(route_flag, bool):
+                receipt[f"{route}_route"] = route_flag
+            status = str(value.get(f"{route}_status") or "")
+            allowed = {
+                f"goal_persistence_{route}_intent",
+                f"not_goal_persistence_{route}_intent",
+                f"goal_persistence_{route}_intent_uncertain",
+                "active_goal_progress_interpretation_intent",
+                "not_active_goal_progress_interpretation_intent",
+                "active_goal_progress_interpretation_intent_uncertain",
+                "router_unavailable", "empty_input", "not_checked",
+            }
+            if status in allowed:
+                receipt[f"{route}_status"] = status
+            for suffix in ("positive_similarity", "negative_similarity", "margin"):
+                key = f"{route}_{suffix}"
+                number = value.get(key)
+                if isinstance(number, (int, float)) and not isinstance(number, bool):
+                    numeric = float(number)
+                    if math.isfinite(numeric):
+                        receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+        reason = str(value.get("reason") or "")
+        if reason in {
+            "nearest_semantic_prototype_margin", "router_unavailable",
+            "empty_input", "semantic_route_arbitration",
+        }:
+            receipt["reason"] = reason
+        for route in ("write", "verification", "progress"):
+            reason_value = str(value.get(f"{route}_reason") or "")
+            if reason_value in {
+                "nearest_semantic_prototype_margin", "router_unavailable",
+                "empty_input", "semantic_route_arbitration",
+            }:
+                receipt[f"{route}_reason"] = reason_value
+        return receipt
+
     # The shared semantic gate carries two independent routes (action
     # planning and abstract reasoning). Preserve only bounded enums/scores so
     # a live audit can tell which optional module was selected without

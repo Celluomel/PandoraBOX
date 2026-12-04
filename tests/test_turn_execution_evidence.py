@@ -249,6 +249,30 @@ def test_progress_interpretation_route_receipt_keeps_semantic_scores_without_que
     assert "must not be copied" not in repr(receipt)
 
 
+def test_goal_persistence_intent_receipt_is_bounded_and_semantic():
+    receipt = audit_safe_turn_summary({
+        "type": "goal_persistence_intent_receipt",
+        "write_route": False,
+        "write_status": "not_goal_persistence_write_intent",
+        "write_positive_similarity": 0.61,
+        "write_negative_similarity": 0.84,
+        "write_margin": -0.23,
+        "verification_route": False,
+        "verification_status": "not_goal_persistence_verification_intent",
+        "verification_positive_similarity": 0.71,
+        "verification_negative_similarity": 0.89,
+        "verification_margin": -0.18,
+        "reason": "nearest_semantic_prototype_margin",
+        "private_text": "do not retain this query",
+    })
+
+    assert receipt["write_route"] is False
+    assert receipt["verification_route"] is False
+    assert receipt["verification_margin"] == -0.18
+    assert receipt["reason"] == "nearest_semantic_prototype_margin"
+    assert "private_text" not in repr(receipt)
+
+
 def test_route_arbitration_preserves_state_routes_without_plan_report():
     routes = {
         "affect_self_evidence_query": True,

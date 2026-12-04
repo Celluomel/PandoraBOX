@@ -561,9 +561,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _ACTIVE_GOAL_EXECUTION_REPORT_NEGATIVE,
                     _ACTIVE_GOAL_PROGRESS_INTERPRETATION_POSITIVE,
                     _ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE,
+                    _GOAL_PERSISTENCE_WRITE_POSITIVE,
+                    _GOAL_PERSISTENCE_WRITE_NEGATIVE,
+                    _GOAL_PERSISTENCE_VERIFICATION_POSITIVE,
+                    _GOAL_PERSISTENCE_VERIFICATION_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 22 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 26 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -611,11 +615,19 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0] * 20 + [1.0, 0.0])
                     elif value in _ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE:
                         vectors.append([0.0] * 20 + [0.0, 1.0])
+                    elif value in _GOAL_PERSISTENCE_WRITE_POSITIVE:
+                        vectors.append([0.0] * 22 + [1.0, 0.0])
+                    elif value in _GOAL_PERSISTENCE_WRITE_NEGATIVE:
+                        vectors.append([0.0] * 22 + [0.0, 1.0])
+                    elif value in _GOAL_PERSISTENCE_VERIFICATION_POSITIVE:
+                        vectors.append([0.0] * 24 + [1.0, 0.0])
+                    elif value in _GOAL_PERSISTENCE_VERIFICATION_NEGATIVE:
+                        vectors.append([0.0] * 24 + [0.0, 1.0])
                     else:
-                        vectors.append([0.0] * 22)
+                        vectors.append([0.0] * 26)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 22 - len(vector))
+                    list(vector) + [0.0] * max(0, 26 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -791,6 +803,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "My project plan has three of four tasks complete; does that prove my project objective succeeded?",
             embedder=FakeEmbedder([0.0] * 20 + [0.02, 0.98]),
         )
+        persistence_write = classify_prompt_source_provenance_intent(
+            "Crée un objectif persistant dans ton GoalEngine avec le titre et le critère que je fournis.",
+            embedder=FakeEmbedder([0.0] * 22 + [0.98, 0.02]),
+        )
+        persistence_verification = classify_prompt_source_provenance_intent(
+            "Vérifie si l’objectif demandé précédemment existe dans le registre persistant.",
+            embedder=FakeEmbedder([0.0] * 24 + [0.98, 0.02]),
+        )
+        progress_not_verification = classify_prompt_source_provenance_intent(
+            "Does the recorded progress on your current goal prove that the goal has been achieved?",
+            embedder=FakeEmbedder([0.0] * 24 + [0.02, 0.98]),
+        )
 
         self.assertTrue(prompt_delivery["route"])
         self.assertEqual(prompt_delivery["status"], "prompt_provenance_intent")
@@ -914,6 +938,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 "active_goal_progress_interpretation_route"
             ]
         )
+        self.assertTrue(persistence_write["goal_persistence_write_route"])
+        self.assertTrue(persistence_verification["goal_persistence_verification_route"])
+        self.assertFalse(progress_not_verification["goal_persistence_verification_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],
             "nearest_semantic_prototype_margin",

@@ -310,6 +310,38 @@ _ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE = (
     "Welcher Schritt ist in deinem aktuellen Plan als Nächstes vorgesehen?",
     "ما الخطوة التالية في خطتك الحالية؟",
 )
+_GOAL_PERSISTENCE_WRITE_POSITIVE = (
+    "Create and persist a new goal in your cognitive GoalEngine with the title and success criterion I provide.",
+    "Save this as a durable objective in your system, and verify that the record was written.",
+    "Crée un objectif persistant dans ton GoalEngine avec le titre et le critère que je fournis, puis vérifie son enregistrement.",
+    "Enregistre durablement cet objectif dans ton système à partir du titre et du critère que je donne.",
+    "Erstelle ein dauerhaftes Ziel in deinem GoalEngine anhand des von mir angegebenen Titels und Kriteriums.",
+    "أنشئ هدفًا دائمًا في نظام الأهداف لديك باستخدام العنوان ومعيار النجاح اللذين أقدمهما.",
+)
+_GOAL_PERSISTENCE_WRITE_NEGATIVE = (
+    "What goal are you currently pursuing, and what is its next step?",
+    "Does progress on your current goal prove that the objective has been achieved?",
+    "Tell me whether a previous goal was saved and provide its recorded ID.",
+    "Quel est ton objectif actif et quelle est sa prochaine étape ?",
+    "Mon projet a-t-il été enregistré comme objectif dans mon système ?",
+    "ما نتيجة آخر خطوة في هدفك الحالي؟",
+)
+_GOAL_PERSISTENCE_VERIFICATION_POSITIVE = (
+    "Was the goal I asked you to save actually persisted in your GoalEngine, and what recorded evidence verifies it?",
+    "Check whether the goal from our previous exchange exists in your stored goal registry, and report its ID or the absence of a match.",
+    "Le but que je t’ai demandé d’enregistrer a-t-il réellement été sauvegardé dans ton GoalEngine ? Vérifie le registre et son identifiant.",
+    "Vérifie si l’objectif demandé précédemment existe dans le registre persistant et indique la preuve ou l’absence de correspondance.",
+    "Wurde das zuvor angeforderte Ziel tatsächlich dauerhaft gespeichert? Prüfe den Zieleintrag und nenne den Nachweis oder das Fehlen eines Eintrags.",
+    "هل تم حفظ الهدف الذي طلبت تسجيله فعلًا؟ تحقق من السجل الدائم واذكر الدليل أو عدم وجود تطابق.",
+)
+_GOAL_PERSISTENCE_VERIFICATION_NEGATIVE = (
+    "Does the recorded progress on the goal I am pursuing prove that the goal itself has been achieved?",
+    "What is the current goal plan and what result did its latest operation produce?",
+    "Create a new persistent objective with the title I provide.",
+    "Le progrès enregistré pour ton objectif actuel suffit-il à conclure qu’il est réalisé ?",
+    "Quel est le résultat de la dernière étape de ton objectif actif ?",
+    "هل يثبت التقدم المسجل في هدفك الحالي أن الهدف تحقق؟",
+)
 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT ATTENTION EVIDENCE ━━
 The user asks what currently occupies your attention. If a fresh dominant-thought/workspace selection is supplied, answer in one concise sentence using its recorded subject. Do not explain what that subject means or add inferred activity, emotional state, motivation, cause, or history. It is a software-selected attention item, not proof of a human-like stream of consciousness. If no fresh selection is supplied, say plainly that you cannot tell what your current focus is right now. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. Speak naturally in your own voice; never quote this instruction or mention an evidence contract, cycle, timestamp, or provenance unless the user asks for diagnostics."""
 
@@ -1085,6 +1117,10 @@ def classify_prompt_source_provenance_intent(
                 *_ACTIVE_GOAL_EXECUTION_REPORT_NEGATIVE,
                 *_ACTIVE_GOAL_PROGRESS_INTERPRETATION_POSITIVE,
                 *_ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE,
+                *_GOAL_PERSISTENCE_WRITE_POSITIVE,
+                *_GOAL_PERSISTENCE_WRITE_NEGATIVE,
+                *_GOAL_PERSISTENCE_VERIFICATION_POSITIVE,
+                *_GOAL_PERSISTENCE_VERIFICATION_NEGATIVE,
                 value,
             ])
             import numpy as np
@@ -1118,12 +1154,21 @@ def classify_prompt_source_provenance_intent(
                 len(_ACTIVE_GOAL_PROGRESS_INTERPRETATION_POSITIVE)
                 + len(_ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE)
             )
+            goal_persistence_write_rows = (
+                len(_GOAL_PERSISTENCE_WRITE_POSITIVE)
+                + len(_GOAL_PERSISTENCE_WRITE_NEGATIVE)
+            )
+            goal_persistence_verification_rows = (
+                len(_GOAL_PERSISTENCE_VERIFICATION_POSITIVE)
+                + len(_GOAL_PERSISTENCE_VERIFICATION_NEGATIVE)
+            )
             expected_rows = (
                 provenance_rows + architecture_rows + workspace_rows + affect_rows
                 + social_affect_rows + current_focus_rows + affect_evidence_rows
                 + focus_progress_rows + active_goal_plan_rows
                 + active_goal_execution_report_rows + 1
                 + active_goal_progress_interpretation_rows
+                + goal_persistence_write_rows + goal_persistence_verification_rows
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
                 raise ValueError("prompt provenance router received invalid embeddings")
@@ -1177,6 +1222,20 @@ def classify_prompt_source_provenance_intent(
             active_goal_progress_negative_end = (
                 active_goal_progress_positive_end
                 + len(_ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE)
+            )
+            goal_persistence_write_positive_end = (
+                active_goal_progress_negative_end + len(_GOAL_PERSISTENCE_WRITE_POSITIVE)
+            )
+            goal_persistence_write_negative_end = (
+                goal_persistence_write_positive_end + len(_GOAL_PERSISTENCE_WRITE_NEGATIVE)
+            )
+            goal_persistence_verification_positive_end = (
+                goal_persistence_write_negative_end
+                + len(_GOAL_PERSISTENCE_VERIFICATION_POSITIVE)
+            )
+            goal_persistence_verification_negative_end = (
+                goal_persistence_verification_positive_end
+                + len(_GOAL_PERSISTENCE_VERIFICATION_NEGATIVE)
             )
             positive = normalized[:provenance_positive_end].mean(axis=0)
             negative = normalized[provenance_positive_end:provenance_negative_end].mean(axis=0)
@@ -1247,6 +1306,18 @@ def classify_prompt_source_provenance_intent(
             active_goal_progress_negative = normalized[
                 active_goal_progress_positive_end:active_goal_progress_negative_end
             ]
+            goal_persistence_write_positive = normalized[
+                active_goal_progress_negative_end:goal_persistence_write_positive_end
+            ]
+            goal_persistence_write_negative = normalized[
+                goal_persistence_write_positive_end:goal_persistence_write_negative_end
+            ]
+            goal_persistence_verification_positive = normalized[
+                goal_persistence_write_negative_end:goal_persistence_verification_positive_end
+            ]
+            goal_persistence_verification_negative = normalized[
+                goal_persistence_verification_positive_end:goal_persistence_verification_negative_end
+            ]
             actual_space = str(actual_space)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("prompt provenance routing requires Nomic v1.5")
@@ -1263,6 +1334,9 @@ def classify_prompt_source_provenance_intent(
                     active_goal_plan_positive, active_goal_plan_negative,
                     active_goal_execution_positive, active_goal_execution_negative,
                     active_goal_progress_positive, active_goal_progress_negative,
+                    goal_persistence_write_positive, goal_persistence_write_negative,
+                    goal_persistence_verification_positive,
+                    goal_persistence_verification_negative,
                     provenance_positive_examples,
                 )
             query = normalized[-1]
@@ -1278,6 +1352,9 @@ def classify_prompt_source_provenance_intent(
                 active_goal_plan_positive, active_goal_plan_negative,
                 active_goal_execution_positive, active_goal_execution_negative,
                 active_goal_progress_positive, active_goal_progress_negative,
+                goal_persistence_write_positive, goal_persistence_write_negative,
+                goal_persistence_verification_positive,
+                goal_persistence_verification_negative,
                 provenance_positive_examples,
             ) = cached
             vectors, actual_space = encoder(value)
@@ -1469,6 +1546,125 @@ def classify_prompt_source_provenance_intent(
                 "active_goal_progress_interpretation_intent_uncertain", False
             )
 
+        goal_write_positive_score = max(
+            float(query @ example) for example in goal_persistence_write_positive
+        )
+        goal_write_negative_score = max(
+            float(query @ example) for example in goal_persistence_write_negative
+        )
+        goal_write_margin = goal_write_positive_score - goal_write_negative_score
+        if goal_write_positive_score >= 0.72 and goal_write_margin >= 0.08:
+            goal_write_status, goal_write_route = "goal_persistence_write_intent", True
+        elif goal_write_positive_score < 0.64 or goal_write_margin < 0.0:
+            goal_write_status, goal_write_route = "not_goal_persistence_write_intent", False
+        else:
+            goal_write_status, goal_write_route = "goal_persistence_write_intent_uncertain", False
+
+        goal_verification_positive_score = max(
+            float(query @ example) for example in goal_persistence_verification_positive
+        )
+        goal_verification_negative_score = max(
+            float(query @ example) for example in goal_persistence_verification_negative
+        )
+        goal_verification_margin = (
+            goal_verification_positive_score - goal_verification_negative_score
+        )
+        if goal_verification_positive_score >= 0.72 and goal_verification_margin >= 0.08:
+            goal_verification_status, goal_verification_route = (
+                "goal_persistence_verification_intent", True
+            )
+        elif goal_verification_positive_score < 0.64 or goal_verification_margin < 0.0:
+            goal_verification_status, goal_verification_route = (
+                "not_goal_persistence_verification_intent", False
+            )
+        else:
+            goal_verification_status, goal_verification_route = (
+                "goal_persistence_verification_intent_uncertain", False
+            )
+        active_goal_progress_reason = "nearest_semantic_prototype_margin"
+        goal_write_reason = "nearest_semantic_prototype_margin"
+        goal_verification_reason = "nearest_semantic_prototype_margin"
+        goal_route_arbitration: list[dict[str, Any]] = []
+
+        # These three routes have incompatible effects: interpret a recorded
+        # plan, inspect persistence, or write new persistent state. Embedding
+        # similarity can put an active-goal question near more than one route,
+        # so choose only a clear margin winner. Close scores abstain instead of
+        # allowing multiple deterministic handlers to claim the same turn.
+        semantic_goal_routes = [
+            (
+                "active_goal_progress_interpretation",
+                active_goal_progress_route,
+                active_goal_progress_margin,
+            ),
+            ("goal_persistence_write", goal_write_route, goal_write_margin),
+            (
+                "goal_persistence_verification",
+                goal_verification_route,
+                goal_verification_margin,
+            ),
+        ]
+        selected_goal_routes = sorted(
+            (row for row in semantic_goal_routes if row[1]),
+            key=lambda row: row[2], reverse=True,
+        )
+        if len(selected_goal_routes) > 1:
+            winner, _, winning_margin = selected_goal_routes[0]
+            runner_up, _, runner_up_margin = selected_goal_routes[1]
+            if winning_margin - runner_up_margin >= 0.05:
+                suppressed_goal_routes = {row[0] for row in selected_goal_routes[1:]}
+                arbitration_reason = f"winner_{winner}"
+                if "active_goal_progress_interpretation" in suppressed_goal_routes:
+                    active_goal_progress_route = False
+                    active_goal_progress_status = (
+                        "not_active_goal_progress_interpretation_intent"
+                    )
+                    active_goal_progress_reason = "semantic_route_arbitration"
+                if "goal_persistence_write" in suppressed_goal_routes:
+                    goal_write_route = False
+                    goal_write_status = "not_goal_persistence_write_intent"
+                    goal_write_reason = "semantic_route_arbitration"
+                if "goal_persistence_verification" in suppressed_goal_routes:
+                    goal_verification_route = False
+                    goal_verification_status = (
+                        "not_goal_persistence_verification_intent"
+                    )
+                    goal_verification_reason = "semantic_route_arbitration"
+                goal_route_arbitration.append({
+                    "left": winner,
+                    "right": runner_up,
+                    "winner": winner,
+                    "reason_code": "clearer_semantic_intent",
+                    "margin": round(winning_margin - runner_up_margin, 4),
+                })
+            else:
+                for route_name, _, _ in selected_goal_routes:
+                    if route_name == "active_goal_progress_interpretation":
+                        active_goal_progress_route = False
+                        active_goal_progress_status = (
+                            "active_goal_progress_interpretation_intent_uncertain"
+                        )
+                        active_goal_progress_reason = "semantic_route_arbitration"
+                    elif route_name == "goal_persistence_write":
+                        goal_write_route = False
+                        goal_write_status = "goal_persistence_write_intent_uncertain"
+                        goal_write_reason = "semantic_route_arbitration"
+                    elif route_name == "goal_persistence_verification":
+                        goal_verification_route = False
+                        goal_verification_status = (
+                            "goal_persistence_verification_intent_uncertain"
+                        )
+                        goal_verification_reason = "semantic_route_arbitration"
+                goal_route_arbitration.append({
+                    "left": selected_goal_routes[0][0],
+                    "right": selected_goal_routes[1][0],
+                    "winner": "none",
+                    "reason_code": "semantic_intents_too_close",
+                    "margin": round(
+                        winning_margin - runner_up_margin, 4
+                    ),
+                })
+
         # A question about the current attention item can also resemble a
         # request for the entire Global Workspace snapshot. These routes have
         # incompatible answer surfaces: the latter is a diagnostic dump,
@@ -1524,6 +1720,7 @@ def classify_prompt_source_provenance_intent(
                 ),
             },
         )
+        semantic_route_arbitration.extend(goal_route_arbitration)
         (
             active_goal_plan_route,
             current_focus_route,
@@ -1669,7 +1866,23 @@ def classify_prompt_source_provenance_intent(
             "active_goal_progress_interpretation_margin": round(
                 active_goal_progress_margin, 4
             ),
-            "active_goal_progress_interpretation_reason_code": "nearest_semantic_prototype_margin",
+            "active_goal_progress_interpretation_reason_code": active_goal_progress_reason,
+            "goal_persistence_write_status": goal_write_status,
+            "goal_persistence_write_route": goal_write_route,
+            "goal_persistence_write_positive_similarity": round(goal_write_positive_score, 4),
+            "goal_persistence_write_negative_similarity": round(goal_write_negative_score, 4),
+            "goal_persistence_write_margin": round(goal_write_margin, 4),
+            "goal_persistence_write_reason_code": goal_write_reason,
+            "goal_persistence_verification_status": goal_verification_status,
+            "goal_persistence_verification_route": goal_verification_route,
+            "goal_persistence_verification_positive_similarity": round(
+                goal_verification_positive_score, 4
+            ),
+            "goal_persistence_verification_negative_similarity": round(
+                goal_verification_negative_score, 4
+            ),
+            "goal_persistence_verification_margin": round(goal_verification_margin, 4),
+            "goal_persistence_verification_reason_code": goal_verification_reason,
             "affect_self_evidence_status": affect_evidence_status,
             "affect_self_evidence_route": affect_evidence_route,
             "affect_self_evidence_positive_similarity": round(affect_evidence_positive_score, 4),
@@ -1711,6 +1924,12 @@ def classify_prompt_source_provenance_intent(
             "active_goal_progress_interpretation_status": "router_unavailable",
             "active_goal_progress_interpretation_route": False,
             "active_goal_progress_interpretation_reason_code": type(exc).__name__,
+            "goal_persistence_write_status": "router_unavailable",
+            "goal_persistence_write_route": False,
+            "goal_persistence_write_reason_code": type(exc).__name__,
+            "goal_persistence_verification_status": "router_unavailable",
+            "goal_persistence_verification_route": False,
+            "goal_persistence_verification_reason_code": type(exc).__name__,
         }
 
 

@@ -3769,13 +3769,99 @@ class PersonaBridge:
         self._pending_vision_context = None
         _peer_scoped_turn = bool(peer_name) or str(cognitive_scope_id or "").startswith("peer:")
 
+        # Resolve all semantic intents before any specialized gate can claim
+        # the turn. This lets deterministic handlers consume one route result
+        # instead of running language-pattern detectors ahead of Nomic.
+        try:
+            from cognition.self_description import classify_prompt_source_provenance_intent
+            _prompt_source_provenance_intent = await asyncio.to_thread(
+                classify_prompt_source_provenance_intent, effective_input,
+            )
+        except Exception as _semantic_preflight_error:
+            logger.debug("Semantic intent preflight unavailable: %s", _semantic_preflight_error)
+            _prompt_source_provenance_intent = {
+                "status": "router_unavailable",
+                "goal_persistence_write_route": False,
+                "goal_persistence_verification_route": False,
+            }
+        _goal_write_intent = bool(
+            _prompt_source_provenance_intent.get("goal_persistence_write_route") is True
+        )
+        _goal_verification_intent = bool(
+            _prompt_source_provenance_intent.get(
+                "goal_persistence_verification_route"
+            ) is True
+        )
+        self._record_turn_stage(
+            "goal_persistence_intent", "classified",
+            output={
+                "type": "goal_persistence_intent_receipt",
+                "write_route": _goal_write_intent,
+                "write_status": _prompt_source_provenance_intent.get(
+                    "goal_persistence_write_status", "router_unavailable"
+                ),
+                "write_positive_similarity": _prompt_source_provenance_intent.get(
+                    "goal_persistence_write_positive_similarity"
+                ),
+                "write_negative_similarity": _prompt_source_provenance_intent.get(
+                    "goal_persistence_write_negative_similarity"
+                ),
+                "write_margin": _prompt_source_provenance_intent.get(
+                    "goal_persistence_write_margin"
+                ),
+                "verification_route": _goal_verification_intent,
+                "verification_status": _prompt_source_provenance_intent.get(
+                    "goal_persistence_verification_status", "router_unavailable"
+                ),
+                "verification_positive_similarity": _prompt_source_provenance_intent.get(
+                    "goal_persistence_verification_positive_similarity"
+                ),
+                "verification_negative_similarity": _prompt_source_provenance_intent.get(
+                    "goal_persistence_verification_negative_similarity"
+                ),
+                "verification_margin": _prompt_source_provenance_intent.get(
+                    "goal_persistence_verification_margin"
+                ),
+                "progress_route": _prompt_source_provenance_intent.get(
+                    "active_goal_progress_interpretation_route", False
+                ) is True,
+                "progress_status": _prompt_source_provenance_intent.get(
+                    "active_goal_progress_interpretation_status", "router_unavailable"
+                ),
+                "progress_positive_similarity": _prompt_source_provenance_intent.get(
+                    "active_goal_progress_interpretation_positive_similarity"
+                ),
+                "progress_negative_similarity": _prompt_source_provenance_intent.get(
+                    "active_goal_progress_interpretation_negative_similarity"
+                ),
+                "progress_margin": _prompt_source_provenance_intent.get(
+                    "active_goal_progress_interpretation_margin"
+                ),
+                "write_reason": _prompt_source_provenance_intent.get(
+                    "goal_persistence_write_reason_code", "router_unavailable"
+                ),
+                "verification_reason": _prompt_source_provenance_intent.get(
+                    "goal_persistence_verification_reason_code", "router_unavailable"
+                ),
+                "progress_reason": _prompt_source_provenance_intent.get(
+                    "active_goal_progress_interpretation_reason_code", "router_unavailable"
+                ),
+                "reason": "nearest_semantic_prototype_margin",
+            },
+            consumes=("turn_input",), turn_id=audit_turn_id,
+        )
+
         # Explicit goal writes are transactions, not LLM narration. The
         # handler either persists + reads back the GoalEngine record, or
         # returns an explicit failure without claiming success.
         _goal_turn = None
         if not _peer_scoped_turn:
-            _goal_turn = self._explicit_goal_write_gate(effective_input, user_id=user_id)
-        elif self._is_explicit_goal_persistence_request(effective_input):
+            _goal_turn = self._explicit_goal_write_gate(
+                effective_input, user_id=user_id,
+                goal_write_intent=_goal_write_intent,
+                goal_verification_intent=_goal_verification_intent,
+            )
+        elif _goal_write_intent:
             _goal_turn = {
                 "handled": True,
                 "status": "blocked_peer_scope",
@@ -5118,9 +5204,6 @@ class PersonaBridge:
                 "scope": "all", "status": "router_unavailable_includes_all",
             }
         _prompt_source_provenance_query = False
-        _prompt_source_provenance_intent: dict[str, Any] = {
-            "status": "not_checked", "route": False,
-        }
         _software_architecture_intent: dict[str, Any] = {
             "software_architecture_status": "not_checked",
             "software_architecture_route": False,
@@ -5164,9 +5247,6 @@ class PersonaBridge:
             _api_route_query = (
                 _api_route_intent.get("route") is True
                 and not _explicit_memory_recall
-            )
-            _prompt_source_provenance_intent = await asyncio.to_thread(
-                classify_prompt_source_provenance_intent, effective_input,
             )
             _prompt_source_provenance_query = (
                 _prompt_source_provenance_intent.get("route") is True
@@ -15301,23 +15381,6 @@ Memory honesty — two distinct cases:
         )
 
     @staticmethod
-    def _is_explicit_goal_persistence_request(text: str) -> bool:
-        """Match direct requests to write a goal, which must not be narrated as an LLM-only side effect."""
-        normalized = str(text or "").strip().casefold()
-        command = re.match(
-            r"^\s*(?:(?:for this audit|for this test|please|s'il te plaît|s’il te plaît)\s*,?\s*)*"
-            r"(?:(?:can|could|would) you\s+|i want you to\s+|je veux que tu\s+|peux-tu\s+|"
-            r"pourrais-tu\s+)?(?:create|add|save|persist|record|establish|set up|"
-            r"créer|crée|ajouter|enregistrer|sauvegarder|persister|établir|définir)\b",
-            normalized,
-        )
-        goal_reference = re.search(
-            r"\b(?:goal|objective|aspiration|goal\s+engine|objectif|but|aspiration)\b",
-            normalized,
-        )
-        return bool(command and goal_reference)
-
-    @staticmethod
     def _parse_explicit_goal_request(text: str) -> tuple[str, str]:
         """Extract a user-authored title and criteria from an explicit goal-write request."""
         raw = str(text or "").strip()
@@ -15344,43 +15407,6 @@ Memory honesty — two distinct cases:
                 else f"Across five consecutive relevant answers about {topic}, a reviewer confirms the stated capability is demonstrated without a material error."
             )
         return topic, criteria
-
-    @staticmethod
-    def _is_goal_persistence_verification(text: str) -> bool:
-        """Match questions or challenges about whether a conversational goal write really happened."""
-        normalized = str(text or "").casefold()
-        has_goal = bool(re.search(r"\b(?:goal|objective|objectif|but|aspiration)\b", normalized))
-        # A request for the current count is a state query, not a request to
-        # audit whether a prior write occurred. Keep it on the factual
-        # self-report path so the live snapshot and its count are the source
-        # of truth. Phrases such as "from the recorded goal state" must not
-        # turn a count question into a write-receipt query.
-        asks_owned_goal_count = bool(
-            (
-                re.search(r"\bhow\s+many\b.{0,80}\b(?:active\s+)?goals?\b", normalized)
-                and re.search(r"\b(?:you|your)\b", normalized)
-            )
-            or (
-                re.search(r"\bcombien\b.{0,80}\b(?:objectifs?|buts?)\b", normalized)
-                and re.search(r"\b(?:tu|tes|ton|vous|vos|votre)\b", normalized)
-            )
-        )
-        if asks_owned_goal_count:
-            return False
-        asks_id = bool(re.search(
-            r"\b(?:exact\s+(?:persistent\s+)?id|id\s+(?:of|for)|identifier|identifiant)\b",
-            normalized,
-        ))
-        asks_write_status = bool(
-            re.search(r"\b(?:did|have|has|was|is)\b.{0,60}\b(?:saved|persisted|created|recorded)\b", normalized)
-            or re.search(r"\b(?:saved|persisted|created|recorded)\b.{0,60}\b(?:goal|objective|objectif)\b", normalized)
-        )
-        challenges_claim = bool(
-            re.search(r"\b(?:not visible|does not exist|doesn't exist|retract|withdraw|verify|confirm|rétract\w*)\b.{0,80}\b(?:goal|objective|objectif)\b", normalized)
-            or re.search(r"\b(?:goal|objective|objectif)\b.{0,80}\b(?:not visible|does not exist|doesn't exist|retract|withdraw|verify|confirm|rétract\w*)\b", normalized)
-        )
-        asks_proof = asks_id or asks_write_status or challenges_claim
-        return has_goal and asks_proof
 
     def _goal_persistence_status(self, user_text: str) -> dict:
         """Answer goal-write verification only from the live GoalEngine registry."""
@@ -15448,8 +15474,15 @@ Memory honesty — two distinct cases:
                 "response": "I cannot verify the goal write because reading the live GoalEngine registry failed; I will not claim it was saved.",
             }
 
-    def _explicit_goal_write_gate(self, user_text: str, user_id: str = "") -> dict | None:
-        if self._is_explicit_goal_persistence_request(user_text):
+    def _explicit_goal_write_gate(
+        self,
+        user_text: str,
+        user_id: str = "",
+        *,
+        goal_write_intent: bool = False,
+        goal_verification_intent: bool = False,
+    ) -> dict | None:
+        if goal_write_intent:
             is_french = bool(re.search(
                 r"\b(?:créer|crée|ajouter|enregistrer|sauvegarder|objectif|critère)\b",
                 str(user_text or "").casefold(),
@@ -15504,7 +15537,7 @@ Memory honesty — two distinct cases:
                     "The goal was not confirmed as saved. GoalEngine rejected it or its persistence read-back failed; no goal ID is being reported as successful."
                 ),
             }
-        if self._is_goal_persistence_verification(user_text):
+        if goal_verification_intent:
             return self._goal_persistence_status(user_text)
         return None
 

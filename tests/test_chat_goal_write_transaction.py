@@ -14,7 +14,6 @@ def test_explicit_goal_request_is_parsed_as_a_write_request():
         "Give it a measurable success criterion and report whether it was actually saved."
     )
 
-    assert PersonaBridge._is_explicit_goal_persistence_request(prompt)
     topic, criteria = PersonaBridge._parse_explicit_goal_request(prompt)
     assert topic == (
         "improve the ability to distinguish directly observed facts from inferences in future answers"
@@ -76,26 +75,6 @@ def test_goal_persistence_status_links_id_to_previous_turn(tmp_path):
     assert result["id"] in report["response"]
 
 
-def test_goal_write_detector_does_not_capture_analysis_questions():
-    assert not PersonaBridge._is_explicit_goal_persistence_request(
-        "Could we discuss how the GoalEngine decides which goals to persist?"
-    )
-    assert PersonaBridge._is_explicit_goal_persistence_request(
-        "Créer un objectif : améliorer la séparation des faits et des inférences."
-    )
-
-
-def test_goal_count_query_is_not_misrouted_to_persistence_receipt():
-    question = (
-        "How many active goals do you currently have? State the number from your "
-        "live recorded goal state and do not modify any goals."
-    )
-    assert not PersonaBridge._is_goal_persistence_verification(question)
-    assert PersonaBridge._is_goal_persistence_verification(
-        "Was the goal saved? Verify its persistent ID."
-    )
-
-
 def test_explicit_goal_handler_executes_transaction_and_returns_verified_receipt(tmp_path):
     engine = GoalEngine(ai_system=None, persistence_file=str(tmp_path / "goals.json"))
     engine._is_valid_goal_topic = lambda _topic: True
@@ -109,7 +88,12 @@ def test_explicit_goal_handler_executes_transaction_and_returns_verified_receipt
         "Give it a measurable success criterion and report whether it was actually saved."
     )
 
-    result = bridge._explicit_goal_write_gate(prompt, user_id="fred")
+    # Text alone no longer activates the persistent write transaction; the
+    # already-resolved semantic route must authorize this handler.
+    assert bridge._explicit_goal_write_gate(prompt, user_id="fred") is None
+    result = bridge._explicit_goal_write_gate(
+        prompt, user_id="fred", goal_write_intent=True,
+    )
     assert result["status"] == "persisted_verified"
     assert result["goal_write"]["verified"] is True
     assert result["goal_write"]["source_turn_id"] == "turn-explicit-goal-1"
@@ -117,6 +101,17 @@ def test_explicit_goal_handler_executes_transaction_and_returns_verified_receipt
     stored = json.loads((tmp_path / "goals.json").read_text(encoding="utf-8"))
     assert result["goal_write"]["id"] in stored["goals"]
     assert stored["goals"][result["goal_write"]["id"]]["source_user_id"] == "fred"
+
+
+def test_goal_verification_handler_requires_resolved_semantic_route():
+    bridge = PersonaBridge.__new__(PersonaBridge)
+    bridge._system = None
+    prompt = "Was the recorded goal actually saved?"
+
+    assert bridge._explicit_goal_write_gate(prompt) is None
+    assert bridge._explicit_goal_write_gate(
+        prompt, goal_verification_intent=True,
+    )["status"] == "unverified"
 
 
 def test_goal_success_criterion_flows_into_downstream_plan(tmp_path):
