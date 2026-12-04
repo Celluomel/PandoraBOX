@@ -35,6 +35,7 @@ from cognition.persona_bridge import (
     _current_focus_response,
     _current_focus_progress_response,
     _select_planner_or_focus_progress_answer,
+    _arbitrate_factual_plan_routes,
     _current_focus_unavailable_response,
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
@@ -171,6 +172,38 @@ def test_focus_progress_answer_is_used_when_no_planner_report_was_rendered():
 
 def test_deterministic_answer_selection_handles_both_sources_unavailable():
     assert _select_planner_or_focus_progress_answer(None, "   ") == ("", "none")
+
+
+def test_factual_plan_route_suppresses_competing_focus_and_affect_routes():
+    selected, suppressed = _arbitrate_factual_plan_routes(True, {
+        "affect_self_evidence_query": True,
+        "social_affect_status_query": False,
+        "current_focus_progress_evidence_query": True,
+        "current_cognitive_focus_query": True,
+        "unrelated_route": True,
+    })
+
+    assert suppressed == (
+        "affect_self_evidence_query",
+        "current_focus_progress_evidence_query",
+        "current_cognitive_focus_query",
+    )
+    assert selected["affect_self_evidence_query"] is False
+    assert selected["current_focus_progress_evidence_query"] is False
+    assert selected["current_cognitive_focus_query"] is False
+    assert selected["unrelated_route"] is True
+
+
+def test_route_arbitration_preserves_state_routes_without_plan_report():
+    routes = {
+        "affect_self_evidence_query": True,
+        "current_focus_progress_evidence_query": True,
+    }
+
+    selected, suppressed = _arbitrate_factual_plan_routes(False, routes)
+
+    assert selected == routes
+    assert suppressed == ()
 
 
 def test_focus_progress_is_verified_only_by_linked_terminal_outcome_receipt():

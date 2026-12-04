@@ -412,6 +412,27 @@ def _select_planner_or_focus_progress_answer(
     return "", "none"
 
 
+def _arbitrate_factual_plan_routes(
+    factual_plan_query: bool,
+    routes: dict[str, bool],
+) -> tuple[dict[str, bool], tuple[str, ...]]:
+    """Keep unrelated self-state projections from competing with a factual plan report."""
+    selected = {str(name): bool(value) for name, value in routes.items()}
+    if not factual_plan_query:
+        return selected, ()
+    secondary_routes = (
+        "affect_self_integration_query",
+        "affect_self_evidence_query",
+        "social_affect_status_query",
+        "current_focus_progress_evidence_query",
+        "current_cognitive_focus_query",
+    )
+    suppressed = tuple(name for name in secondary_routes if selected.get(name, False))
+    for name in secondary_routes:
+        selected[name] = False
+    return selected, suppressed
+
+
 def _body_observation_gate_applies(availability: str, intent: dict[str, Any]) -> bool:
     """Require source-backed abstention only for a clear observation-dependent turn."""
     return bool(
@@ -5220,6 +5241,33 @@ class PersonaBridge:
                     )
                 )
             )
+            _selected_semantic_routes, _preempted_semantic_routes = (
+                _arbitrate_factual_plan_routes(
+                    _factual_plan_query,
+                    {
+                        "affect_self_integration_query": _affect_self_integration_query,
+                        "affect_self_evidence_query": _affect_self_evidence_query,
+                        "social_affect_status_query": _social_affect_status_query,
+                        "current_focus_progress_evidence_query": _current_focus_progress_evidence_query,
+                        "current_cognitive_focus_query": _current_cognitive_focus_query,
+                    },
+                )
+            )
+            _affect_self_integration_query = _selected_semantic_routes[
+                "affect_self_integration_query"
+            ]
+            _affect_self_evidence_query = _selected_semantic_routes[
+                "affect_self_evidence_query"
+            ]
+            _social_affect_status_query = _selected_semantic_routes[
+                "social_affect_status_query"
+            ]
+            _current_focus_progress_evidence_query = _selected_semantic_routes[
+                "current_focus_progress_evidence_query"
+            ]
+            _current_cognitive_focus_query = _selected_semantic_routes[
+                "current_cognitive_focus_query"
+            ]
             _closed_world_cognitive_report_query = (
                 is_closed_world_cognitive_report_query(effective_input)
                 or _factual_plan_query
@@ -5509,6 +5557,18 @@ class PersonaBridge:
                 consumes=("turn_input",),
                 turn_id=_audit_turn_id,
             )
+            if _preempted_semantic_routes:
+                self._record_turn_stage(
+                    "semantic_route_arbitration",
+                    "factual_plan_report_precedence",
+                    "A snapshot-backed active-plan report owns this closed-world turn; unrelated focus/affect routes were not allowed to select a competing answer.",
+                    output={
+                        "selected_route": "factual_plan_report",
+                        "suppressed_routes": list(_preempted_semantic_routes),
+                    },
+                    consumes=("turn_evidence_routing", "turn_input"),
+                    turn_id=_audit_turn_id,
+                )
         except Exception as _architecture_query_error:
             _architecture_query = False
             _cognitive_trace_query = False
@@ -8173,7 +8233,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                         _global_workspace_state_query and _deterministic_response
                                     ),
                                     affect_status_report=bool(
-                                        _deterministic_affect_report and _deterministic_response
+                                        _deterministic_affect_report
+                                        and _deterministic_response
+                                        and not _planner_factual_response
                                     ),
                                 ) + (
                                     ("research_unavailable_response",)
@@ -9333,7 +9395,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _research_receipt.get("source_context") or ""
                 )
                 _semantic_validation_evidence_scope = "external_research"
-        elif raw_response.strip() and not _generation_failed and _deterministic_affect_report:
+        elif (
+            raw_response.strip()
+            and not _generation_failed
+            and _deterministic_affect_report
+            and not (_factual_plan_query and _planner_factual_response)
+        ):
             _semantic_status = "passed_deterministic_source_projection"
             self._record_turn_stage(
                 "semantic_answer_validation", _semantic_status,
