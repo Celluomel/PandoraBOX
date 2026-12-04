@@ -417,21 +417,22 @@ def _select_affect_self_evidence_route(
     affect_integration_selected: bool,
     explicit_memory_recall: bool,
     semantic_turn_kind: dict[str, Any] | None = None,
+    prior_affect_review_advisory: bool = False,
     affect_evidence_margin: float = 0.0,
     affect_integration_margin: float = 0.0,
 ) -> bool:
     """Choose evidence or synthesis from semantic margins, not query wording."""
     if not semantic_candidate or peer_name or explicit_memory_recall:
         return False
-    # This route injects the private affect state and can schedule an extra
-    # semantic review. Require the independent turn-act classifier to agree
-    # that the user is asking for a self-report; semantic topic similarity by
-    # itself also matched unrelated memory/audit instructions in live traffic.
-    if not (
+    # A same-conversation follow-up can refer to an affect report without
+    # being classified as a new self-report. In that case the typed source
+    # receipt plus this turn's independent semantic route candidate is enough.
+    classified_self_report = (
         isinstance(semantic_turn_kind, dict)
         and semantic_turn_kind.get("status") == "classified"
         and str(semantic_turn_kind.get("kind") or "").strip().casefold() == "self_report"
-    ):
+    )
+    if not classified_self_report and not prior_affect_review_advisory:
         return False
     if affect_integration_selected:
         try:
@@ -1615,7 +1616,7 @@ class PersonaBridge:
         self._reflection_lock = threading.Lock()
         self._reflection_epochs: dict[str, int] = {}
         self._reflection_prompt_consumed: dict[str, bool] = {}
-        self._reflection_results: dict[str, tuple[int, str, str]] = {}
+        self._reflection_results: dict[str, tuple[int, str, str, str]] = {}
         self._reflection_for_turn: dict[str, str] = {}
         self._reflection_metadata_for_turn: dict[str, dict[str, Any]] = {}
         self._pending_body_plans: dict[str, dict] = {}
@@ -4067,6 +4068,7 @@ class PersonaBridge:
                 self._reflection_metadata_for_turn[key] = {
                     "source_turn_ids": [prior[2]] if prior[2] else [],
                     "source_turn_epochs": [prior[0]],
+                    "advisory_scopes": [prior[3]] if prior[3] else [],
                     "target_turn_epoch": epoch,
                 }
             else:
@@ -4076,6 +4078,7 @@ class PersonaBridge:
 
     def _queue_semantic_followup_advisory(
         self, user_id: str, source_turn_id: str, source_epoch: int, note: str,
+        advisory_scope: str = "",
     ) -> dict[str, Any]:
         """Attach a completed post-response review to the immediate follow-up window.
 
@@ -4087,13 +4090,14 @@ class PersonaBridge:
         key = str(user_id or "default")
         source_epoch = max(0, int(source_epoch or 0))
         source_turn_id = str(source_turn_id or "")[:120]
+        advisory_scope = str(advisory_scope or "")[:64]
         delivery = "missed_followup_window"
         target_epoch: int | None = None
         with self._reflection_lock:
             current_epoch = self._reflection_epochs.get(key, source_epoch)
             if current_epoch == source_epoch:
                 self._reflection_results[key] = (
-                    source_epoch, str(note), source_turn_id,
+                    source_epoch, str(note), source_turn_id, advisory_scope,
                 )
                 delivery = "queued_for_next_turn"
                 target_epoch = source_epoch + 1
@@ -4107,6 +4111,7 @@ class PersonaBridge:
                 )
                 metadata = self._reflection_metadata_for_turn.setdefault(key, {
                     "source_turn_ids": [], "source_turn_epochs": [],
+                    "advisory_scopes": [],
                     "target_turn_epoch": current_epoch,
                 })
                 source_ids = metadata.setdefault("source_turn_ids", [])
@@ -4115,6 +4120,9 @@ class PersonaBridge:
                     source_ids.append(source_turn_id)
                 if source_epoch not in source_epochs:
                     source_epochs.append(source_epoch)
+                scopes = metadata.setdefault("advisory_scopes", [])
+                if advisory_scope and advisory_scope not in scopes:
+                    scopes.append(advisory_scope)
                 delivery = "attached_to_active_followup"
                 target_epoch = current_epoch
 
@@ -4123,6 +4131,7 @@ class PersonaBridge:
             "source_turn_id": source_turn_id,
             "source_turn_epoch": source_epoch,
             "target_turn_epoch": target_epoch,
+            "advisory_scope": advisory_scope,
         }
         receipt = {
             "type": "semantic_followup_advisory_receipt",
@@ -4168,11 +4177,16 @@ class PersonaBridge:
             source_id = str(metadata.get("source_turn_id") or "")
             source_ids = [source_id] if source_id else []
         source_ids = [str(item)[:120] for item in source_ids[:4] if item]
+        advisory_scopes = metadata.get("advisory_scopes", [])
+        if not isinstance(advisory_scopes, list):
+            advisory_scopes = []
+        advisory_scopes = [str(item)[:64] for item in advisory_scopes[:4] if item]
         note = str(note or "")
         output = {
             "type": "prior_turn_review_advisory_receipt",
             "status": "injected" if note else "no_prior_advisory",
             "source_turn_ids": source_ids,
+            "advisory_scopes": advisory_scopes,
             "source_turn_epochs": [
                 max(0, int(item)) for item in metadata.get("source_turn_epochs", [])[:4]
                 if isinstance(item, int) and not isinstance(item, bool)
@@ -4192,6 +4206,18 @@ class PersonaBridge:
             turn_id=turn_id,
         )
         return note
+
+    def _has_prior_affect_review_advisory(self, user_id: str) -> bool:
+        """Whether this turn inherited a typed affect-evidence review receipt."""
+        key = str(user_id or "default")
+        with self._reflection_lock:
+            metadata = self._reflection_metadata_for_turn.get(key, {})
+            scopes = metadata.get("advisory_scopes", [])
+        if not isinstance(scopes, list):
+            return False
+        return bool({
+            "affect_self_report", "affect_self_evidence", "affect_self_integration",
+        }.intersection(str(scope) for scope in scopes))
 
     def _schedule_post_response_collection(
         self, awaitable, turn_id: str, stage_names=(),
@@ -4494,6 +4520,7 @@ class PersonaBridge:
                 if note:
                     self._queue_semantic_followup_advisory(
                         user_id, turn_id, reflection_epoch, note,
+                        advisory_scope=evidence_scope,
                     )
             return {"status": "completed" if status in {"passed", "needs_revision"} else status}
         except Exception as exc:
@@ -4981,6 +5008,7 @@ class PersonaBridge:
                 affect_integration_selected=_affect_self_integration_query,
                 explicit_memory_recall=_explicit_memory_recall,
                 semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                prior_affect_review_advisory=self._has_prior_affect_review_advisory(user_id),
                 affect_evidence_margin=(
                     _prompt_source_provenance_intent.get("affect_self_evidence_margin", 0.0)
                 ),

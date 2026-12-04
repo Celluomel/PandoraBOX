@@ -1140,11 +1140,24 @@ def audit_safe_turn_summary(
         source_turn_id = str(value.get("source_turn_id") or "")
         if source_turn_id and len(source_turn_id) <= 120:
             receipt["source_turn_id"] = source_turn_id
+        advisory_scope = str(value.get("advisory_scope") or "")
+        if advisory_scope in {
+            "affect_self_report", "affect_self_evidence", "affect_self_integration",
+        }:
+            receipt["advisory_scope"] = advisory_scope
         source_ids = value.get("source_turn_ids")
         if isinstance(source_ids, list):
             receipt["source_turn_ids"] = [
                 str(item)[:120] for item in source_ids[:4]
                 if isinstance(item, str) and item
+            ]
+        advisory_scopes = value.get("advisory_scopes")
+        if isinstance(advisory_scopes, list):
+            receipt["advisory_scopes"] = [
+                str(item) for item in advisory_scopes[:4]
+                if item in {
+                    "affect_self_report", "affect_self_evidence", "affect_self_integration",
+                }
             ]
         for key in ("source_turn_epoch", "target_turn_epoch"):
             number = value.get(key)

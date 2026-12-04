@@ -581,7 +581,8 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         bridge = _bridge_for_review(_ReviewManager({}))
         bridge._last_turn_trace["turn_id"] = "turn-affect-source"
         bridge._queue_semantic_followup_advisory(
-            "fred", "turn-affect-source", 3, "The causal explanation is unsupported."
+            "fred", "turn-affect-source", 3, "The causal explanation is unsupported.",
+            advisory_scope="affect_self_report",
         )
         source_receipt = bridge._last_turn_trace["stages"]["semantic_followup_advisory"]
         self.assertEqual(source_receipt["status"], "queued_for_next_turn")
@@ -598,6 +599,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertEqual(receipt["status"], "injected")
         self.assertEqual(receipt["output_summary"]["source_turn_ids"], ["turn-affect-source"])
         self.assertEqual(receipt["output_summary"]["source_turn_epochs"], [3])
+        self.assertEqual(receipt["output_summary"]["advisory_scopes"], ["affect_self_report"])
         self.assertEqual(receipt["output_summary"]["target_turn_epoch"], 4)
         self.assertNotIn(note, str(receipt))
 
@@ -608,16 +610,19 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         bridge._last_turn_trace = {"turn_id": "turn-source", "stages": {}, "stage_events": []}
 
         result = bridge._queue_semantic_followup_advisory(
-            "fred", "turn-source", 3, "Recheck the cause against recorded evidence."
+            "fred", "turn-source", 3, "Recheck the cause against recorded evidence.",
+            advisory_scope="affect_self_report",
         )
 
         self.assertEqual(result["delivery_status"], "attached_to_active_followup")
         self.assertEqual(result["target_turn_epoch"], 4)
+        self.assertTrue(bridge._has_prior_affect_review_advisory("fred"))
         bridge._last_turn_trace = {"turn_id": "turn-followup", "stages": {}, "stage_events": []}
         note = bridge._consume_prior_turn_review_advisory("fred", "turn-followup")
         self.assertEqual(note, "Recheck the cause against recorded evidence.")
         output = bridge._last_turn_trace["stages"]["prior_turn_review_advisory_context"]["output_summary"]
         self.assertEqual(output["source_turn_ids"], ["turn-source"])
+        self.assertEqual(output["advisory_scopes"], ["affect_self_report"])
 
     def test_late_review_after_prompt_consumption_is_not_leaked_to_future_turn(self):
         bridge = _bridge_for_review(_ReviewManager({}))

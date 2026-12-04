@@ -532,6 +532,18 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         explicit_memory_recall=False,
         semantic_turn_kind={"status": "uncertain", "kind": "self_report"},
     )
+    assert _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={"status": "uncertain", "kind": "instruction"},
+        prior_affect_review_advisory=True,
+    )
+    assert not _select_affect_self_evidence_route(
+        False, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={"status": "uncertain", "kind": "instruction"},
+        prior_affect_review_advisory=True,
+    )
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=True,
