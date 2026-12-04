@@ -14,16 +14,26 @@ from cognition.goal_operation_semantics import rank_goal_operations
 
 
 class StructuredPlanner:
-    def __init__(self, operations=None, *, status="ok", completion_verified=True):
+    def __init__(
+        self, operations=None, *, status="ok", completion_verified=True,
+        raw_text=None, wrap_markdown=True,
+    ):
         self.operations = operations or ["web_search", "self_question"]
         self.status = status
         self.completion_verified = completion_verified
+        self.raw_text = raw_text
+        self.wrap_markdown = wrap_markdown
         self.calls = []
 
     def generate_bare_result(self, prompt, **kwargs):
         self.calls.append((prompt, kwargs))
+        text = self.raw_text
+        if text is None:
+            text = json.dumps({"follow_up_operations": self.operations})
+            if self.wrap_markdown:
+                text = f"```json\n{text}\n```"
         return {
-            "text": json.dumps({"follow_up_operations": self.operations}),
+            "text": text,
             "status": self.status,
             "completion_verified": self.completion_verified,
             "provider_call_count": 1,
@@ -48,6 +58,11 @@ def test_original_language_goal_is_sent_to_structured_planner_once():
         assert len(provider.calls) == 1
         prompt, kwargs = provider.calls[0]
         assert objective in prompt
+        assert "Return exactly one JSON object" in prompt
+        assert "Follow-up capabilities:\n- self_question" in prompt
+        assert "- memory_recall:" not in prompt
+        assert "json_schema" not in kwargs
+        assert kwargs["max_tokens"] == 192
         assert kwargs["_allow_interactive_turn"] is False
         assert kwargs["_audit_cycle_id"] == 17
         assert kwargs["audit_turn_id"] == "turn-source-9"
@@ -87,6 +102,31 @@ def test_provider_cannot_inject_an_unregistered_operation():
     assert result["status"] == "unverified"
     assert result["reason_code"] == "operation_sequence_outside_capabilities"
     assert result["sequence"] == candidates
+
+
+def test_native_json_response_is_parsed_and_locally_capability_validated():
+    provider = StructuredPlanner(["web_search", "self_question"])
+    result = rank_goal_operations(
+        "Investigate a current research question",
+        ["memory_recall", "self_question", "web_search"],
+        llm=provider,
+    )
+
+    assert result["status"] == "planned"
+    assert result["sequence"] == ["memory_recall", "web_search", "self_question"]
+    assert result["provider_call_count"] == 1
+
+
+def test_unparseable_native_response_remains_unverified():
+    result = rank_goal_operations(
+        "Investigate a current research question",
+        ["memory_recall", "self_question", "web_search"],
+        llm=StructuredPlanner(raw_text="I would search the web first."),
+    )
+
+    assert result["status"] == "unverified"
+    assert result["reason_code"] == "invalid_operation_sequence"
+    assert result["sequence"] == ["memory_recall", "self_question", "web_search"]
 
 
 def test_single_capability_needs_no_provider_call():

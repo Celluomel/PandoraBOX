@@ -1,9 +1,10 @@
-"""Structured language-model selection for cognitive goal operations.
+"""Semantic selection for cognitive goal operations.
 
 This module asks the configured language model to interpret a goal in its
 original language and order registered capabilities. It does not route by
-matching words or phrases. A selection is a plan proposal, not proof that the
-operations will achieve the goal.
+matching words or phrases. The model returns a bounded JSON proposal which is
+validated locally; a selection is not proof that the operations will achieve
+the goal.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ def rank_goal_operations(
     cycle_id: int | None = None,
     turn_id: str | None = None,
 ) -> dict[str, Any]:
-    """Ask for a bounded semantic plan; fail to the registered order explicitly."""
+    """Ask for a bounded semantic plan; validate its JSON and capability IDs."""
     candidates = list(dict.fromkeys(
         str(operation) for operation in operations
         if str(operation) in _OPERATION_DESCRIPTIONS
@@ -61,25 +62,11 @@ def rank_goal_operations(
             "reason_code": "structured_generation_unavailable", "provider_call_count": 0,
         }
 
-    prompt = _planning_prompt(objective, candidates)
-    schema = {
-        "name": "goal_operation_sequence",
-        "strict": True,
-        "schema": {
-            "type": "object",
-            "properties": {
-                "follow_up_operations": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": follow_up_candidates},
-                    "minItems": 1,
-                    "maxItems": min(_MAX_FOLLOW_UP_OPERATIONS, len(follow_up_candidates)),
-                    "uniqueItems": True,
-                },
-            },
-            "required": ["follow_up_operations"],
-            "additionalProperties": False,
-        },
-    }
+    prompt = _planning_prompt(
+        objective,
+        follow_up_candidates,
+        memory_recall_first="memory_recall" in candidates,
+    )
     try:
         completion = generate(
             prompt,
@@ -90,13 +77,10 @@ def rank_goal_operations(
                 "claim any operation has run, and do not provide hidden reasoning. "
                 "Return only the requested structured object."
             ),
-            max_tokens=128,
+            max_tokens=192,
             temperature=0.1,
-            json_schema=schema,
             _allow_interactive_turn=False,
             _allow_empty_stream_fallback=False,
-            _stream_structured_output=True,
-            _retry_structured_on_length=False,
             _audit_origin="cognition.intention_reasoner.goal_operation_selection",
             _audit_cycle_id=cycle_id,
             _audit_operation="select_goal_operations",
@@ -123,8 +107,13 @@ def rank_goal_operations(
             "provider_call_count": call_count,
         }
 
+    raw_payload = str(completion.get("text") or "").strip()
+    if raw_payload.startswith("```"):
+        lines = raw_payload.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            raw_payload = "\n".join(lines[1:-1]).strip()
     try:
-        payload = json.loads(str(completion.get("text") or ""))
+        payload = json.loads(raw_payload)
     except (TypeError, ValueError, json.JSONDecodeError):
         payload = None
     selected = payload.get("follow_up_operations") if isinstance(payload, dict) else None
@@ -156,17 +145,29 @@ def rank_goal_operations(
     }
 
 
-def _planning_prompt(objective: str, candidates: list[str]) -> str:
+def _planning_prompt(
+    objective: str,
+    candidates: list[str],
+    *,
+    memory_recall_first: bool,
+) -> str:
     capability_lines = "\n".join(
         f"- {operation}: {_OPERATION_DESCRIPTIONS[operation]}"
         for operation in candidates
     )
+    prerequisite = (
+        "The system has already scheduled memory_recall as the first step; do not "
+        "include it in follow_up_operations.\n"
+        if memory_recall_first else ""
+    )
     return (
         "Choose and order one to three follow-up operations that are most relevant "
         "to making grounded progress on the goal below. Interpret the goal in its "
-        "original language. The system will perform memory_recall first when that "
-        "capability is registered. Choose only operations that are actually listed; "
-        "do not invent actions or claim success.\n\n"
+        "original language. Choose follow-up operations only from the list below; "
+        "do not invent actions or claim success. Return exactly one JSON object with "
+        "the field follow_up_operations containing the ordered operation IDs. Do not "
+        "add Markdown fences or prose.\n"
+        f"{prerequisite}\n"
         f"Goal: {str(objective).strip()[:1000]}\n"
-        f"Registered capabilities:\n{capability_lines}"
+        f"Follow-up capabilities:\n{capability_lines}"
     )
