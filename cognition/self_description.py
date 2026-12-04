@@ -3253,10 +3253,20 @@ def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None)
 
 
 def affect_social_checkin_answer_contract() -> str:
-    """Keep the current-state check-in authoritative after prompt budgeting."""
+    """Guide current-state replies without making a semantic route authoritative.
+
+    The primary conversation model already receives the live affect channels
+    on every turn. This contract is deliberately safe to include globally:
+    the model interprets whether the current message asks for a check-in, in
+    any language, instead of requiring a finite set of language prototypes.
+    """
     return (
-        "FINAL AFFECTIVE CHECK-IN CONTRACT\n"
-        "Answer the user's present-state question using only the compact current affect snapshot. "
+        "CURRENT AFFECTIVE STATE RESPONSE GUIDANCE\n"
+        "The primary conversation model interprets the user's current intent; a semantic route "
+        "or phrase-pattern match is not a prerequisite for answering a present-state question. "
+        "When the user asks how you are or about your current modeled state, answer directly from "
+        "the live affect channels and latest modeled update already present in this prompt. "
+        "Use only those supplied values and evidence. "
         "Describe the modeled dimensions that are actually present, in the configured response "
         "language. Keep it natural and brief; do not turn the values into an event story, "
         "explanation, motive, or claim about the user. If the snapshot has no usable dimensions, "

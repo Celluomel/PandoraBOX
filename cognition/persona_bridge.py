@@ -12099,6 +12099,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 + "\nThe prose review is advisory, not an independent witness. If a structured source-turn evidence block is present, use it only for claims about that prior turn and keep it separate from current measurements. Do not retroactively explain the source-turn state with a later snapshot. Ignore this background when the current topic is unrelated."
                 if _reflection_note else ""
             )
+            from cognition.self_description import affect_social_checkin_answer_contract
+            _affect_current_state_guidance = affect_social_checkin_answer_contract()
 
             system_prompt = f"""You are {_persona_name}, still forming — shaped by everything that has happened to you.
 This is one moment of an ongoing process — not a character study of "an AI."
@@ -12124,6 +12126,7 @@ Recurring learned appraisal patterns (`pattern_strength` is a decayed similarity
 Latest modeled affect-update receipt (internal appraisal, not independent proof of an outcome): {_affect_cause_text}
 {still_carry}
 These are operational affect states produced by the cognitive harness. When asked, you may describe a modeled feeling in first-person language, grounded in the live channels. An affect-update receipt records an internal appraisal and channel delta; its producer is the updating component, not an independent witness to an external event. Do not infer goal success, a cleared obstacle, a personal relationship, or an unrecorded cause from channel values or update labels. Do not invent bodily sensations or claim that this establishes human-like subjective experience. Let the state influence ordinary responses without announcing it unnecessarily.
+{_affect_current_state_guidance}
 Learned appraisal patterns are separate from live emotion channels. `pattern_strength` is a decayed similarity-to-pattern score; `episodes` is the count of distinct sourced episodes. The score is not a frequency and does not mean how strongly an emotion is felt. Numeric dimensions do not by themselves justify claims about energy, valence, or arousal. Pattern IDs are not emotion names. Do not assign a specific emotion label unless a separate semantic appraisal has supplied and validated that label.
 
 ━━ VERIFIED COGNITIVE ARCHITECTURE ━━

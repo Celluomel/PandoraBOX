@@ -1235,6 +1235,43 @@ def test_grounded_affect_self_report_is_a_prompt_assembly_dependency():
     assert dependencies == ("turn_input", "affect_self_report_context")
 
 
+def test_current_affect_answer_guidance_is_injected_without_semantic_route():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    builder = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_build_prompt_and_cache"
+    )
+    unconditional_assignment = next(
+        statement for statement in ast.walk(builder)
+        if isinstance(statement, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_affect_current_state_guidance"
+            for target in statement.targets
+        )
+    )
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "affect_social_checkin_answer_contract"
+        for node in ast.walk(unconditional_assignment)
+    )
+    prompt_assignment = next(
+        statement for statement in ast.walk(builder)
+        if isinstance(statement, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "system_prompt"
+            for target in statement.targets
+        )
+        and isinstance(statement.value, ast.JoinedStr)
+    )
+    assert any(
+        isinstance(node, ast.Name) and node.id == "_affect_current_state_guidance"
+        for node in ast.walk(prompt_assignment.value)
+    )
+
+
 def test_social_affect_report_tracks_only_injected_affect_contexts():
     assert _affect_status_report_dependencies({
         "affect_self_report_context": {

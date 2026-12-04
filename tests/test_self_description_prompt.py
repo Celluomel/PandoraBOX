@@ -1405,8 +1405,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
 
     def test_social_checkin_has_a_final_non_narrative_prompt_contract(self):
         contract = affect_social_checkin_answer_contract()
-        self.assertIn("FINAL AFFECTIVE CHECK-IN CONTRACT", contract)
-        self.assertIn("compact current affect snapshot", contract)
+        self.assertIn("CURRENT AFFECTIVE STATE RESPONSE GUIDANCE", contract)
+        self.assertIn("semantic route or phrase-pattern match is not a prerequisite", contract)
+        self.assertIn("primary conversation model interprets the user's current intent", contract)
+        self.assertIn("live affect channels and latest modeled update", contract)
         self.assertIn("configured response language", contract)
         self.assertIn("do not turn the values into an event story", contract)
         self.assertIn("Do not repeat a sentence or paragraph", contract)
