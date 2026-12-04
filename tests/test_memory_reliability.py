@@ -747,16 +747,23 @@ class MemoryReliabilityTests(unittest.TestCase):
         self.assertEqual(engine.get_model("fred").session_valence, [])
         self.assertEqual(engine.get_prompt_fragment("fred"), "")
 
-    def test_legacy_conversation_appraisal_abstains_instead_of_using_lexical_values(self):
+    def test_legacy_conversation_appraisal_abstains_for_unverified_text_in_any_language(self):
         from cognition.ai_system import EnhancedMemorySystem
 
-        result = EnhancedMemorySystem.analyze_emotional_context(
-            None, "I am happy, but also worried and frustrated!",
+        samples = (
+            "I am happy, but also worried and frustrated!",
+            "Je suis heureux, puis inquiet et frustré.",
+            "Estoy feliz, pero también preocupado.",
+            "Oggi mi sento triste e stanco.",
+            "今日は悲しくて疲れています。",
+            "我今天很高兴，但也很担心。",
         )
-
-        self.assertEqual(result["valence"], "Unassessed")
-        self.assertEqual(result["arousal"], "Unassessed")
-        self.assertEqual(result["source"], "unassessed")
+        for text in samples:
+            with self.subTest(text=text):
+                result = EnhancedMemorySystem.analyze_emotional_context(None, text)
+                self.assertEqual(result["valence"], "Unassessed")
+                self.assertEqual(result["arousal"], "Unassessed")
+                self.assertEqual(result["source"], "unassessed")
 
     def test_memory_persistence_keeps_unassessed_affect_as_null(self):
         from cognition.ai_system import EnhancedMemorySystem
