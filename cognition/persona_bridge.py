@@ -4040,6 +4040,7 @@ class PersonaBridge:
                     input_safety_checked=_input_safety_checked,
                     audit_turn_id=audit_turn_id,
                     body_observation_intent_preflight=_body_observation_intent_preflight,
+                    prompt_source_provenance_intent=_prompt_source_provenance_intent,
                 debug_introspection=debug_introspection,
                 ):
                     if isinstance(chunk, dict) and chunk.get("__meta__"):
@@ -4905,6 +4906,7 @@ class PersonaBridge:
         audit_turn_id: str = "",
         debug_introspection: bool = False,
         body_observation_intent_preflight: dict[str, Any] | None = None,
+        prompt_source_provenance_intent: dict[str, Any] | None = None,
     ):
         """
         Streaming path that runs every single lifecycle step from get_response().
@@ -4929,6 +4931,18 @@ class PersonaBridge:
         s = self._system
         _audit_turn_id = audit_turn_id
         _cognitive_scope = str(cognitive_scope_id or user_id)
+        # The semantic classifier ran once before specialized gates in the
+        # outer turn method. Carry its exact result across this method boundary;
+        # recomputing it here would add latency and could diverge from the gate.
+        _prompt_source_provenance_intent = (
+            dict(prompt_source_provenance_intent)
+            if isinstance(prompt_source_provenance_intent, dict)
+            else {
+                "status": "router_unavailable",
+                "route": False,
+                "reason_code": "semantic_preflight_not_passed",
+            }
+        )
         _route_history = conversation_history
         if _route_history is None and not peer_name:
             _route_manager = getattr(self._llm_stream_fn, "__self__", None)
@@ -5780,7 +5794,13 @@ class PersonaBridge:
                 "active_goal_execution_report_status": "router_unavailable",
                 "active_goal_execution_report_reason_code": type(_architecture_query_error).__name__,
             })
-            logger.debug("Architecture query detection unavailable: %s", _architecture_query_error)
+            # Keep the failure attributable during live audits. The exception
+            # message for an UnboundLocalError names only the uninitialized
+            # local; logging its traceback does not log the private user text.
+            logger.exception(
+                "Turn evidence routing failed (%s)",
+                type(_architecture_query_error).__name__,
+            )
             self._record_turn_stage(
                 "turn_evidence_routing", "failed",
                 error_type=type(_architecture_query_error).__name__,

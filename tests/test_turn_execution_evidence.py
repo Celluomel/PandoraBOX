@@ -249,6 +249,23 @@ def test_progress_interpretation_route_receipt_keeps_semantic_scores_without_que
     assert "must not be copied" not in repr(receipt)
 
 
+def test_planner_answer_receipt_preserves_progress_interpretation_kind():
+    receipt = audit_safe_turn_summary({
+        "type": "planner_factual_answer_receipt",
+        "report_kind": "goal_progress_interpretation",
+        "operation": "memory_recall",
+        "effect_measured": False,
+        "response_sha256": "a" * 64,
+        "snapshot_sha256": "b" * 64,
+        "private_text": "must not be copied",
+    })
+
+    assert receipt["report_kind"] == "goal_progress_interpretation"
+    assert receipt["operation"] == "memory_recall"
+    assert receipt["effect_measured"] is False
+    assert "must not be copied" not in repr(receipt)
+
+
 def test_goal_persistence_intent_receipt_is_bounded_and_semantic():
     receipt = audit_safe_turn_summary({
         "type": "goal_persistence_intent_receipt",
@@ -2443,6 +2460,26 @@ def test_stream_lifecycle_receives_originating_audit_turn_id():
     )
     assert isinstance(audit_turn_id, ast.Name)
     assert audit_turn_id.id == "audit_turn_id"
+
+    # Semantic preflight is resolved in _get_response_stream_impl before any
+    # specialized gate. The full lifecycle must consume that same result via
+    # an explicit argument instead of reading an unbound free/local variable
+    # or classifying the wording a second time.
+    semantic_intent = next(
+        (keyword.value for keyword in calls[0].keywords
+         if keyword.arg == "prompt_source_provenance_intent"),
+        None,
+    )
+    assert isinstance(semantic_intent, ast.Name)
+    assert semantic_intent.id == "_prompt_source_provenance_intent"
+    assert "prompt_source_provenance_intent" in {
+        arg.arg for arg in lifecycle.args.kwonlyargs
+    }
+    lifecycle_source = ast.get_source_segment(
+        source.read_text(encoding="utf-8"), lifecycle,
+    )
+    assert "dict(prompt_source_provenance_intent)" in lifecycle_source
+    assert "_prompt_source_provenance_intent.get(\"route\")" in lifecycle_source
 
 
 def test_every_stream_pipeline_stage_is_bound_to_originating_turn():

@@ -1367,7 +1367,11 @@ def audit_safe_turn_summary(
 
     if value.get("type") == "planner_factual_answer_receipt":
         report_kind = str(value.get("report_kind") or "unknown")
-        if report_kind not in {"goal_execution_outcome", "active_goal_plan_state"}:
+        if report_kind not in {
+            "goal_execution_outcome",
+            "goal_progress_interpretation",
+            "active_goal_plan_state",
+        }:
             report_kind = "unknown"
         receipt: dict[str, Any] = {
             "type": "planner_factual_answer_receipt",
