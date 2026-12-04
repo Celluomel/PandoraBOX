@@ -6170,6 +6170,11 @@ class PersonaBridge:
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
             current_cognitive_focus_query=_current_cognitive_focus_query,
             minimal_current_focus_context=_minimal_current_focus_context,
+            include_workspace_uncertainties=_should_include_workspace_uncertainty_context(
+                uncertainty_query=_user_uncertainty_candidate,
+                workspace_state_query=_global_workspace_state_query,
+                peer_name=peer_name,
+            ),
             body_observation_intent=_body_observation_intent_preflight,
             body_observation_snapshot_preflight=_body_observation_snapshot_preflight,
             body_sensor_scope_preflight=_body_sensor_scope_preflight,
@@ -9994,6 +9999,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         semantic_turn_kind: dict[str, Any] | None = None,
         current_cognitive_focus_query: bool = False,
         minimal_current_focus_context: bool = False,
+        include_workspace_uncertainties: bool = False,
         body_observation_intent: dict[str, Any] | None = None,
         body_observation_snapshot_preflight: list[dict[str, Any]] | None = None,
         body_sensor_scope_preflight: dict[str, Any] | None = None,
@@ -10198,11 +10204,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         cycle_data, decision, user_input,
                         turn_id=audit_turn_id,
                         source_receipts=_prompt_source_receipts,
-                        include_workspace_uncertainties=_should_include_workspace_uncertainty_context(
-                            uncertainty_query=_user_uncertainty_candidate,
-                            workspace_state_query=_global_workspace_state_query,
-                            peer_name=peer_name,
-                        ),
+                        include_workspace_uncertainties=include_workspace_uncertainties,
                     )
                     _workspace_budget_receipt = {}
                     _workspace_context_receipt = {}

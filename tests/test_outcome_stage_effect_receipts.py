@@ -165,6 +165,58 @@ def test_abstract_reasoning_is_run_before_prompt_build_and_peer_scoped_out():
     assert '"skipped_by_scope"' in append_source
 
 
+def test_workspace_uncertainty_scope_crosses_prompt_worker_boundary():
+    source = ROOT / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    lifecycle = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    worker_call = next(
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "to_thread"
+        and any(
+            isinstance(arg, ast.Attribute)
+            and arg.attr == "_build_prompt_and_cache"
+            for arg in node.args
+        )
+    )
+    assert any(
+        keyword.arg == "include_workspace_uncertainties"
+        and isinstance(keyword.value, ast.Call)
+        and isinstance(keyword.value.func, ast.Name)
+        and keyword.value.func.id == "_should_include_workspace_uncertainty_context"
+        for keyword in worker_call.keywords
+    )
+
+    builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    parameter_names = {arg.arg for arg in builder.args.args}
+    assert "include_workspace_uncertainties" in parameter_names
+    additions_call = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_build_prompt_additions"
+    )
+    assert any(
+        keyword.arg == "include_workspace_uncertainties"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "include_workspace_uncertainties"
+        for keyword in additions_call.keywords
+    )
+
+
 def test_effect_receipt_summary_preserves_only_bounded_non_text_evidence():
     summary = audit_safe_turn_summary({
         "type": "cognitive_effect_receipt",
