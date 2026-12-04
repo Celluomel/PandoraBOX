@@ -1972,6 +1972,7 @@ class LongHorizonPlanner:
         allow_semantic_progress_interpretation: bool = False,
         allow_semantic_active_plan_report: bool = False,
         allow_semantic_execution_report: bool = False,
+        semantic_routing_resolved: bool = False,
     ) -> str:
         """Render goal/plan telemetry from recorded state without LLM paraphrase."""
         semantic_route_selected = bool(
@@ -1979,8 +1980,9 @@ class LongHorizonPlanner:
             or allow_semantic_execution_report
             or allow_semantic_progress_interpretation
         )
-        if not semantic_route_selected and not self.is_goal_plan_query(user_input):
-            return ""
+        if not semantic_route_selected:
+            if semantic_routing_resolved or not self.is_goal_plan_query(user_input):
+                return ""
         if snapshot is None:
             snapshot = self.factual_self_report_snapshot()
         goals = [str(item["topic"]) for item in snapshot["active_goals"] if item.get("topic")]

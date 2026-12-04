@@ -7731,6 +7731,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ),
                         allow_semantic_active_plan_report=_active_goal_plan_state_query,
                         allow_semantic_execution_report=_active_goal_execution_report_query,
+                        semantic_routing_resolved=True,
                     )
                     if _goal_report:
                         _planner_factual_response = str(_goal_report)

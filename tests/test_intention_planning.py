@@ -2107,6 +2107,33 @@ class IntentionPlanningTests(unittest.TestCase):
         self.assertIn("receipt=act-456", semantic)
         self.assertIn("objective effect not measured", semantic)
 
+    def test_chat_resolved_semantic_router_disables_lexical_planner_activation(self):
+        planner = LongHorizonPlanner.__new__(LongHorizonPlanner)
+        snapshot = {
+            "active_goals": [], "active_goal_count": 0,
+            "dominant_plan": {
+                "objective": "cognitive harness",
+                "steps_completed": 1, "steps_total": 4,
+                "steps_with_execution_evidence": 1,
+                "completed_steps_without_execution_evidence": 0,
+                "steps_with_measured_effect": 0,
+                "success_criteria_status": "unverified",
+                "next_operation": "bisociative_hypothesis",
+                "next_operation_status": "pending",
+            },
+        }
+
+        with patch.object(
+            LongHorizonPlanner, "is_goal_plan_query",
+            side_effect=AssertionError("lexical activation must not run after semantic routing"),
+        ):
+            report = planner.factual_goal_plan_response(
+                "What is the status of your plan?", "en", snapshot=snapshot,
+                semantic_routing_resolved=True,
+            )
+
+        self.assertEqual(report, "")
+
     def test_architecture_audit_question_receives_live_plan_evidence(self):
         planner = LongHorizonPlanner.__new__(LongHorizonPlanner)
         planner._self_report_grounding_until = 0.0
