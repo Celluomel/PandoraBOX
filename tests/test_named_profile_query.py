@@ -15,7 +15,6 @@ from cognition.profile_flow import (
     _semantic_retrieval_supports_history_route,
     is_explicit_named_profile_query,
     render_explicit_profile_facts,
-    should_defer_unmatched_profile_answer_to_llm,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
 
@@ -453,41 +452,6 @@ def test_specific_profile_question_requires_a_semantically_matching_sourced_fact
     assert "empathetic" not in ambiguous_preferences["answer"]
     assert forced_french["answer"].startswith("Dans le profil utilisateur nommé")
     assert "préférence" in forced_french["answer"]
-
-
-def test_ambiguous_profile_candidates_delegate_to_primary_generation():
-    facts = [
-        {"category": "preference", "value": "concise status reports in French", "source_sha256": "a"},
-        {"category": "interest", "value": "robotics", "source_sha256": "b"},
-    ]
-    ambiguous = {
-        "status": "empty",
-        "match_status": "no_confident_provenanced_fact_match",
-    }
-    rendered_ambiguous = {
-        "status": "rendered_ambiguous_provenanced_candidates",
-        "match_status": "ambiguous_provenanced_candidates",
-    }
-    matched = {
-        "status": "rendered_from_provenance_backed_profile",
-        "match_status": "matched_provenanced_fact",
-    }
-    no_match = {"status": "empty", "match_status": "no_facts_in_requested_scope"}
-
-    assert should_defer_unmatched_profile_answer_to_llm(
-        facts, ambiguous, requested_categories=["preference"],
-    )
-    assert should_defer_unmatched_profile_answer_to_llm(
-        facts, rendered_ambiguous, requested_categories=["preference"],
-    )
-    assert not should_defer_unmatched_profile_answer_to_llm(
-        facts, matched, requested_categories=["preference"],
-    )
-    assert not should_defer_unmatched_profile_answer_to_llm(
-        facts, ambiguous, requested_categories=["dislike"],
-    )
-    assert not should_defer_unmatched_profile_answer_to_llm(facts[:0], ambiguous)
-    assert not should_defer_unmatched_profile_answer_to_llm(facts, no_match)
 
 
 def test_profile_audit_receipts_expose_route_and_match_without_profile_values():

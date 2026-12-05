@@ -91,7 +91,6 @@ from cognition.profile_flow import (
     classify_memory_profile_intents,
     has_explicit_profile_learning_opt_out,
     render_explicit_profile_facts,
-    should_defer_unmatched_profile_answer_to_llm,
 )
 from cognition.stream_channels import ProgressiveOutputGate, strip_private_reasoning
 from core.turn_execution_context import (
@@ -7386,14 +7385,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     response_language=_profile_response_language,
                 )
-                _defer_profile_answer = should_defer_unmatched_profile_answer_to_llm(
-                    _named_profile_facts, _profile_answer,
-                    requested_categories=_requested_profile_categories,
-                )
-                _deterministic_response = (
-                    "" if _defer_profile_answer
-                    else str(_profile_answer.get("answer") or "")
-                )
+                # Named-profile questions must stay closed-world even when
+                # semantic fact ranking is ambiguous or the embedder is
+                # unavailable. The renderer returns a sourced ambiguity
+                # response in those cases; handing candidates to free-form
+                # generation allowed unsupported personal claims.
+                _deterministic_response = str(_profile_answer.get("answer") or "")
                 _profile_selected_fact_count = (
                     0
                     if _profile_answer.get("status") == "rendered_ambiguous_provenanced_candidates"
@@ -7405,8 +7402,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     for item in _named_profile_facts
                     if isinstance(item, dict) and item.get("source_sha256")
                     and (
-                        _defer_profile_answer
-                        or
                         str(
                             (_memory_profile_intent.get("profile_query_shape") or {}).get("shape")
                             or "uncertain"
@@ -7436,11 +7431,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             (_memory_profile_intent.get("profile_query_shape") or {}).get("shape")
                             or "uncertain"
                         ),
-                        "match_status": (
-                            "ambiguous_provenanced_candidates_delegated"
-                            if _defer_profile_answer
-                            else str(_profile_answer.get("match_status") or "unverified")
-                        ),
+                        "match_status": str(_profile_answer.get("match_status") or "unverified"),
                         "match_similarity": _profile_answer.get("top_similarity"),
                         "match_margin": _profile_answer.get("match_margin"),
                         "selected_fact_count": _profile_selected_fact_count,
@@ -7453,13 +7444,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 self._record_turn_stage(
                     "explicit_profile_facts_answer",
-                    "deferred_to_grounded_generation" if _defer_profile_answer
-                    else str(_profile_answer.get("status") or "unverified"),
-                    (
-                        "The profile contains sourced candidates but semantic matching is ambiguous; the primary response may synthesize only from the named-profile context."
-                        if _defer_profile_answer else
-                        "Rendered directly from the captured named-profile snapshot; no LLM or behavioral memory supplied profile values."
-                    ),
+                    str(_profile_answer.get("status") or "unverified"),
+                    "Rendered directly from the captured named-profile snapshot; ambiguity and unavailable semantic matching remain source-bounded, with no free-form LLM synthesis of profile values.",
                     output={
                         "type": "named_profile_fact_selection_receipt",
                         "answer_sha256": hashlib.sha256(
@@ -7475,11 +7461,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             (_memory_profile_intent.get("profile_query_shape") or {}).get("shape")
                             or "uncertain"
                         ),
-                        "match_status": (
-                            "ambiguous_provenanced_candidates_delegated"
-                            if _defer_profile_answer
-                            else str(_profile_answer.get("match_status") or "unverified")
-                        ),
+                        "match_status": str(_profile_answer.get("match_status") or "unverified"),
                         "match_similarity": _profile_answer.get("top_similarity"),
                         "match_margin": _profile_answer.get("match_margin"),
                         "fact_refs": _profile_fact_refs,

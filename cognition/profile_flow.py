@@ -1732,42 +1732,6 @@ def render_explicit_profile_facts(
     }
 
 
-def should_defer_unmatched_profile_answer_to_llm(
-    facts: list[dict], profile_answer: dict[str, object], *, requested_categories=None,
-) -> bool:
-    """Delegate ambiguous matching when provenance-backed candidates exist.
-
-    A failed nearest-fact match is not evidence that the named profile is empty.
-    Let the primary cognitive response reason over the already-injected, sourced
-    profile context; keep deterministic projection for confident matches and
-    genuinely empty scopes.
-    """
-    status = str(profile_answer.get("match_status") or "")
-    rendered_status = str(profile_answer.get("status") or "")
-    if status in {"matched_provenanced_fact", "no_facts_in_requested_scope", "not_applicable"}:
-        return False
-    ambiguous = (
-        status in {"ambiguous_provenanced_candidates", "no_confident_provenanced_fact_match"}
-        or status.startswith("fact_match_unavailable:")
-        or rendered_status in {
-            "empty", "rendered_ambiguous_provenanced_candidates",
-        }
-    )
-    if not ambiguous:
-        return False
-    selected_categories = (
-        {str(value) for value in requested_categories}
-        if requested_categories is not None else None
-    )
-    return any(
-        isinstance(item, dict)
-        and isinstance(item.get("value"), str)
-        and item.get("category") in {"preference", "dislike", "interest", "characteristic"}
-        and (selected_categories is None or item.get("category") in selected_categories)
-        for item in (facts if isinstance(facts, list) else [])
-    )
-
-
 def has_explicit_profile_learning_opt_out(user_text: str) -> bool:
     """Recognize an explicit request not to add this turn to a user profile."""
     text = " ".join(str(user_text or "").split())

@@ -3729,6 +3729,57 @@ def test_turn_classification_snapshot_crosses_prompt_worker_boundary():
     assert set(expected).issubset(builder_parameters)
 
 
+def test_ambiguous_named_profile_projection_is_not_delegated_to_free_form_generation():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+
+    assert not any(
+        isinstance(node, ast.Name)
+        and node.id == "should_defer_unmatched_profile_answer_to_llm"
+        for node in ast.walk(stream)
+    )
+    renderer = next(
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "render_explicit_profile_facts"
+    )
+    deterministic_assignment = next(
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Assign)
+        and renderer.end_lineno < node.lineno
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_deterministic_response"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "str"
+    )
+    answer_gets = [
+        node for node in ast.walk(deterministic_assignment.value)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "_profile_answer"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "answer"
+    ]
+    assert answer_gets
+
+
 def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
