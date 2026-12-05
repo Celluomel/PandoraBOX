@@ -66,6 +66,10 @@ class VentunoBridgeUltrasonicSource:
                     payload = payload.decode("utf-8")
                 if isinstance(payload, str):
                     payload = json.loads(payload)
+                if isinstance(payload, dict) and payload.get("error"):
+                    raise ValueError(
+                        f"Ventuno Bridge HC-SR04 RPC error: {str(payload['error'])[:120]}"
+                    )
                 if not isinstance(payload, dict) or not isinstance(payload.get("sensors"), list):
                     raise ValueError("Ventuno Bridge returned an invalid HC-SR04 payload")
 

@@ -321,7 +321,10 @@ String readUltrasonicSample() {
 #endif
   const uint32_t now = millis();
   bool anyFresh = false;
-  char channels[900];
+  // The diagnostic counters are uint32_t and can grow to ten digits. Keep
+  // enough room for all three complete channel objects at their maximum size;
+  // otherwise the bridge returns payload_overflow and Body loses the ranges.
+  char channels[2048];
   size_t used = 0;
   for (uint8_t i = 0; i < ULTRASONIC_COUNT; ++i) {
     const UltrasonicChannel &channel = ultrasonicChannels[i];

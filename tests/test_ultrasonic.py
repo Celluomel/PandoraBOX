@@ -1,4 +1,5 @@
 import json
+import re
 import unittest
 
 from body_runtime_host.ultrasonic import VentunoBridgeUltrasonicSource
@@ -37,6 +38,50 @@ def channel(sensor_id, trigger, echo, distance, available=True, error=""):
 
 
 class UltrasonicTests(unittest.TestCase):
+    def test_firmware_channel_buffer_fits_maximum_three_channel_payload(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        sketch = (root / "firmware/ventuno_sensor_bridge/ventuno_sensor_bridge.ino").read_text(encoding="utf-8")
+        match = re.search(r"char channels\[(\d+)\]", sketch)
+        self.assertIsNotNone(match)
+        capacity = int(match.group(1))
+        max_u32 = 4294967295
+        channels = [
+            {
+                "id": sensor_id,
+                "trigger_pin": trigger,
+                "echo_pin": echo,
+                "available": False,
+                "distance_mm": None,
+                "timestamp_ms": max_u32,
+                "sequence": max_u32,
+                "echo_level": "HIGH",
+                "echo_high_before_trigger": True,
+                "last_echo_pulse_us": max_u32,
+                "no_echo_count": max_u32,
+                "echo_high_before_trigger_count": max_u32,
+                "echo_timeout_count": max_u32,
+                "error": "echo_high_before_trigger",
+            }
+            for sensor_id, trigger, echo in (
+                ("front_left", "D2", "D3"),
+                ("front_right", "D4", "D5"),
+                ("rear", "D6", "D9"),
+            )
+        ]
+        serialized = ",".join(json.dumps(channel, separators=(",", ":")) for channel in channels)
+        self.assertLess(len(serialized) + 1, capacity)  # snprintf also needs the NUL byte.
+
+    def test_firmware_rpc_error_is_preserved_instead_of_reported_as_invalid_schema(self):
+        bridge = FakeBridge({"available": False, "sensor": "hc_sr04_array", "error": "payload_overflow"})
+        source = VentunoBridgeUltrasonicSource(bridge_factory=lambda: bridge)
+
+        with self.assertRaisesRegex(ValueError, "payload_overflow"):
+            source.read()
+
+        self.assertIn("payload_overflow", source.last_error)
+
     def test_reads_all_three_named_ranges_and_pin_assignments(self):
         bridge = FakeBridge(payload([
             channel("front_left", "D2", "D3", 480),
