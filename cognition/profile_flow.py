@@ -1538,6 +1538,24 @@ def classify_exact_value_recall_targets(user_texts, *, embedder=None) -> list[di
     return [item for item in results if item is not None]
 
 
+def recall_target_supports_extractive_source(target: object) -> bool:
+    """Whether a resolved semantic recall target can authorize extraction."""
+    return bool(
+        isinstance(target, dict)
+        and target.get("status") == "classified"
+        and target.get("kind") in {"exact_value", "general_history"}
+    )
+
+
+def recall_target_allows_verbatim_message_fallback(target: object) -> bool:
+    """Allow whole-message fallback only for a semantically broad recall."""
+    return bool(
+        isinstance(target, dict)
+        and target.get("status") == "classified"
+        and target.get("kind") == "general_history"
+    )
+
+
 def is_explicit_named_profile_query(
     user_text: str, *, intent_result: dict[str, Any] | None = None, embedder=None,
 ) -> bool:

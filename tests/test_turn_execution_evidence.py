@@ -3815,6 +3815,12 @@ def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
         and node.func.id == "recent_dialogue_semantic_recall_source_result"
     ]
     assert len(semantic_source_calls) == 1
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "recall_target_supports_extractive_source"
+        for node in ast.walk(stream)
+    )
 
 
 def test_architecture_claim_check_is_reported_as_scoped_not_general_validation():

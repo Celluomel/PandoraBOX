@@ -14,7 +14,6 @@ from cognition.memory_retrieval import (
     explicit_recall_abstention_result,
     explicit_recall_source_result,
     explicit_recall_search_term_groups,
-    explicit_recall_source_result,
     filter_recall_lane_for_route,
     faiss_l2_relevance,
     is_explicit_memory_recall_query,
@@ -29,6 +28,8 @@ from cognition.profile_flow import (
     classify_exact_value_recall_targets,
     classify_memory_profile_intents,
     classify_memory_source_roles,
+    recall_target_allows_verbatim_message_fallback,
+    recall_target_supports_extractive_source,
     _last_question_recall_act_agrees,
     _semantic_turn_kind_route,
     _resolve_memory_profile_centroid_route,
@@ -784,6 +785,27 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         ])
         self.assertEqual(values[0]["status"], "classified")
         self.assertIn("uncalibrated Nomic", values[0]["score_semantics"])
+
+    def test_uncertain_recall_target_does_not_authorize_extractive_message_answer(self):
+        self.assertTrue(recall_target_supports_extractive_source({
+            "status": "classified", "kind": "exact_value",
+        }))
+        self.assertTrue(recall_target_supports_extractive_source({
+            "status": "classified", "kind": "general_history",
+        }))
+        self.assertTrue(recall_target_allows_verbatim_message_fallback({
+            "status": "classified", "kind": "general_history",
+        }))
+        self.assertFalse(recall_target_allows_verbatim_message_fallback({
+            "status": "classified", "kind": "exact_value",
+        }))
+        self.assertFalse(recall_target_supports_extractive_source({
+            "status": "uncertain", "kind": "uncertain",
+        }))
+        self.assertFalse(recall_target_supports_extractive_source({
+            "status": "router_unavailable", "kind": "uncertain",
+        }))
+        self.assertFalse(recall_target_supports_extractive_source(None))
 
     def test_semantic_recall_keeps_ambiguous_fact_but_vetoes_history_request(self):
         query = "What exact audit token did I give you for the short-term recall test?"

@@ -5993,6 +5993,7 @@ class PersonaBridge:
         _deterministic_response = ""
         _planner_factual_response = ""
         _conversation_recall_delegated = False
+        _recall_target_unresolved = False
         try:
             from cognition.goal_means_reasoning import goal_means_scope_skip_status
             _goal_means_scope_skip_status = goal_means_scope_skip_status(
@@ -6559,6 +6560,7 @@ class PersonaBridge:
             body_sensor_scope_preflight=_body_sensor_scope_preflight,
         )
         if _explicit_memory_recall and not peer_name:
+            _recall_target_supports_extraction = False
             _last_user_question_recall = bool(
                 _memory_profile_intent.get("last_user_question_recall")
             )
@@ -6581,6 +6583,8 @@ class PersonaBridge:
                         from cognition.profile_flow import (
                             classify_exact_value_recall_targets,
                             classify_memory_profile_intents as _classify_recent_source_intents,
+                            recall_target_allows_verbatim_message_fallback,
+                            recall_target_supports_extractive_source,
                         )
                         _recall_embedder = get_quality_embedder()
                         _recall_target = classify_exact_value_recall_targets(
@@ -6597,24 +6601,48 @@ class PersonaBridge:
                             consumes=("turn_input",),
                             turn_id=_audit_turn_id,
                         )
-                        _recent_recall_result = recent_dialogue_semantic_recall_source_result(
-                            effective_input,
-                            _history_for_anchor,
-                            max_messages=8,
-                            embedder=_recall_embedder,
-                            profile_intent_classifier=lambda texts: (
-                                _classify_recent_source_intents(
-                                    texts, embedder=_recall_embedder,
-                                )
-                            ),
-                            exact_value_recall=_exact_value_recall,
+                        _recall_target_supports_extraction = (
+                            recall_target_supports_extractive_source(_recall_target)
                         )
+                        if _recall_target_supports_extraction:
+                            _recent_recall_result = recent_dialogue_semantic_recall_source_result(
+                                effective_input,
+                                _history_for_anchor,
+                                max_messages=8,
+                                embedder=_recall_embedder,
+                                profile_intent_classifier=lambda texts: (
+                                    _classify_recent_source_intents(
+                                        texts, embedder=_recall_embedder,
+                                    )
+                                ),
+                                exact_value_recall=_exact_value_recall,
+                            )
+                        else:
+                            # An uncertain target cannot promote a nearby
+                            # whole user message into the answer. Preserve the
+                            # role-tagged dialogue for contextual generation.
+                            _recall_target_unresolved = True
+                            _memory_recall_result = None
                     except Exception:
+                        _recall_target_unresolved = True
+                        _memory_recall_result = None
+                        self._record_turn_stage(
+                            "memory_recall_target_shape", "router_unavailable",
+                            "No extractive source is authorized when semantic target routing is unavailable.",
+                            error_type="RecallTargetRouterUnavailable",
+                            output={"status": "router_unavailable", "kind": "uncertain"},
+                            consumes=("turn_input",),
+                            turn_id=_audit_turn_id,
+                        )
                         logger.debug(
                             "Semantic recent-dialogue source selection unavailable",
                             exc_info=True,
                         )
-                if _recent_recall_result is None:
+                if (
+                    _recent_recall_result is None
+                    and _recall_target_supports_extraction
+                    and recall_target_allows_verbatim_message_fallback(_recall_target)
+                ):
                     _recent_recall_result = recent_dialogue_message_source_result(
                         effective_input, _history_for_anchor,
                     )
@@ -6660,6 +6688,10 @@ class PersonaBridge:
                     # index miss into a deterministic refusal.
                     _conversation_recall_delegated = True
                     _memory_recall_result = None
+                    _recall_delegation_reason = (
+                        "target_shape_unresolved" if _recall_target_unresolved
+                        else "no_eligible_extractive_source"
+                    )
                     _dialogue_source_digest = hashlib.sha256(
                         json.dumps(
                             _prior_dialogue_sources, ensure_ascii=False,
@@ -6668,11 +6700,12 @@ class PersonaBridge:
                     ).hexdigest()[:20]
                     self._record_turn_stage(
                         "memory_recall_answer", "delegated_to_primary_generation",
-                        "The semantic history-recall route found no eligible extractive index result; bounded, role-tagged prior user messages remain available to primary generation, which must answer only when they support the recall.",
+                        "The semantic history-recall route did not authorize a single extractive source; bounded, role-tagged prior user messages remain available to primary generation, which must answer only when they support the recall.",
                         output={
                             "source_type": "conversation_history_user_messages",
                             "source_ref": _dialogue_source_digest,
                             "user_message_count": len(_prior_dialogue_sources),
+                            "delegation_reason": _recall_delegation_reason,
                             "status": "delegated_to_primary_generation",
                         },
                         consumes=("conversation_history", "turn_input"),
@@ -6745,7 +6778,7 @@ class PersonaBridge:
                 system_prompt += (
                     "\n\n━━ SOURCE-BOUNDED CONVERSATION RECALL ━━\n"
                     "The current request was semantically classified as a request to recall prior dialogue. "
-                    "The durable memory index had no eligible result. The bounded JSON data attached to the "
+                    "No single extractive source was authorized for the current recall target. The bounded JSON data attached to the "
                     "current request contains prior user-authored statements in chronological order. Identify "
                     "which statement answers the current recall, then answer that specific request directly. "
                     "Do not list unrelated remembered concerns, general principles, or assistant-authored claims. "
