@@ -12470,6 +12470,7 @@ Memory honesty — two distinct cases:
             _search_judged = False
             _research_decision_recorded = False
             _search_skip_status = ""
+            _research_decision_error_type = ""
             _research_decision_details: dict[str, Any] = {
                 "category": "none", "sources_required": False,
                 "reason": "not_evaluated",
@@ -12599,20 +12600,44 @@ Memory honesty — two distinct cases:
                 else:
                     _web_search_status = "disabled"
             except Exception as _we:
-                _web_search_status = "failed"
+                # Do not report a provider/search failure unless the search
+                # call itself was actually entered. Preserve the exception
+                # class (never its message, which may contain user material)
+                # for live diagnosis of a broken decision path.
+                _research_decision_error_type = type(_we).__name__[:64]
+                _web_search_status = (
+                    "failed" if _web_search_attempted else "not_evaluated"
+                )
                 logger.warning(f"Web search injection failed: {_we}")
 
             if not _research_decision_recorded:
                 self._record_turn_stage(
-                    "research_decision", "unavailable",
+                    "research_decision",
+                    "failed" if _research_decision_error_type else "unavailable",
                     output={
                         "type": "research_decision_receipt",
                         "mode": _web_search_mode,
-                        "search_recommended": False,
-                        "category": "none",
-                        "sources_required": False,
-                        "semantic_judge_called": False,
-                        "reason": "decision_path_unavailable",
+                        "search_recommended": bool(_do_search),
+                        "category": _research_decision_details.get("category", "none"),
+                        "sources_required": bool(
+                            _research_decision_details.get("sources_required")
+                        ),
+                        "semantic_judge_called": bool(_search_judged),
+                        "semantic_turn_kind_status": _research_decision_details.get(
+                            "semantic_turn_kind_status", "unavailable"
+                        ),
+                        "semantic_turn_kind": _research_decision_details.get(
+                            "semantic_turn_kind", "uncertain"
+                        ),
+                        "source_requirement_corroborated": bool(
+                            _research_decision_details.get("source_requirement_corroborated")
+                        ),
+                        "reason": (
+                            "decision_path_error" if _research_decision_error_type
+                            else _research_decision_details.get("reason", "decision_path_unavailable")
+                        ),
+                        **({"error_type": _research_decision_error_type}
+                           if _research_decision_error_type else {}),
                     },
                     consumes=("turn_input",),
                     turn_id=audit_turn_id,

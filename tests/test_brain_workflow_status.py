@@ -143,6 +143,25 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         })
         self.assertFalse(uncorroborated_decision["sources_required"])
         self.assertFalse(uncorroborated_decision["source_requirement_corroborated"])
+        decision_error = audit_safe_turn_summary({
+            "type": "research_decision_receipt", "mode": "always",
+            "category": "advisory", "sources_required": False,
+            "semantic_judge_called": True,
+            "semantic_turn_kind_status": "uncertain",
+            "semantic_turn_kind": "uncertain",
+            "source_requirement_corroborated": False,
+            "reason": "decision_path_error", "error_type": "RuntimeError",
+            "exception_message": "private user material must not leak",
+        })
+        not_attempted = audit_safe_turn_summary({
+            "type": "external_research_receipt", "mode": "always",
+            "attempted": False, "status": "not_evaluated",
+        })
+        self.assertEqual(decision_error["reason"], "decision_path_error")
+        self.assertEqual(decision_error["error_type"], "RuntimeError")
+        self.assertNotIn("exception_message", decision_error)
+        self.assertEqual(not_attempted["status"], "not_evaluated")
+        self.assertFalse(not_attempted["attempted"])
         self.assertEqual(research["status"], "no_results")
         self.assertTrue(research["source_context_injected"])
         self.assertEqual(research["source_context_characters"], 2400)

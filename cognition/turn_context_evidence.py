@@ -526,7 +526,7 @@ def audit_safe_turn_summary(
         if reason not in {
             "semantic_judge", "semantic_judge_with_search_receipts",
             "semantic_judge_failed", "semantic_judge_unavailable",
-            "decision_path_unavailable", "disabled", "skipped_by_policy",
+            "decision_path_unavailable", "decision_path_error", "disabled", "skipped_by_policy",
             "skipped_explicit_user_opt_out", "research_disabled",
             "required_without_semantic_act_corroboration",
         }:
@@ -545,7 +545,7 @@ def audit_safe_turn_summary(
         source_requirement_corroborated = bool(
             value.get("source_requirement_corroborated")
         )
-        return {
+        receipt = {
             "type": "research_decision_receipt",
             "quality": "present",
             "category": category,
@@ -562,6 +562,10 @@ def audit_safe_turn_summary(
             "mode": mode,
             "reason": reason,
         }
+        error_type = str(value.get("error_type") or "")
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", error_type):
+            receipt["error_type"] = error_type
+        return receipt
 
     if value.get("type") == "external_research_receipt":
         status = str(value.get("status") or "unknown")
