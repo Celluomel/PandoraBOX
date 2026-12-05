@@ -477,6 +477,75 @@ def test_workspace_prompt_explicitly_reports_zero_open_uncertainty_sources():
     assert receipt["open_uncertainty_source_count"] == 0
     assert receipt["uncertainty_synthesis_included"] is True
     assert receipt["uncertainty_source_refs"] == []
+    assert receipt["uncertainty_source_fingerprint"] == ""
+
+
+def test_large_workspace_uncertainty_receipt_hashes_full_snapshot_with_bounded_refs():
+    workspace = GlobalWorkspace()
+    for index in range(1181):
+        workspace.record_uncertainty(
+            source_type=(
+                "decision_reasoning_limit" if index < 1146 else "user_exchange:doubt"
+            ),
+            source_module=("intention_reasoner" if index < 1146 else "semantic_extractor"),
+            source_ref=f"source-episode-{index}",
+            turn_id=f"turn-{index}" if index >= 1146 else "",
+            cycle_id=index,
+            question=f"Open question {index}",
+            evidence="independently retained evidence",
+            salience=0.6,
+        )
+
+    prompt = _global_workspace_uncertainty_fragment(workspace.get_state())
+    receipt = _workspace_prompt_uncertainty_receipt(
+        SimpleNamespace(workspace=workspace), prompt,
+    )
+    safe = audit_safe_turn_summary({
+        "type": "global_workspace_prompt_receipt", **receipt,
+    })
+    records = workspace.get_state().uncertainty_sources
+    canonical = sorted(
+        (
+            item["uncertainty_id"], item["source_ref"], item["source_module"],
+            item["source_type"], item["turn_id"] or "",
+        )
+        for item in records if item["status"] == "open"
+    )
+    expected_fingerprint = hashlib.sha256(
+        json.dumps(canonical, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+    assert receipt["open_uncertainty_source_count"] == 1181
+    assert receipt["uncertainty_synthesis_included"] is True
+    assert len(receipt["uncertainty_source_refs"]) == 64
+    assert receipt["uncertainty_source_refs_truncated"] is True
+    assert receipt["uncertainty_source_fingerprint"] == expected_fingerprint
+    assert safe["uncertainty_source_fingerprint"] == expected_fingerprint
+    assert safe["uncertainty_source_refs_truncated"] is True
+    assert len(safe["uncertainty_source_refs"]) == 64
+    assert len(workspace.get_state().uncertainty_sources) == 1181
+    assert all(item["status"] == "open" for item in workspace.get_state().uncertainty_sources)
+
+
+def test_workspace_uncertainty_receipt_omits_refs_when_not_included_in_prompt():
+    workspace = GlobalWorkspace()
+    source = workspace.record_uncertainty(
+        source_type="user_exchange:doubt", source_module="semantic_extractor",
+        source_ref="source-hidden-from-this-turn", turn_id="turn-hidden",
+        question="Which interpretation is right?", evidence="two plausible readings",
+    )
+    receipt = _workspace_prompt_uncertainty_receipt(
+        SimpleNamespace(workspace=workspace), "ordinary chat context",
+    )
+
+    assert receipt["open_uncertainty_source_count"] == 1
+    assert receipt["uncertainty_synthesis_included"] is False
+    assert receipt["uncertainty_source_refs"] == []
+    assert receipt["uncertainty_source_refs_truncated"] is False
+    assert receipt["uncertainty_source_fingerprint"] == ""
+    assert source["uncertainty_id"] in {
+        item["uncertainty_id"] for item in workspace.get_state().uncertainty_sources
+    }
 
 
 def test_workspace_prompt_exposes_context_contributions_with_each_origin():
@@ -682,6 +751,8 @@ def test_prompt_receipt_attributes_all_open_origins_from_canonical_workspace():
     assert receipt["uncertainty_source_types"] == [
         "prediction_error", "user_exchange:competing_explanations",
     ]
+    assert len(receipt["uncertainty_source_fingerprint"]) == 64
+    assert receipt["uncertainty_source_refs_truncated"] is False
     assert "private user quote" not in prompt
     assert "private prediction evidence" not in prompt
 

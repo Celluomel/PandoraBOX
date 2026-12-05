@@ -1470,21 +1470,41 @@ def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> d
         and all(json.dumps(source, ensure_ascii=False)[1:-1] in prompt_text for source in context_sources)
         and context_fields_included
     )
+    uncertainty_synthesis_included = bool(
+        "[Open uncertainty synthesis]" in prompt_text
+        or "[Open Workspace uncertainty:" in prompt_text
+        or "[Open uncertainty " in prompt_text
+    )
+    # Keep the canonical ledger as the source of every individual reference,
+    # but do not copy an unbounded ID list into every turn receipt.  The digest
+    # covers the complete source set that was summarized; the bounded sample
+    # remains useful for small ledgers and for debugging larger ones.
+    uncertainty_fingerprint = ""
+    if uncertainty_synthesis_included and records:
+        canonical_sources = sorted(
+            (
+                str(item.get("uncertainty_id") or ""),
+                str(item.get("source_ref") or ""),
+                str(item.get("source_module") or ""),
+                str(item.get("source_type") or ""),
+                str(item.get("turn_id") or ""),
+            )
+            for item in records
+        )
+        uncertainty_fingerprint = hashlib.sha256(
+            json.dumps(canonical_sources, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    bounded_refs = refs[:64] if uncertainty_synthesis_included else []
+    bounded_turn_ids = sorted({
+        str(item.get("turn_id") or "")[:96] for item in records if item.get("turn_id")
+    })[:64] if uncertainty_synthesis_included else []
     return {
         "open_uncertainty_source_count": len(records),
-        "uncertainty_synthesis_included": bool(
-            "[Open uncertainty synthesis]" in str(prompt_block or "")
-            or "[Open Workspace uncertainty:" in str(prompt_block or "")
-            # The compact origin-count form is selected when the detailed
-            # question inventory exceeds the epistemic-context category cap.
-            # It is still an included synthesis; omitting this marker here
-            # made live receipts contradict PromptContextBudget's selection.
-            or "[Open uncertainty " in str(prompt_block or "")
-        ),
-        "uncertainty_source_refs": refs,
-        "uncertainty_source_turn_ids": sorted({
-            str(item.get("turn_id") or "")[:96] for item in records if item.get("turn_id")
-        }),
+        "uncertainty_synthesis_included": uncertainty_synthesis_included,
+        "uncertainty_source_refs": bounded_refs,
+        "uncertainty_source_refs_truncated": uncertainty_synthesis_included and len(refs) > 64,
+        "uncertainty_source_fingerprint": uncertainty_fingerprint,
+        "uncertainty_source_turn_ids": bounded_turn_ids,
         "uncertainty_source_types": sorted({
             str(item.get("source_type") or "unspecified")[:64] for item in records
         }),
@@ -2190,7 +2210,8 @@ class PersonaBridge:
             "context_source_count", "context_source_names",
             "context_source_fields", "context_contributions_included",
             "open_uncertainty_source_count", "uncertainty_synthesis_included",
-            "uncertainty_source_refs", "uncertainty_source_turn_ids",
+            "uncertainty_source_refs", "uncertainty_source_refs_truncated",
+            "uncertainty_source_fingerprint", "uncertainty_source_turn_ids",
             "uncertainty_source_types",
             "state_focus_source", "state_focus_updated_at", "state_focus_age_seconds",
             "interval_ms", "operations_ms", "uninstrumented_ms",

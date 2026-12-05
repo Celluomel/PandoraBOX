@@ -823,6 +823,12 @@ def audit_safe_turn_summary(
             "uncertainty_synthesis_included": bool(
                 value.get("uncertainty_synthesis_included")
             ),
+            "uncertainty_source_refs_truncated": bool(
+                value.get("uncertainty_source_refs_truncated")
+            ),
+            "uncertainty_source_fingerprint": re.sub(
+                r"[^A-Fa-f0-9]", "", str(value.get("uncertainty_source_fingerprint") or "")
+            )[:64],
             "uncertainty_source_refs": refs,
             "uncertainty_source_turn_ids": turns,
             "uncertainty_source_types": source_types,
