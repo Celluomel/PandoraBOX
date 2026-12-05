@@ -4080,7 +4080,11 @@ class PersonaBridge:
                     audit_turn_id=audit_turn_id,
                     body_observation_intent_preflight=_body_observation_intent_preflight,
                     prompt_source_provenance_intent=_prompt_source_provenance_intent,
-                debug_introspection=debug_introspection,
+                    debug_introspection=debug_introspection,
+                    profile_learning_predecessor=profile_learning_predecessor,
+                    _profile_learning_predecessor_future=(
+                        None if peer_name else _profile_learning_predecessor_future
+                    ),
                 ):
                     if isinstance(chunk, dict) and chunk.get("__meta__"):
                         # Finalize before the terminal event: stream clients
@@ -4996,6 +5000,8 @@ class PersonaBridge:
         input_safety_checked: bool = False,
         audit_turn_id: str = "",
         debug_introspection: bool = False,
+        profile_learning_predecessor: dict[str, Any] | None = None,
+        _profile_learning_predecessor_future: Any = None,
         body_observation_intent_preflight: dict[str, Any] | None = None,
         prompt_source_provenance_intent: dict[str, Any] | None = None,
     ):

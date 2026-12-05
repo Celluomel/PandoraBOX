@@ -9,19 +9,48 @@ from cognition.persona_bridge import _await_profile_learning_for_lookup
 def test_prompt_builder_receives_profile_predecessor_and_future():
     source_path = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    turn_worker = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_get_response_stream_impl"
+    )
+    lifecycle = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
     prompt_builder = next(
         node for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef)
         and node.name == "_build_prompt_and_cache"
     )
-    prompt_parameters = {arg.arg for arg in prompt_builder.args.args}
-    assert {
+    required = {
         "profile_learning_predecessor",
         "_profile_learning_predecessor_future",
-    } <= prompt_parameters
+    }
+    lifecycle_parameters = {arg.arg for arg in lifecycle.args.kwonlyargs}
+    assert required <= lifecycle_parameters
+    prompt_parameters = {arg.arg for arg in prompt_builder.args.args}
+    prompt_parameters.update(arg.arg for arg in prompt_builder.args.kwonlyargs)
+    assert required <= prompt_parameters
+
+    lifecycle_call = next(
+        node for node in ast.walk(turn_worker)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_stream_with_full_lifecycle"
+    )
+    lifecycle_forwarded = {keyword.arg: keyword.value for keyword in lifecycle_call.keywords}
+    predecessor_value = lifecycle_forwarded["profile_learning_predecessor"]
+    assert isinstance(predecessor_value, ast.Name)
+    assert predecessor_value.id == "profile_learning_predecessor"
+    predecessor_future = lifecycle_forwarded["_profile_learning_predecessor_future"]
+    assert isinstance(predecessor_future, ast.IfExp)
+    assert isinstance(predecessor_future.orelse, ast.Name)
+    assert predecessor_future.orelse.id == "_profile_learning_predecessor_future"
 
     prompt_call = next(
-        node for node in ast.walk(tree)
+        node for node in ast.walk(lifecycle)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "to_thread"
