@@ -899,6 +899,56 @@ def audit_safe_turn_summary(
         }
         return snapshot
 
+    if value.get("type") == "body_action_gate_receipt":
+        trigger = str(value.get("classifier_trigger") or "unknown")
+        if trigger not in {
+            "pending_plan", "body_action_candidate", "no_body_action_candidate",
+            "semantic_non_action", "semantic_action_candidate",
+            "semantic_action_uncertain", "read_only_factual_question",
+            "semantic_current_observation", "bare_body_clarification",
+            "developmental_audit_route", "disabled_by_policy", "unknown",
+        }:
+            trigger = "unknown"
+        allowed_routes = {
+            "body_diagnostic", "body_action", "normal", "confirm", "cancel",
+            "new_action", "body_status", "unreported",
+        }
+        route = str(value.get("classifier_route") or "")
+        confirmation_route = str(value.get("confirmation_probe_route") or "")
+        receipt = {
+            "type": "body_action_gate_receipt",
+            "quality": "present",
+            "action_detected": bool(value.get("action_detected")),
+            "allowed": bool(value.get("allowed")),
+            "pending_plan_present": bool(value.get("pending_plan_present")),
+            "classifier_invoked": bool(value.get("classifier_invoked")),
+            "classifier_trigger": trigger,
+        }
+        if route in allowed_routes:
+            receipt["classifier_route"] = route
+        if isinstance(value.get("confirmation_probe_invoked"), bool):
+            receipt["confirmation_probe_invoked"] = value["confirmation_probe_invoked"]
+        if confirmation_route in allowed_routes:
+            receipt["confirmation_probe_route"] = confirmation_route
+        action_status = str(value.get("action_intent_status") or "")
+        if action_status in {
+            "body_action_candidate", "non_body_action_intent",
+            "action_intent_uncertain", "action_intent_unavailable",
+        }:
+            receipt["action_intent_status"] = action_status
+        if isinstance(value.get("action_intent_route"), bool):
+            receipt["action_intent_route"] = value["action_intent_route"]
+        for score_name in (
+            "action_positive_similarity", "action_negative_similarity", "action_margin",
+        ):
+            score = value.get(score_name)
+            if isinstance(score, (int, float)) and -2.0 <= float(score) <= 2.0:
+                receipt[score_name] = round(float(score), 4)
+        reason_code = str(value.get("reason_code") or "")
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", reason_code):
+            receipt["reason_code"] = reason_code
+        return receipt
+
     if value.get("type") == "body_source_sufficiency_receipt":
         availability = str(value.get("source_availability") or "unavailable")
         if availability not in {

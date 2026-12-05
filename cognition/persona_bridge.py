@@ -3953,6 +3953,7 @@ class PersonaBridge:
         # ordinary conversation fast while preventing the main LLM from merely
         # narrating an action that never reaches the Body.
         _body_turn = None
+        _body_routing_evidence: dict[str, Any] = {}
         _body_observation_intent_preflight: dict[str, Any] | None = None
         if not peer_name:
             try:
@@ -3977,8 +3978,11 @@ class PersonaBridge:
                 self._record_turn_stage(
                     "body_action_gate", "skipped_current_observation_scope",
                     output={
+                        "type": "body_action_gate_receipt",
                         "action_detected": False,
                         "allowed": True,
+                        "classifier_invoked": False,
+                        "classifier_trigger": "semantic_current_observation",
                         "reason_code": str(
                             _body_observation_intent_preflight.get("reason_code")
                             or "semantic_current_observation"
@@ -3991,17 +3995,34 @@ class PersonaBridge:
                     _body_turn = self.handle_body_chat_turn(
                         effective_input, user_id,
                         body_observation_intent=_body_observation_intent_preflight,
+                        routing_evidence=_body_routing_evidence,
                     )
                 except Exception as _body_turn_error:
                     logger.warning("[BodyPlan] chat routing failed; refusing narrative execution: %s", _body_turn_error)
                 self._record_turn_stage(
                     "body_action_gate", "checked",
-                    output={"action_detected": bool(_body_turn), "allowed": True},
+                    output={
+                        "type": "body_action_gate_receipt",
+                        "action_detected": bool(_body_turn),
+                        "allowed": True,
+                        **_body_routing_evidence,
+                    },
                     consumes=("turn_input",),
                 )
         else:
             _reason = "peer turn cannot actuate Body" if _peer_scoped_turn else "disabled by caller policy"
-            self._record_turn_stage("body_action_gate", "skipped_by_policy", _reason)
+            self._record_turn_stage(
+                "body_action_gate", "skipped_by_policy", _reason,
+                output={
+                    "type": "body_action_gate_receipt",
+                    "action_detected": False,
+                    "allowed": False,
+                    "pending_plan_present": False,
+                    "classifier_invoked": False,
+                    "classifier_trigger": "disabled_by_policy",
+                },
+                consumes=("turn_input",),
+            )
         if _body_turn and _body_turn.get("handled"):
             _body_response = str(_body_turn.get("response") or "")
             # Body action decisions are intentionally resolved without an LLM
@@ -4134,7 +4155,9 @@ class PersonaBridge:
         # stream. Never answer those questions from that incomplete prompt.
         _needs_live_context = bool(
             _trace_query
-            or self._may_route_to_body(effective_input)
+            or self._may_route_to_body(
+                effective_input, _body_observation_intent_preflight,
+            )
             or self._may_route_to_local_camera(effective_input)
         )
         if _needs_live_context:
@@ -15695,28 +15718,27 @@ Memory honesty — two distinct cases:
         return None
 
     @staticmethod
-    def _may_route_to_body(text: str) -> bool:
-        """Gate the Body LLM classifier behind explicit Body/action intent."""
-        normalized = str(text or "").lower().strip()
-        body_reference = re.search(
-            r"\b(body|robot|ventuno|fnk0031|gps|gnss|sensor|sensors|capteur|capteurs|"
-            r"yolox|midas|tof|mmwave|radar|odometry|odom|ultrasonic|ultrasonique|"
-            r"motor|motors|engine|engines|servo|servos|servomotor|servomoteur|servomoteurs|"
-            r"moteur|moteurs|jambe|jambes|articulation|articulations)\b",
-            normalized,
-        )
-        # This is only a high-recall gateway to the semantic action classifier,
-        # not an action/command parser. Match verbs anywhere in the utterance so
-        # polite/intervening phrases ("peux-tu te déplacer vers la TV") cannot
-        # bypass the Brain's goal and capability assessment.
-        direct_action = re.search(
-            r"\b(?:move|moving|moved|drive|driving|navigate|go|turn|stop|walk|advance|crawl|"
-            r"approach|come closer|déplac\w*|deplac\w*|avance\w*|recule\w*|tourne\w*|"
-            r"arrête\w*|arrete\w*|marche\w*|rapproche\w*)\b|"
-            r"\b(?:en avant|à gauche|a gauche|à droite|a droite)\b",
-            normalized,
-        )
-        return bool(body_reference or direct_action)
+    def _may_route_to_body(
+        text: str, semantic_intent: dict[str, Any] | None = None,
+    ) -> bool:
+        """Use cross-lingual intent evidence to decide whether Body context is required.
+
+        Missing or uncertain semantic evidence keeps the safety classifier in
+        the path. Only an explicit semantic non-action result bypasses it.
+        """
+        intent = semantic_intent
+        if not isinstance(intent, dict):
+            try:
+                from cognition.self_description import classify_body_observation_intent
+                intent = classify_body_observation_intent(text)
+            except Exception:
+                return True
+        if intent.get("route") is True:
+            return True
+        action_intent = intent.get("action_intent")
+        if not isinstance(action_intent, dict):
+            return True
+        return bool(action_intent.get("route_to_classifier", True))
 
     @staticmethod
     def _may_route_to_local_camera(text: str) -> bool:
@@ -16209,17 +16231,28 @@ Memory honesty — two distinct cases:
     def handle_body_chat_turn(
         self, user_input: str, user_id: str = "default", *,
         body_observation_intent: dict[str, Any] | None = None,
+        routing_evidence: dict[str, Any] | None = None,
     ) -> dict | None:
         """Handle only Body-specific turns; return None for normal dialogue."""
         pending = self._pending_body_plans.get(str(user_id))
+        if isinstance(routing_evidence, dict):
+            routing_evidence.update({
+                "pending_plan_present": bool(pending),
+                "classifier_invoked": False,
+                "classifier_trigger": "pending_plan" if pending else "not_triggered",
+            })
         bare_body_reference = re.fullmatch(r"[\W_]*(?:the\s+|le\s+|mon\s+|my\s+)?body[\W_]*", str(user_input or "").strip(), re.IGNORECASE)
         if not pending and bare_body_reference:
+            if isinstance(routing_evidence, dict):
+                routing_evidence["classifier_trigger"] = "bare_body_clarification"
             return {
                 "handled": True,
                 "status": "clarification",
                 "response": "Que veux-tu savoir du Body : ses capteurs, sa caméra, ses moteurs/servos, son énergie ou ses capacités ?",
             }
         if not pending and self._is_developmental_autonomy_audit_request(user_input):
+            if isinstance(routing_evidence, dict):
+                routing_evidence["classifier_trigger"] = "developmental_audit_route"
             return self._developmental_autonomy_response()
         if (
             isinstance(body_observation_intent, dict)
@@ -16228,8 +16261,34 @@ Memory honesty — two distinct cases:
             # The cross-lingual semantic preflight already established this is
             # a read-only observation turn. Keep it in the main cognitive
             # stream without paying for a second LLM action-vs-chat judgment.
+            if isinstance(routing_evidence, dict):
+                routing_evidence["classifier_trigger"] = "semantic_current_observation"
             return None
-        if not pending and not self._may_route_to_body(user_input):
+        action_intent = (
+            body_observation_intent.get("action_intent")
+            if isinstance(body_observation_intent, dict) else None
+        )
+        if not isinstance(action_intent, dict):
+            # Missing semantic evidence must retain the existing safety
+            # classifier; it may not be interpreted as a negative decision.
+            action_intent = {
+                "status": "action_intent_unavailable",
+                "route_to_classifier": True,
+            }
+        if not pending and isinstance(routing_evidence, dict):
+            routing_evidence["action_intent_status"] = str(
+                action_intent.get("status") or "unknown"
+            )[:40]
+            routing_evidence["action_intent_route"] = bool(
+                action_intent.get("route_to_classifier", True)
+            )
+            for score_name in ("positive_similarity", "negative_similarity", "margin"):
+                score = action_intent.get(score_name)
+                if isinstance(score, (int, float)):
+                    routing_evidence[f"action_{score_name}"] = round(float(score), 4)
+        if not pending and not bool(action_intent.get("route_to_classifier", True)):
+            if isinstance(routing_evidence, dict):
+                routing_evidence["classifier_trigger"] = "semantic_non_action"
             return None
         if (
             not pending
@@ -16240,8 +16299,20 @@ Memory honesty — two distinct cases:
             # turn. That path receives timestamped Body and camera provenance,
             # then reasons over it; the action-intent classifier is only a
             # safety gate and must not substitute a canned telemetry reply.
+            if isinstance(routing_evidence, dict):
+                routing_evidence["classifier_trigger"] = "read_only_factual_question"
             return None
+        if isinstance(routing_evidence, dict):
+            routing_evidence["classifier_invoked"] = True
+            if pending:
+                routing_evidence["classifier_trigger"] = "pending_plan"
+            elif action_intent.get("status") == "body_action_candidate":
+                routing_evidence["classifier_trigger"] = "semantic_action_candidate"
+            else:
+                routing_evidence["classifier_trigger"] = "semantic_action_uncertain"
         route = self._classify_body_chat_turn(user_input, pending=pending)
+        if isinstance(routing_evidence, dict):
+            routing_evidence["classifier_route"] = str(route or "unreported")[:32]
         if not pending and route == "body_diagnostic" and self._is_factual_question_form(user_input):
             # The classifier occasionally mistakes a factual question (for
             # example, "quel est l'état des moteurs") for a diagnostic request.
@@ -16258,6 +16329,9 @@ Memory honesty — two distinct cases:
                     pending=pending,
                     confirmation_probe=True,
                 )
+                if isinstance(routing_evidence, dict):
+                    routing_evidence["confirmation_probe_invoked"] = True
+                    routing_evidence["confirmation_probe_route"] = str(reroute or "unreported")[:32]
                 if reroute == "confirm":
                     route = reroute
                 elif reroute == "cancel":

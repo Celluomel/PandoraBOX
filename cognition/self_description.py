@@ -650,6 +650,67 @@ _BODY_OBSERVATION_NEGATIVE = (
 _BODY_OBSERVATION_CENTROIDS: dict[str, tuple[Any, Any]] = {}
 _BODY_OBSERVATION_CENTROIDS_LOCK = Lock()
 
+# Semantic prototypes for explicit physical-action intent. These describe
+# requested actions across languages rather than acting as trigger words.
+# Nomic only routes a candidate to the existing action safety classifier; it
+# never authorizes or executes movement.
+_BODY_ACTION_POSITIVE = (
+    "Please make the robot move forward now.",
+    "Can you move the hexapod toward the television?",
+    "Command the robot to turn left now.",
+    "Stop the robot's movement immediately.",
+    "Make the robot approach the person now.",
+    "Fais avancer le robot maintenant.",
+    "Peux-tu déplacer l'hexapode vers la télévision ?",
+    "Ordonne au robot de tourner à gauche maintenant.",
+    "Arrête le déplacement du robot tout de suite.",
+    "Avance.",
+    "Tourne à droite maintenant.",
+    "Arrête le robot.",
+    "Turn right.",
+    "Turn left.",
+    "Go forward now.",
+    "Avanza el robot ahora hacia la puerta.",
+    "Ordena al robot que gire a la izquierda ahora.",
+    "Mueve el robot hacia delante.",
+    "Bewege den Roboter jetzt nach vorn.",
+    "Stoppe den Roboter sofort.",
+    "ロボットを今前進させてください。",
+    "اجعل الروبوت يتحرك إلى الأمام الآن.",
+)
+_BODY_ACTION_NEGATIVE = (
+    "For the audit broad-history check, the chosen color for this exercise is MINT. Please acknowledge it briefly. Do not add this turn to my profile.",
+    "What's on your mind this turn?",
+    "What is the robot doing right now?",
+    "Is the robot moving right now?",
+    "Tell me whether the robot is currently moving.",
+    "What can the robot do if it has no motors?",
+    "How does a hexapod gait work?",
+    "Did the robot move earlier?",
+    "Explain how to plan a route for a robot.",
+    "I need to move my car to the car wash.",
+    "Would you like me to move the robot?",
+    "What does your movement capability mean?",
+    "No muevas el robot; explícame sus capacidades.",
+    "Explique comment le robot se déplace en théorie.",
+    "Can the robot move if its motors are not installed?",
+    "The robot moved forward in the simulation yesterday.",
+    "Please explain the command used to move the robot.",
+    "What is the measured position of the robot?",
+    "Tell me about the robot's movement system.",
+    "The robot must not move until I confirm.",
+    "Can you describe how the robot navigates?",
+    "What did you mean by this turn?",
+    "Which path did the robot take?",
+    "The phrase turn right is being discussed, not issued as a robot command.",
+    "I need to turn right at the next street.",
+    "Quiero saber si el robot se está moviendo.",
+    "Je veux savoir si le robot peut bouger sans moteur.",
+    "Erkläre, wie sich der Roboter bewegt; sende keinen Befehl.",
+)
+_BODY_ACTION_CENTROIDS: dict[str, tuple[Any, Any, Any, Any]] = {}
+_BODY_ACTION_CENTROIDS_LOCK = Lock()
+
 
 def classify_body_observation_intent(
     user_input: str, *, embedder: Any = None,
@@ -676,30 +737,61 @@ def classify_body_observation_intent(
             or getattr(embedder, "model_name", "")
         )
         with _BODY_OBSERVATION_CENTROIDS_LOCK:
-            cached = _BODY_OBSERVATION_CENTROIDS.get(space_hint)
-        if cached is None:
+            cached_observation = _BODY_OBSERVATION_CENTROIDS.get(space_hint)
+        with _BODY_ACTION_CENTROIDS_LOCK:
+            cached_action = _BODY_ACTION_CENTROIDS.get(space_hint)
+        if cached_observation is None or cached_action is None:
             vectors, actual_space = encoder([
                 *_BODY_OBSERVATION_POSITIVE, *_BODY_OBSERVATION_NEGATIVE, value,
+                *_BODY_ACTION_POSITIVE, *_BODY_ACTION_NEGATIVE,
             ])
             import numpy as np
             matrix = np.asarray(vectors, dtype="float64")
-            expected_rows = len(_BODY_OBSERVATION_POSITIVE) + len(_BODY_OBSERVATION_NEGATIVE) + 1
+            observation_positive_end = len(_BODY_OBSERVATION_POSITIVE)
+            observation_negative_end = observation_positive_end + len(_BODY_OBSERVATION_NEGATIVE)
+            query_index = observation_negative_end
+            action_positive_start = query_index + 1
+            action_positive_end = action_positive_start + len(_BODY_ACTION_POSITIVE)
+            action_negative_end = action_positive_end + len(_BODY_ACTION_NEGATIVE)
+            expected_rows = action_negative_end
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
                 raise ValueError("Body observation intent received invalid embeddings")
             normalized = matrix / np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
-            positive_end = len(_BODY_OBSERVATION_POSITIVE)
-            positive = normalized[:positive_end].mean(axis=0)
-            negative = normalized[positive_end:-1].mean(axis=0)
-            positive /= max(float(np.linalg.norm(positive)), 1e-12)
-            negative /= max(float(np.linalg.norm(negative)), 1e-12)
+
+            def _centroids(positive_rows: Any, negative_rows: Any) -> tuple[Any, Any]:
+                positive_center = positive_rows.mean(axis=0)
+                negative_center = negative_rows.mean(axis=0)
+                positive_center /= max(float(np.linalg.norm(positive_center)), 1e-12)
+                negative_center /= max(float(np.linalg.norm(negative_center)), 1e-12)
+                return positive_center, negative_center
+
+            positive, negative = _centroids(
+                normalized[:observation_positive_end],
+                normalized[observation_positive_end:observation_negative_end],
+            )
+            action_positive, action_negative = _centroids(
+                normalized[action_positive_start:action_positive_end],
+                normalized[action_positive_end:action_negative_end],
+            )
+            action_positive_prototypes = normalized[action_positive_start:action_positive_end]
+            action_negative_prototypes = normalized[action_positive_end:action_negative_end]
             actual_space = str(actual_space)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("Body observation routing requires Nomic v1.5")
             with _BODY_OBSERVATION_CENTROIDS_LOCK:
                 _BODY_OBSERVATION_CENTROIDS[actual_space] = (positive, negative)
-            query = normalized[-1]
+            with _BODY_ACTION_CENTROIDS_LOCK:
+                _BODY_ACTION_CENTROIDS[actual_space] = (
+                    action_positive, action_negative,
+                    action_positive_prototypes, action_negative_prototypes,
+                )
+            query = normalized[query_index]
         else:
-            positive, negative = cached
+            positive, negative = cached_observation
+            (
+                action_positive, action_negative,
+                action_positive_prototypes, action_negative_prototypes,
+            ) = cached_action
             vectors, actual_space = encoder(value)
             import numpy as np
             query = np.asarray(vectors, dtype="float64").reshape(-1)
@@ -716,6 +808,21 @@ def classify_body_observation_intent(
             status, route = "non_body_observation_intent", False
         else:
             status, route = "intent_uncertain", False
+
+        action_positive_score = float((action_positive_prototypes @ query).max())
+        action_negative_score = float((action_negative_prototypes @ query).max())
+        action_margin = action_positive_score - action_negative_score
+        if action_positive_score >= 0.70 and action_margin >= 0.04:
+            action_status, action_candidate = "body_action_candidate", True
+        elif (
+            (action_positive_score < 0.60 and action_negative_score >= 0.65)
+            or (action_negative_score >= 0.85 and action_margin <= -0.05)
+        ):
+            action_status, action_candidate = "non_body_action_intent", False
+        else:
+            # Borderline requests still reach the existing action-vs-chat
+            # classifier; Nomic never authorizes or executes movement.
+            action_status, action_candidate = "action_intent_uncertain", True
         return {
             "status": status,
             "route": route,
@@ -725,6 +832,16 @@ def classify_body_observation_intent(
             "score_semantics": "uncalibrated Nomic v1.5 cosine routing score; not a probability",
             "embedding_space": actual_space,
             "reason_code": "cross_lingual_semantic_centroid_margin",
+            "action_intent": {
+                "status": action_status,
+                "route_to_classifier": action_candidate,
+                "positive_similarity": round(action_positive_score, 4),
+                "negative_similarity": round(action_negative_score, 4),
+                "margin": round(action_margin, 4),
+                "score_semantics": "uncalibrated Nomic v1.5 cosine routing score; not a probability",
+                "embedding_space": actual_space,
+                "reason_code": "cross_lingual_semantic_prototype_margin",
+            },
         }
     except Exception as exc:
         return {

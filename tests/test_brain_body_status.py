@@ -9,6 +9,49 @@ sys.path.insert(0, str(ROOT))
 
 
 class BrainBodyStatusResponseTest(unittest.TestCase):
+    def test_body_observation_router_carries_action_intent_without_word_gate(self):
+        import numpy as np
+        import cognition.self_description as self_description
+
+        class FakeEmbedder:
+            embedding_space_id = "fixture:text-embedding-nomic-embed-text-v1.5"
+
+            def encode_interactive_with_metadata(self, values):
+                def vector(value):
+                    if value in self_description._BODY_OBSERVATION_POSITIVE:
+                        return [1.0, 0.0, 0.0, 0.0]
+                    if value in self_description._BODY_OBSERVATION_NEGATIVE:
+                        return [0.0, 1.0, 0.0, 0.0]
+                    if value in self_description._BODY_ACTION_POSITIVE:
+                        return [0.0, 0.0, 1.0, 0.0]
+                    if value in self_description._BODY_ACTION_NEGATIVE:
+                        return [0.0, 0.0, 0.0, 1.0]
+                    if value == "move the hexapod toward the TV now":
+                        return [0.0, 0.0, 1.0, 0.0]
+                    return [0.0, 0.0, 0.0, 1.0]
+
+                rows = [vector(value) for value in values] if isinstance(values, list) else [vector(values)]
+                return np.asarray(rows, dtype=float), self.embedding_space_id
+
+        self_description._BODY_OBSERVATION_CENTROIDS.clear()
+        self_description._BODY_ACTION_CENTROIDS.clear()
+        try:
+            with patch("utils.shared_embedder.get_quality_embedder", return_value=FakeEmbedder()):
+                explicit = self_description.classify_body_observation_intent(
+                    "move the hexapod toward the TV now"
+                )
+                unrelated = self_description.classify_body_observation_intent(
+                    "For the audit broad-history check, the chosen color for this exercise is MINT. "
+                    "Please acknowledge it briefly. Do not add this turn to my profile."
+                )
+            self.assertTrue(explicit["action_intent"]["route_to_classifier"])
+            self.assertEqual(explicit["action_intent"]["status"], "body_action_candidate")
+            self.assertFalse(unrelated["action_intent"]["route_to_classifier"])
+            self.assertEqual(unrelated["action_intent"]["status"], "non_body_action_intent")
+        finally:
+            self_description._BODY_OBSERVATION_CENTROIDS.clear()
+            self_description._BODY_ACTION_CENTROIDS.clear()
+
     def test_unrelated_question_never_invokes_body_classifier(self):
         from cognition.persona_bridge import PersonaBridge
 
@@ -16,10 +59,101 @@ class BrainBodyStatusResponseTest(unittest.TestCase):
         bridge._pending_body_plans = {}
         bridge._organism = None
         bridge._classify_body_chat_turn = lambda *args, **kwargs: self.fail("unrelated chat must bypass Body routing")
+        routing_evidence = {}
 
-        result = bridge.handle_body_chat_turn("What is the battery capacity of a V-mount pack?")
+        for prompt in (
+            "What is the battery capacity of a V-mount pack?",
+            "For the audit broad-history check, the chosen color for this exercise is MINT. "
+            "Please acknowledge it briefly. Do not add this turn to my profile.",
+        ):
+            with self.subTest(prompt=prompt):
+                routing_evidence = {}
+                result = bridge.handle_body_chat_turn(
+                    prompt,
+                    body_observation_intent={
+                        "status": "non_body_observation_intent",
+                        "route": False,
+                        "action_intent": {
+                            "status": "non_body_action_intent",
+                            "route_to_classifier": False,
+                            "positive_similarity": 0.499,
+                            "negative_similarity": 0.582,
+                            "margin": -0.083,
+                        },
+                    },
+                    routing_evidence=routing_evidence,
+                )
+                self.assertIsNone(result)
+                self.assertEqual(routing_evidence, {
+                    "pending_plan_present": False,
+                    "classifier_invoked": False,
+                    "classifier_trigger": "semantic_non_action",
+                    "action_intent_status": "non_body_action_intent",
+                    "action_intent_route": False,
+                    "action_positive_similarity": 0.499,
+                    "action_negative_similarity": 0.582,
+                    "action_margin": -0.083,
+                })
 
-        self.assertIsNone(result)
+    def test_pending_plan_classification_receipt_explains_auxiliary_call(self):
+        from cognition.persona_bridge import PersonaBridge
+
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._pending_body_plans = {
+            "default": {"plan": {"objective": "move to the target"}}
+        }
+        bridge._organism = None
+        bridge._classify_body_chat_turn = lambda text, **kwargs: "normal"
+        routing_evidence = {}
+
+        result = bridge.handle_body_chat_turn(
+            "Thanks, I will continue the audit.",
+            routing_evidence=routing_evidence,
+        )
+
+        self.assertEqual(result["status"], "awaiting_confirmation")
+        self.assertEqual(routing_evidence, {
+            "pending_plan_present": True,
+            "classifier_invoked": True,
+            "classifier_trigger": "pending_plan",
+            "classifier_route": "normal",
+        })
+
+    def test_body_action_gate_summary_preserves_only_bounded_route_evidence(self):
+        from cognition.turn_context_evidence import audit_safe_turn_summary
+
+        summary = audit_safe_turn_summary({
+            "type": "body_action_gate_receipt",
+            "action_detected": False,
+            "allowed": True,
+            "pending_plan_present": True,
+            "classifier_invoked": True,
+            "classifier_trigger": "pending_plan",
+            "classifier_route": "normal",
+            "action_intent_status": "non_body_action_intent",
+            "action_intent_route": False,
+            "action_positive_similarity": 0.41,
+            "action_negative_similarity": 0.72,
+            "action_margin": -0.31,
+            "private_user_text": "do not retain this",
+            "pending_objective": "private objective",
+        })
+
+        self.assertEqual(summary, {
+            "type": "body_action_gate_receipt",
+            "quality": "present",
+            "action_detected": False,
+            "allowed": True,
+            "pending_plan_present": True,
+            "classifier_invoked": True,
+            "classifier_trigger": "pending_plan",
+            "classifier_route": "normal",
+            "action_intent_status": "non_body_action_intent",
+            "action_intent_route": False,
+            "action_positive_similarity": 0.41,
+            "action_negative_similarity": 0.72,
+            "action_margin": -0.31,
+        })
 
     def test_explicit_movement_request_still_reaches_body_safety_classifier(self):
         from cognition.persona_bridge import PersonaBridge
