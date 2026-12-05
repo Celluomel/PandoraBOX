@@ -670,6 +670,12 @@ def test_global_workspace_audit_snapshot_keeps_three_surfaces_separate():
     assert snapshot["uncertainty_ledger"]["records"][0]["uncertainty_id"] == (
         "uncertainty:test-state-snapshot"
     )
+    prompt_receipt = _workspace_prompt_uncertainty_receipt(
+        SimpleNamespace(workspace=workspace), "[Open uncertainty synthesis]"
+    )
+    assert snapshot["uncertainty_ledger"]["source_fingerprint"] == (
+        prompt_receipt["uncertainty_source_fingerprint"]
+    )
 
     answer = _render_global_workspace_snapshot(snapshot, french=False)
     assert "Structured contributions by source/field: vision: nearest_object" in answer
@@ -690,10 +696,12 @@ def test_global_workspace_audit_snapshot_keeps_three_surfaces_separate():
         "uncertainty_total_count": 1,
         "uncertainty_open_count": 1,
         "uncertainty_resolved_count": 0,
+        "uncertainty_source_fingerprint": snapshot["uncertainty_ledger"]["source_fingerprint"],
         "snapshot_fingerprint": "a" * 64,
         "untrusted_text": "must not survive sanitization",
     })
     assert receipt["broadcast_source_names"] == ["radar"]
+    assert receipt["uncertainty_source_fingerprint"] == snapshot["uncertainty_ledger"]["source_fingerprint"]
     assert "untrusted_text" not in receipt
 
 

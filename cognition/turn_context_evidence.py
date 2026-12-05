@@ -863,6 +863,10 @@ def audit_safe_turn_summary(
             "uncertainty_total_count": _safe_count(value.get("uncertainty_total_count")),
             "uncertainty_open_count": _safe_count(value.get("uncertainty_open_count")),
             "uncertainty_resolved_count": _safe_count(value.get("uncertainty_resolved_count")),
+            "uncertainty_source_fingerprint": re.sub(
+                r"[^A-Fa-f0-9]", "",
+                str(value.get("uncertainty_source_fingerprint") or ""),
+            )[:64],
             "snapshot_fingerprint": re.sub(
                 r"[^A-Fa-f0-9]", "", str(value.get("snapshot_fingerprint") or "")
             )[:64],

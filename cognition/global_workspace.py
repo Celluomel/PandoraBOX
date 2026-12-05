@@ -66,6 +66,7 @@ Integration model (unchanged API)
   items = workspace.recent(n=10)   # explicit read; anchor is prepended if set
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -76,6 +77,22 @@ from collections import deque, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set
+
+
+def fingerprint_uncertainty_sources(records: List[Dict[str, Any]]) -> str:
+    """Return a stable fingerprint for the complete open-source set."""
+    canonical = sorted(
+        (
+            str(item.get("uncertainty_id") or ""),
+            str(item.get("source_ref") or ""),
+            str(item.get("source_module") or ""),
+            str(item.get("source_type") or ""),
+            str(item.get("turn_id") or ""),
+        )
+        for item in records if isinstance(item, dict)
+    )
+    payload = json.dumps(canonical, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 # ── Phase 4.x: structured live workspace state ──────────────────────────────
@@ -848,6 +865,7 @@ class GlobalWorkspace:
                 "total_count": len(uncertainty_records),
                 "open_count": len(open_records),
                 "resolved_count": len(resolved_records),
+                "source_fingerprint": fingerprint_uncertainty_sources(open_records),
                 "open_by_source": uncertainty_by_source,
                 "records": [
                     {

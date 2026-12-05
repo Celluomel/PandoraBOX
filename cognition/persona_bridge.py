@@ -1481,19 +1481,8 @@ def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> d
     # remains useful for small ledgers and for debugging larger ones.
     uncertainty_fingerprint = ""
     if uncertainty_synthesis_included and records:
-        canonical_sources = sorted(
-            (
-                str(item.get("uncertainty_id") or ""),
-                str(item.get("source_ref") or ""),
-                str(item.get("source_module") or ""),
-                str(item.get("source_type") or ""),
-                str(item.get("turn_id") or ""),
-            )
-            for item in records
-        )
-        uncertainty_fingerprint = hashlib.sha256(
-            json.dumps(canonical_sources, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        ).hexdigest()
+        from cognition.global_workspace import fingerprint_uncertainty_sources
+        uncertainty_fingerprint = fingerprint_uncertainty_sources(records)
     bounded_refs = refs[:64] if uncertainty_synthesis_included else []
     bounded_turn_ids = sorted({
         str(item.get("turn_id") or "")[:96] for item in records if item.get("turn_id")
@@ -7694,6 +7683,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "uncertainty_total_count": _snapshot_uncertainty.get("total_count", 0),
                         "uncertainty_open_count": _snapshot_uncertainty.get("open_count", 0),
                         "uncertainty_resolved_count": _snapshot_uncertainty.get("resolved_count", 0),
+                        "uncertainty_source_fingerprint": _snapshot_uncertainty.get(
+                            "source_fingerprint", "",
+                        ),
                         "snapshot_fingerprint": _snapshot_hash,
                     }
                     self._record_turn_stage(
