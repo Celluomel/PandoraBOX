@@ -44,9 +44,11 @@ def test_research_decision_distinguishes_required_sources_from_advisory_search()
     details = {}
     assert bridge._llm_should_search(
         "What are the latest findings?", decision_details=details,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
     ) is True
     assert details["category"] == "required"
     assert details["sources_required"] is True
+    assert details["source_requirement_corroborated"] is True
     assert len(calls) == 1
 
     details = {}
@@ -56,6 +58,36 @@ def test_research_decision_distinguishes_required_sources_from_advisory_search()
     ) is True
     assert details["category"] == "advisory"
     assert details["sources_required"] is False
+
+
+def test_required_research_judgment_without_resolved_semantic_act_cannot_veto_answer():
+    bridge = _bridge(lambda *args, **kwargs: "REQUIRED")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "I chose AMBER for this exercise. Please acknowledge it briefly.",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain", "top_kind": "instruction"},
+    ) is True
+    assert details["raw_category"] == "REQUIRED"
+    assert details["category"] == "advisory"
+    assert details["sources_required"] is False
+    assert details["source_requirement_corroborated"] is False
+    assert details["reason"] == "required_without_semantic_act_corroboration"
+
+
+def test_resolved_social_or_history_act_cannot_be_promoted_to_required_sources():
+    for kind in ("social", "retrieval", "self_report", "instruction"):
+        details = {}
+        bridge = _bridge(lambda *args, **kwargs: "REQUIRED")
+        assert bridge._llm_should_search(
+            "Please acknowledge this conversation detail.",
+            decision_details=details,
+            semantic_turn_kind={"status": "classified", "kind": kind},
+        ) is True
+        assert details["category"] == "advisory"
+        assert details["sources_required"] is False
 
 
 def test_research_judge_receives_recent_dialogue_as_context_not_as_new_request():

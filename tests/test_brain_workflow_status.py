@@ -79,6 +79,9 @@ class BrainWorkflowStatusTests(unittest.TestCase):
             "type": "research_decision_receipt", "mode": "always",
             "category": "required", "sources_required": True,
             "search_recommended": True, "semantic_judge_called": True,
+            "semantic_turn_kind_status": "classified",
+            "semantic_turn_kind": "topic",
+            "source_requirement_corroborated": True,
             "reason": "semantic_judge", "private_user_text": "do not expose",
         })
         research = audit_safe_turn_summary({
@@ -127,7 +130,19 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         })
         self.assertEqual(decision["category"], "required")
         self.assertTrue(decision["sources_required"])
+        self.assertTrue(decision["source_requirement_corroborated"])
+        self.assertEqual(decision["semantic_turn_kind"], "topic")
         self.assertNotIn("private_user_text", decision)
+        uncorroborated_decision = audit_safe_turn_summary({
+            "type": "research_decision_receipt", "mode": "always",
+            "category": "required", "sources_required": True,
+            "semantic_turn_kind_status": "uncertain",
+            "semantic_turn_kind": "uncertain",
+            "source_requirement_corroborated": False,
+            "reason": "required_without_semantic_act_corroboration",
+        })
+        self.assertFalse(uncorroborated_decision["sources_required"])
+        self.assertFalse(uncorroborated_decision["source_requirement_corroborated"])
         self.assertEqual(research["status"], "no_results")
         self.assertTrue(research["source_context_injected"])
         self.assertEqual(research["source_context_characters"], 2400)

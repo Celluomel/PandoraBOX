@@ -12508,6 +12508,7 @@ Memory honesty — two distinct cases:
                         always_eligible_topics=True,
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
+                        semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                     )
                 else:  # auto
                     _search_judged = True
@@ -12516,6 +12517,7 @@ Memory honesty — two distinct cases:
                         activity_receipts=_prior_research_receipts,
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
+                        semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                     )
                 logger.info(f"🔍 web search mode={_ws_mode!r} → do_search={_do_search}")
                 self._record_turn_stage(
@@ -12530,6 +12532,15 @@ Memory honesty — two distinct cases:
                             _research_decision_details.get("sources_required")
                         ),
                         "semantic_judge_called": bool(_search_judged),
+                        "semantic_turn_kind_status": _research_decision_details.get(
+                            "semantic_turn_kind_status", "unavailable"
+                        ),
+                        "semantic_turn_kind": _research_decision_details.get(
+                            "semantic_turn_kind", "uncertain"
+                        ),
+                        "source_requirement_corroborated": bool(
+                            _research_decision_details.get("source_requirement_corroborated")
+                        ),
                         "reason": (
                             _research_decision_details.get("reason", "semantic_judge") if _search_judged
                             else _search_skip_status or "research_disabled"
@@ -16549,6 +16560,7 @@ Memory honesty — two distinct cases:
         always_eligible_topics: bool = False,
         recent_dialogue: str = "",
         decision_details: dict[str, Any] | None = None,
+        semantic_turn_kind: dict[str, Any] | None = None,
     ) -> bool:
         """
         Ask the LLM whether research is required, useful, or irrelevant.
@@ -16568,11 +16580,31 @@ Memory honesty — two distinct cases:
                 "YES": "advisory",
                 "NO": "none",
             }.get(token, "none")
+            semantic_kind = (
+                semantic_turn_kind
+                if isinstance(semantic_turn_kind, dict) else {}
+            )
+            semantic_kind_status = str(semantic_kind.get("status") or "unavailable")
+            semantic_kind_name = str(semantic_kind.get("kind") or "uncertain")
+            requirement_corroborated = bool(
+                semantic_kind_status == "classified"
+                and semantic_kind_name in {"topic", "decision", "follow_up", "feedback"}
+            )
+            # A single LLM judge is advisory evidence, not sufficient authority
+            # to make a no-results response a deterministic refusal. Preserve
+            # the search recommendation, but require an independent, resolved
+            # semantic-act route before declaring external sources mandatory.
+            if category == "required" and not requirement_corroborated:
+                category = "advisory"
+                reason = "required_without_semantic_act_corroboration"
             if decision_details is not None:
                 decision_details.update({
                     "category": category,
                     "raw_category": token if token in {"REQUIRED", "ADVISORY", "USEFUL", "YES", "NO"} else "INVALID",
                     "sources_required": category == "required",
+                    "semantic_turn_kind_status": semantic_kind_status,
+                    "semantic_turn_kind": semantic_kind_name,
+                    "source_requirement_corroborated": requirement_corroborated,
                     "reason": reason if token else "invalid_or_empty_judge_output",
                 })
             return category

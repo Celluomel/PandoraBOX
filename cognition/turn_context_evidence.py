@@ -528,15 +528,37 @@ def audit_safe_turn_summary(
             "semantic_judge_failed", "semantic_judge_unavailable",
             "decision_path_unavailable", "disabled", "skipped_by_policy",
             "skipped_explicit_user_opt_out", "research_disabled",
+            "required_without_semantic_act_corroboration",
         }:
             reason = "unknown"
+        semantic_turn_kind_status = str(
+            value.get("semantic_turn_kind_status") or "unavailable"
+        )
+        if semantic_turn_kind_status not in {"classified", "uncertain", "unavailable"}:
+            semantic_turn_kind_status = "unavailable"
+        semantic_turn_kind = str(value.get("semantic_turn_kind") or "uncertain")
+        if semantic_turn_kind not in {
+            "topic", "decision", "follow_up", "feedback", "social", "instruction",
+            "retrieval", "self_report", "uncertain",
+        }:
+            semantic_turn_kind = "uncertain"
+        source_requirement_corroborated = bool(
+            value.get("source_requirement_corroborated")
+        )
         return {
             "type": "research_decision_receipt",
             "quality": "present",
             "category": category,
-            "sources_required": bool(value.get("sources_required")) and category == "required",
+            "sources_required": (
+                bool(value.get("sources_required"))
+                and category == "required"
+                and source_requirement_corroborated
+            ),
             "search_recommended": bool(value.get("search_recommended")),
             "semantic_judge_called": bool(value.get("semantic_judge_called")),
+            "semantic_turn_kind_status": semantic_turn_kind_status,
+            "semantic_turn_kind": semantic_turn_kind,
+            "source_requirement_corroborated": source_requirement_corroborated,
             "mode": mode,
             "reason": reason,
         }
