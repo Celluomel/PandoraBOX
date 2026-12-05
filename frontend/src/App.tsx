@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Activity, ArrowDown, ArrowLeft, ArrowUp, AudioLines, Check, ChevronRight, Copy, Database, Expand, Eye, HeartPulse, History, Lightbulb, MessageCircle, Mic, MicOff, Network, PanelRightOpen, Pause, Phone, Play, PlugZap, RefreshCw, Rss, Search, Send, Settings, Sparkles, Square, ThumbsDown, ThumbsUp, Volume2, Wifi, Workflow, X } from 'lucide-react';
 import Markdown from 'react-markdown';
-import { appendReasoning, readEvents, visibleText } from './stream.mjs';
+import { appendReasoning, readEvents, reconcileFinalResponse, visibleText } from './stream.mjs';
 import { listenContinuously } from './audio';
 import { formatHealthTimestamp } from './health-format.mjs';
 import CognitiveActivity from './CognitiveObservatory';
@@ -1324,7 +1324,29 @@ export default function App() {
         if (event.type === 'web_sources' && Array.isArray(event.sources)) {
           setMessages(previous => previous.map(m => m.id === assistantId ? { ...m, webSources: event.sources as WebSource[] } : m));
         }
-        if (event.type === 'done') complete = true;
+        if (event.type === 'done') {
+          complete = true;
+          const streamedText = visibleText(accumulated);
+          const finalText = reconcileFinalResponse(accumulated, event);
+          if (finalText !== streamedText) {
+            // The server's done payload is the finalized answer. A recovery,
+            // safety replacement, or other server-side correction can make
+            // it differ from the provisional deltas already rendered.
+            accumulated = finalText;
+            setMessages(previous => previous.map(m => m.id === assistantId
+              ? { ...m, text: finalText }
+              : m));
+            if (voiceActive.current) {
+              // Stop queued speech for provisional text. The post-loop voice
+              // path will speak the canonical answer from the start.
+              stopAudio();
+              spokenCursor = 0;
+              spokenSentenceCount = 0;
+            }
+          } else {
+            accumulated = finalText;
+          }
+        }
       }
       if (!complete) throw new Error('Connection ended before the response completed.');
       if (voiceActive.current) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendReasoning, readEvents, visibleText } from '../src/stream.mjs';
+import { appendReasoning, readEvents, reconcileFinalResponse, visibleText } from '../src/stream.mjs';
 
 test('stream survives single-byte chunks, UTF-8 splits and final line without newline', async () => {
   const expected = [{ type: 'delta', text: 'Bonjour, Frédéric' }, { type: 'done' }];
@@ -31,4 +31,21 @@ test('reasoning fragments accumulate and punctuation-only fragments do not erase
   text = appendReasoning(text, ', so I should answer directly');
   text = appendReasoning(text, '.');
   assert.equal(text, 'The user is asking about the cause, so I should answer directly.');
+});
+
+test('canonical done text replaces provisional streamed content', () => {
+  assert.equal(
+    reconcileFinalResponse('provisional answer plus recovery', {
+      type: 'done', final_text: 'canonical answer',
+    }),
+    'canonical answer',
+  );
+  assert.equal(
+    reconcileFinalResponse('provisional answer', { type: 'done' }),
+    'provisional answer',
+  );
+  assert.equal(
+    reconcileFinalResponse('stale provisional answer', { type: 'done', final_text: '' }),
+    '',
+  );
 });

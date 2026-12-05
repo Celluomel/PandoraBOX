@@ -37,6 +37,13 @@ export function visibleText(text) {
   return clean;
 }
 
+export function reconcileFinalResponse(streamedText, doneEvent) {
+  if (doneEvent && typeof doneEvent.final_text === 'string') {
+    return visibleText(doneEvent.final_text);
+  }
+  return visibleText(streamedText);
+}
+
 export function appendReasoning(current, fragment) {
   const combined = `${current || ''}${fragment || ''}`.replace(/^[\s.,;:!?…]+/u, '');
   return /[\p{L}\p{N}]/u.test(combined) ? combined : '';
