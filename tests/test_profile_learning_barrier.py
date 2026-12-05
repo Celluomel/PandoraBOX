@@ -1,7 +1,40 @@
 from concurrent.futures import Future
+import ast
+from pathlib import Path
 from threading import Timer
 
 from cognition.persona_bridge import _await_profile_learning_for_lookup
+
+
+def test_prompt_builder_receives_profile_predecessor_and_future():
+    source_path = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    prompt_builder = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    prompt_parameters = {arg.arg for arg in prompt_builder.args.args}
+    assert {
+        "profile_learning_predecessor",
+        "_profile_learning_predecessor_future",
+    } <= prompt_parameters
+
+    prompt_call = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "to_thread"
+        and any(
+            isinstance(arg, ast.Attribute)
+            and arg.attr == "_build_prompt_and_cache"
+            for arg in node.args
+        )
+    )
+    forwarded = {keyword.arg: keyword.value for keyword in prompt_call.keywords}
+    assert isinstance(forwarded["profile_learning_predecessor"], ast.Name)
+    assert forwarded["profile_learning_predecessor"].id == "profile_learning_predecessor"
+    assert isinstance(forwarded["_profile_learning_predecessor_future"], ast.IfExp)
 
 
 def test_profile_lookup_waits_for_the_prior_owned_write_receipt():

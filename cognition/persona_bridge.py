@@ -6529,6 +6529,10 @@ class PersonaBridge:
             _memory_query_prior_count,
             explicit_named_profile_query=_explicit_named_profile_query,
             explicit_memory_recall=_explicit_memory_recall,
+            profile_learning_predecessor=profile_learning_predecessor,
+            _profile_learning_predecessor_future=(
+                None if peer_name else _profile_learning_predecessor_future
+            ),
             api_route_intent=_api_route_intent,
             api_route_query=_api_route_query,
             factual_plan_query=_factual_plan_query,
@@ -10527,6 +10531,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         memory_query_prior_count: int = 0,
         explicit_named_profile_query: bool = False,
         explicit_memory_recall: bool = False,
+        profile_learning_predecessor: dict[str, Any] | None = None,
+        _profile_learning_predecessor_future: Any = None,
         api_route_intent: dict[str, Any] | None = None,
         api_route_query: bool = False,
         factual_plan_query: bool = False,
@@ -10971,7 +10977,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 else:
                     predecessor_status = "predecessor_unverified"
                     _profile_context_unavailable = "unavailable"
-                profile_learning_predecessor = {
+                settled_profile_learning_predecessor = {
                     **{
                         key: value for key, value in settled.items()
                         if key != "status"
@@ -10981,7 +10987,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 predecessor_output = {
                     "type": "profile_learning_predecessor_receipt",
                     **{
-                        key: value for key, value in profile_learning_predecessor.items()
+                        key: value for key, value in settled_profile_learning_predecessor.items()
                         if key != "_future"
                     },
                 }
