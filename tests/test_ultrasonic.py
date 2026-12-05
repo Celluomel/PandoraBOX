@@ -82,6 +82,15 @@ class UltrasonicTests(unittest.TestCase):
 
         self.assertIn("payload_overflow", source.last_error)
 
+    def test_persistent_deployment_does_not_restore_volatile_app_lab_autostart(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        deploy_script = (root / "scripts/deploy_ventuno_sensor_bridge.sh").read_text(encoding="utf-8")
+        self.assertIn("arduino-app-cli properties set default none", deploy_script)
+        self.assertIn("Keeping App Lab autostart disabled", deploy_script)
+        self.assertNotIn('arduino-app-cli properties set default "${app_id}"', deploy_script)
+
     def test_reads_all_three_named_ranges_and_pin_assignments(self):
         bridge = FakeBridge(payload([
             channel("front_left", "D2", "D3", 480),

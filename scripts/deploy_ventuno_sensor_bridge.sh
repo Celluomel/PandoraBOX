@@ -135,8 +135,7 @@ cleanup_deploy() {
   if [[ "${app_sync_in_progress}" == "1" && "${upload_succeeded}" != "1" ]]; then
     restore_applab_files
     if [[ "${app_is_default}" == "true" ]]; then
-      arduino-app-cli properties set default "${app_id}" || \
-        echo "WARNING: failed to restore ${app_id} as the App Lab default." >&2
+      echo "Keeping App Lab autostart disabled after an interrupted persistent firmware deployment." >&2
     fi
   fi
   rm -rf -- "${build_root}"
@@ -166,15 +165,15 @@ if ! arduino-cli upload --fqbn "${fqbn}" --port "${upload_address}" \
 fi
 upload_succeeded=1
 app_sync_in_progress=0
-echo "Setting ${app_id} as the App Lab startup app, using the same source just flashed."
-arduino-app-cli properties set default "${app_id}"
+echo "Keeping App Lab autostart disabled; the combined sensor firmware is installed in persistent STM32 flash."
+echo "Starting App Lab automatically would reload its MCU sketch into volatile RAM and could replace that firmware."
 if ! arduino-app-cli app list --format json | python3 -c '
 import json, sys
 apps = json.load(sys.stdin).get("apps", [])
 app = next((item for item in apps if item.get("name") == "pandorabox-body-sensors"), None)
-sys.exit(0 if app and app.get("default") is True else 1)
+sys.exit(0 if app and app.get("default") is not True else 1)
 '; then
-  echo "Firmware was flashed, but App Lab did not confirm the matching startup app." >&2
+  echo "Firmware was flashed, but App Lab still marks its volatile MCU sketch as the startup app." >&2
   exit 1
 fi
 echo "Upload complete. Verify body_ultrasonic_read, body_imu_read, body_tof_read, body_ld2450_read, and body_gps_read over the local Router Bridge."
