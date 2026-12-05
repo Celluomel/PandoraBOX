@@ -144,6 +144,17 @@ _HISTORY_RECALL_EXAMPLES = (
     "Quels sont les trois mots de couleur que je t'ai demandé de retenir dans nos échanges ?",
     "Retrouve dans nos échanges les mots que je t'avais demandé de mémoriser.",
     "Quel est le numéro exact que j'avais donné pour cet objet dans une conversation précédente ?",
+    "Remind me what I said earlier about the choice I made in this exercise.",
+    "What was the detail I just mentioned? Tell me what I said, not what you think.",
+    "What exact value did I state for the field in my previous message?",
+    "Recall the value or detail I mentioned earlier in our conversation.",
+    "Tell me whether I gave a value earlier, and what it was.",
+    "From my previous user message, retrieve the detail I mentioned.",
+    "Rappelle-moi la valeur ou le détail que j’ai mentionné plus tôt dans notre échange.",
+    "Qu’ai-je indiqué dans le message juste avant celui-ci ?",
+    "Quelle valeur exacte ai-je donnée dans mon message précédent ?",
+    "¿Qué valor o detalle mencioné antes en nuestra conversación?",
+    "Was habe ich in meiner vorherigen Nachricht über dieses Feld gesagt?",
 )
 _LAST_USER_QUESTION_EXAMPLES = (
     "What was the last question I asked you? Quote it exactly from our conversation.",
@@ -490,10 +501,19 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "What did you say about causal evidence earlier?",
         "¿Qué te pedí antes sobre usar filtros de diccionario?",
         "¿Qué instrucción te di anteriormente sobre cómo responder?",
-    "What did I ask you to remember about the three color words?",
-    "Quels sont les trois mots de couleur que je t'ai demandé de retenir ?",
-    "Quel est le numéro exact que j'avais donné pour cet objet dans une conversation précédente ?",
-    "Retrouve dans nos échanges l'information précise que je t'avais demandé de mémoriser.",
+        "What did I ask you to remember about the three color words?",
+        "Quels sont les trois mots de couleur que je t'ai demandé de retenir ?",
+        "Quel est le numéro exact que j'avais donné pour cet objet dans une conversation précédente ?",
+        "Retrouve dans nos échanges l'information précise que je t'avais demandé de mémoriser.",
+        "Remind me what I said earlier about the choice I made in this exercise.",
+        "What exact value did I state for the field in my previous message?",
+        "Tell me whether I gave a value earlier, and what it was.",
+        "From my previous user message, retrieve the detail I mentioned.",
+        "Rappelle-moi ce que je viens de dire au sujet du choix que j’ai fait.",
+        "Qu’ai-je indiqué auparavant au sujet de la valeur laissée vide ?",
+        "Quelle valeur exacte ai-je donnée dans mon message précédent ?",
+        "¿Qué valor indiqué en mi mensaje anterior?",
+        "Was habe ich in meiner vorherigen Nachricht über dieses Feld gesagt?",
     ),
     "feedback": (
         "That answer is wrong; check the evidence again.",
@@ -527,7 +547,12 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
 }
 _SEMANTIC_TURN_KIND_MIN_SIMILARITY = 0.62
 _SEMANTIC_TURN_KIND_MIN_MARGIN = 0.03
-_SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN = 0.025
+# Retrieval is corroborated by the independent history/general centroids below;
+# a slightly narrower speech-act margin preserves the broad reminder query
+# without weakening instruction, decision, social, or topic thresholds.
+_SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN = 0.02
+_SEMANTIC_RETRIEVAL_CANDIDATE_MIN_SIMILARITY = 0.60
+_SEMANTIC_RETRIEVAL_CANDIDATE_MIN_MARGIN = 0.02
 
 
 def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "") -> dict[str, Any]:
@@ -586,12 +611,23 @@ def _semantic_retrieval_supports_history_route(
     history_score: float, general_score: float,
     current_observation_score: float = 0.0,
 ) -> bool:
-    """Resolve an ambiguous topic/history split when a separate model detects a retrieval act."""
-    return bool(
-        intent == "uncertain"
-        and isinstance(turn_kind, dict)
-        and turn_kind.get("status") == "classified"
+    """Resolve history intent only when retrieval and history evidence agree."""
+    if not isinstance(turn_kind, dict) or intent != "uncertain":
+        return False
+    classified_retrieval = bool(
+        turn_kind.get("status") == "classified"
         and turn_kind.get("kind") == "retrieval"
+    )
+    leading_retrieval_candidate = bool(
+        turn_kind.get("status") == "uncertain"
+        and turn_kind.get("top_kind") == "retrieval"
+        and float(turn_kind.get("top_similarity", 0.0))
+        >= _SEMANTIC_RETRIEVAL_CANDIDATE_MIN_SIMILARITY
+        and float(turn_kind.get("margin", 0.0))
+        >= _SEMANTIC_RETRIEVAL_CANDIDATE_MIN_MARGIN
+    )
+    return bool(
+        (classified_retrieval or leading_retrieval_candidate)
         and float(history_score) >= 0.60
         and float(history_score) - float(general_score) >= _HISTORY_RECALL_MIN_RETRIEVAL_MARGIN
         and float(history_score) - float(current_observation_score)
@@ -1119,7 +1155,11 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 current_observation_score,
             ):
                 status, intent = "history_recall", "history_recall"
-                intent_resolution_reason = "semantic_retrieval_act_and_history_centroid"
+                intent_resolution_reason = (
+                    "semantic_retrieval_candidate_and_history_centroid"
+                    if semantic_turn_kind.get("status") != "classified"
+                    else "semantic_retrieval_act_and_history_centroid"
+                )
             # Memory/profile similarity is not a complete speech-act decision.
             # A current observation question can sit close to the historical
             # recall centroid. Historical retrieval therefore requires an
@@ -1128,7 +1168,12 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             # preceding user question. That target still yields when the
             # current-observation centroid is competitive; an uncertain act
             # must not authorize a verbatim history answer.
-            if intent == "history_recall" and not last_user_question_recall:
+            if (
+                intent == "history_recall"
+                and not last_user_question_recall
+                and intent_resolution_reason
+                != "semantic_retrieval_candidate_and_history_centroid"
+            ):
                 if (
                     semantic_turn_kind.get("status") == "classified"
                     and semantic_turn_kind.get("kind") != "retrieval"

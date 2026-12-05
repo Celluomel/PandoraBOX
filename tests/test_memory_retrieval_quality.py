@@ -31,6 +31,7 @@ from cognition.profile_flow import (
     recall_target_allows_verbatim_message_fallback,
     recall_target_supports_extractive_source,
     _last_question_recall_act_agrees,
+    _semantic_retrieval_supports_history_route,
     _semantic_turn_kind_route,
     _resolve_memory_profile_centroid_route,
     warm_memory_profile_router,
@@ -807,6 +808,33 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         }))
         self.assertFalse(recall_target_supports_extractive_source(None))
 
+    def test_history_route_requires_converging_retrieval_and_history_evidence(self):
+        candidate = {
+            "status": "uncertain", "top_kind": "retrieval",
+            "top_similarity": 0.614, "margin": 0.026,
+        }
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate, 0.605, 0.492, 0.536,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", {**candidate, "top_similarity": 0.59}, 0.605, 0.492, 0.536,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", {**candidate, "margin": 0.019}, 0.605, 0.492, 0.536,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", {**candidate, "top_kind": "instruction"}, 0.605, 0.492, 0.536,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate, 0.59, 0.492, 0.536,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate, 0.605, 0.592, 0.536,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "classified", candidate, 0.605, 0.492, 0.536,
+        ))
+
     def test_semantic_recall_keeps_ambiguous_fact_but_vetoes_history_request(self):
         query = "What exact audit token did I give you for the short-term recall test?"
         source = {
@@ -1169,7 +1197,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
         retrieval_too_close = _semantic_turn_kind_route(
-            {"retrieval": 0.7187, "topic": 0.6938, "instruction": 0.60},
+        {"retrieval": 0.7187, "topic": 0.6990, "instruction": 0.60},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
         follow_up = _semantic_turn_kind_route(
@@ -1185,7 +1213,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(ambiguous["kind"], "uncertain")
         self.assertEqual(retrieval_near_boundary["status"], "classified")
         self.assertEqual(retrieval_near_boundary["kind"], "retrieval")
-        self.assertEqual(retrieval_near_boundary["minimum_margin"], 0.025)
+        self.assertEqual(retrieval_near_boundary["minimum_margin"], 0.02)
         self.assertEqual(retrieval_too_close["status"], "uncertain")
         self.assertEqual(follow_up["status"], "classified")
         self.assertEqual(follow_up["kind"], "follow_up")
