@@ -1,4 +1,7 @@
+import ast
 from concurrent.futures import ThreadPoolExecutor
+import inspect
+from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
@@ -14,6 +17,43 @@ def _bridge(classifier):
     bridge._external_llm_fn = classifier
     bridge._system = None
     return bridge
+
+
+def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
+    source = Path(inspect.getsourcefile(PersonaBridge)).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    persona_bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    function = next(
+        node for node in persona_bridge.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_build_prompt_and_cache"
+    )
+    assert "semantic_turn_kind" in {
+        argument.arg for argument in function.args.args
+    }
+    assert not any(
+        isinstance(node, ast.Name) and node.id == "_memory_profile_intent"
+        for node in ast.walk(function)
+    )
+    calls = [
+        node for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_llm_should_search"
+    ]
+    assert len(calls) == 2
+    assert all(
+        any(
+            keyword.arg == "semantic_turn_kind"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "semantic_turn_kind"
+            for keyword in call.keywords
+        )
+        for call in calls
+    )
 
 
 def test_short_status_update_is_decided_semantically_without_keyword_gate():

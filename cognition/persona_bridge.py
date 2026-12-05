@@ -12509,7 +12509,7 @@ Memory honesty — two distinct cases:
                         always_eligible_topics=True,
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
-                        semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                        semantic_turn_kind=semantic_turn_kind,
                     )
                 else:  # auto
                     _search_judged = True
@@ -12518,7 +12518,7 @@ Memory honesty — two distinct cases:
                         activity_receipts=_prior_research_receipts,
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
-                        semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                        semantic_turn_kind=semantic_turn_kind,
                     )
                 logger.info(f"🔍 web search mode={_ws_mode!r} → do_search={_do_search}")
                 self._record_turn_stage(
