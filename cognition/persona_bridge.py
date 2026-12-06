@@ -1228,6 +1228,53 @@ def _historical_affect_query_scope_contract() -> str:
     )
 
 
+def _historical_affect_exchange_prompt(
+    exchange: Any,
+) -> tuple[str, dict[str, Any]]:
+    """Bind a historical-affect question to its exact preceding exchange.
+
+    The quoted assistant answer identifies the claim under discussion; it is
+    explicitly not treated as evidence. User text is only included in the
+    protected prompt, while the returned receipt contains opaque references.
+    """
+    if not isinstance(exchange, dict):
+        return "", {
+            "prior_exchange_available": False,
+            "prior_exchange_user_source_ref": None,
+            "prior_exchange_assistant_source_ref": None,
+            "prior_exchange_chars": 0,
+        }
+    question = str(exchange.get("question_text") or "").strip()[:1200]
+    answer = str(exchange.get("answer_text") or "").strip()[:1200]
+    user_ref = str(exchange.get("user_source_ref") or "")[:24]
+    assistant_ref = str(exchange.get("assistant_source_ref") or "")[:24]
+    if not question or not answer or not user_ref or not assistant_ref:
+        return "", {
+            "prior_exchange_available": False,
+            "prior_exchange_user_source_ref": None,
+            "prior_exchange_assistant_source_ref": None,
+            "prior_exchange_chars": 0,
+        }
+    block = (
+        "━━ HISTORICAL AFFECT: REFERENCED EXCHANGE ━━\n"
+        "This is the immediately preceding exchange being referenced by the user. "
+        "Use it to identify the earlier statement and what it actually claimed. "
+        "The earlier assistant answer is a claim, not evidence that an event, trend, "
+        "or cause was recorded. Compare it only with source records explicitly "
+        "available in this turn. Do not replace the historical question with a "
+        "description of current affect. If no linked record establishes the claim "
+        "or its cause, say that the record does not establish it.\n"
+        f"Prior user question (JSON): {json.dumps(question, ensure_ascii=False)}\n"
+        f"Prior assistant answer (JSON, claim only): {json.dumps(answer, ensure_ascii=False)}"
+    )
+    return block, {
+        "prior_exchange_available": True,
+        "prior_exchange_user_source_ref": user_ref,
+        "prior_exchange_assistant_source_ref": assistant_ref,
+        "prior_exchange_chars": len(question) + len(answer),
+    }
+
+
 def _body_current_observation_answer_contract(evidence: str) -> str:
     """Build the single protected evidence block for a current Body report."""
     from cognition.body_sensor_scope import (
@@ -8896,6 +8943,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _historical_affect_followup_contract_text = ""
                 _historical_affect_query_scope_contract_text = ""
                 _historical_affect_source_note = ""
+                _historical_affect_exchange_block = ""
+                _historical_affect_exchange_receipt = {
+                    "prior_exchange_available": False,
+                    "prior_exchange_user_source_ref": None,
+                    "prior_exchange_assistant_source_ref": None,
+                    "prior_exchange_chars": 0,
+                }
                 if _affect_historical_followup_query and not peer_name:
                     _historical_affect_query_scope_contract_text = (
                         _historical_affect_query_scope_contract()
@@ -8903,6 +8957,17 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _protected_prompt_sections.append(
                         _historical_affect_query_scope_contract_text
                     )
+                    (
+                        _historical_affect_exchange_block,
+                        _historical_affect_exchange_receipt,
+                    ) = _historical_affect_exchange_prompt(
+                        _response_revision_exchange
+                    )
+                    if _historical_affect_exchange_block:
+                        system_prompt += "\n\n" + _historical_affect_exchange_block
+                        _protected_prompt_sections.append(
+                            _historical_affect_exchange_block
+                        )
                 if (
                     _prior_affect_review_advisory
                     and not _current_affect_route_selected
@@ -9076,10 +9141,21 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         and _historical_affect_query_scope_contract_text in system_prompt
                         and _prompt_budget_receipt.get("protected_tail_preserved") is True
                     )
+                    _historical_affect_exchange_retained = bool(
+                        _historical_affect_exchange_block
+                        and _historical_affect_exchange_block in system_prompt
+                        and _prompt_budget_receipt.get("protected_tail_preserved") is True
+                    )
                     _historical_affect_delivery_status = (
                         "retained" if (
                             (
                                 _historical_affect_query_scope_retained
+                                and (
+                                    not _historical_affect_exchange_receipt.get(
+                                        "prior_exchange_available"
+                                    )
+                                    or _historical_affect_exchange_retained
+                                )
                                 or (
                                     _historical_affect_note_retained
                                     and _historical_affect_contract_retained
@@ -9098,10 +9174,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "source_note_retained": _historical_affect_note_retained,
                             "correction_contract_retained": _historical_affect_contract_retained,
                             "query_scope_contract_retained": _historical_affect_query_scope_retained,
+                            "prior_exchange_retained": _historical_affect_exchange_retained,
                             "current_affect_values_withheld": _historical_affect_values_withheld,
                             "protected_tail_preserved": bool(
                                 _prompt_budget_receipt.get("protected_tail_preserved")
                             ),
+                            **_historical_affect_exchange_receipt,
                         },
                         consumes=(
                             "turn_evidence_routing",

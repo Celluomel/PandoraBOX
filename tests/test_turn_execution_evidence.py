@@ -14,6 +14,7 @@ from cognition.persona_bridge import (
     _arbitrate_affect_history_memory_routes,
     _historical_affect_followup_contract,
     _historical_affect_query_scope_contract,
+    _historical_affect_exchange_prompt,
     _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
@@ -1416,6 +1417,35 @@ def test_historical_affect_scope_contract_separates_prior_claims_from_current_st
     assert "do not infer a cause" in contract
 
 
+def test_historical_affect_exchange_prompt_binds_claim_without_treating_it_as_evidence():
+    block, receipt = _historical_affect_exchange_prompt({
+        "question_text": "How are you feeling now?",
+        "answer_text": "I feel relief because the issue is resolved.",
+        "user_source_ref": "a" * 20,
+        "assistant_source_ref": "b" * 20,
+    })
+    assert "Prior user question (JSON)" in block
+    assert "Prior assistant answer (JSON, claim only)" in block
+    assert "claim, not evidence" in block
+    assert "the record does not establish it" in block
+    assert receipt == {
+        "prior_exchange_available": True,
+        "prior_exchange_user_source_ref": "a" * 20,
+        "prior_exchange_assistant_source_ref": "b" * 20,
+        "prior_exchange_chars": len("How are you feeling now?") + len(
+            "I feel relief because the issue is resolved."
+        ),
+    }
+    assert "I feel relief" not in repr(receipt)
+
+
+def test_historical_affect_exchange_prompt_reports_missing_source_without_inventing_one():
+    block, receipt = _historical_affect_exchange_prompt(None)
+    assert block == ""
+    assert receipt["prior_exchange_available"] is False
+    assert receipt["prior_exchange_user_source_ref"] is None
+
+
 def test_current_affect_values_are_omitted_from_always_on_prompt_during_historical_followup():
     state, channels = _affect_state_prompt_values(
         "calm with current relief",
@@ -2429,6 +2459,11 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
         "source_note_retained": True,
         "correction_contract_retained": True,
         "query_scope_contract_retained": True,
+        "prior_exchange_retained": True,
+        "prior_exchange_available": True,
+        "prior_exchange_user_source_ref": "a" * 20,
+        "prior_exchange_assistant_source_ref": "b" * 20,
+        "prior_exchange_chars": 100,
         "current_affect_values_withheld": True,
         "protected_tail_preserved": True,
         "private_prompt": "must not be copied",
@@ -2437,6 +2472,10 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
     assert historical["source_note_retained"] is True
     assert historical["correction_contract_retained"] is True
     assert historical["query_scope_contract_retained"] is True
+    assert historical["prior_exchange_retained"] is True
+    assert historical["prior_exchange_available"] is True
+    assert historical["prior_exchange_user_source_ref"] == "a" * 20
+    assert historical["prior_exchange_chars"] == 100
     assert historical["current_affect_values_withheld"] is True
     assert historical["protected_tail_preserved"] is True
     assert "private_prompt" not in repr(historical)
@@ -2477,6 +2516,24 @@ def test_historical_affect_followup_receipt_follows_final_prompt_budget():
     assert "_historical_affect_source_note" in local_names
     assert "_historical_affect_followup_contract_text" in local_names
     assert "_historical_affect_values_withheld" in local_names
+    assert "_historical_affect_exchange_block" in local_names
+    assert "_historical_affect_exchange_retained" in local_names
+
+
+def test_historical_affect_receipt_sanitizer_rejects_unbounded_or_nonopaque_refs():
+    receipt = audit_safe_turn_summary({
+        "type": "historical_affect_followup_prompt_delivery_receipt",
+        "status": "retained",
+        "prior_exchange_available": True,
+        "prior_exchange_retained": True,
+        "prior_exchange_user_source_ref": "private source text",
+        "prior_exchange_assistant_source_ref": "c" * 25,
+        "prior_exchange_chars": 9999,
+    })
+    assert "prior_exchange_user_source_ref" not in receipt
+    assert "prior_exchange_assistant_source_ref" not in receipt
+    assert receipt["prior_exchange_chars"] == 2400
+    assert "private source text" not in repr(receipt)
 
 
 def test_current_cognitive_focus_routing_fields_are_preserved_without_text():

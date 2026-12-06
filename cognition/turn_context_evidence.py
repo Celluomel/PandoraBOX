@@ -447,11 +447,23 @@ def audit_safe_turn_summary(
             "source_note_retained",
             "correction_contract_retained",
             "query_scope_contract_retained",
+            "prior_exchange_retained",
+            "prior_exchange_available",
             "current_affect_values_withheld",
             "protected_tail_preserved",
         ):
             if isinstance(value.get(key), bool):
                 receipt[key] = value[key]
+        for key in (
+            "prior_exchange_user_source_ref",
+            "prior_exchange_assistant_source_ref",
+        ):
+            ref = value.get(key)
+            if isinstance(ref, str) and ref and len(ref) <= 24 and ref.isalnum():
+                receipt[key] = ref
+        chars = value.get("prior_exchange_chars")
+        if isinstance(chars, int) and not isinstance(chars, bool):
+            receipt["prior_exchange_chars"] = max(0, min(chars, 2400))
         return receipt
 
     if value.get("type") == "goal_persistence_intent_receipt":
