@@ -504,6 +504,18 @@ def audit_safe_turn_summary(
         source_turn_id = str(value.get("source_turn_id") or "")
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", source_turn_id):
             receipt["source_turn_id"] = source_turn_id
+        linked_exchange_turn_id = str(value.get("linked_exchange_turn_id") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", linked_exchange_turn_id):
+            receipt["linked_exchange_turn_id"] = linked_exchange_turn_id
+        chain_type = str(value.get("evidence_chain_type") or "")
+        if chain_type in {"direct_source_turn", "linked_historical_receipt"}:
+            receipt["evidence_chain_type"] = chain_type
+        try:
+            chain_depth = int(value.get("evidence_chain_depth", 0))
+        except (TypeError, ValueError, OverflowError):
+            chain_depth = 0
+        if 1 <= chain_depth <= 8:
+            receipt["evidence_chain_depth"] = chain_depth
         for key in ("source_response_fingerprint", "context_fingerprint"):
             digest = str(value.get(key) or "")
             if re.fullmatch(r"[a-f0-9]{64}", digest):

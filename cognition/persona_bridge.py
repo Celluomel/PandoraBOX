@@ -1318,17 +1318,74 @@ def _historical_affect_source_evidence(
     if not isinstance(stages, dict):
         return empty, ""
     context_stage = stages.get("affect_self_report_context")
-    if not isinstance(context_stage, dict):
-        return empty, ""
-    context_receipt = context_stage.get("output_summary")
+    context_receipt = (
+        context_stage.get("output_summary") if isinstance(context_stage, dict) else None
+    )
+    evidence_chain_depth = 1
+    linked_exchange_turn_id = str(prior_trace.get("turn_id") or "")[:96]
     if (
-        context_stage.get("status") != "injected"
-        or not isinstance(context_receipt, dict)
-        or context_receipt.get("type") != "affect_self_report_context_receipt"
+        isinstance(context_stage, dict)
+        and context_stage.get("status") == "injected"
+        and isinstance(context_receipt, dict)
+        and context_receipt.get("type") == "affect_self_report_context_receipt"
+    ):
+        # Direct source: the immediately preceding completed answer was
+        # generated from this exact affect snapshot.
+        raw_events = context_receipt.get("recorded_events")
+        raw_snapshot = {
+            "source": context_receipt.get("source"),
+            "channel_values": context_receipt.get("channel_values"),
+            "instant_affect": context_receipt.get("instant_affect"),
+            "slow_mood": context_receipt.get("slow_mood"),
+        }
+        source_turn_id = str(prior_trace.get("turn_id") or "")[:96]
+        response_fingerprint = str(prior_exchange.get("fingerprint") or "")
+        context_fingerprint = str(context_stage.get("output_fingerprint") or "")
+    else:
+        # A follow-up may itself be the immediately preceding assistant turn.
+        # Carry forward only its already-sanitized, source-linked receipt, and
+        # only when that prior turn confirms it retained the source in prompt.
+        linked_stage = stages.get("historical_affect_source_evidence")
+        delivery_stage = stages.get("historical_affect_followup_prompt_delivery")
+        linked_receipt = (
+            linked_stage.get("output_summary") if isinstance(linked_stage, dict) else None
+        )
+        delivery_receipt = (
+            delivery_stage.get("output_summary") if isinstance(delivery_stage, dict) else None
+        )
+        if (
+            not isinstance(linked_receipt, dict)
+            or linked_receipt.get("type") != "historical_affect_source_evidence_receipt"
+            or linked_receipt.get("status") != "linked_source_record"
+            or not isinstance(delivery_receipt, dict)
+            or delivery_receipt.get("type") != "historical_affect_followup_prompt_delivery_receipt"
+            or delivery_receipt.get("status") != "retained"
+            or delivery_receipt.get("prior_source_record_retained") is not True
+            or delivery_receipt.get("prior_source_turn_id")
+            != linked_receipt.get("source_turn_id")
+        ):
+            return empty, ""
+        raw_snapshot = linked_receipt.get("modeled_affect_snapshot")
+        if not isinstance(raw_snapshot, dict):
+            return empty, ""
+        raw_events = linked_receipt.get("events")
+        source_turn_id = str(linked_receipt.get("source_turn_id") or "")[:96]
+        response_fingerprint = str(linked_receipt.get("source_response_fingerprint") or "")
+        context_fingerprint = str(linked_receipt.get("context_fingerprint") or "")
+        try:
+            prior_depth = int(linked_receipt.get("evidence_chain_depth", 1))
+        except (TypeError, ValueError, OverflowError):
+            prior_depth = 1
+        evidence_chain_depth = min(8, max(1, prior_depth) + 1)
+    if not isinstance(raw_snapshot, dict):
+        return empty, ""
+    if (
+        not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", source_turn_id)
+        or not re.fullmatch(r"[a-f0-9]{64}", response_fingerprint)
+        or not re.fullmatch(r"[a-f0-9]{64}", context_fingerprint)
     ):
         return empty, ""
-    raw_events = context_receipt.get("recorded_events")
-    raw_channel_values = context_receipt.get("channel_values")
+    raw_channel_values = raw_snapshot.get("channel_values")
     channel_values: dict[str, float] = {}
     if isinstance(raw_channel_values, dict):
         for raw_name, raw_value in list(raw_channel_values.items())[:32]:
@@ -1360,10 +1417,10 @@ def _historical_affect_source_evidence(
         return axes
 
     snapshot = {
-        "source": str(context_receipt.get("source") or "")[:96],
+        "source": str(raw_snapshot.get("source") or "")[:96],
         "channel_values": channel_values,
-        "instant_affect": project_affect_axes(context_receipt.get("instant_affect")),
-        "slow_mood": project_affect_axes(context_receipt.get("slow_mood")),
+        "instant_affect": project_affect_axes(raw_snapshot.get("instant_affect")),
+        "slow_mood": project_affect_axes(raw_snapshot.get("slow_mood")),
     }
     events: list[dict[str, Any]] = []
     if isinstance(raw_events, list):
@@ -1415,15 +1472,19 @@ def _historical_affect_source_evidence(
         cause_status = "mixed_recorded_attribution"
     else:
         cause_status = "mixed_or_incomplete_cause_records"
-    response_fingerprint = str(prior_exchange.get("fingerprint") or "")
-    context_fingerprint = str(context_stage.get("output_fingerprint") or "")
     if not re.fullmatch(r"[a-f0-9]{64}", response_fingerprint):
         response_fingerprint = ""
     if not re.fullmatch(r"[a-f0-9]{64}", context_fingerprint):
         context_fingerprint = ""
     projected = {
         "status": "linked_source_record",
-        "source_turn_id": str(prior_trace.get("turn_id") or "")[:96],
+        "source_turn_id": source_turn_id or None,
+        "linked_exchange_turn_id": linked_exchange_turn_id or None,
+        "evidence_chain_depth": evidence_chain_depth,
+        "evidence_chain_type": (
+            "direct_source_turn"
+            if evidence_chain_depth == 1 else "linked_historical_receipt"
+        ),
         "source_response_fingerprint": response_fingerprint or None,
         "context_fingerprint": context_fingerprint or None,
         "modeled_affect_snapshot": snapshot,
@@ -1431,10 +1492,20 @@ def _historical_affect_source_evidence(
         "cause_recording_status": cause_status,
         "events": events,
     }
+    source_link_text = (
+        "The evidence is carried by an already-linked historical receipt from the "
+        "immediately preceding turn. "
+        f"That receipt points to source turn {source_turn_id}; the current exchange turn is "
+        f"{linked_exchange_turn_id}. Preserve this distinction and do not describe the old source "
+        "snapshot as a fresh measurement. "
+        if evidence_chain_depth > 1 else
+        "The following structured evidence was recorded in the exact source turn "
+        "that produced the preceding assistant answer. "
+    )
     block = (
         "━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n"
-        "The following structured evidence was recorded in the exact source turn "
-        "that produced the preceding assistant answer. Treat these fields as the "
+        + source_link_text
+        + "Treat these fields as the "
         "source record; the quoted assistant answer only identifies the claim. "
         "`modeled_affect_snapshot` contains modeled values that support a description "
         "of the system's internal channels; it is not evidence of human subjective feeling. "
@@ -9204,7 +9275,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     self._record_turn_stage(
                         "historical_affect_source_evidence",
                         str(_historical_affect_source_receipt.get("status") or "source_unavailable"),
-                        "Links the previous assistant claim to its completed human-turn affect receipt; only cause-attribution fields are projected.",
+                        "Links the previous assistant exchange to its root affect receipt, directly or through a retained historical receipt; only bounded source values and attribution evidence are projected.",
                         output={
                             "type": "historical_affect_source_evidence_receipt",
                             **_historical_affect_source_receipt,

@@ -1543,6 +1543,70 @@ def test_historical_affect_source_evidence_refuses_unlinked_or_wrong_scope_recei
     assert block == ""
 
 
+def test_historical_affect_followup_carries_forward_only_retained_linked_source_receipt():
+    exchange = {
+        "trace_linked": True,
+        "turn_id": "followup-turn-2",
+        "fingerprint": "f" * 64,
+    }
+    trace = {
+        "turn_id": "followup-turn-2",
+        "scope": "human",
+        "status": "completed",
+        "stages": {
+            "historical_affect_source_evidence": {
+                "status": "linked_source_record",
+                "output_fingerprint": "c" * 64,
+                "output_summary": {
+                    "type": "historical_affect_source_evidence_receipt",
+                    "status": "linked_source_record",
+                    "source_turn_id": "affect-source-turn-1",
+                    "source_response_fingerprint": "a" * 64,
+                    "context_fingerprint": "b" * 64,
+                    "evidence_chain_depth": 1,
+                    "cause_recording_status": "no_event_records",
+                    "event_count": 0,
+                    "modeled_affect_snapshot": {
+                        "source": "EmotionalStateManager.affective_profile",
+                        "channel_values": {"relational_curiosity": 0.75},
+                        "instant_affect": {"valence": 0.55, "arousal": 0.69},
+                        "slow_mood": {"valence": 0.75, "arousal": 0.77},
+                    },
+                    "events": [],
+                },
+            },
+            "historical_affect_followup_prompt_delivery": {
+                "status": "retained",
+                "output_summary": {
+                    "type": "historical_affect_followup_prompt_delivery_receipt",
+                    "status": "retained",
+                    "prior_source_record_retained": True,
+                    "prior_source_turn_id": "affect-source-turn-1",
+                },
+            },
+        },
+    }
+    receipt, block = _historical_affect_source_evidence(exchange, trace)
+    assert receipt["status"] == "linked_source_record"
+    assert receipt["source_turn_id"] == "affect-source-turn-1"
+    assert receipt["linked_exchange_turn_id"] == "followup-turn-2"
+    assert receipt["evidence_chain_depth"] == 2
+    assert receipt["evidence_chain_type"] == "linked_historical_receipt"
+    assert receipt["source_response_fingerprint"] == "a" * 64
+    assert receipt["modeled_affect_snapshot"]["channel_values"] == {
+        "relational_curiosity": 0.75,
+    }
+    assert "fresh measurement" in block
+    assert "do not describe the old source snapshot" in block
+
+    trace["stages"]["historical_affect_followup_prompt_delivery"]["output_summary"][
+        "prior_source_record_retained"
+    ] = False
+    rejected, rejected_block = _historical_affect_source_evidence(exchange, trace)
+    assert rejected["status"] == "source_unavailable"
+    assert rejected_block == ""
+
+
 def test_current_affect_values_are_omitted_from_always_on_prompt_during_historical_followup():
     state, channels = _affect_state_prompt_values(
         "calm with current relief",
@@ -2648,6 +2712,9 @@ def test_historical_affect_source_receipt_sanitizer_keeps_snapshot_and_causal_pr
         "source_turn_id": "source-turn-7",
         "source_response_fingerprint": "a" * 64,
         "context_fingerprint": "b" * 64,
+        "linked_exchange_turn_id": "followup-turn-2",
+        "evidence_chain_depth": 2,
+        "evidence_chain_type": "linked_historical_receipt",
         "cause_recording_status": "mixed_recorded_attribution",
         "event_count": 2,
         "modeled_affect_snapshot": {
@@ -2677,6 +2744,9 @@ def test_historical_affect_source_receipt_sanitizer_keeps_snapshot_and_causal_pr
     })
     assert receipt["status"] == "linked_source_record"
     assert receipt["cause_recording_status"] == "mixed_recorded_attribution"
+    assert receipt["linked_exchange_turn_id"] == "followup-turn-2"
+    assert receipt["evidence_chain_depth"] == 2
+    assert receipt["evidence_chain_type"] == "linked_historical_receipt"
     snapshot = receipt["modeled_affect_snapshot"]
     assert snapshot["source"] == "EmotionalStateManager.affective_profile"
     assert snapshot["channel_values"] == {

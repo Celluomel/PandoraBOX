@@ -83,6 +83,9 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
                         'quality': 'present',
                         'status': 'linked_source_record',
                         'source_turn_id': 'source-turn-1',
+                        'linked_exchange_turn_id': 'followup-turn-1',
+                        'evidence_chain_depth': 2,
+                        'evidence_chain_type': 'linked_historical_receipt',
                         'cause_recording_status': 'no_event_records',
                         'event_count': 0,
                         'modeled_affect_snapshot': {
@@ -101,6 +104,8 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             'relational_curiosity': 0.75,
         }
         assert receipt['source_turn_id'] == 'source-turn-1'
+        assert receipt['linked_exchange_turn_id'] == 'followup-turn-1'
+        assert receipt['evidence_chain_depth'] == 2
         assert 'private_note' not in repr(receipt)
 
     async def test_audit_shutdown_is_local_token_gated_and_uses_nicegui_lifespan(self):
