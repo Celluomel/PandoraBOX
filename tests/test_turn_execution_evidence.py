@@ -2994,6 +2994,45 @@ def test_affect_followup_scope_flag_uses_the_captured_outer_binding():
     )
 
 
+def test_historical_affect_source_block_crosses_stream_worker_boundary():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    lifecycle = next(
+        node for cls in tree.body if isinstance(cls, ast.ClassDef)
+        and cls.name == "PersonaBridge"
+        for node in cls.body if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    worker = next(
+        node for node in lifecycle.body if isinstance(node, ast.FunctionDef)
+        and node.name == "_stream"
+    )
+    nonlocal_names = {
+        name for node in ast.walk(worker) if isinstance(node, ast.Nonlocal)
+        for name in node.names
+    }
+    assert "_historical_affect_source_block" in nonlocal_names
+    worker_index = lifecycle.body.index(worker)
+    assert any(
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_historical_affect_source_block"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Constant)
+        and node.value.value == ""
+        for node in lifecycle.body[:worker_index]
+    )
+    assert any(
+        isinstance(node, ast.Name)
+        and node.id == "_historical_affect_source_block"
+        and isinstance(node.ctx, ast.Load)
+        for node in lifecycle.body[worker_index + 1:]
+        for node in ast.walk(node)
+    )
+
+
 def test_exact_turn_trace_is_retrievable_without_prompt_or_user_content():
     bridge = _bridge()
     bridge._last_turn_trace = {

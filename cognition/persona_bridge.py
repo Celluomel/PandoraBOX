@@ -8806,6 +8806,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         # the actual primary controls across that boundary instead of trying
         # to read the worker's local variables from the coroutine scope.
         generation_controls_for_recovery: dict[str, float | int | str] = {}
+        # The provider worker builds this linked prior-turn evidence. The
+        # coroutine consumes it only after the worker finishes, when preparing
+        # the advisory reviewer context.
+        _historical_affect_source_block = ""
 
         def _take_progressive_chunk() -> str:
             if progressive_gate is None:
@@ -8820,6 +8824,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # explicitly; otherwise Python treats the name as local and the
             # stage check below raises UnboundLocalError before generation.
             nonlocal _deterministic_response, progressive_gate, system_prompt, _verbosity_tok, _word_limit, _generation_input
+            nonlocal _historical_affect_source_block
             self._chat_stage = 'waiting for provider stream'
             self._record_turn_stage(
                 "primary_generation",
