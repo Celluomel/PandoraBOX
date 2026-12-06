@@ -1227,9 +1227,12 @@ def _historical_affect_query_scope_contract() -> str:
         "The user is asking about an earlier affect-related statement or exchange. "
         "Use the actual prior conversation and any source receipts available in this prompt. "
         "A previous assistant statement is a claim, not proof that the claimed feeling or cause "
-        "was recorded. Current affect values cannot establish what was true earlier. If no "
-        "source record supports the earlier claim, say that it cannot be verified; do not infer "
-        "a cause from the current state or from the topic of the conversation."
+        "was recorded. In each event, `source` names the emitting module and is not a cause; "
+        "`cause_attribution` is the recorded attribution. Report the event count by exact "
+        "`cause_attribution`, distinguish `no_cause_recorded` from `internal_drive_tag_only`, "
+        "and name `recorded_drive_tag` only as metadata. Current affect values cannot establish "
+        "what was true earlier. If no source record supports the earlier claim, say that it "
+        "cannot be verified; do not infer a cause from the current state or conversation topic."
     )
 
 
@@ -1327,7 +1330,7 @@ def _historical_affect_source_evidence(
                 continue
             event: dict[str, Any] = {}
             for key, allowed in (
-                ("event_type", {"affect_regulation", "affect_appraisal", "affect_update"}),
+                ("event_type", {"affect_regulation", "affect_appraisal", "affect_update", "drive_satisfied"}),
                 ("effect_relation", {"recorded_channel_delta_applied", "recorded_channel_update", "unknown"}),
                 ("cause_attribution", {"no_cause_recorded", "internal_drive_tag_only", "cause_recorded", "unknown"}),
                 ("current_turn_link", {"no_turn_id_recorded", "linked_to_current_turn", "not_established", "unknown"}),

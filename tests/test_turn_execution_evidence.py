@@ -1414,6 +1414,8 @@ def test_historical_affect_scope_contract_separates_prior_claims_from_current_st
     contract = _historical_affect_query_scope_contract()
     assert "actual prior conversation" in contract
     assert "A previous assistant statement is a claim, not proof" in contract
+    assert "`source` names the emitting module and is not a cause" in contract
+    assert "event count by exact `cause_attribution`" in contract
     assert "Current affect values cannot establish what was true earlier" in contract
     assert "do not infer a cause" in contract
 
@@ -1483,7 +1485,7 @@ def test_historical_affect_source_evidence_projects_linked_cause_receipts_only()
                         "current_turn_causal_link": "not_established",
                         "cause_context": {"private": "must not escape"},
                     }, {
-                        "event_type": "affect_regulation",
+                        "event_type": "drive_satisfied",
                         "source": "pressure_system",
                         "age_seconds": 8.0,
                         "cause_attribution": "internal_drive_tag_only",
@@ -1502,6 +1504,7 @@ def test_historical_affect_source_evidence_projects_linked_cause_receipts_only()
     assert receipt["cause_recording_status"] == "mixed_recorded_attribution"
     assert receipt["events"][0]["current_turn_causal_link"] == "not_established"
     assert receipt["events"][0]["cause_attribution"] == "no_cause_recorded"
+    assert receipt["events"][1]["event_type"] == "drive_satisfied"
     assert receipt["events"][1]["cause_attribution"] == "internal_drive_tag_only"
     assert receipt["events"][1]["recorded_drive_tag"] == "coherence"
     assert "internal_drive_tag_only" in block
