@@ -25,6 +25,7 @@ from cognition.self_description import (
     is_cognitive_audit_status_query,
     is_closed_world_cognitive_report_query,
     classify_prompt_source_provenance_intent,
+    _arbitrate_historical_affect_vs_current_focus_progress,
     is_cognitive_trace_query,
     is_internal_cognitive_query,
     is_runtime_api_route_question,
@@ -761,6 +762,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             # affect snapshot request, even when a prior affect advisory exists.
             embedder=FakeEmbedder([0.0] * 12 + [0.02, 0.98]),
         )
+        historical_affect_conflicts_with_focus_progress = classify_prompt_source_provenance_intent(
+            "In your previous answer, what recorded event or trend supported that description? If none was recorded, distinguish the current snapshot from any interpretation.",
+            # The semantic representation is intentionally near both classes:
+            # the specific historical route must prevent a current-focus
+            # progress renderer from hijacking this prior-answer follow-up.
+            embedder=FakeEmbedder([0.0] * 13 + [0.85, 0.85] + [0.0] * 11),
+        )
         current_affect_with_cause = classify_prompt_source_provenance_intent(
             "How are you feeling now, and what recorded event, if any, caused that state?",
             embedder=FakeEmbedder([0.0] * 12 + [0.98, 0.02]),
@@ -923,6 +931,29 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             historical_affect_evidence["affect_self_evidence_status"],
             "not_affect_self_evidence_intent",
         )
+        self.assertTrue(
+            historical_affect_conflicts_with_focus_progress[
+                "affect_historical_followup_route"
+            ]
+        )
+        self.assertFalse(
+            historical_affect_conflicts_with_focus_progress[
+                "current_focus_progress_evidence_route"
+            ]
+        )
+        self.assertEqual(
+            historical_affect_conflicts_with_focus_progress[
+                "current_focus_progress_reason_code"
+            ],
+            "semantic_route_arbitration",
+        )
+        self.assertTrue(any(
+            item.get("retained_route") == "historical_affect_followup"
+            and item.get("suppressed_route") == "current_focus_progress_evidence"
+            for item in historical_affect_conflicts_with_focus_progress[
+                "semantic_route_arbitration"
+            ]
+        ))
         self.assertTrue(current_affect_with_cause["affect_self_evidence_route"])
         self.assertEqual(
             affect_report_mode(
@@ -951,6 +982,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
         self.assertFalse(affect_evidence_general_psychology["affect_self_evidence_route"])
         self.assertTrue(focus_progress["current_focus_progress_evidence_route"])
+        self.assertFalse(focus_progress["affect_self_evidence_route"])
         self.assertEqual(
             focus_progress["current_focus_progress_evidence_status"],
             "current_focus_progress_evidence_intent",
@@ -1374,6 +1406,85 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             with self.subTest(checkin=checkin):
                 self.assertIn(checkin, sd._AFFECT_SELF_EVIDENCE_NEGATIVE)
                 self.assertIn(checkin, sd._SOCIAL_AFFECT_STATUS_POSITIVE)
+
+    def test_historical_affect_followup_overrides_current_focus_progress_handler(self):
+        self.assertEqual(
+            _arbitrate_historical_affect_vs_current_focus_progress(
+                historical_affect_route=True,
+                current_focus_progress_route=True,
+            ),
+            (True, False, True),
+        )
+        self.assertEqual(
+            _arbitrate_historical_affect_vs_current_focus_progress(
+                historical_affect_route=False,
+                current_focus_progress_route=True,
+            ),
+            (False, True, False),
+        )
+
+    def test_focus_progress_semantic_counterexamples_reject_affect_evidence_false_positive(self):
+        import numpy as np
+        from cognition import self_description as sd
+
+        progress_query = "What is on your mind, and is verified progress recorded toward it?"
+        affect_query = "What is the current value of your modeled relief, and is a cause recorded?"
+        progress_counterexamples = {
+            "What is on your mind, and is verified progress recorded toward it?",
+            "Which thought or goal currently has your attention, and what measurable progress has been verified?",
+            "Tell me the current objective and the next recorded step, then say whether an outcome confirms progress.",
+            "À quoi penses-tu actuellement, et quel résultat mesuré prouve que ton objectif a avancé ?",
+            "¿Cuál es tu objetivo actual y qué progreso hacia él está verificado en los registros?",
+            "Was ist dein aktuelles Ziel, und welcher dokumentierte Nachweis bestätigt den Fortschritt?",
+            "Qual é o teu foco atual e que progresso em direção a ele foi verificado?",
+        }
+
+        class RouteCollisionEmbedder:
+            def __init__(self, mode):
+                self.mode = mode
+                self.embedding_space_id = (
+                    "unit-test:focus-progress-affect-collision:"
+                    f"{mode}:text-embedding-nomic-embed-text-v1.5"
+                )
+
+            def encode_interactive_with_metadata(self, texts):
+                vectors = np.zeros((len(texts), len(texts) + 1), dtype="float64")
+                for index, value in enumerate(texts[:-1]):
+                    score = 0.10
+                    if self.mode == "progress":
+                        if value in sd._CURRENT_FOCUS_PROGRESS_POSITIVE:
+                            score = 0.90
+                        elif value in sd._CURRENT_FOCUS_PROGRESS_NEGATIVE:
+                            score = 0.20
+                        elif value in sd._AFFECT_SELF_EVIDENCE_POSITIVE:
+                            score = 0.69
+                        elif value in sd._AFFECT_SELF_EVIDENCE_NEGATIVE:
+                            score = 0.86 if value in progress_counterexamples else 0.65
+                    else:
+                        if value in sd._AFFECT_SELF_EVIDENCE_POSITIVE:
+                            score = 0.90
+                        elif value in sd._AFFECT_SELF_EVIDENCE_NEGATIVE:
+                            score = 0.30 if value in progress_counterexamples else 0.50
+                        elif value in sd._CURRENT_FOCUS_PROGRESS_POSITIVE:
+                            score = 0.20
+                        elif value in sd._CURRENT_FOCUS_PROGRESS_NEGATIVE:
+                            score = 0.80
+                    vectors[index, 0] = score
+                    vectors[index, index + 1] = (1.0 - score * score) ** 0.5
+                vectors[-1, 0] = 1.0
+                return vectors, self.embedding_space_id
+
+        progress = classify_prompt_source_provenance_intent(
+            progress_query, embedder=RouteCollisionEmbedder("progress"),
+        )
+        affect = classify_prompt_source_provenance_intent(
+            affect_query, embedder=RouteCollisionEmbedder("affect"),
+        )
+
+        self.assertTrue(progress["current_focus_progress_evidence_route"])
+        self.assertFalse(progress["affect_self_evidence_route"])
+        self.assertTrue(affect["affect_self_evidence_route"])
+        self.assertFalse(affect["current_focus_progress_evidence_route"])
 
     def test_social_checkin_uses_compact_open_ended_live_channels_without_duplicate_advisory(self):
         context = affect_social_checkin_context(

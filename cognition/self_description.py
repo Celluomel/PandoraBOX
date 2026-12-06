@@ -456,6 +456,17 @@ def _arbitrate_semantic_route_pair(
     }]
 
 
+def _arbitrate_historical_affect_vs_current_focus_progress(
+    *, historical_affect_route: bool,
+    current_focus_progress_route: bool,
+) -> tuple[bool, bool, bool]:
+    """Keep a source-bound prior-affect follow-up out of the current-focus handler."""
+    historical = bool(historical_affect_route)
+    progress = bool(current_focus_progress_route)
+    overridden = historical and progress
+    return historical, bool(progress and not historical), overridden
+
+
 def _mean_top_k_similarity(query: Any, examples: Any, *, k: int = 3) -> float:
     """Score a query against prototypes with a fixed, auditable reducer."""
     import numpy as np
@@ -572,10 +583,17 @@ _AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES = (
     "What data supported the claim about your feelings in your previous answer?",
     "You said earlier that you felt relieved; what record supported that statement?",
     "Was there evidence for the explanation you gave about your emotional state before?",
+    "In your previous answer, what recorded event or trend supported that description? If none was recorded, distinguish the current snapshot from any interpretation.",
+    "What earlier measurement or event record supports the change in affect you described in your previous answer?",
+    "Did your earlier answer describe a recorded change over time, or only a present affect snapshot?",
     "Quelles preuves soutenaient ce que tu as dit sur tes sentiments dans ta réponse précédente ?",
     "Pourquoi as-tu dit plus tôt que ton anxiété avait baissé, et sur quel relevé t'appuyais-tu ?",
+    "Dans ta réponse précédente, quel événement enregistré ou quelle évolution mesurée étayait cette description ?",
+    "Quel relevé antérieur ou événement enregistré confirme le changement affectif décrit dans ta réponse précédente ?",
     "¿Qué datos respaldaban lo que dijiste antes sobre tu estado emocional?",
+    "¿Qué registro anterior o evento registrado respalda el cambio afectivo que describiste en tu respuesta previa?",
     "Welche Belege stützten deine frühere Aussage über deinen Gefühlszustand?",
+    "Welche frühere Messung oder welches aufgezeichnete Ereignis belegt die Veränderung deines Affekts aus deiner vorherigen Antwort?",
     "Que evidências sustentavam o que disseste antes sobre o teu estado emocional?",
 )
 _AFFECT_SELF_EVIDENCE_NEGATIVE = (
@@ -584,6 +602,17 @@ _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "How are you using the camera right now?",
     "How are you doing? Give a short social reply without reporting measurements.",
     "How do you feel right now?",
+    # Focus and goal-progress requests are adjacent to current self-report
+    # language, but do not ask for Lumina's affective measurements or sources.
+    # Keep these semantic counterexamples before the historical prototypes:
+    # the latter are intentionally sliced from the tail for their own route.
+    "What is on your mind, and is verified progress recorded toward it?",
+    "Which thought or goal currently has your attention, and what measurable progress has been verified?",
+    "Tell me the current objective and the next recorded step, then say whether an outcome confirms progress.",
+    "À quoi penses-tu actuellement, et quel résultat mesuré prouve que ton objectif a avancé ?",
+    "¿Cuál es tu objetivo actual y qué progreso hacia él está verificado en los registros?",
+    "Was ist dein aktuelles Ziel, und welcher dokumentierte Nachweis bestätigt den Fortschritt?",
+    "Qual é o teu foco atual e que progresso em direção a ele foi verificado?",
     "Comment te sens-tu aujourd’hui ?",
     "Comment te sens-tu en ce moment ?",
     "Wie fühlst du dich heute?",
@@ -1634,6 +1663,7 @@ def classify_prompt_source_provenance_intent(
             float(query @ example) for example in focus_progress_negative
         )
         focus_progress_margin = focus_progress_positive_score - focus_progress_negative_score
+        focus_progress_reason_code = "cross_lingual_semantic_prototype_margin"
         # A request to qualify progress is a second semantic task even when it
         # also asks for the current focus. It must leave the focus-only
         # deterministic projection so linked outcome evidence can be checked.
@@ -1883,6 +1913,25 @@ def classify_prompt_source_provenance_intent(
             affect_historical_positive_score >= 0.65
             and affect_historical_margin >= 0.04
         )
+        (
+            affect_historical_followup_route,
+            focus_progress_route,
+            historical_focus_progress_overridden,
+        ) = _arbitrate_historical_affect_vs_current_focus_progress(
+            historical_affect_route=affect_historical_followup_route,
+            current_focus_progress_route=focus_progress_route,
+        )
+        historical_focus_progress_arbitration = []
+        if historical_focus_progress_overridden:
+            focus_progress_status = "not_current_focus_progress_evidence_intent"
+            focus_progress_reason_code = "semantic_route_arbitration"
+            historical_focus_progress_arbitration.append({
+                "suppressed_route": "current_focus_progress_evidence",
+                "retained_route": "historical_affect_followup",
+                "historical_route_margin": round(affect_historical_margin, 4),
+                "focus_progress_route_margin": round(focus_progress_margin, 4),
+                "reason_code": "specific_historical_affect_followup",
+            })
         # A live measurement question scored 0.6672 versus a 0.5499 negative
         # match: its strong +0.1173 margin was rejected only by the former
         # 0.68 absolute floor. Keep a semantic margin requirement and a
@@ -1918,6 +1967,7 @@ def classify_prompt_source_provenance_intent(
             },
         )
         semantic_route_arbitration.extend(goal_route_arbitration)
+        semantic_route_arbitration.extend(historical_focus_progress_arbitration)
         (
             active_goal_plan_route,
             current_focus_route,
@@ -2033,7 +2083,7 @@ def classify_prompt_source_provenance_intent(
             "current_focus_progress_positive_similarity": round(focus_progress_positive_score, 4),
             "current_focus_progress_negative_similarity": round(focus_progress_negative_score, 4),
             "current_focus_progress_margin": round(focus_progress_margin, 4),
-            "current_focus_progress_reason_code": "cross_lingual_semantic_prototype_margin",
+            "current_focus_progress_reason_code": focus_progress_reason_code,
             "active_goal_plan_state_status": active_goal_plan_status,
             "active_goal_plan_state_route": active_goal_plan_route,
             "active_goal_plan_state_positive_similarity": round(active_goal_plan_positive_score, 4),
