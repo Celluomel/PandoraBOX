@@ -10060,9 +10060,24 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _response_revision_exchange.get("answer_text")
                         if (
                             _response_revision_exchange
-                            and _focus_route_dialogue_arbitration.get("status")
-                            == "deferred_to_dialogue"
-                            and not _current_focus_progress_evidence_query
+                            and (
+                                (
+                                    _focus_route_dialogue_arbitration.get("status")
+                                    == "deferred_to_dialogue"
+                                    and not _current_focus_progress_evidence_query
+                                )
+                                or (
+                                    isinstance(
+                                        _memory_profile_intent.get("semantic_turn_kind"), dict
+                                    )
+                                    and _memory_profile_intent["semantic_turn_kind"].get(
+                                        "status"
+                                    ) == "classified"
+                                    and _memory_profile_intent["semantic_turn_kind"].get(
+                                        "kind"
+                                    ) == "follow_up"
+                                )
+                            )
                         ) else None
                     ),
                 )

@@ -92,13 +92,13 @@ def current_turn_scope_instruction(
 
     status = str(semantic_turn_kind.get("status") or "").casefold()
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    prior_reply = str(previous_assistant_reply or "").strip()[:1200]
+    referent = (
+        "\n\nIMMEDIATE ASSISTANT REPLY TO CLARIFY (conversation reference, not verified fact):\n"
+        + json.dumps(prior_reply, ensure_ascii=False)
+        if prior_reply else ""
+    )
     if focus_route_deferred and has_recent_dialogue:
-        prior_reply = str(previous_assistant_reply or "").strip()[:1200]
-        referent = (
-            "\n\nIMMEDIATE ASSISTANT REPLY TO CLARIFY (conversation reference, not verified fact):\n"
-            + json.dumps(prior_reply, ensure_ascii=False)
-            if prior_reply else ""
-        )
         return (
             "CURRENT TURN SCOPE: A specialized current-focus route was deferred because "
             "the dialogue evidence makes the user's intent ambiguous. Resolve the current "
@@ -140,10 +140,13 @@ def current_turn_scope_instruction(
         return (
             "CURRENT TURN SCOPE: The current message is semantically classified as a "
             "follow-up and recent dialogue is available. Resolve what it asks against "
-            "the immediately preceding exchange, then answer that point directly. "
+            "the immediately preceding exchange. If it asks what the preceding answer "
+            "meant, explain that answer's specific point directly before adding anything "
+            "else. "
             "Do not turn the follow-up into a fresh abstract topic or a report about "
             "your internal state. If the preceding exchange does not resolve its "
             "referent, ask one brief clarification."
+            + referent
         )
 
     if status != "classified" or kind != "social":

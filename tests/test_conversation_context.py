@@ -299,10 +299,19 @@ def test_deferred_focus_route_gets_specific_clarification_scope():
 
 def test_classified_semantic_follow_up_resolves_against_recent_exchange():
     follow_up = {"status": "classified", "kind": "follow_up"}
-    note = current_turn_scope_instruction(follow_up, has_recent_dialogue=True)
+    note = current_turn_scope_instruction(
+        follow_up,
+        has_recent_dialogue=True,
+        previous_assistant_reply=(
+            "I do not have a directly recorded position; my earlier text was not evidence."
+        ),
+    )
     assert "semantically classified as a follow-up" in note
     assert "immediately preceding exchange" in note
-    assert "answer that point directly" in note
+    assert "explain that answer's specific point directly" in note
+    assert "IMMEDIATE ASSISTANT REPLY TO CLARIFY" in note
+    assert "not verified fact" in note
+    assert "directly recorded position" in note
     assert current_turn_scope_instruction(follow_up, has_recent_dialogue=False) == ""
 
 
