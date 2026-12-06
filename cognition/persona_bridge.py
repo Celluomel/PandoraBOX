@@ -1188,6 +1188,20 @@ def _affect_state_prompt_values(
     )
 
 
+def _historical_affect_followup_contract() -> str:
+    """Keep source-turn evidence authoritative over prior assistant prose."""
+    return (
+        "HISTORICAL AFFECT FOLLOW-UP CONTRACT\n"
+        "This turn inherits a post-response affect review tied to a specific earlier turn. "
+        "Answer claims about that earlier turn only from the protected source-turn evidence "
+        "and review note. Earlier assistant answers and retrieved memories may contain mistakes; "
+        "they are not evidence. If the source evidence does not record a cause, say that no cause "
+        "was recorded and correct any earlier causal explanation. Do not invent a cause from "
+        "conversation themes, goals, successful integration, or current affect. Current affect "
+        "values are withheld for this historical follow-up. Acknowledge uncertainty directly."
+    )
+
+
 def _body_current_observation_answer_contract(evidence: str) -> str:
     """Build the single protected evidence block for a current Body report."""
     from cognition.body_sensor_scope import (
@@ -8786,6 +8800,33 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _prompt_ctx_limit = 4096
                 _protected_prompt_tail = ""
                 _protected_prompt_sections = [PERSONAL_STATE_EVIDENCE_CONTRACT]
+                _current_affect_route_selected = bool(
+                    _affect_self_report_query
+                    or _affect_self_integration_query
+                    or _affect_self_evidence_query
+                    or _social_affect_status_query
+                )
+                _historical_affect_followup_contract_text = ""
+                _historical_affect_source_note = ""
+                if (
+                    _prior_affect_review_advisory
+                    and not _current_affect_route_selected
+                    and not peer_name
+                ):
+                    _historical_affect_followup_contract_text = (
+                        _historical_affect_followup_contract()
+                    )
+                    _source_note_match = re.search(
+                        r"━━ PRIOR-TURN CONTINUITY NOTE \(BACKGROUND, TENTATIVE\) ━━.*?(?=\n━━ |\Z)",
+                        system_prompt,
+                        flags=re.DOTALL,
+                    )
+                    if _source_note_match:
+                        _historical_affect_source_note = _source_note_match.group(0).strip()
+                        _protected_prompt_sections.append(_historical_affect_source_note)
+                    _protected_prompt_sections.append(
+                        _historical_affect_followup_contract_text
+                    )
                 from cognition.self_description import (
                     affect_social_checkin_answer_contract,
                     affect_social_checkin_prompt_retained,
@@ -8915,6 +8956,50 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("prompt_assembly", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
+                if _historical_affect_followup_contract_text:
+                    _historical_affect_note_retained = bool(
+                        _historical_affect_source_note
+                        and _historical_affect_source_note in system_prompt
+                    )
+                    _historical_affect_contract_retained = bool(
+                        _historical_affect_followup_contract_text in system_prompt
+                        and _prompt_budget_receipt.get("protected_tail_preserved") is True
+                    )
+                    _historical_affect_values_withheld = not _should_include_live_affect_checkin_snapshot(
+                        peer_dialogue=bool(peer_name),
+                        prior_affect_review_advisory=bool(
+                            _prior_affect_review_advisory
+                        ),
+                        current_affect_route_selected=_current_affect_route_selected,
+                    )
+                    _historical_affect_delivery_status = (
+                        "retained" if (
+                            _historical_affect_note_retained
+                            and _historical_affect_contract_retained
+                            and _historical_affect_values_withheld
+                        ) else "missing"
+                    )
+                    self._record_turn_stage(
+                        "historical_affect_followup_prompt_delivery",
+                        _historical_affect_delivery_status,
+                        "Verifies that source-bound review/evidence and its correction rule survive final prompt budgeting without current affect values.",
+                        output={
+                            "type": "historical_affect_followup_prompt_delivery_receipt",
+                            "status": _historical_affect_delivery_status,
+                            "source_note_retained": _historical_affect_note_retained,
+                            "correction_contract_retained": _historical_affect_contract_retained,
+                            "current_affect_values_withheld": _historical_affect_values_withheld,
+                            "protected_tail_preserved": bool(
+                                _prompt_budget_receipt.get("protected_tail_preserved")
+                            ),
+                        },
+                        consumes=(
+                            "prior_turn_review_advisory_context",
+                            "prompt_context_budget",
+                            "turn_input",
+                        ),
+                        turn_id=_audit_turn_id,
+                    )
                 self._record_turn_stage(
                     "prompt_assembly", "completed",
                     f"{len(system_prompt)} chars after final context budget",

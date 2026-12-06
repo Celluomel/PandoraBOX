@@ -416,6 +416,42 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    if value.get("type") == "affect_checkin_prompt_delivery_receipt":
+        return {
+            "type": "affect_checkin_prompt_delivery_receipt",
+            "quality": "present",
+            **{
+                key: value[key]
+                for key in (
+                    "always_on_affect_state_included",
+                    "scope_suppressed_by_prior_review",
+                    "compact_snapshot_retained",
+                    "structured_snapshot_retained",
+                    "route_selected",
+                )
+                if isinstance(value.get(key), bool)
+            },
+        }
+
+    if value.get("type") == "historical_affect_followup_prompt_delivery_receipt":
+        status = str(value.get("status") or "")
+        if status not in {"retained", "missing"}:
+            status = "unknown"
+        receipt = {
+            "type": "historical_affect_followup_prompt_delivery_receipt",
+            "quality": "present",
+            "status": status,
+        }
+        for key in (
+            "source_note_retained",
+            "correction_contract_retained",
+            "current_affect_values_withheld",
+            "protected_tail_preserved",
+        ):
+            if isinstance(value.get(key), bool):
+                receipt[key] = value[key]
+        return receipt
+
     if value.get("type") == "goal_persistence_intent_receipt":
         receipt: dict[str, Any] = {
             "type": "goal_persistence_intent_receipt",

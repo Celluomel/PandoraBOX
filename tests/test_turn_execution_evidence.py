@@ -11,6 +11,7 @@ from cognition.ai_system import generate_semantic_hash
 from cognition.persona_bridge import (
     PersonaBridge,
     _affect_state_prompt_values,
+    _historical_affect_followup_contract,
     _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
@@ -2339,6 +2340,85 @@ def test_affect_prompt_delivery_receipt_proves_causal_contract_retention():
     assert receipt["causal_status"] == "not_established"
     assert receipt["protected_tail_preserved"] is True
     assert "private_prompt" not in repr(receipt)
+
+
+def test_historical_affect_followup_contract_prioritizes_source_evidence():
+    contract = _historical_affect_followup_contract()
+    assert "protected source-turn evidence and review note" in contract
+    assert "they are not evidence" in contract
+    assert "no cause was recorded" in contract
+    assert "Current affect values are withheld" in contract
+
+
+def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
+    current = audit_safe_turn_summary({
+        "type": "affect_checkin_prompt_delivery_receipt",
+        "always_on_affect_state_included": False,
+        "scope_suppressed_by_prior_review": True,
+        "compact_snapshot_retained": False,
+        "structured_snapshot_retained": False,
+        "route_selected": False,
+        "private_prompt": "must not be copied",
+    })
+    assert current["always_on_affect_state_included"] is False
+    assert current["scope_suppressed_by_prior_review"] is True
+    assert current["compact_snapshot_retained"] is False
+    assert current["structured_snapshot_retained"] is False
+    assert current["route_selected"] is False
+    assert "private_prompt" not in repr(current)
+
+    historical = audit_safe_turn_summary({
+        "type": "historical_affect_followup_prompt_delivery_receipt",
+        "status": "retained",
+        "source_note_retained": True,
+        "correction_contract_retained": True,
+        "current_affect_values_withheld": True,
+        "protected_tail_preserved": True,
+        "private_prompt": "must not be copied",
+    })
+    assert historical["status"] == "retained"
+    assert historical["source_note_retained"] is True
+    assert historical["correction_contract_retained"] is True
+    assert historical["current_affect_values_withheld"] is True
+    assert historical["protected_tail_preserved"] is True
+    assert "private_prompt" not in repr(historical)
+
+
+def test_historical_affect_followup_receipt_follows_final_prompt_budget():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    calls = [
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+    ]
+    budget_call = next(
+        node for node in calls
+        if node.args[0].value == "prompt_context_budget"
+    )
+    historical_call = next(
+        node for node in calls
+        if node.args[0].value == "historical_affect_followup_prompt_delivery"
+    )
+    assert historical_call.lineno > budget_call.lineno
+    local_names = {
+        node.id for node in ast.walk(builder) if isinstance(node, ast.Name)
+    }
+    assert "_historical_affect_source_note" in local_names
+    assert "_historical_affect_followup_contract_text" in local_names
+    assert "_historical_affect_values_withheld" in local_names
 
 
 def test_current_cognitive_focus_routing_fields_are_preserved_without_text():
