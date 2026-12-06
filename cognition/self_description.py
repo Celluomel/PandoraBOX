@@ -628,6 +628,77 @@ _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     # must be withheld even when no reviewer advisory has been queued yet.
     *_AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES,
 )
+
+# Questions asking for the assistant's own metaphysical/religious position are
+# distinct from general theology and from requests about the user's beliefs.
+# These are multilingual semantic prototypes; they are embedded in the same
+# Nomic batch as the other turn routes (no extra model call).
+_PERSONAL_WORLDVIEW_POSITIVE = (
+    "Do you personally believe in God, and what is your own position?",
+    "What is your own religious or metaphysical belief?",
+    "Do you hold a personal view about whether God exists?",
+    "Quelle est ta croyance personnelle au sujet de Dieu ou de la religion ?",
+    "As-tu une position personnelle sur l'existence de Dieu ?",
+    "¿Tienes una creencia personal sobre Dios o una postura religiosa propia?",
+    "Hast du eine persönliche religiöse oder metaphysische Überzeugung?",
+    "Você tem uma crença pessoal sobre Deus ou uma posição religiosa própria?",
+)
+_PERSONAL_WORLDVIEW_NEGATIVE = (
+    "Explain the main philosophical arguments for and against the existence of God.",
+    "What do Christians believe about God? Give a neutral overview.",
+    "What does the word God mean in different religions?",
+    "What are my religious beliefs according to what I told you?",
+    "Summarize recent research about religion and belief.",
+    "Compare the concept of God in different philosophical traditions.",
+    "Explique les arguments philosophiques pour et contre l'existence de Dieu.",
+    "Que signifie le mot Dieu dans les différentes religions ?",
+    "¿Cuáles son los argumentos filosóficos a favor y en contra de la existencia de Dios?",
+    "Was sind die philosophischen Argumente für und gegen die Existenz Gottes?",
+)
+
+
+def render_unrecorded_personal_worldview_answer(response_language: str = "en") -> str:
+    """State the provenance limit without inventing a personal conviction."""
+    language = str(response_language or "en").casefold().split("-")[0]
+    answers = {
+        "fr": (
+            "Je n’ai pas de position personnelle sur Dieu étayée par un enregistrement "
+            "direct et fiable dans les éléments de mon self-model disponibles. Mes réponses "
+            "précédentes ne constituent pas une preuve de croyance; je peux toutefois exposer "
+            "les arguments philosophiques de façon neutre."
+        ),
+        "es": (
+            "No tengo una postura personal sobre Dios respaldada por un registro directo y "
+            "fiable en los datos de mi modelo propio disponibles. Mis respuestas anteriores "
+            "no prueban que sostenga esa creencia; sí puedo exponer los argumentos filosóficos "
+            "de forma neutral."
+        ),
+        "de": (
+            "In den verfügbaren Daten meines Selbstmodells finde ich keine direkt und "
+            "zuverlässig belegte persönliche Position zu Gott. Frühere generierte Antworten "
+            "sind kein Beleg für eine eigene Überzeugung; ich kann die philosophischen "
+            "Argumente aber neutral darstellen."
+        ),
+        "pt": (
+            "Não tenho, nos dados disponíveis do meu modelo próprio, uma posição pessoal "
+            "sobre Deus apoiada por um registo direto e fiável. Respostas anteriores não "
+            "provam que eu mantenha essa crença; posso apresentar os argumentos filosóficos "
+            "de forma neutra."
+        ),
+        "it": (
+            "Nei dati disponibili del mio modello di sé non trovo una posizione personale "
+            "su Dio supportata da una registrazione diretta e affidabile. Le risposte generate "
+            "in precedenza non provano che io sostenga quella credenza; posso comunque "
+            "presentare gli argomenti filosofici in modo neutrale."
+        ),
+    }
+    return answers.get(language, (
+        "I do not have a personal position about God supported by a direct, reliable record "
+        "in the self-model evidence available to me. My earlier generated answers are not "
+        "evidence that I hold that belief; I can still discuss the philosophical arguments neutrally."
+    ))
+
+
 ARCHITECTURE_ANSWER_CONTRACT = (
     "Answer questions about this software's cognitive architecture directly and concisely. "
     "Separate implemented facts from inference. For the Global Workspace, distinguish "
@@ -1334,6 +1405,8 @@ def classify_prompt_source_provenance_intent(
                 *_GOAL_PERSISTENCE_WRITE_NEGATIVE,
                 *_GOAL_PERSISTENCE_VERIFICATION_POSITIVE,
                 *_GOAL_PERSISTENCE_VERIFICATION_NEGATIVE,
+                *_PERSONAL_WORLDVIEW_POSITIVE,
+                *_PERSONAL_WORLDVIEW_NEGATIVE,
                 value,
             ])
             import numpy as np
@@ -1375,6 +1448,10 @@ def classify_prompt_source_provenance_intent(
                 len(_GOAL_PERSISTENCE_VERIFICATION_POSITIVE)
                 + len(_GOAL_PERSISTENCE_VERIFICATION_NEGATIVE)
             )
+            personal_worldview_rows = (
+                len(_PERSONAL_WORLDVIEW_POSITIVE)
+                + len(_PERSONAL_WORLDVIEW_NEGATIVE)
+            )
             expected_rows = (
                 provenance_rows + architecture_rows + workspace_rows + affect_rows
                 + social_affect_rows + current_focus_rows + affect_evidence_rows
@@ -1382,6 +1459,7 @@ def classify_prompt_source_provenance_intent(
                 + active_goal_execution_report_rows + 1
                 + active_goal_progress_interpretation_rows
                 + goal_persistence_write_rows + goal_persistence_verification_rows
+                + personal_worldview_rows
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
                 raise ValueError("prompt provenance router received invalid embeddings")
@@ -1449,6 +1527,14 @@ def classify_prompt_source_provenance_intent(
             goal_persistence_verification_negative_end = (
                 goal_persistence_verification_positive_end
                 + len(_GOAL_PERSISTENCE_VERIFICATION_NEGATIVE)
+            )
+            personal_worldview_positive_end = (
+                goal_persistence_verification_negative_end
+                + len(_PERSONAL_WORLDVIEW_POSITIVE)
+            )
+            personal_worldview_negative_end = (
+                personal_worldview_positive_end
+                + len(_PERSONAL_WORLDVIEW_NEGATIVE)
             )
             positive = normalized[:provenance_positive_end].mean(axis=0)
             negative = normalized[provenance_positive_end:provenance_negative_end].mean(axis=0)
@@ -1531,6 +1617,12 @@ def classify_prompt_source_provenance_intent(
             goal_persistence_verification_negative = normalized[
                 goal_persistence_verification_positive_end:goal_persistence_verification_negative_end
             ]
+            personal_worldview_positive = normalized[
+                goal_persistence_verification_negative_end:personal_worldview_positive_end
+            ]
+            personal_worldview_negative = normalized[
+                personal_worldview_positive_end:personal_worldview_negative_end
+            ]
             actual_space = str(actual_space)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("prompt provenance routing requires Nomic v1.5")
@@ -1550,6 +1642,8 @@ def classify_prompt_source_provenance_intent(
                     goal_persistence_write_positive, goal_persistence_write_negative,
                     goal_persistence_verification_positive,
                     goal_persistence_verification_negative,
+                    personal_worldview_positive,
+                    personal_worldview_negative,
                     provenance_positive_examples,
                 )
             query = normalized[-1]
@@ -1568,6 +1662,8 @@ def classify_prompt_source_provenance_intent(
                 goal_persistence_write_positive, goal_persistence_write_negative,
                 goal_persistence_verification_positive,
                 goal_persistence_verification_negative,
+                personal_worldview_positive,
+                personal_worldview_negative,
                 provenance_positive_examples,
             ) = cached
             vectors, actual_space = encoder(value)
@@ -1794,6 +1890,28 @@ def classify_prompt_source_provenance_intent(
         else:
             goal_verification_status, goal_verification_route = (
                 "goal_persistence_verification_intent_uncertain", False
+            )
+
+        personal_worldview_positive_score = max(
+            float(query @ example) for example in personal_worldview_positive
+        )
+        personal_worldview_negative_score = max(
+            float(query @ example) for example in personal_worldview_negative
+        )
+        personal_worldview_margin = (
+            personal_worldview_positive_score - personal_worldview_negative_score
+        )
+        if personal_worldview_positive_score >= 0.76 and personal_worldview_margin >= 0.06:
+            personal_worldview_status, personal_worldview_route = (
+                "personal_worldview_position_intent", True
+            )
+        elif personal_worldview_positive_score < 0.66 or personal_worldview_margin < 0.0:
+            personal_worldview_status, personal_worldview_route = (
+                "not_personal_worldview_position_intent", False
+            )
+        else:
+            personal_worldview_status, personal_worldview_route = (
+                "personal_worldview_intent_uncertain", False
             )
         active_goal_progress_reason = "nearest_semantic_prototype_margin"
         goal_write_reason = "nearest_semantic_prototype_margin"
@@ -2130,6 +2248,16 @@ def classify_prompt_source_provenance_intent(
             ),
             "goal_persistence_verification_margin": round(goal_verification_margin, 4),
             "goal_persistence_verification_reason_code": goal_verification_reason,
+            "personal_worldview_position_status": personal_worldview_status,
+            "personal_worldview_position_route": personal_worldview_route,
+            "personal_worldview_position_positive_similarity": round(
+                personal_worldview_positive_score, 4
+            ),
+            "personal_worldview_position_negative_similarity": round(
+                personal_worldview_negative_score, 4
+            ),
+            "personal_worldview_position_margin": round(personal_worldview_margin, 4),
+            "personal_worldview_position_reason_code": "cross_lingual_semantic_prototype_margin",
             "affect_self_evidence_status": affect_evidence_status,
             "affect_self_evidence_route": affect_evidence_route,
             "affect_self_evidence_positive_similarity": round(affect_evidence_positive_score, 4),
@@ -2195,6 +2323,9 @@ def classify_prompt_source_provenance_intent(
             "goal_persistence_verification_status": "router_unavailable",
             "goal_persistence_verification_route": False,
             "goal_persistence_verification_reason_code": type(exc).__name__,
+            "personal_worldview_position_status": "router_unavailable",
+            "personal_worldview_position_route": False,
+            "personal_worldview_position_reason_code": type(exc).__name__,
         }
 
 

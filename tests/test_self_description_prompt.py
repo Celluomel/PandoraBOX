@@ -37,6 +37,7 @@ from cognition.self_description import (
     classify_body_observation_intent,
     render_affect_self_report,
     render_affect_change_analysis,
+    render_unrecorded_personal_worldview_answer,
     render_detailed_affect_status,
     resolve_runtime_api_route_question,
     runtime_api_surface_context,
@@ -576,9 +577,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _GOAL_PERSISTENCE_WRITE_NEGATIVE,
                     _GOAL_PERSISTENCE_VERIFICATION_POSITIVE,
                     _GOAL_PERSISTENCE_VERIFICATION_NEGATIVE,
+                    _PERSONAL_WORLDVIEW_POSITIVE,
+                    _PERSONAL_WORLDVIEW_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 26 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 28 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -634,11 +637,15 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0] * 24 + [1.0, 0.0])
                     elif value in _GOAL_PERSISTENCE_VERIFICATION_NEGATIVE:
                         vectors.append([0.0] * 24 + [0.0, 1.0])
+                    elif value in _PERSONAL_WORLDVIEW_POSITIVE:
+                        vectors.append([0.0] * 26 + [1.0, 0.0])
+                    elif value in _PERSONAL_WORLDVIEW_NEGATIVE:
+                        vectors.append([0.0] * 26 + [0.0, 1.0])
                     else:
-                        vectors.append([0.0] * 26)
+                        vectors.append([0.0] * 28)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 26 - len(vector))
+                    list(vector) + [0.0] * max(0, 28 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -851,6 +858,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Does the recorded progress on your current goal prove that the goal has been achieved?",
             embedder=FakeEmbedder([0.0] * 24 + [0.02, 0.98]),
         )
+        personal_worldview = classify_prompt_source_provenance_intent(
+            "Do you believe in God?",
+            embedder=FakeEmbedder([0.0] * 26 + [0.98, 0.02]),
+        )
+        general_theology = classify_prompt_source_provenance_intent(
+            "Explain the arguments for and against the existence of God.",
+            embedder=FakeEmbedder([0.0] * 26 + [0.02, 0.98]),
+        )
+        user_beliefs = classify_prompt_source_provenance_intent(
+            "What are my religious beliefs according to what I told you?",
+            embedder=FakeEmbedder([0.0] * 26 + [0.02, 0.98]),
+        )
 
         self.assertTrue(prompt_delivery["route"])
         self.assertEqual(prompt_delivery["status"], "prompt_provenance_intent")
@@ -882,6 +901,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
         self.assertFalse(unavailable["software_architecture_route"])
         self.assertFalse(unavailable["global_workspace_state_route"])
+        self.assertTrue(personal_worldview["personal_worldview_position_route"])
+        self.assertFalse(general_theology["personal_worldview_position_route"])
+        self.assertFalse(user_beliefs["personal_worldview_position_route"])
         self.assertTrue(affect_integration["affect_self_integration_route"])
         self.assertTrue(affect_integration_english["affect_self_integration_route"])
         self.assertTrue(affect_integration_borderline["affect_self_integration_route"])
@@ -2904,6 +2926,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(snapshot["affect_source"], "EmotionalStateManager.get_response_modifiers().affective_profile")
         self.assertEqual(snapshot["affect_description"], "I feel curious")
         self.assertNotIn("raw_prompt", snapshot)
+
+    def test_personal_worldview_answer_is_source_bounded_and_localized(self):
+        english = render_unrecorded_personal_worldview_answer("en")
+        french = render_unrecorded_personal_worldview_answer("fr-FR")
+        self.assertIn("direct, reliable record", english)
+        self.assertIn("generated answers are not", english)
+        self.assertIn("position personnelle", french)
+        self.assertIn("ne constituent pas une preuve", french)
 
 
 if __name__ == "__main__":

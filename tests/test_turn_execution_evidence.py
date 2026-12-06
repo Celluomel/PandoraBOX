@@ -2283,6 +2283,9 @@ def test_deterministic_reasoning_receipt_links_memory_and_planner_inputs():
     assert deterministic_reasoning_dependencies(
         selected=True, affect_status_report=True,
     ) == ("turn_input", "affect_status_report")
+    assert deterministic_reasoning_dependencies(
+        selected=True, personal_worldview_evidence=True,
+    ) == ("turn_input", "personal_worldview_evidence_projection")
     assert deterministic_reasoning_dependencies(selected=False, memory_recall=True) == ()
 
 

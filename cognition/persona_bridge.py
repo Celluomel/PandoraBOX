@@ -5744,6 +5744,7 @@ class PersonaBridge:
                 "scope": "all", "status": "router_unavailable_includes_all",
             }
         _prompt_source_provenance_query = False
+        _personal_worldview_position_query = False
         _software_architecture_intent: dict[str, Any] = {
             "software_architecture_status": "not_checked",
             "software_architecture_route": False,
@@ -5792,6 +5793,11 @@ class PersonaBridge:
             )
             _prompt_source_provenance_query = (
                 _prompt_source_provenance_intent.get("route") is True
+            )
+            _personal_worldview_position_query = bool(
+                _prompt_source_provenance_intent.get(
+                    "personal_worldview_position_route"
+                ) is True and not peer_name
             )
             _software_architecture_intent = _prompt_source_provenance_intent
             _software_architecture_query = bool(
@@ -5951,6 +5957,7 @@ class PersonaBridge:
                 or _explicit_memory_recall
                 or _affect_historical_followup_query
                 or _explicit_named_profile_query
+                or _personal_worldview_position_query
                 or _prompt_source_provenance_query
                 or _global_workspace_state_query
                 or _api_route_query
@@ -5979,6 +5986,7 @@ class PersonaBridge:
                 or _affect_self_integration_query
                 or _affect_self_evidence_query
                 or _current_cognitive_focus_query
+                or _personal_worldview_position_query
             )
             self._record_turn_stage(
                 "turn_evidence_routing", "classified",
@@ -6000,6 +6008,27 @@ class PersonaBridge:
                         "negative_similarity"
                     ),
                     "prompt_source_provenance_margin": _prompt_source_provenance_intent.get("margin"),
+                    "personal_worldview_position_query": _personal_worldview_position_query,
+                    "personal_worldview_position_status": str(
+                        _prompt_source_provenance_intent.get(
+                            "personal_worldview_position_status"
+                        ) or "unavailable"
+                    ),
+                    "personal_worldview_position_positive_similarity": (
+                        _prompt_source_provenance_intent.get(
+                            "personal_worldview_position_positive_similarity"
+                        )
+                    ),
+                    "personal_worldview_position_negative_similarity": (
+                        _prompt_source_provenance_intent.get(
+                            "personal_worldview_position_negative_similarity"
+                        )
+                    ),
+                    "personal_worldview_position_margin": (
+                        _prompt_source_provenance_intent.get(
+                            "personal_worldview_position_margin"
+                        )
+                    ),
                     "prompt_source_provenance_reason": str(
                         _prompt_source_provenance_intent.get("reason_code") or "unavailable"
                     ),
@@ -8295,6 +8324,51 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("global_workspace_state_snapshot", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
+        if _personal_worldview_position_query:
+            from cognition.self_description import render_unrecorded_personal_worldview_answer
+            try:
+                from managers.settings_manager import config as _worldview_cfg
+                _worldview_language = str(
+                    getattr(_worldview_cfg, "RESPONSE_LANGUAGE", "en") or "en"
+                )
+            except Exception:
+                _worldview_language = "en"
+            _deterministic_response = render_unrecorded_personal_worldview_answer(
+                _worldview_language
+            )
+            _belief_store = getattr(
+                getattr(self._organism, "self_concept", None), "_beliefs", {}
+            )
+            _belief_source_counts: dict[str, int] = {}
+            if isinstance(_belief_store, dict):
+                for _belief in _belief_store.values():
+                    _source = str(getattr(_belief, "source", "unknown") or "unknown")
+                    _belief_source_counts[_source] = _belief_source_counts.get(_source, 0) + 1
+            self._record_turn_stage(
+                "personal_worldview_evidence_projection", "no_verifiable_source_record",
+                "The self-concept schema stores generated/inferred belief entries without an independent source reference or user/curator validation receipt; those entries and prior assistant prose cannot establish a personal metaphysical commitment.",
+                output={
+                    "source": "self_concept_belief_store_schema",
+                    "belief_record_count": sum(_belief_source_counts.values()),
+                    "belief_source_counts": _belief_source_counts,
+                    "independently_validated_proposition_count": 0,
+                    "reason_code": "no_independent_provenance_field",
+                },
+                consumes=("self_model_context", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
+            self._record_turn_stage(
+                "personal_worldview_answer", "rendered_source_bounded",
+                output={
+                    "response_sha256": hashlib.sha256(
+                        _deterministic_response.encode("utf-8", errors="replace")
+                    ).hexdigest(),
+                    "language": _worldview_language,
+                    "source_record_available": False,
+                },
+                consumes=("personal_worldview_evidence_projection", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
         self._record_turn_stage(
             "deterministic_reasoning",
             "selected" if _deterministic_response else "not_selected",
@@ -8330,6 +8404,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     affect_status_report=bool(
                         _deterministic_affect_report and _deterministic_response
+                    ),
+                    personal_worldview_evidence=bool(
+                        _personal_worldview_position_query and _deterministic_response
                     ),
                 ),
                 *(("research_unavailable_response",) if (

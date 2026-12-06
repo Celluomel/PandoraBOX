@@ -97,6 +97,7 @@ def deterministic_reasoning_dependencies(
     source_provenance_report: bool = False,
     workspace_state_report: bool = False,
     affect_status_report: bool = False,
+    personal_worldview_evidence: bool = False,
 ) -> tuple[str, ...]:
     """Return only the recorded inputs that actually support a direct answer."""
     if not selected:
@@ -120,6 +121,8 @@ def deterministic_reasoning_dependencies(
         sources.append("global_workspace_state_answer")
     if affect_status_report:
         sources.append("affect_status_report")
+    if personal_worldview_evidence:
+        sources.append("personal_worldview_evidence_projection")
     return tuple(sources)
 
 
