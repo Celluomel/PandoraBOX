@@ -10194,10 +10194,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 self._record_turn_stage(
                     "primary_generation_input", "delivered",
                     output={"user_input": _generation_input, "system_prompt": system_prompt},
-                    consumes=(
-                        ("generation_request", "provider_history_context")
-                        if _recent_anchor and record_history and not _factual_self_report
-                        else ("generation_request",)
+                    consumes=tuple(
+                        ["generation_request"]
+                        + (
+                            ["provider_history_context"]
+                            if _recent_anchor and record_history and not _factual_self_report
+                            else []
+                        )
+                        + (["conversation_turn_scope"] if _turn_scope_note else [])
                     ),
                     turn_id=_audit_turn_id,
                 )

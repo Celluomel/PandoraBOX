@@ -286,6 +286,8 @@ def test_uncertain_semantic_route_uses_recent_exchange_without_guessing_a_new_to
     )
     assert "IMMEDIATE ASSISTANT REPLY TO CLARIFY" in referenced
     assert "quoted reply as verified evidence" in referenced
+    assert "check that it is actually present in the quoted reply" in referenced
+    assert "never invent wording" in referenced
     assert "belief is necessary for understanding" in referenced
     assert current_turn_scope_instruction(
         uncertain, has_recent_dialogue=True, current_focus_query=True,
@@ -318,7 +320,8 @@ def test_classified_semantic_follow_up_resolves_against_recent_exchange():
     )
     assert "semantically classified as a follow-up" in note
     assert "immediately preceding exchange" in note
-    assert "explain that answer's specific point directly" in note
+    assert "verify the phrase or claim against that answer" in note
+    assert "verify the phrase or claim against that answer" in note
     assert "IMMEDIATE ASSISTANT REPLY TO CLARIFY" in note
     assert "not verified fact" in note
     assert "directly recorded position" in note
