@@ -1644,6 +1644,16 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
         "context_mode": "compact_social_checkin_snapshot",
         "channel_values": {"curiosity": 0.8861, "warmth": 1.5, "bad name!": 0.5},
         "channel_baselines": {"curiosity": {"baseline": 0.42, "deviation": 0.31}},
+        "temporal_evidence": {
+            "status": "not_supplied",
+            "scope": "single_current_snapshot",
+            "private_note": "must not copy",
+        },
+        "causal_evidence": {
+            "status": "not_supplied",
+            "scope": "no_event_journal_or_causal_edges_in_projection",
+            "private_note": "must not copy",
+        },
         "instant_affect": {"valence": 0.6, "arousal": 0.7},
         "slow_mood": {"valence": -0.1, "arousal": 0.3},
         "context_chars": 876,
@@ -1701,6 +1711,14 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
     assert receipt["context_mode"] == "compact_social_checkin_snapshot"
     assert receipt["channel_baselines"]["curiosity"] == {
         "baseline": 0.42, "deviation": 0.31,
+    }
+    assert receipt["temporal_evidence"] == {
+        "status": "not_supplied",
+        "scope": "single_current_snapshot",
+    }
+    assert receipt["causal_evidence"] == {
+        "status": "not_supplied",
+        "scope": "no_event_journal_or_causal_edges_in_projection",
     }
     assert receipt["instant_affect"] == {"valence": 0.6, "arousal": 0.7}
     assert receipt["slow_mood"] == {"valence": -0.1, "arousal": 0.3}

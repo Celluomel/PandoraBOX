@@ -1126,6 +1126,18 @@ def audit_safe_turn_summary(
                         if pair:
                             safe_values[name] = pair
             receipt[receipt_key] = dict(sorted(safe_values.items()))
+        evidence_scopes = {
+            "temporal_evidence": {"single_current_snapshot"},
+            "causal_evidence": {"no_event_journal_or_causal_edges_in_projection"},
+        }
+        for key, allowed_scopes in evidence_scopes.items():
+            raw_evidence = value.get(key)
+            if not isinstance(raw_evidence, Mapping):
+                continue
+            status = str(raw_evidence.get("status") or "")
+            scope = str(raw_evidence.get("scope") or "")
+            if status == "not_supplied" and scope in allowed_scopes:
+                receipt[key] = {"status": status, "scope": scope}
         for source_key in ("instant_affect", "slow_mood"):
             raw_pair = value.get(source_key)
             safe_pair = None
