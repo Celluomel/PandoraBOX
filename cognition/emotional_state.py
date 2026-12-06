@@ -665,7 +665,9 @@ class EmotionalStateManager:
             self._save()
             return desc
 
-    def recalibrate_baselines(self, personality) -> None:
+    def recalibrate_baselines(
+        self, personality, *, source_event_id: str = "",
+    ) -> None:
         """
         Recalibrate emotion baselines when personality evolves.
         Baselines shift gradually — they don't jump immediately.
@@ -686,6 +688,7 @@ class EmotionalStateManager:
                 self._append_affect_event(
                     "baseline_recalibration", "personality_recalibration", 1.0,
                     {}, baseline_changes=changes,
+                    source_event_id=source_event_id,
                 )
                 self._record_snapshot()
             self._save()

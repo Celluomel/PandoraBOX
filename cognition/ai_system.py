@@ -2463,20 +2463,34 @@ class BackgroundWorker:
     def _run_evolution(self):
         try:
             changes = self.ai_system.evolution_engine.evolve(self.ai_system.personality)
-            if changes:
-                for trait, delta in changes.items():
-                    if abs(delta) > 0.0001:
-                        old = getattr(self.ai_system.personality, trait, 0.0) - delta
-                        new = getattr(self.ai_system.personality, trait, 0.0)
-                        self.ai_system.persistence.log_personality_change(
-                            trait, old, new, f"evolution (delta={delta:+.4f})")
-                logger.info(f"Evolution: {len(changes)} trait changes")
+            meaningful_changes = {
+                trait: float(delta)
+                for trait, delta in (changes or {}).items()
+                if abs(float(delta)) > 0.0001
+            }
+            if meaningful_changes:
+                for trait, delta in meaningful_changes.items():
+                    old = getattr(self.ai_system.personality, trait, 0.0) - delta
+                    new = getattr(self.ai_system.personality, trait, 0.0)
+                    self.ai_system.persistence.log_personality_change(
+                        trait, old, new, f"evolution (delta={delta:+.4f})")
+                logger.info("Evolution: %s trait changes", len(meaningful_changes))
 
-            # Recalibrate emotional baselines if personality shifted
-            self.ai_system.emotional_state.recalibrate_baselines(self.ai_system.personality)
+                # Baselines are a disposition derived from personality. Advancing
+                # them on every background cycle, even with no personality change,
+                # creates slow affect drift unrelated to new cognitive evidence.
+                cycle_index = getattr(self.ai_system.evolution_engine, "_cycles", None)
+                source_event_id = (
+                    f"personality_evolution:{cycle_index}"
+                    if cycle_index is not None else ""
+                )
+                self.ai_system.emotional_state.recalibrate_baselines(
+                    self.ai_system.personality,
+                    source_event_id=source_event_id,
+                )
 
             # Re-bootstrap self-concept after significant evolution
-            if len(changes) >= 3:
+            if len(meaningful_changes) >= 3:
                 self.ai_system.self_concept.bootstrap_from_personality(self.ai_system.personality)
         except Exception as e:
             logger.error(f"_run_evolution failed: {e}")
