@@ -56,6 +56,7 @@ import hashlib
 import json
 import copy
 import math
+import threading
 import time
 from pathlib import Path
 from typing import Optional, Any, Dict
@@ -560,6 +561,8 @@ class CognitiveOrganism:
         self.ai_system = ai_system
         self._data_dir = Path(data_dir)
         self._last_interaction_ts: float = time.time()
+        self._identity_coherence_lock = threading.Lock()
+        self._last_identity_coherence = self._read_measured_identity_coherence()
 
         # ── Instantiate new subsystems ────────────────────────────────────────
         self.energy         = CognitiveEnergy(str(self._data_dir / "energy.json"))
@@ -1907,6 +1910,32 @@ class CognitiveOrganism:
 
         return response
 
+    def _read_measured_identity_coherence(self) -> Optional[float]:
+        """Return the startup coherence sample used to detect later transitions."""
+        try:
+            state = getattr(
+                getattr(self.ai_system, "self_concept", None), "_state", None,
+            )
+            if getattr(state, "coherence_status", None) != "measured":
+                return None
+            value = float(getattr(state, "coherence", float("nan")))
+            return value if math.isfinite(value) else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def _observe_identity_coherence(self, coherence: Any) -> bool:
+        """Emit affirmation only when measured coherence enters the high state."""
+        try:
+            current = float(coherence)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if not math.isfinite(current):
+            return False
+        with self._identity_coherence_lock:
+            previous = self._last_identity_coherence
+            self._last_identity_coherence = current
+        return current > 0.8 and (previous is None or previous <= 0.8)
+
     def _post_interaction(
         self,
         user_input: str,
@@ -2104,6 +2133,9 @@ class CognitiveOrganism:
                 state = getattr(sc, '_state', None)
                 if state and getattr(state, 'coherence_status', None) == 'measured':
                     coherence = getattr(state, 'coherence', None)
+                    identity_affirmation_transition = self._observe_identity_coherence(
+                        coherence
+                    )
                     if isinstance(coherence, (int, float)) and coherence < 0.5:
                         # Rate-limit: emit at most once every 5 minutes
                         import time as _t
@@ -2117,7 +2149,11 @@ class CognitiveOrganism:
                                 "cycle_id": cycle_data.get("cycle_id") if isinstance(cycle_data, dict) else None,
                             }, source="self_concept")
                             self._last_identity_threatened_emit = _now
-                    elif isinstance(coherence, (int, float)) and coherence > 0.8:
+                    elif (
+                        isinstance(coherence, (int, float))
+                        and coherence > 0.8
+                        and identity_affirmation_transition
+                    ):
                         self.event_bus.emit(IDENTITY_AFFIRMED, {
                             "coherence": coherence,
                             "significance": min(1.0, max(0.0, (coherence - 0.8) / 0.2)),
