@@ -19,6 +19,7 @@ from cognition.self_description import (
     affect_social_checkin_projection,
     affect_social_checkin_prompt_retained,
     affect_social_checkin_receipt,
+    affect_social_checkin_receipt_from_stages,
     is_architecture_query,
     is_affect_change_analysis_query,
     is_cognitive_audit_status_query,
@@ -376,6 +377,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
     def test_body_observation_intent_uses_semantic_space_and_fails_open(self):
         import numpy as np
         from cognition.self_description import (
+            _BODY_ACTION_POSITIVE, _BODY_ACTION_NEGATIVE,
             _BODY_OBSERVATION_POSITIVE, _BODY_OBSERVATION_NEGATIVE,
         )
 
@@ -393,14 +395,21 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 if len(values) == 1:
                     query = positive_query if self.observation_intent else negative_query
                     return query, self.embedding_space_id
+                query_index = len(_BODY_OBSERVATION_POSITIVE) + len(_BODY_OBSERVATION_NEGATIVE)
                 rows = []
-                for value in values[:-1]:
-                    rows.append(
-                        [1.0, 0.0, 0.0] if value in _BODY_OBSERVATION_POSITIVE
-                        else [0.0, 1.0, 0.0] if value in _BODY_OBSERVATION_NEGATIVE
-                        else [0.0, 0.0, 1.0]
-                    )
-                rows.append(positive_query if self.observation_intent else negative_query)
+                for index, value in enumerate(values):
+                    if index == query_index:
+                        rows.append(positive_query if self.observation_intent else negative_query)
+                    elif value in _BODY_OBSERVATION_POSITIVE:
+                        rows.append([1.0, 0.0, 0.0])
+                    elif value in _BODY_OBSERVATION_NEGATIVE:
+                        rows.append([0.0, 1.0, 0.0])
+                    elif value in _BODY_ACTION_POSITIVE:
+                        rows.append([0.0, 0.0, 1.0])
+                    elif value in _BODY_ACTION_NEGATIVE:
+                        rows.append([0.0, 0.0, -1.0])
+                    else:
+                        rows.append([0.0, 0.0, 0.5])
                 return np.asarray(rows, dtype="float32"), self.embedding_space_id
 
         factual = classify_body_observation_intent(
@@ -1420,6 +1429,26 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(affect_social_checkin_prompt_retained(
             context.replace("━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━", ""), receipt,
         ))
+
+    def test_compact_checkin_receipt_is_found_for_both_prompt_routes(self):
+        receipt = {
+            "context_mode": "compact_social_checkin_snapshot",
+            "channel_values": {"curiosity": 0.81},
+        }
+        for stage_name in ("affect_self_report_context", "affect_checkin_context"):
+            with self.subTest(stage_name=stage_name):
+                found = affect_social_checkin_receipt_from_stages({
+                    stage_name: {"output_summary": receipt},
+                })
+                self.assertEqual(found, receipt)
+        self.assertEqual(
+            affect_social_checkin_receipt_from_stages({
+                "affect_self_report_context": {
+                    "output_summary": {"context_mode": "integrated_narrative_evidence"}
+                },
+            }),
+            {},
+        )
 
     def test_social_checkin_has_a_final_non_narrative_prompt_contract(self):
         contract = affect_social_checkin_answer_contract()

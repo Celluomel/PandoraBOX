@@ -3402,6 +3402,23 @@ def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None)
     }
 
 
+def affect_social_checkin_receipt_from_stages(stages: Any) -> dict[str, Any]:
+    """Find the compact affect receipt regardless of which prompt route injected it."""
+    if not isinstance(stages, dict):
+        return {}
+    for name in ("affect_self_report_context", "affect_checkin_context"):
+        stage = stages.get(name)
+        if not isinstance(stage, dict):
+            continue
+        receipt = stage.get("output_summary")
+        if (
+            isinstance(receipt, dict)
+            and receipt.get("context_mode") == "compact_social_checkin_snapshot"
+        ):
+            return receipt
+    return {}
+
+
 def affect_social_checkin_prompt_retained(prompt: Any, receipt: Any) -> bool:
     """Verify that the compact prompt contains the exact projected snapshot."""
     text = str(prompt or "")

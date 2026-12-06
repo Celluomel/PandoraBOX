@@ -8747,6 +8747,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 from cognition.self_description import (
                     affect_social_checkin_answer_contract,
                     affect_social_checkin_prompt_retained,
+                    affect_social_checkin_receipt_from_stages,
                 )
                 _affect_checkin_contract = affect_social_checkin_answer_contract()
                 _protected_prompt_sections.append(_affect_checkin_contract)
@@ -8886,15 +8887,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and _affect_checkin_contract in system_prompt
                     and _prompt_budget_receipt.get("protected_tail_preserved") is True
                 )
-                _affect_snapshot_stage = (
-                    getattr(self, "_last_turn_trace", {}).get("stages", {}).get(
-                        "affect_checkin_context", {}
-                    )
+                _affect_snapshot_receipt = affect_social_checkin_receipt_from_stages(
+                    getattr(self, "_last_turn_trace", {}).get("stages", {})
                     if not peer_name else {}
-                )
-                _affect_snapshot_receipt = (
-                    _affect_snapshot_stage.get("output_summary", {})
-                    if isinstance(_affect_snapshot_stage, dict) else {}
                 )
                 _compact_affect_snapshot_retained = affect_social_checkin_prompt_retained(
                     system_prompt, _affect_snapshot_receipt,
