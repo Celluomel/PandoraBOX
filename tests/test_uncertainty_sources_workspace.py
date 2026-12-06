@@ -75,6 +75,34 @@ def test_global_workspace_keeps_independent_uncertainty_sources_and_resolves_one
     assert state.uncertainty == 0.8
 
 
+def test_resolution_without_receipt_reference_keeps_source_open_and_persisted(tmp_path):
+    ledger_path = tmp_path / "workspace.json"
+    workspace = GlobalWorkspace(uncertainty_path=ledger_path)
+    source = workspace.record_uncertainty(
+        source_type="user_exchange:open_question",
+        source_module="semantic_extractor",
+        source_ref="turn-no-resolution-receipt",
+        turn_id="turn-no-resolution-receipt",
+        question="Which explanation is supported by evidence?",
+        evidence="The user explicitly reports uncertainty.",
+        salience=0.7,
+    )
+
+    result = workspace.resolve_uncertainty(source["uncertainty_id"], "  ")
+
+    assert result == {
+        "status": "rejected_missing_resolution_ref",
+        "resolved": False,
+        "uncertainty_id": source["uncertainty_id"],
+    }
+    current = workspace.get_state().uncertainty_sources[0]
+    persisted = json.loads(ledger_path.read_text(encoding="utf-8"))["uncertainty_sources"][0]
+    assert current["status"] == "open"
+    assert persisted["status"] == "open"
+    assert "resolution_ref" not in current
+    assert "resolution_ref" not in persisted
+
+
 def test_reasoning_episode_and_outcome_keep_workspace_uncertainty_lineage(tmp_path):
     workspace = GlobalWorkspace(uncertainty_path=tmp_path / "workspace.json")
     organism = SimpleNamespace(workspace=workspace, _loop=None)

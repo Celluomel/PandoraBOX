@@ -9958,3 +9958,14 @@ Le rejeu social du `turn_id=beace45c-0b26-4c73-ac19-0db0e88200e6` montre un éch
 **Vérification locale :** le test `test_pruned_reasoning_episodes_remain_retrievable_with_uncertainty_provenance` réussit (1 passé, 31 ignorés dans le fichier, 9 avertissements préexistants). Il vérifie l’écriture append-only, la conservation de la provenance et la récupération après reconstruction du raisonneur. Aucune donnée persistée n’a été modifiée et aucun lien legacy n’a été inventé.
 
 **Limite et suite :** ce diagnostic ne ferme pas la piste Global Workspace : aucun processus Lumina rechargé n’a été vérifié ici, et le cycle live→registre→lecture aval ainsi que le cycle résolution/maintien ouvert restent à confirmer. L’archivage est validé localement pour les nouvelles purges; les 125 parents legacy ne peuvent pas être reconstruits depuis les fichiers actuels. Progression globale inchangée : **3/10**.
+
+
+### Résolution des sources du Global Workspace — contrat de preuve — 6 décembre 2026
+
+**Lacune de câblage confirmée :** la recherche de tous les appels Python montre que `GlobalWorkspace.resolve_uncertainty()` n’a aucun appelant de production. `ResolutionEngine._archive_resolved()` ferme une question du `ThoughtStream`, écrit une mémoire et publie un broadcast; il ne transmet aucun `uncertainty_id` au registre Global Workspace. Les deux états sont donc distincts : le succès du résolveur de questions ne prouve pas qu’une source du registre a été résolue. L’état persistant relu contient 1 367 sources ouvertes, zéro résolue; le fichier `resolution_engine.json` et les questions ouvertes `thought_stream.json` ne montrent aucun résultat persistant pour cette installation.
+
+**Défaut causal corrigé dans le contrat de fermeture :** `resolve_uncertainty(id, resolution_ref)` acceptait une référence vide et aurait pu persister `status=resolved` sans aucun pointeur vers la preuve ou le reçu. La méthode rejette maintenant une référence vide avant toute mutation. Elle conserve le comportement « une source ciblée à la fois »; les sources concurrentes restent intactes.
+
+**Validation locale :** les 33 tests de `test_uncertainty_sources_workspace.py` passent (9 avertissements préexistants); `py_compile` et `git diff --check` passent. Le nouveau test relit le fichier persistant et vérifie qu’une tentative sans référence laisse l’unique source ouverte et sans `resolution_ref`.
+
+**Suite non close :** la garde empêche les faux effets, mais l’intégration source→résolution reste absente. Il faut relier une source sélectionnée à une investigation et à un reçu de résultat par `uncertainty_id`, sans fermer les sources sœurs ni assimiler une réponse LLM à une preuve. Les traces live après reload restent requises. Progression globale inchangée : **3/10**.

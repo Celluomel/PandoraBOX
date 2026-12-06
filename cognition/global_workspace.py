@@ -502,13 +502,20 @@ class GlobalWorkspace:
 
     def resolve_uncertainty(self, uncertainty_id: str, resolution_ref: str) -> Dict[str, Any]:
         """Mark one source record resolved without deleting or closing peers."""
+        resolution_ref = str(resolution_ref or "").strip()[:180]
+        if not resolution_ref:
+            return {
+                "status": "rejected_missing_resolution_ref",
+                "resolved": False,
+                "uncertainty_id": str(uncertainty_id or ""),
+            }
         with self._state_lock:
             record = next((item for item in self._state.uncertainty_sources
                            if item.get("uncertainty_id") == uncertainty_id), None)
             if record is None:
                 return {"status": "not_found", "resolved": False}
             record["status"] = "resolved"
-            record["resolution_ref"] = str(resolution_ref or "")[:180] or None
+            record["resolution_ref"] = resolution_ref
             record["resolved_at"] = round(time.time(), 3)
             persistence_status = self._persist_uncertainty_sources_locked()
             if persistence_status == "persistence_failed":
