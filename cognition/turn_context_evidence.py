@@ -471,6 +471,7 @@ def audit_safe_turn_summary(
         cause_status = str(value.get("prior_source_cause_recording_status") or "")
         if cause_status in {
             "unavailable", "no_event_records", "events_without_recorded_cause",
+            "internal_drive_tags_only", "mixed_recorded_attribution",
             "mixed_or_incomplete_cause_records",
         }:
             receipt["prior_source_cause_recording_status"] = cause_status
@@ -486,6 +487,7 @@ def audit_safe_turn_summary(
         cause_status = str(value.get("cause_recording_status") or "")
         if cause_status not in {
             "unavailable", "no_event_records", "events_without_recorded_cause",
+            "internal_drive_tags_only", "mixed_recorded_attribution",
             "mixed_or_incomplete_cause_records",
         }:
             cause_status = "unavailable"
@@ -516,13 +518,16 @@ def audit_safe_turn_summary(
                 for key, allowed in (
                     ("event_type", {"affect_regulation", "affect_appraisal", "affect_update"}),
                     ("effect_relation", {"recorded_channel_delta_applied", "recorded_channel_update", "unknown"}),
-                    ("cause_attribution", {"no_cause_recorded", "cause_recorded", "unknown"}),
+                    ("cause_attribution", {"no_cause_recorded", "internal_drive_tag_only", "cause_recorded", "unknown"}),
                     ("current_turn_link", {"no_turn_id_recorded", "linked_to_current_turn", "not_established", "unknown"}),
                     ("current_turn_causal_link", {"not_established", "established", "unknown"}),
                 ):
                     item = str(event.get(key) or "")
                     if item in allowed:
                         safe_event[key] = item
+                drive_tag = str(event.get("recorded_drive_tag") or "").casefold()
+                if re.fullmatch(r"[a-z0-9_]{1,32}", drive_tag):
+                    safe_event["recorded_drive_tag"] = drive_tag
                 source = str(event.get("source") or "")
                 if re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", source):
                     safe_event["source"] = source

@@ -1475,6 +1475,15 @@ def test_historical_affect_source_evidence_projects_linked_cause_receipts_only()
                         "current_turn_link": "no_turn_id_recorded",
                         "current_turn_causal_link": "not_established",
                         "cause_context": {"private": "must not escape"},
+                    }, {
+                        "event_type": "affect_regulation",
+                        "source": "pressure_system",
+                        "age_seconds": 8.0,
+                        "cause_attribution": "internal_drive_tag_only",
+                        "external_cause_recorded": False,
+                        "current_turn_link": "no_turn_id_recorded",
+                        "current_turn_causal_link": "not_established",
+                        "cause_context": {"drive": "coherence", "private": "must not escape"},
                     }],
                 },
             }
@@ -1483,8 +1492,13 @@ def test_historical_affect_source_evidence_projects_linked_cause_receipts_only()
     receipt, block = _historical_affect_source_evidence(exchange, trace)
     assert receipt["status"] == "linked_source_record"
     assert receipt["source_turn_id"] == "source-turn-7"
-    assert receipt["cause_recording_status"] == "events_without_recorded_cause"
+    assert receipt["cause_recording_status"] == "mixed_recorded_attribution"
     assert receipt["events"][0]["current_turn_causal_link"] == "not_established"
+    assert receipt["events"][0]["cause_attribution"] == "no_cause_recorded"
+    assert receipt["events"][1]["cause_attribution"] == "internal_drive_tag_only"
+    assert receipt["events"][1]["recorded_drive_tag"] == "coherence"
+    assert "internal_drive_tag_only" in block
+    assert "not evidence of a trigger" in block
     assert "does not establish that the affect state had no cause" in block
     assert "alternative causes" in block
     assert "must not escape" not in block
@@ -2607,19 +2621,26 @@ def test_historical_affect_source_receipt_sanitizer_keeps_only_causal_provenance
         "source_turn_id": "source-turn-7",
         "source_response_fingerprint": "a" * 64,
         "context_fingerprint": "b" * 64,
-        "cause_recording_status": "events_without_recorded_cause",
-        "event_count": 1,
+        "cause_recording_status": "mixed_recorded_attribution",
+        "event_count": 2,
         "events": [{
             "event_type": "affect_regulation",
             "cause_attribution": "no_cause_recorded",
             "external_cause_recorded": False,
             "current_turn_causal_link": "not_established",
             "private_cause_context": "drop this",
+        }, {
+            "event_type": "affect_regulation",
+            "cause_attribution": "internal_drive_tag_only",
+            "recorded_drive_tag": "coherence",
+            "private_cause_context": "drop this too",
         }],
     })
     assert receipt["status"] == "linked_source_record"
-    assert receipt["cause_recording_status"] == "events_without_recorded_cause"
+    assert receipt["cause_recording_status"] == "mixed_recorded_attribution"
     assert receipt["events"][0]["cause_attribution"] == "no_cause_recorded"
+    assert receipt["events"][1]["cause_attribution"] == "internal_drive_tag_only"
+    assert receipt["events"][1]["recorded_drive_tag"] == "coherence"
     assert "private_cause_context" not in repr(receipt)
 
 

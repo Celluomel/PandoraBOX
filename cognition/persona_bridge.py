@@ -1324,13 +1324,18 @@ def _historical_affect_source_evidence(
             for key, allowed in (
                 ("event_type", {"affect_regulation", "affect_appraisal", "affect_update"}),
                 ("effect_relation", {"recorded_channel_delta_applied", "recorded_channel_update", "unknown"}),
-                ("cause_attribution", {"no_cause_recorded", "cause_recorded", "unknown"}),
+                ("cause_attribution", {"no_cause_recorded", "internal_drive_tag_only", "cause_recorded", "unknown"}),
                 ("current_turn_link", {"no_turn_id_recorded", "linked_to_current_turn", "not_established", "unknown"}),
                 ("current_turn_causal_link", {"not_established", "established", "unknown"}),
             ):
                 value = str(raw.get(key) or "")
                 if value in allowed:
                     event[key] = value
+            cause_context = raw.get("cause_context")
+            if isinstance(cause_context, dict):
+                drive = str(cause_context.get("drive") or "").casefold()
+                if re.fullmatch(r"[a-z0-9_]{1,32}", drive):
+                    event["recorded_drive_tag"] = drive
             source = str(raw.get("source") or "")
             if re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", source):
                 event["source"] = source
@@ -1354,6 +1359,10 @@ def _historical_affect_source_evidence(
         for item in events
     ):
         cause_status = "events_without_recorded_cause"
+    elif all(item.get("cause_attribution") == "internal_drive_tag_only" for item in events):
+        cause_status = "internal_drive_tags_only"
+    elif len({item.get("cause_attribution", "unknown") for item in events}) > 1:
+        cause_status = "mixed_recorded_attribution"
     else:
         cause_status = "mixed_or_incomplete_cause_records"
     response_fingerprint = str(prior_exchange.get("fingerprint") or "")
@@ -1376,7 +1385,11 @@ def _historical_affect_source_evidence(
         "The following structured provenance was recorded in the exact source turn "
         "that produced the preceding assistant answer. Treat these fields as the "
         "source record; the quoted assistant answer only identifies the claim. "
-        "Report the recorded cause-attribution status precisely. `no_cause_recorded`, "
+        "Report the recorded cause-attribution status precisely. `internal_drive_tag_only` "
+        "means only that a modeled drive label was logged; it is not evidence of a trigger, "
+        "external cause, user action, or goal outcome. Name the drive label only as recorded "
+        "metadata. Distinguish such events from events with no cause attribution, and do not "
+        "claim that every event lacks a recorded label. `no_cause_recorded`, "
         "`not_established`, or an absent event means the record lacks that attribution; "
         "it does not establish that the affect state had no cause. Do not invent "
         "alternative causes, explanations, or a baseline.\n"
