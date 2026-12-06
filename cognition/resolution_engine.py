@@ -71,12 +71,25 @@ RESOLVE_EVERY_N         = 15    # slow cycles between resolution attempts
 MIN_ACTIVATION_TO_RESOLVE = 0.45  # question must be active enough
 MIN_AGE_TO_RESOLVE_HOURS  = 6.0   # must have existed for at least this long
 MAX_AGE_DAYS              = 14.0  # questions older than this are archived regardless
-MIN_EVIDENCE_COUNT        = 1     # must have at least one evidence hit
-
 HIGH_CONFIDENCE_THRESHOLD = 0.65
 MED_CONFIDENCE_THRESHOLD  = 0.40
 MAX_RESOLUTION_LOG        = 100
 MAX_TOKENS                = 200
+
+
+def _validated_resolution_outcome(
+    confidence: float, cited_refs: List[Any], available_refs: List[str],
+) -> tuple[str, List[str]]:
+    available = {str(ref).strip() for ref in available_refs if str(ref).strip()}
+    supporting = list(dict.fromkeys(
+        str(ref).strip() for ref in cited_refs
+        if str(ref).strip() in available
+    ))
+    if confidence >= HIGH_CONFIDENCE_THRESHOLD and supporting:
+        return "resolved", supporting
+    if confidence >= MED_CONFIDENCE_THRESHOLD and supporting:
+        return "tentative", supporting
+    return "insufficient", supporting
 
 
 # ── Dataclasses ───────────────────────────────────────────────────────────────
@@ -88,6 +101,8 @@ class ResolutionAttempt:
     question_text:  str   = ""
     concept:        str   = ""
     evidence_count: int   = 0
+    evidence_refs: List[str] = field(default_factory=list)
+    supporting_evidence_refs: List[str] = field(default_factory=list)
     conclusion:     str   = ""
     confidence:     float = 0.0
     outcome:        str   = ""    # "resolved" | "tentative" | "insufficient" | "unresolvable"
@@ -168,20 +183,13 @@ class ResolutionEngine:
 
         for oq in oqs:
             age_hours = (now - oq.created_at) / 3600
-
-            # Unresolvable check — archive old questions with no evidence
-            if (now - oq.created_at) / 86400 > MAX_AGE_DAYS:
-                if oq.evidence_count < MIN_EVIDENCE_COUNT:
-                    self._archive_unresolvable(oq, ts, slow_cycle)
-                    continue
-
-            # Eligibility: active enough, old enough, has some evidence
-            if (oq.activation >= MIN_ACTIVATION_TO_RESOLVE
-                    and age_hours >= MIN_AGE_TO_RESOLVE_HOURS
-                    and oq.evidence_count >= MIN_EVIDENCE_COUNT):
-                # Score: higher activation + more evidence = better candidate
+            stale = (now - oq.created_at) / 86400 > MAX_AGE_DAYS
+            if age_hours >= MIN_AGE_TO_RESOLVE_HOURS and (
+                oq.activation >= MIN_ACTIVATION_TO_RESOLVE or stale
+            ):
                 score = oq.activation * 0.6 + min(1.0, oq.evidence_count / 3) * 0.4
-                candidates.append((score, oq))
+                last_check = int(getattr(oq, "last_resolution_check_cycle", -1))
+                candidates.append((last_check, score, oq))
 
         if not candidates:
             return
@@ -192,22 +200,35 @@ class ResolutionEngine:
             _policy = getattr(getattr(self._o, 'ai_system', None), '_decision_policy', None)
             if _policy:
                 candidates = [
-                    (base_score + 0.25 * _policy.score(
+                    (last_check, base_score + 0.25 * _policy.score(
                         oq.linked_concept + " " + getattr(oq, 'question', ''),
                         emphasise=["curiosity", "intellectual_depth"]
                     ), oq)
-                    for base_score, oq in candidates
+                    for last_check, base_score, oq in candidates
                 ]
         except Exception:
             pass
 
-        # Take highest-scored candidate
-        candidates.sort(key=lambda x: -x[0])
-        _, best = candidates[0]
+        # Rotate through eligible questions; a missing retrieval result must
+        # not pin every later investigation to the same question.
+        candidates.sort(key=lambda item: (item[0], -item[1]))
+        _, _, best = candidates[0]
+        best.last_resolution_check_cycle = slow_cycle
 
-        # Gather evidence
-        evidence = self._gather_evidence(best.linked_concept)
+        # Gather semantic/source-backed candidates before asking the LLM.
+        evidence = self._gather_evidence(best)
+        for item in evidence:
+            best.add_evidence(item.get("reference", ""))
+        best.evidence_count = len(best.evidence_refs)
+        save_questions = getattr(ts, "_save_persisted", None)
+        if callable(save_questions):
+            save_questions()
         if not evidence:
+            if (now - best.created_at) / 86400 > MAX_AGE_DAYS and not best.evidence_refs:
+                self._archive_unresolvable(best, ts, slow_cycle)
+                if callable(save_questions):
+                    save_questions()
+                self._save()
             return
 
         # Attempt LLM resolution
@@ -226,72 +247,95 @@ class ResolutionEngine:
 
     # ── Evidence gathering ────────────────────────────────────────────────────
 
-    def _gather_evidence(self, concept: str) -> List[str]:
+    def _gather_evidence(self, question: Any) -> List[Dict[str, Any]]:
         """
-        Collect evidence from three sources:
-          1. Semantic memory related concepts
-          2. Recent autonomous reflection outputs
-          3. Recent FAISS memory retrieval
+        Retrieve source-addressable candidates; textual mentions in broadcasts
+        or reflection prose are not treated as evidence.
         """
-        evidence: List[str] = []
+        concept = str(getattr(question, "linked_concept", "") or "").strip()
+        query = str(getattr(question, "text", "") or concept).strip()
+        evidence: List[Dict[str, Any]] = []
+        if not query:
+            return evidence
 
-        # Source 1: Semantic memory
+        # Semantic relations are typed graph records with stable endpoint refs.
         try:
             ai  = getattr(self._o, "ai_system", None)
             sem = getattr(ai, "semantic_memory", None) if ai else None
-            if sem:
+            if sem and concept:
                 relations = sem.get_related(concept, limit=5)
                 for rel in relations:
                     if rel.weight > 0.20:
-                        evidence.append(
-                            f"Semantic: '{rel.source}' relates to '{rel.target}' "
-                            f"(weight={rel.weight:.2f})"
-                        )
+                        ref = (
+                            "semantic_relation:"
+                            f"{rel.source}:{getattr(rel, 'rel_type', 'related')}:{rel.target}"
+                        )[:180]
+                        evidence.append({
+                            "source": "semantic_memory",
+                            "reference": ref,
+                            "content": (
+                                f"'{rel.source}' relates to '{rel.target}' "
+                                f"(weight={rel.weight:.2f})"
+                            ),
+                            "relevance": float(rel.weight),
+                        })
         except Exception:
             pass
 
-        # Source 2: Recent autonomous reflections
-        try:
-            are = getattr(
-                getattr(self._o, "_loop", None),
-                "_autonomous_reflection", None
-            )
-            if are:
-                recent = getattr(are._state, "reflection_log", [])[-8:]
-                for record in recent:
-                    output = record.get("output", "").lower()
-                    if concept.lower() in output:
-                        evidence.append(f"Reflection: {record.get('output','')[:80]}")
-        except Exception:
-            pass
-
-        # Source 3: FAISS memory retrieval
+        # Episodic candidates come from the retrieval backend and retain stable IDs.
         try:
             ai = getattr(self._o, "ai_system", None)
             ms = getattr(ai, "memory_system", None) if ai else None
             if ms:
-                memories = ms.retrieve_memories(concept, limit=4)
-                for m in memories:
-                    content = m.get("content", "")
-                    if content and concept.lower() in content.lower():
-                        evidence.append(f"Memory: {content[:80]}")
+                retrieve = getattr(ms, "retrieve_memories_with_receipt", None)
+                if callable(retrieve):
+                    memories, retrieval_receipt = retrieve(query, limit=4)
+                else:
+                    memories = ms.retrieve_memories(query, limit=4)
+                    retrieval_receipt = {"backend": "legacy_unreported"}
+                backend = str((retrieval_receipt or {}).get("backend") or "unknown")
+                for memory in memories:
+                    content = str(memory.get("text") or memory.get("content") or "").strip()
+                    memory_id = memory.get("id") or memory.get("faiss_id")
+                    if not content or memory_id is None:
+                        continue
+                    try:
+                        relevance = float(memory.get("relevance", 0.0))
+                    except (TypeError, ValueError):
+                        relevance = 0.0
+                    evidence.append({
+                        "source": f"memory:{backend}",
+                        "reference": f"memory:{memory_id}"[:180],
+                        "content": content[:500],
+                        "relevance": relevance,
+                    })
         except Exception:
             pass
 
-        return evidence[:8]   # cap at 8 evidence items
+        unique: Dict[str, Dict[str, Any]] = {}
+        for item in evidence:
+            ref = str(item.get("reference") or "")
+            if ref:
+                unique.setdefault(ref, item)
+        return list(unique.values())[:8]
 
     # ── LLM resolution ────────────────────────────────────────────────────────
 
     def _resolve_with_llm(
         self,
         oq:         Any,
-        evidence:   List[str],
+        evidence:   List[Dict[str, Any]],
         slow_cycle: int,
     ) -> Optional[ResolutionAttempt]:
         """Attempt to synthesise a conclusion from gathered evidence."""
         from core.llm_scheduler import llm_scheduler
 
-        evidence_text = "\n".join(f"  - {e}" for e in evidence)
+        evidence_refs = [str(item.get("reference") or "") for item in evidence]
+        evidence_text = "\n".join(
+            f"  - ref={item.get('reference')} source={item.get('source')} "
+            f"relevance={item.get('relevance')} content={item.get('content')}"
+            for item in evidence
+        )
 
         prompt = (
             f"You are {get_persona_name()}'s resolution process, investigating an open question.\n\n"
@@ -300,8 +344,10 @@ class ResolutionEngine:
             f"Evidence gathered:\n{evidence_text}\n\n"
             f"Task: Based on this evidence, attempt a conclusion.\n"
             f"Be honest about confidence. Do not overclaim.\n"
+            f"Cite only exact references from the evidence list; if none supports the conclusion, cite [].\n"
             f"Respond ONLY with JSON:\n"
             f'{{"conclusion": "...", "confidence": 0.6, '
+            f'"supporting_evidence_refs": ["one exact ref from the evidence list"], '
             f'"reasoning": "brief explanation"}}\n\n'
             f"Confidence guide: 0.7+ = well-supported, 0.4–0.7 = tentative, "
             f"<0.4 = insufficient evidence."
@@ -331,18 +377,19 @@ class ResolutionEngine:
             data  = _json.loads(clean)
             conclusion = data.get("conclusion", "")
             confidence = float(data.get("confidence", 0.0))
-
-            if confidence >= HIGH_CONFIDENCE_THRESHOLD:
-                outcome = "resolved"
-            elif confidence >= MED_CONFIDENCE_THRESHOLD:
-                outcome = "tentative"
-            else:
-                outcome = "insufficient"
+            cited_refs = data.get("supporting_evidence_refs", [])
+            if not isinstance(cited_refs, list):
+                cited_refs = []
+            outcome, supporting_refs = _validated_resolution_outcome(
+                confidence, cited_refs, evidence_refs,
+            )
 
             return ResolutionAttempt(
                 question_text  = oq.text,
                 concept        = oq.linked_concept,
                 evidence_count = len(evidence),
+                evidence_refs = evidence_refs,
+                supporting_evidence_refs = supporting_refs,
                 conclusion     = conclusion[:200],
                 confidence     = round(confidence, 3),
                 outcome        = outcome,

@@ -175,6 +175,30 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertGreater(restored.get_current_values()["care"], before)
             self.assertEqual(restored.get_recent_affect_events(1)[0]["turn_id"], "care-turn-1")
 
+    def test_noop_self_influence_does_not_refresh_affect_decay_clock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            warmth = state.emotions["warmth"]
+            warmth.value = 0.75
+            warmth.last_updated_ts = 1_000.0
+
+            with patch.object(_emotional_state_module.time, "time", return_value=2_000.0):
+                state.receive_self_influence({"warmth": 0.0})
+
+            self.assertEqual(warmth.value, 0.75)
+            self.assertEqual(warmth.last_updated_ts, 1_000.0)
+            self.assertEqual(state.get_recent_affect_events(), [])
+
+            # A nonzero request clipped at the channel ceiling is also a no-op.
+            warmth.value = 1.0
+            warmth.last_updated_ts = 3_000.0
+            with patch.object(_emotional_state_module.time, "time", return_value=4_000.0):
+                state.receive_self_influence({"warmth": 0.5})
+
+            self.assertEqual(warmth.value, 1.0)
+            self.assertEqual(warmth.last_updated_ts, 3_000.0)
+            self.assertEqual(state.get_recent_affect_events(), [])
+
     def test_legacy_high_baselines_migrate_while_preserving_affect_deviation(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "emotion.json"

@@ -378,3 +378,15 @@ Tests locaux du correctif : **118 réussis** sur quatre suites ciblées, compila
 | Scénario | Preuve locale actuelle | Vérification restante |
 |---|---|---|
 | Résoudre une seule source avec une référence de résultat vérifiable | Aucun appelant de production de `GlobalWorkspace.resolve_uncertainty` n’a été trouvé. Le `ResolutionEngine` agit sur `ThoughtStream` et n’a pas d’`uncertainty_id`. Le registre relu contient 1 367 sources ouvertes et aucune résolue. Correction locale : une fermeture sans `resolution_ref` est rejetée avant mutation; test persistance compris dans **33 tests passés**. | Câbler une investigation à l’ID exact choisi et à son reçu de résultat; exiger preuve exploitable, préserver les autres sources, vérifier le rechargement et la relecture live. Ne pas traiter la résolution d’une question `ThoughtStream` comme effet sur le registre. Global **3/10**. |
+
+### Évidence du moteur de résolution `ThoughtStream` — 6 décembre 2026
+
+| Scénario | Preuve locale actuelle | Vérification restante |
+|---|---|---|
+| Une mention est du contexte; un résultat récupéré et cité est un candidat de preuve | `ThoughtStream` ne réduit plus l’incertitude sur simple sous-chaîne. `ResolutionEngine` recueille des candidats via relations sémantiques/retrieval avec références stables; les résolutions non-insuffisantes exigent une référence citée qui figure dans les candidats. Les questions sans résultat sont inspectées au tour suivant via rotation et les questions âgées sans candidat sont sauvegardées comme non résolubles. Les questions legacy dont l’ancien `evidence_count` n’a aucune référence sont réouvertes au chargement. **41 tests** sur les chemins connexes passent. | Vérifier les reçus live et les citations après reload. Le code confirme la présence/citation du candidat, pas l’entailment; confiance toujours non calibrée. Le moteur `ThoughtStream` n’est pas relié aux `uncertainty_id` du registre Global Workspace. Progression globale **3/10**. |
+
+### Fraîcheur des canaux affectifs — 6 décembre 2026
+
+| Scénario | Preuve locale actuelle | Vérification restante |
+|---|---|---|
+| Un canal affectif non modifié ne doit pas recevoir un nouvel horodatage | Le snapshot disque récent donne warmth `0,59` (baseline `0,49`, last update 22:59:31) et satisfaction `0,87` (baseline `0,46`, last update 22:59:42). Un reçu `self_influence` à 22:59:42 montre warmth `0` et satisfaction modifiée. Cause corrigée localement : `_nudge()` ne rafraîchit plus l’horodatage si la valeur ne change pas réellement, y compris à une borne. **52 tests** affectifs passent. | Les canaux n’ont pas `created_at`, et seuls les 20 reçus récents sont conservés; l’origine historique complète reste inconnue. Aucun listener Lumina n’était actif durant la lecture. Après redémarrage, confirmer que seul un delta réel met à jour `last_updated_ts`, et suivre le retour warmth/satisfaction vers leur baseline. |

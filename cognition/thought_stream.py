@@ -144,6 +144,8 @@ class _OpenQuestion:
     created_at:    float = field(default_factory=time.time)
     last_seen:     float = field(default_factory=time.time)
     evidence_count: int   = 0
+    evidence_refs: List[str] = field(default_factory=list)
+    last_resolution_check_cycle: int = -1
     cooldown_until: float = 0.0   # reactivation suppressed until this timestamp
     # 180-second hysteresis after each injection — prevents rumination loops
     _COOLDOWN_SECS: float = field(default=180.0, init=False, repr=False,
@@ -167,10 +169,14 @@ class _OpenQuestion:
         """Gentle per-tick activation decay — questions fade unless reinforced."""
         self.activation = max(0.05, self.activation * 0.985)
 
-    def add_evidence(self) -> None:
-        """Called when a chain resolves something related to this question."""
-        self.evidence_count += 1
-        self.uncertainty = max(0.05, self.uncertainty * 0.70)
+    def add_evidence(self, evidence_ref: str) -> bool:
+        """Record one distinct retrieved evidence reference, without resolving."""
+        evidence_ref = str(evidence_ref or "").strip()[:180]
+        if not evidence_ref or evidence_ref in self.evidence_refs:
+            return False
+        self.evidence_refs.append(evidence_ref)
+        self.evidence_count = len(self.evidence_refs)
+        return True
 
     def is_archivable(self) -> bool:
         """True when the question has effectively been resolved or faded."""
@@ -228,6 +234,11 @@ class ThoughtStream:
         self._topic_last_used: dict = {}   # topic_name -> timestamp
         self._TOPIC_COOLDOWN = 900.0       # 15 min before same topic can generate again
 
+        # v45: Open questions — initialize before loading persisted entries.
+        # _load_persisted() appends restored questions to this collection.
+        self._open_questions: List[_OpenQuestion] = []
+        self._MAX_OPEN_QUESTIONS: int = 12
+
         # Weighted thought generators — adjust weights to tune personality
         self._generators = [
             (self._curiosity_thought,    0.24),
@@ -272,11 +283,6 @@ class ThoughtStream:
         self._last_chain_ts:   float = 0.0
         self._CHAIN_COOLDOWN:  float = 18.0
         self._chain_count:     int   = 0
-
-        # v45: Open questions — unresolved tensions that persist across ticks
-        # and increase future activation probability.
-        self._open_questions: List[_OpenQuestion] = []
-        self._MAX_OPEN_QUESTIONS: int = 12
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -902,8 +908,8 @@ class ThoughtStream:
         revisit_bias, and uncertainty.
 
         Decay: each question's activation decreases by a small factor per tick.
-        Evidence: if the current workspace contains content related to a
-        question's concept, its uncertainty is reduced.
+        Evidence is recorded by ResolutionEngine from retrieved source records;
+        a broadcast merely mentioning a concept is not evidence.
         Archive: questions below threshold are removed.
         """
         import random as _rand
@@ -912,23 +918,9 @@ class ThoughtStream:
             return
 
         ws = getattr(self._o, "workspace", None)
-        workspace_text = ""
-        if ws:
-            try:
-                recent_items = ws.recent(n=6)
-                workspace_text = " ".join(
-                    str(getattr(item, "content", ""))
-                    for item in recent_items
-                ).lower()
-            except Exception:
-                pass
 
         to_archive = []
         for oq in self._open_questions:
-            # Evidence check — workspace contains related content
-            if oq.linked_concept.lower() in workspace_text:
-                oq.add_evidence()
-
             # Decay activation
             oq.decay()
 
@@ -1094,8 +1086,24 @@ class ThoughtStream:
                         created_at     = float(d.get("created_at",   now)),
                         last_seen      = float(d.get("last_seen",    now)),
                         evidence_count = int(d.get("evidence_count",   0)),
+                        evidence_refs = [str(x) for x in d.get("evidence_refs", [])
+                                         if str(x).strip()],
+                        last_resolution_check_cycle = int(
+                            d.get("last_resolution_check_cycle", -1)
+                        ),
                         cooldown_until = float(d.get("cooldown_until", 0.0)),
                     )
+                    # Legacy evidence_count was driven by substring presence in
+                    # broadcasts and had no source identity. It is not proof.
+                    legacy_evidence_count = int(d.get("evidence_count", 0))
+                    if not oq.evidence_refs:
+                        oq.evidence_refs = []
+                        if legacy_evidence_count > 0:
+                            # The old substring path also reduced uncertainty.
+                            # Reopen that state because no attributable evidence
+                            # exists to support the reduction.
+                            oq.uncertainty = 1.0
+                    oq.evidence_count = len(oq.evidence_refs)
                     if oq.text and not oq.is_archivable():
                         self._open_questions.append(oq)
                         restored_oq += 1
@@ -1170,6 +1178,8 @@ class ThoughtStream:
                     "created_at":     oq.created_at,
                     "last_seen":      oq.last_seen,
                     "evidence_count": oq.evidence_count,
+                    "evidence_refs":  oq.evidence_refs,
+                    "last_resolution_check_cycle": oq.last_resolution_check_cycle,
                     "cooldown_until": oq.cooldown_until,
                 })
 

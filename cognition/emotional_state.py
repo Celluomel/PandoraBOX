@@ -1040,7 +1040,13 @@ class EmotionalStateManager:
         deviation = abs(emo.value - 0.5) * 2.0           # 0.0 at centre, 1.0 at extremes
         resistance = max(0.04, 1.0 - (deviation ** 1.4))
         effective  = delta * resistance
-        emo.value  = max(0.0, min(1.0, emo.value + effective))
+        updated_value = max(0.0, min(1.0, emo.value + effective))
+        # A no-op (including a nudge clipped at a channel boundary) must not
+        # refresh the decay clock. Otherwise unrelated zero-valued influences
+        # can keep an old affect deviation alive indefinitely.
+        if updated_value == emo.value:
+            return
+        emo.value = updated_value
         emo.last_updated_ts = time.time()
 
     def receive_self_influence(
