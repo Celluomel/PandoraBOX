@@ -2641,7 +2641,7 @@ def test_historical_affect_receipt_sanitizer_rejects_unbounded_or_nonopaque_refs
     assert "private source text" not in repr(receipt)
 
 
-def test_historical_affect_source_receipt_sanitizer_keeps_only_causal_provenance_fields():
+def test_historical_affect_source_receipt_sanitizer_keeps_snapshot_and_causal_provenance():
     receipt = audit_safe_turn_summary({
         "type": "historical_affect_source_evidence_receipt",
         "status": "linked_source_record",
@@ -2650,6 +2650,18 @@ def test_historical_affect_source_receipt_sanitizer_keeps_only_causal_provenance
         "context_fingerprint": "b" * 64,
         "cause_recording_status": "mixed_recorded_attribution",
         "event_count": 2,
+        "modeled_affect_snapshot": {
+            "source": "EmotionalStateManager.affective_profile",
+            "channel_values": {
+                "relational_curiosity": 0.73125,
+                "warmth": 0.81,
+                "invalid private label!": 0.99,
+                "out_of_range": 1.5,
+            },
+            "instant_affect": {"valence": 0.42, "arousal": 0.69},
+            "slow_mood": {"valence": -0.2, "arousal": 0.3},
+            "private_note": "drop this",
+        },
         "events": [{
             "event_type": "affect_regulation",
             "cause_attribution": "no_cause_recorded",
@@ -2657,7 +2669,7 @@ def test_historical_affect_source_receipt_sanitizer_keeps_only_causal_provenance
             "current_turn_causal_link": "not_established",
             "private_cause_context": "drop this",
         }, {
-            "event_type": "affect_regulation",
+            "event_type": "drive_satisfied",
             "cause_attribution": "internal_drive_tag_only",
             "recorded_drive_tag": "coherence",
             "private_cause_context": "drop this too",
@@ -2665,10 +2677,22 @@ def test_historical_affect_source_receipt_sanitizer_keeps_only_causal_provenance
     })
     assert receipt["status"] == "linked_source_record"
     assert receipt["cause_recording_status"] == "mixed_recorded_attribution"
+    snapshot = receipt["modeled_affect_snapshot"]
+    assert snapshot["source"] == "EmotionalStateManager.affective_profile"
+    assert snapshot["channel_values"] == {
+        "relational_curiosity": 0.7312,
+        "warmth": 0.81,
+    }
+    assert snapshot["instant_affect"] == {"valence": 0.42, "arousal": 0.69}
+    assert snapshot["slow_mood"] == {"valence": -0.2, "arousal": 0.3}
+    assert "private_note" not in repr(snapshot)
     assert receipt["events"][0]["cause_attribution"] == "no_cause_recorded"
+    assert receipt["events"][1]["event_type"] == "drive_satisfied"
     assert receipt["events"][1]["cause_attribution"] == "internal_drive_tag_only"
     assert receipt["events"][1]["recorded_drive_tag"] == "coherence"
     assert "private_cause_context" not in repr(receipt)
+    _, stage_summary = _turn_output_evidence(receipt)
+    assert stage_summary["modeled_affect_snapshot"] == snapshot
 
 
 def test_current_cognitive_focus_routing_fields_are_preserved_without_text():

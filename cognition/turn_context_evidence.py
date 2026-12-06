@@ -508,6 +508,40 @@ def audit_safe_turn_summary(
             digest = str(value.get(key) or "")
             if re.fullmatch(r"[a-f0-9]{64}", digest):
                 receipt[key] = digest
+        raw_snapshot = value.get("modeled_affect_snapshot")
+        if isinstance(raw_snapshot, Mapping):
+            snapshot: dict[str, Any] = {}
+            source = str(raw_snapshot.get("source") or "")
+            if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", source):
+                snapshot["source"] = source
+            raw_channels = raw_snapshot.get("channel_values")
+            channels: dict[str, float] = {}
+            if isinstance(raw_channels, Mapping):
+                for raw_name, raw_number in list(raw_channels.items())[:32]:
+                    name = str(raw_name or "").casefold()
+                    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,47}", name):
+                        continue
+                    try:
+                        number = float(raw_number)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if math.isfinite(number) and 0.0 <= number <= 1.0:
+                        channels[name] = round(number, 4)
+            snapshot["channel_values"] = dict(sorted(channels.items()))
+            for axis_name in ("instant_affect", "slow_mood"):
+                raw_axes = raw_snapshot.get(axis_name)
+                axes: dict[str, float] = {}
+                if isinstance(raw_axes, Mapping):
+                    for axis in ("valence", "arousal"):
+                        try:
+                            number = float(raw_axes.get(axis))
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        lower = -1.0 if axis == "valence" else 0.0
+                        if math.isfinite(number) and lower <= number <= 1.0:
+                            axes[axis] = round(number, 4)
+                snapshot[axis_name] = axes
+            receipt["modeled_affect_snapshot"] = snapshot
         safe_events = []
         raw_events = value.get("events")
         if isinstance(raw_events, list):
@@ -516,7 +550,7 @@ def audit_safe_turn_summary(
                     continue
                 safe_event: dict[str, Any] = {}
                 for key, allowed in (
-                    ("event_type", {"affect_regulation", "affect_appraisal", "affect_update"}),
+                    ("event_type", {"affect_regulation", "affect_appraisal", "affect_update", "drive_satisfied"}),
                     ("effect_relation", {"recorded_channel_delta_applied", "recorded_channel_update", "unknown"}),
                     ("cause_attribution", {"no_cause_recorded", "internal_drive_tag_only", "cause_recorded", "unknown"}),
                     ("current_turn_link", {"no_turn_id_recorded", "linked_to_current_turn", "not_established", "unknown"}),

@@ -70,6 +70,39 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             base_url='http://localhost',
         )
 
+    def test_compact_turn_audit_keeps_historical_affect_snapshot(self):
+        compact = api._compact_turn_audit_record({
+            'turn_id': 'followup-turn-2',
+            'scope': 'human',
+            'status': 'completed',
+            'stages': {
+                'historical_affect_source_evidence': {
+                    'status': 'completed',
+                    'output_summary': {
+                        'type': 'historical_affect_source_evidence_receipt',
+                        'quality': 'present',
+                        'status': 'linked_source_record',
+                        'source_turn_id': 'source-turn-1',
+                        'cause_recording_status': 'no_event_records',
+                        'event_count': 0,
+                        'modeled_affect_snapshot': {
+                            'source': 'EmotionalStateManager.affective_profile',
+                            'channel_values': {'relational_curiosity': 0.75},
+                            'instant_affect': {'valence': 0.55, 'arousal': 0.69},
+                            'slow_mood': {},
+                        },
+                        'private_note': 'must not escape',
+                    },
+                },
+            },
+        })
+        receipt = compact['stages']['historical_affect_source_evidence']['output_summary']
+        assert receipt['modeled_affect_snapshot']['channel_values'] == {
+            'relational_curiosity': 0.75,
+        }
+        assert receipt['source_turn_id'] == 'source-turn-1'
+        assert 'private_note' not in repr(receipt)
+
     async def test_audit_shutdown_is_local_token_gated_and_uses_nicegui_lifespan(self):
         server = SimpleNamespace(should_exit=False)
         fake_nicegui_server = SimpleNamespace(

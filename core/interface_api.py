@@ -335,12 +335,28 @@ def _compact_turn_audit_record(raw: Any) -> dict[str, Any]:
     for name, value in (raw.get('stages') or {}).items():
         if not isinstance(value, dict):
             continue
-        stages[str(name)[:100]] = {
+        compact_stage = {
             key: value[key] for key in (
                 'status', 'at', 'error_type', 'error_symbol', 'diagnostic_ref', 'output_fingerprint',
                 'output_summary', 'output_quality', 'consumes',
             ) if key in value
         }
+        summary = compact_stage.get('output_summary')
+        if (
+            isinstance(summary, dict)
+            and summary.get('type') == 'historical_affect_source_evidence_receipt'
+        ):
+            # Keep the public trace boundary aligned with the producer's
+            # typed receipt sanitizer, even if an older/injected trace carries
+            # an unsanitized historical summary.
+            from cognition.turn_context_evidence import audit_safe_turn_summary
+
+            safe_summary = audit_safe_turn_summary(summary)
+            compact_stage['output_summary'] = safe_summary or {
+                'type': 'historical_affect_source_evidence_receipt',
+                'quality': 'unavailable',
+            }
+        stages[str(name)[:100]] = compact_stage
     context_sources: dict[str, Any] = {}
     source_fields = {
         'status', 'at', 'active', 'frame_age_seconds', 'face_age_seconds',
