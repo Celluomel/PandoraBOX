@@ -9469,7 +9469,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         asyncio.run_coroutine_threadsafe(token_q.put(token), loop)
             except Exception as e:
                 self._record_turn_stage(
-                    "primary_generation", "failed", str(e), turn_id=_audit_turn_id,
+                    "primary_generation", "failed", str(e),
+                    error_type=type(e).__name__,
+                    diagnostic_ref="persona_bridge._stream.llm_stream_fn",
+                    turn_id=_audit_turn_id,
                 )
                 logger.error(f"LLM stream error: {e}")
                 asyncio.run_coroutine_threadsafe(

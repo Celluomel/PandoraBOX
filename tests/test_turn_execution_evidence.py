@@ -2562,6 +2562,35 @@ def test_turn_trace_exposes_safe_stream_failure_type_but_redacts_exception_text(
     assert secret_detail not in repr(trace)
 
 
+def test_primary_generation_failure_records_safe_exception_type_and_location():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    failure_call = next(
+        call for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "_record_turn_stage"
+        and call.args
+        and isinstance(call.args[0], ast.Constant)
+        and call.args[0].value == "primary_generation"
+        and len(call.args) > 1
+        and isinstance(call.args[1], ast.Constant)
+        and call.args[1].value == "failed"
+        and any(keyword.arg == "diagnostic_ref" for keyword in call.keywords)
+        and any(keyword.arg == "error_type" for keyword in call.keywords)
+    )
+    error_type = next(keyword.value for keyword in failure_call.keywords if keyword.arg == "error_type")
+    diagnostic_ref = next(
+        keyword.value for keyword in failure_call.keywords if keyword.arg == "diagnostic_ref"
+    )
+    assert isinstance(error_type, ast.Attribute) and error_type.attr == "__name__"
+    assert isinstance(error_type.value, ast.Call)
+    assert isinstance(error_type.value.func, ast.Name)
+    assert error_type.value.func.id == "type"
+    assert isinstance(diagnostic_ref, ast.Constant)
+    assert diagnostic_ref.value == "persona_bridge._stream.llm_stream_fn"
+
+
 def test_exact_turn_trace_is_retrievable_without_prompt_or_user_content():
     bridge = _bridge()
     bridge._last_turn_trace = {
