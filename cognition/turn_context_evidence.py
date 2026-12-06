@@ -449,6 +449,7 @@ def audit_safe_turn_summary(
             "query_scope_contract_retained",
             "prior_exchange_retained",
             "prior_exchange_available",
+            "prior_source_record_retained",
             "current_affect_values_withheld",
             "protected_tail_preserved",
         ):
@@ -464,6 +465,75 @@ def audit_safe_turn_summary(
         chars = value.get("prior_exchange_chars")
         if isinstance(chars, int) and not isinstance(chars, bool):
             receipt["prior_exchange_chars"] = max(0, min(chars, 2400))
+        source_turn_id = str(value.get("prior_source_turn_id") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", source_turn_id):
+            receipt["prior_source_turn_id"] = source_turn_id
+        cause_status = str(value.get("prior_source_cause_recording_status") or "")
+        if cause_status in {
+            "unavailable", "no_event_records", "events_without_recorded_cause",
+            "mixed_or_incomplete_cause_records",
+        }:
+            receipt["prior_source_cause_recording_status"] = cause_status
+        event_count = value.get("prior_source_event_count")
+        if isinstance(event_count, int) and not isinstance(event_count, bool):
+            receipt["prior_source_event_count"] = max(0, min(event_count, 8))
+        return receipt
+
+    if value.get("type") == "historical_affect_source_evidence_receipt":
+        status = str(value.get("status") or "")
+        if status not in {"linked_source_record", "source_unavailable"}:
+            status = "source_unavailable"
+        cause_status = str(value.get("cause_recording_status") or "")
+        if cause_status not in {
+            "unavailable", "no_event_records", "events_without_recorded_cause",
+            "mixed_or_incomplete_cause_records",
+        }:
+            cause_status = "unavailable"
+        receipt = {
+            "type": "historical_affect_source_evidence_receipt",
+            "quality": "present",
+            "status": status,
+            "cause_recording_status": cause_status,
+        }
+        try:
+            receipt["event_count"] = max(0, min(8, int(value.get("event_count", 0))))
+        except (TypeError, ValueError, OverflowError):
+            receipt["event_count"] = 0
+        source_turn_id = str(value.get("source_turn_id") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", source_turn_id):
+            receipt["source_turn_id"] = source_turn_id
+        for key in ("source_response_fingerprint", "context_fingerprint"):
+            digest = str(value.get(key) or "")
+            if re.fullmatch(r"[a-f0-9]{64}", digest):
+                receipt[key] = digest
+        safe_events = []
+        raw_events = value.get("events")
+        if isinstance(raw_events, list):
+            for event in raw_events[:8]:
+                if not isinstance(event, Mapping):
+                    continue
+                safe_event: dict[str, Any] = {}
+                for key, allowed in (
+                    ("event_type", {"affect_regulation", "affect_appraisal", "affect_update"}),
+                    ("effect_relation", {"recorded_channel_delta_applied", "recorded_channel_update", "unknown"}),
+                    ("cause_attribution", {"no_cause_recorded", "cause_recorded", "unknown"}),
+                    ("current_turn_link", {"no_turn_id_recorded", "linked_to_current_turn", "not_established", "unknown"}),
+                    ("current_turn_causal_link", {"not_established", "established", "unknown"}),
+                ):
+                    item = str(event.get(key) or "")
+                    if item in allowed:
+                        safe_event[key] = item
+                source = str(event.get("source") or "")
+                if re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", source):
+                    safe_event["source"] = source
+                if isinstance(event.get("external_cause_recorded"), bool):
+                    safe_event["external_cause_recorded"] = event["external_cause_recorded"]
+                age = event.get("age_seconds")
+                if isinstance(age, (int, float)) and math.isfinite(float(age)):
+                    safe_event["age_seconds"] = round(max(0.0, min(86400.0, float(age))), 2)
+                if safe_event:
+                    safe_events.append(safe_event)
+        receipt["events"] = safe_events
         return receipt
 
     if value.get("type") == "goal_persistence_intent_receipt":

@@ -1277,6 +1277,114 @@ def _historical_affect_exchange_prompt(
     }
 
 
+def _historical_affect_source_evidence(
+    prior_exchange: Any,
+    prior_trace: Any,
+) -> tuple[dict[str, Any], str]:
+    """Project only causal-provenance fields from the linked prior affect turn."""
+    empty = {
+        "status": "source_unavailable",
+        "source_turn_id": None,
+        "source_response_fingerprint": None,
+        "context_fingerprint": None,
+        "event_count": 0,
+        "cause_recording_status": "unavailable",
+        "events": [],
+    }
+    if (
+        not isinstance(prior_exchange, dict)
+        or not prior_exchange.get("trace_linked")
+        or not isinstance(prior_trace, dict)
+        or prior_trace.get("scope") != "human"
+        or prior_trace.get("status") != "completed"
+        or str(prior_trace.get("turn_id") or "")
+        != str(prior_exchange.get("turn_id") or "")
+    ):
+        return empty, ""
+    stages = prior_trace.get("stages")
+    if not isinstance(stages, dict):
+        return empty, ""
+    context_stage = stages.get("affect_self_report_context")
+    if not isinstance(context_stage, dict):
+        return empty, ""
+    context_receipt = context_stage.get("output_summary")
+    if (
+        context_stage.get("status") != "injected"
+        or not isinstance(context_receipt, dict)
+        or context_receipt.get("type") != "affect_self_report_context_receipt"
+    ):
+        return empty, ""
+    raw_events = context_receipt.get("recorded_events")
+    events: list[dict[str, Any]] = []
+    if isinstance(raw_events, list):
+        for raw in raw_events[:8]:
+            if not isinstance(raw, dict):
+                continue
+            event: dict[str, Any] = {}
+            for key, allowed in (
+                ("event_type", {"affect_regulation", "affect_appraisal", "affect_update"}),
+                ("effect_relation", {"recorded_channel_delta_applied", "recorded_channel_update", "unknown"}),
+                ("cause_attribution", {"no_cause_recorded", "cause_recorded", "unknown"}),
+                ("current_turn_link", {"no_turn_id_recorded", "linked_to_current_turn", "not_established", "unknown"}),
+                ("current_turn_causal_link", {"not_established", "established", "unknown"}),
+            ):
+                value = str(raw.get(key) or "")
+                if value in allowed:
+                    event[key] = value
+            source = str(raw.get("source") or "")
+            if re.fullmatch(r"[A-Za-z0-9_.:-]{1,80}", source):
+                event["source"] = source
+            age = raw.get("age_seconds")
+            try:
+                age_value = float(age)
+            except (TypeError, ValueError, OverflowError):
+                age_value = float("nan")
+            if math.isfinite(age_value):
+                event["age_seconds"] = round(max(0.0, min(86400.0, age_value)), 2)
+            external = raw.get("external_cause_recorded")
+            if isinstance(external, bool):
+                event["external_cause_recorded"] = external
+            if event:
+                events.append(event)
+    if not events:
+        cause_status = "no_event_records"
+    elif all(
+        item.get("cause_attribution") == "no_cause_recorded"
+        and item.get("external_cause_recorded") is False
+        for item in events
+    ):
+        cause_status = "events_without_recorded_cause"
+    else:
+        cause_status = "mixed_or_incomplete_cause_records"
+    response_fingerprint = str(prior_exchange.get("fingerprint") or "")
+    context_fingerprint = str(context_stage.get("output_fingerprint") or "")
+    if not re.fullmatch(r"[a-f0-9]{64}", response_fingerprint):
+        response_fingerprint = ""
+    if not re.fullmatch(r"[a-f0-9]{64}", context_fingerprint):
+        context_fingerprint = ""
+    projected = {
+        "status": "linked_source_record",
+        "source_turn_id": str(prior_trace.get("turn_id") or "")[:96],
+        "source_response_fingerprint": response_fingerprint or None,
+        "context_fingerprint": context_fingerprint or None,
+        "event_count": len(events),
+        "cause_recording_status": cause_status,
+        "events": events,
+    }
+    block = (
+        "━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n"
+        "The following structured provenance was recorded in the exact source turn "
+        "that produced the preceding assistant answer. Treat these fields as the "
+        "source record; the quoted assistant answer only identifies the claim. "
+        "Report the recorded cause-attribution status precisely. `no_cause_recorded`, "
+        "`not_established`, or an absent event means the record lacks that attribution; "
+        "it does not establish that the affect state had no cause. Do not invent "
+        "alternative causes, explanations, or a baseline.\n"
+        f"{json.dumps(projected, ensure_ascii=False, sort_keys=True)}"
+    )
+    return projected, block
+
+
 def _body_current_observation_answer_contract(evidence: str) -> str:
     """Build the single protected evidence block for a current Body report."""
     from cognition.body_sensor_scope import (
@@ -8946,6 +9054,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _historical_affect_query_scope_contract_text = ""
                 _historical_affect_source_note = ""
                 _historical_affect_exchange_block = ""
+                _historical_affect_source_block = ""
+                _historical_affect_source_receipt: dict[str, Any] = {
+                    "status": "source_unavailable",
+                    "source_turn_id": None,
+                    "source_response_fingerprint": None,
+                    "context_fingerprint": None,
+                    "event_count": 0,
+                    "cause_recording_status": "unavailable",
+                    "events": [],
+                }
                 _historical_affect_exchange_receipt = {
                     "prior_exchange_available": False,
                     "prior_exchange_user_source_ref": None,
@@ -8965,10 +9083,45 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ) = _historical_affect_exchange_prompt(
                         _response_revision_exchange
                     )
+                    _prior_affect_exchange_trace = _prior_assistant_trace_evidence(
+                        None,
+                        self.get_last_turn_trace(),
+                        record_history=False,
+                        conversation_history=_history_for_anchor,
+                    )
+                    _prior_affect_trace = self.get_turn_trace(
+                        str((_prior_affect_exchange_trace or {}).get("turn_id") or "")
+                    ) if (
+                        isinstance(_prior_affect_exchange_trace, dict)
+                        and _prior_affect_exchange_trace.get("trace_linked")
+                    ) else None
+                    (
+                        _historical_affect_source_receipt,
+                        _historical_affect_source_block,
+                    ) = _historical_affect_source_evidence(
+                        _prior_affect_exchange_trace,
+                        _prior_affect_trace,
+                    )
+                    self._record_turn_stage(
+                        "historical_affect_source_evidence",
+                        str(_historical_affect_source_receipt.get("status") or "source_unavailable"),
+                        "Links the previous assistant claim to its completed human-turn affect receipt; only cause-attribution fields are projected.",
+                        output={
+                            "type": "historical_affect_source_evidence_receipt",
+                            **_historical_affect_source_receipt,
+                        },
+                        consumes=("conversation_history", "turn_evidence_routing"),
+                        turn_id=_audit_turn_id,
+                    )
                     if _historical_affect_exchange_block:
                         system_prompt += "\n\n" + _historical_affect_exchange_block
                         _protected_prompt_sections.append(
                             _historical_affect_exchange_block
+                        )
+                    if _historical_affect_source_block:
+                        system_prompt += "\n\n" + _historical_affect_source_block
+                        _protected_prompt_sections.append(
+                            _historical_affect_source_block
                         )
                 if (
                     _prior_affect_review_advisory
@@ -9148,6 +9301,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         and _historical_affect_exchange_block in system_prompt
                         and _prompt_budget_receipt.get("protected_tail_preserved") is True
                     )
+                    _historical_affect_source_retained = bool(
+                        _historical_affect_source_block
+                        and _historical_affect_source_block in system_prompt
+                        and _prompt_budget_receipt.get("protected_tail_preserved") is True
+                    )
                     _historical_affect_delivery_status = (
                         "retained" if (
                             (
@@ -9157,6 +9315,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                         "prior_exchange_available"
                                     )
                                     or _historical_affect_exchange_retained
+                                )
+                                and (
+                                    _historical_affect_source_receipt.get("status")
+                                    != "linked_source_record"
+                                    or _historical_affect_source_retained
                                 )
                                 or (
                                     _historical_affect_note_retained
@@ -9177,6 +9340,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "correction_contract_retained": _historical_affect_contract_retained,
                             "query_scope_contract_retained": _historical_affect_query_scope_retained,
                             "prior_exchange_retained": _historical_affect_exchange_retained,
+                            "prior_source_record_retained": _historical_affect_source_retained,
+                            "prior_source_turn_id": _historical_affect_source_receipt.get(
+                                "source_turn_id"
+                            ),
+                            "prior_source_cause_recording_status": _historical_affect_source_receipt.get(
+                                "cause_recording_status"
+                            ),
+                            "prior_source_event_count": _historical_affect_source_receipt.get(
+                                "event_count"
+                            ),
                             "current_affect_values_withheld": _historical_affect_values_withheld,
                             "protected_tail_preserved": bool(
                                 _prompt_budget_receipt.get("protected_tail_preserved")

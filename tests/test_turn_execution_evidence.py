@@ -15,6 +15,7 @@ from cognition.persona_bridge import (
     _historical_affect_followup_contract,
     _historical_affect_query_scope_contract,
     _historical_affect_exchange_prompt,
+    _historical_affect_source_evidence,
     _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
@@ -1448,6 +1449,59 @@ def test_historical_affect_exchange_prompt_reports_missing_source_without_invent
     assert receipt["prior_exchange_user_source_ref"] is None
 
 
+def test_historical_affect_source_evidence_projects_linked_cause_receipts_only():
+    exchange = {
+        "trace_linked": True,
+        "turn_id": "source-turn-7",
+        "fingerprint": "a" * 64,
+    }
+    trace = {
+        "turn_id": "source-turn-7",
+        "scope": "human",
+        "status": "completed",
+        "stages": {
+            "affect_self_report_context": {
+                "status": "injected",
+                "output_fingerprint": "b" * 64,
+                "output_summary": {
+                    "type": "affect_self_report_context_receipt",
+                    "context_mode": "typed_evidence_snapshot",
+                    "recorded_events": [{
+                        "event_type": "affect_regulation",
+                        "source": "emotional_state_regulator",
+                        "age_seconds": 12.3,
+                        "cause_attribution": "no_cause_recorded",
+                        "external_cause_recorded": False,
+                        "current_turn_link": "no_turn_id_recorded",
+                        "current_turn_causal_link": "not_established",
+                        "cause_context": {"private": "must not escape"},
+                    }],
+                },
+            }
+        },
+    }
+    receipt, block = _historical_affect_source_evidence(exchange, trace)
+    assert receipt["status"] == "linked_source_record"
+    assert receipt["source_turn_id"] == "source-turn-7"
+    assert receipt["cause_recording_status"] == "events_without_recorded_cause"
+    assert receipt["events"][0]["current_turn_causal_link"] == "not_established"
+    assert "does not establish that the affect state had no cause" in block
+    assert "alternative causes" in block
+    assert "must not escape" not in block
+
+
+def test_historical_affect_source_evidence_refuses_unlinked_or_wrong_scope_receipts():
+    linked = {
+        "trace_linked": True,
+        "turn_id": "source-turn-7",
+        "fingerprint": "a" * 64,
+    }
+    trace = {"turn_id": "source-turn-7", "scope": "peer", "status": "completed", "stages": {}}
+    receipt, block = _historical_affect_source_evidence(linked, trace)
+    assert receipt["status"] == "source_unavailable"
+    assert block == ""
+
+
 def test_current_affect_values_are_omitted_from_always_on_prompt_during_historical_followup():
     state, channels = _affect_state_prompt_values(
         "calm with current relief",
@@ -2466,6 +2520,10 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
         "prior_exchange_user_source_ref": "a" * 20,
         "prior_exchange_assistant_source_ref": "b" * 20,
         "prior_exchange_chars": 100,
+        "prior_source_record_retained": True,
+        "prior_source_turn_id": "source-turn-7",
+        "prior_source_cause_recording_status": "events_without_recorded_cause",
+        "prior_source_event_count": 3,
         "current_affect_values_withheld": True,
         "protected_tail_preserved": True,
         "private_prompt": "must not be copied",
@@ -2478,6 +2536,10 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
     assert historical["prior_exchange_available"] is True
     assert historical["prior_exchange_user_source_ref"] == "a" * 20
     assert historical["prior_exchange_chars"] == 100
+    assert historical["prior_source_record_retained"] is True
+    assert historical["prior_source_turn_id"] == "source-turn-7"
+    assert historical["prior_source_cause_recording_status"] == "events_without_recorded_cause"
+    assert historical["prior_source_event_count"] == 3
     assert historical["current_affect_values_withheld"] is True
     assert historical["protected_tail_preserved"] is True
     assert "private_prompt" not in repr(historical)
@@ -2536,6 +2598,29 @@ def test_historical_affect_receipt_sanitizer_rejects_unbounded_or_nonopaque_refs
     assert "prior_exchange_assistant_source_ref" not in receipt
     assert receipt["prior_exchange_chars"] == 2400
     assert "private source text" not in repr(receipt)
+
+
+def test_historical_affect_source_receipt_sanitizer_keeps_only_causal_provenance_fields():
+    receipt = audit_safe_turn_summary({
+        "type": "historical_affect_source_evidence_receipt",
+        "status": "linked_source_record",
+        "source_turn_id": "source-turn-7",
+        "source_response_fingerprint": "a" * 64,
+        "context_fingerprint": "b" * 64,
+        "cause_recording_status": "events_without_recorded_cause",
+        "event_count": 1,
+        "events": [{
+            "event_type": "affect_regulation",
+            "cause_attribution": "no_cause_recorded",
+            "external_cause_recorded": False,
+            "current_turn_causal_link": "not_established",
+            "private_cause_context": "drop this",
+        }],
+    })
+    assert receipt["status"] == "linked_source_record"
+    assert receipt["cause_recording_status"] == "events_without_recorded_cause"
+    assert receipt["events"][0]["cause_attribution"] == "no_cause_recorded"
+    assert "private_cause_context" not in repr(receipt)
 
 
 def test_current_cognitive_focus_routing_fields_are_preserved_without_text():
