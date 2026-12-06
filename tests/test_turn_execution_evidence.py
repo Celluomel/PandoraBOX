@@ -12,6 +12,7 @@ from cognition.persona_bridge import (
     PersonaBridge,
     _affect_state_prompt_values,
     _historical_affect_followup_contract,
+    _historical_affect_query_scope_contract,
     _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
@@ -1355,6 +1356,15 @@ def test_compact_affect_snapshot_is_suppressed_for_historical_review_followup_on
         )
         for keyword in scope_call.keywords
     )
+    assert any(
+        keyword.arg == "historical_affect_followup"
+        and any(
+            isinstance(node, ast.Name)
+            and node.id == "historical_affect_followup_query"
+            for node in ast.walk(keyword.value)
+        )
+        for keyword in scope_call.keywords
+    )
 
 
 def test_live_affect_checkin_context_respects_historical_evidence_scope():
@@ -1368,6 +1378,12 @@ def test_live_affect_checkin_context_respects_historical_evidence_scope():
         prior_affect_review_advisory=True,
         current_affect_route_selected=False,
     )
+    assert not _should_include_live_affect_checkin_snapshot(
+        peer_dialogue=False,
+        prior_affect_review_advisory=False,
+        current_affect_route_selected=False,
+        historical_affect_followup=True,
+    )
     assert _should_include_live_affect_checkin_snapshot(
         peer_dialogue=False,
         prior_affect_review_advisory=True,
@@ -1378,6 +1394,14 @@ def test_live_affect_checkin_context_respects_historical_evidence_scope():
         prior_affect_review_advisory=False,
         current_affect_route_selected=True,
     )
+
+
+def test_historical_affect_scope_contract_separates_prior_claims_from_current_state():
+    contract = _historical_affect_query_scope_contract()
+    assert "actual prior conversation" in contract
+    assert "A previous assistant statement is a claim, not proof" in contract
+    assert "Current affect values cannot establish what was true earlier" in contract
+    assert "do not infer a cause" in contract
 
 
 def test_current_affect_values_are_omitted_from_always_on_prompt_during_historical_followup():
@@ -2355,6 +2379,7 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
         "type": "affect_checkin_prompt_delivery_receipt",
         "always_on_affect_state_included": False,
         "scope_suppressed_by_prior_review": True,
+        "scope_suppressed_by_historical_query": True,
         "compact_snapshot_retained": False,
         "structured_snapshot_retained": False,
         "route_selected": False,
@@ -2362,6 +2387,7 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
     })
     assert current["always_on_affect_state_included"] is False
     assert current["scope_suppressed_by_prior_review"] is True
+    assert current["scope_suppressed_by_historical_query"] is True
     assert current["compact_snapshot_retained"] is False
     assert current["structured_snapshot_retained"] is False
     assert current["route_selected"] is False
@@ -2372,6 +2398,7 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
         "status": "retained",
         "source_note_retained": True,
         "correction_contract_retained": True,
+        "query_scope_contract_retained": True,
         "current_affect_values_withheld": True,
         "protected_tail_preserved": True,
         "private_prompt": "must not be copied",
@@ -2379,6 +2406,7 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
     assert historical["status"] == "retained"
     assert historical["source_note_retained"] is True
     assert historical["correction_contract_retained"] is True
+    assert historical["query_scope_contract_retained"] is True
     assert historical["current_affect_values_withheld"] is True
     assert historical["protected_tail_preserved"] is True
     assert "private_prompt" not in repr(historical)
@@ -2552,6 +2580,12 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
         "runtime_execution_query": False,
         "explicit_memory_recall": False,
         "affect_self_evidence_query": True,
+        "affect_historical_followup_query": True,
+        "affect_historical_followup_status": "historical_affect_followup_intent",
+        "affect_historical_followup_positive_similarity": 0.81,
+        "affect_historical_followup_negative_similarity": 0.63,
+        "affect_historical_followup_margin": 0.18,
+        "affect_historical_followup_reason": "cross_lingual_semantic_prototype_margin",
         "affect_self_evidence_status": "affect_self_evidence_intent",
         "affect_self_evidence_positive_similarity": 0.8753,
         "affect_self_evidence_negative_similarity": 0.6956,
@@ -2561,6 +2595,10 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
     })
 
     assert receipt["affect_self_evidence_query"] is True
+    assert receipt["affect_historical_followup_query"] is True
+    assert receipt["affect_historical_followup_status"] == "historical_affect_followup_intent"
+    assert receipt["affect_historical_followup_positive_similarity"] == 0.81
+    assert receipt["affect_historical_followup_reason"] == "cross_lingual_semantic_prototype_margin"
     assert receipt["affect_self_evidence_status"] == "affect_self_evidence_intent"
     assert receipt["affect_self_evidence_positive_similarity"] == 0.8753
     assert receipt["affect_self_evidence_negative_similarity"] == 0.6956
@@ -3336,6 +3374,7 @@ def test_affect_integration_route_crosses_prompt_worker_boundary():
     assert "affect_self_integration_query" in builder_params
     assert "affect_self_evidence_query" in builder_params
     assert "affect_self_report_query" in builder_params
+    assert "historical_affect_followup_query" in builder_params
     assert "audit_turn_id" in builder_params
     assert not any(
         isinstance(node, ast.Name) and node.id == "_audit_turn_id"
@@ -3406,6 +3445,12 @@ def test_affect_integration_route_crosses_prompt_worker_boundary():
     )
     assert isinstance(affect_evidence_arg, ast.Name)
     assert affect_evidence_arg.id == "_affect_self_evidence_query"
+    historical_affect_arg = next(
+        keyword.value for keyword in builder_call.keywords
+        if keyword.arg == "historical_affect_followup_query"
+    )
+    assert isinstance(historical_affect_arg, ast.Name)
+    assert historical_affect_arg.id == "_affect_historical_followup_query"
     assert isinstance(builder_call.args[8], ast.Name)
     assert builder_call.args[8].id == "debug_introspection"
 

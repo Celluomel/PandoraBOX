@@ -1155,6 +1155,7 @@ def _should_include_live_affect_checkin_snapshot(
     peer_dialogue: bool,
     prior_affect_review_advisory: bool,
     current_affect_route_selected: bool,
+    historical_affect_followup: bool = False,
 ) -> bool:
     """Keep present-state affect out of a source-scoped historical follow-up.
 
@@ -1165,6 +1166,7 @@ def _should_include_live_affect_checkin_snapshot(
     """
     return bool(
         not peer_dialogue
+        and not historical_affect_followup
         and (not prior_affect_review_advisory or current_affect_route_selected)
     )
 
@@ -1199,6 +1201,19 @@ def _historical_affect_followup_contract() -> str:
         "was recorded and correct any earlier causal explanation. Do not invent a cause from "
         "conversation themes, goals, successful integration, or current affect. Current affect "
         "values are withheld for this historical follow-up. Acknowledge uncertainty directly."
+    )
+
+
+def _historical_affect_query_scope_contract() -> str:
+    """Keep a history question from being answered with the present affect state."""
+    return (
+        "HISTORICAL AFFECT QUERY SCOPE\n"
+        "The user is asking about an earlier affect-related statement or exchange. "
+        "Use the actual prior conversation and any source receipts available in this prompt. "
+        "A previous assistant statement is a claim, not proof that the claimed feeling or cause "
+        "was recorded. Current affect values cannot establish what was true earlier. If no "
+        "source record supports the earlier claim, say that it cannot be verified; do not infer "
+        "a cause from the current state or from the topic of the conversation."
     )
 
 
@@ -5408,6 +5423,7 @@ class PersonaBridge:
         }
         _affect_self_integration_query = False
         _affect_self_evidence_query = False
+        _affect_historical_followup_query = False
         _social_affect_status_query = False
         _api_route_query = False
         _architecture_context_query = False
@@ -5450,6 +5466,13 @@ class PersonaBridge:
                 _prompt_source_provenance_intent.get("affect_self_integration_route") is True
                 and not peer_name
             )
+            _affect_historical_followup_query = bool(
+                _prompt_source_provenance_intent.get(
+                    "affect_historical_followup_route"
+                ) is True
+                and not peer_name
+                and not _explicit_memory_recall
+            )
             _prior_affect_review_advisory = self._has_prior_affect_review_advisory(user_id)
             _affect_self_evidence_query = _select_affect_self_evidence_route(
                 _prompt_source_provenance_intent.get("affect_self_evidence_route") is True,
@@ -5467,10 +5490,17 @@ class PersonaBridge:
             )
             if _affect_self_evidence_query:
                 _affect_self_integration_query = False
+            if _affect_historical_followup_query:
+                # This semantic route identifies the referent as a prior
+                # affect claim. Do not let adjacent current-state routes turn
+                # the same follow-up into a fresh snapshot/report request.
+                _affect_self_evidence_query = False
+                _affect_self_integration_query = False
             _social_affect_status_query = bool(
                 _prompt_source_provenance_intent.get("social_affect_status_route") is True
                 and not peer_name
                 and not _affect_self_integration_query
+                and not _affect_historical_followup_query
             )
             _current_focus_route_requested = bool(
                 _prompt_source_provenance_intent.get("current_cognitive_focus_route") is True
@@ -5785,6 +5815,26 @@ class PersonaBridge:
                     ),
                     "affect_self_evidence_margin": _prompt_source_provenance_intent.get(
                         "affect_self_evidence_margin"
+                    ),
+                    "affect_historical_followup_query": _affect_historical_followup_query,
+                    "affect_historical_followup_status": str(
+                        _prompt_source_provenance_intent.get(
+                            "affect_historical_followup_status"
+                        ) or "unavailable"
+                    ),
+                    "affect_historical_followup_positive_similarity": _prompt_source_provenance_intent.get(
+                        "affect_historical_followup_positive_similarity"
+                    ),
+                    "affect_historical_followup_negative_similarity": _prompt_source_provenance_intent.get(
+                        "affect_historical_followup_negative_similarity"
+                    ),
+                    "affect_historical_followup_margin": _prompt_source_provenance_intent.get(
+                        "affect_historical_followup_margin"
+                    ),
+                    "affect_historical_followup_reason": str(
+                        _prompt_source_provenance_intent.get(
+                            "affect_historical_followup_reason_code"
+                        ) or "unavailable"
                     ),
                     "social_affect_status_query": _social_affect_status_query,
                     "social_affect_status_intent": str(
@@ -6542,7 +6592,10 @@ class PersonaBridge:
             semantic_routing_resolved=True,
         )
         _structured_affect_status = _affect_report_mode == "detailed"
-        _affect_self_report_query = _affect_report_mode != "none"
+        _affect_self_report_query = bool(
+            _affect_report_mode != "none"
+            and not _affect_historical_followup_query
+        )
         _suppress_external_search = bool(
             voice_mode
             or bool(peer_name)
@@ -6626,6 +6679,7 @@ class PersonaBridge:
             affect_self_report_query=_affect_self_report_query,
             social_affect_status_query=_social_affect_status_query,
             prior_affect_review_advisory=_prior_affect_review_advisory,
+            historical_affect_followup_query=_affect_historical_followup_query,
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
             current_cognitive_focus_query=_current_cognitive_focus_query,
             minimal_current_focus_context=_minimal_current_focus_context,
@@ -8807,7 +8861,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     or _social_affect_status_query
                 )
                 _historical_affect_followup_contract_text = ""
+                _historical_affect_query_scope_contract_text = ""
                 _historical_affect_source_note = ""
+                if _affect_historical_followup_query and not peer_name:
+                    _historical_affect_query_scope_contract_text = (
+                        _historical_affect_query_scope_contract()
+                    )
+                    _protected_prompt_sections.append(
+                        _historical_affect_query_scope_contract_text
+                    )
                 if (
                     _prior_affect_review_advisory
                     and not _current_affect_route_selected
@@ -8956,7 +9018,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("prompt_assembly", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
-                if _historical_affect_followup_contract_text:
+                if (
+                    _historical_affect_followup_contract_text
+                    or _historical_affect_query_scope_contract_text
+                ):
                     _historical_affect_note_retained = bool(
                         _historical_affect_source_note
                         and _historical_affect_source_note in system_prompt
@@ -8971,11 +9036,22 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             _prior_affect_review_advisory
                         ),
                         current_affect_route_selected=_current_affect_route_selected,
+                        historical_affect_followup=_affect_historical_followup_query,
+                    )
+                    _historical_affect_query_scope_retained = bool(
+                        _historical_affect_query_scope_contract_text
+                        and _historical_affect_query_scope_contract_text in system_prompt
+                        and _prompt_budget_receipt.get("protected_tail_preserved") is True
                     )
                     _historical_affect_delivery_status = (
                         "retained" if (
-                            _historical_affect_note_retained
-                            and _historical_affect_contract_retained
+                            (
+                                _historical_affect_query_scope_retained
+                                or (
+                                    _historical_affect_note_retained
+                                    and _historical_affect_contract_retained
+                                )
+                            )
                             and _historical_affect_values_withheld
                         ) else "missing"
                     )
@@ -8988,16 +9064,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "status": _historical_affect_delivery_status,
                             "source_note_retained": _historical_affect_note_retained,
                             "correction_contract_retained": _historical_affect_contract_retained,
+                            "query_scope_contract_retained": _historical_affect_query_scope_retained,
                             "current_affect_values_withheld": _historical_affect_values_withheld,
                             "protected_tail_preserved": bool(
                                 _prompt_budget_receipt.get("protected_tail_preserved")
                             ),
                         },
                         consumes=(
-                            "prior_turn_review_advisory_context",
+                            "turn_evidence_routing",
                             "prompt_context_budget",
                             "turn_input",
-                        ),
+                        ) + (("prior_turn_review_advisory_context",)
+                             if _prior_affect_review_advisory else ()),
                         turn_id=_audit_turn_id,
                     )
                 self._record_turn_stage(
@@ -9032,6 +9110,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _affect_checkin_context_retained = _live_affect_snapshot_retained
                 _affect_checkin_delivery_status = (
                     "skipped_by_scope" if peer_name else
+                    "skipped_historical_affect_scope" if (
+                        _affect_historical_followup_query
+                        and not (
+                            _affect_self_report_query
+                            or _affect_self_integration_query
+                            or _affect_self_evidence_query
+                            or _social_affect_status_query
+                        )
+                    ) else
                     "skipped_prior_affect_review_scope" if (
                         _prior_affect_review_advisory
                         and not (
@@ -9061,6 +9148,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "scope_suppressed_by_prior_review": bool(
                             _affect_checkin_delivery_status == "skipped_prior_affect_review_scope"
                         ),
+                        "scope_suppressed_by_historical_query": bool(
+                            _affect_checkin_delivery_status == "skipped_historical_affect_scope"
+                        ),
                         "always_on_affect_state_included": bool(
                             _should_include_live_affect_checkin_snapshot(
                                 peer_dialogue=bool(peer_name),
@@ -9073,6 +9163,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     or _affect_self_evidence_query
                                     or _social_affect_status_query
                                 ),
+                                historical_affect_followup=_affect_historical_followup_query,
                             )
                         ),
                         "route_selected": bool(_social_affect_status_query),
@@ -10741,6 +10832,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         affect_self_report_query: bool = False,
         social_affect_status_query: bool = False,
         prior_affect_review_advisory: bool = False,
+        historical_affect_followup_query: bool = False,
         semantic_turn_kind: dict[str, Any] | None = None,
         current_cognitive_focus_query: bool = False,
         minimal_current_focus_context: bool = False,
@@ -10773,6 +10865,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             peer_dialogue=bool(peer_name),
             prior_affect_review_advisory=bool(prior_affect_review_advisory),
             current_affect_route_selected=_current_affect_route_selected,
+            historical_affect_followup=bool(historical_affect_followup_query),
         )
         _affect_review_evidence = ""
         _explicit_named_profile_query = bool(explicit_named_profile_query)
@@ -10876,6 +10969,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _affect_self_evidence_query = bool(affect_self_evidence_query)
         _affect_self_report_query = bool(affect_self_report_query)
         _social_affect_status_query = bool(social_affect_status_query)
+        _affect_historical_followup_query = bool(historical_affect_followup_query)
         # Set the fail-closed default before any prompt assembly can raise.
         # The recovery block below also inspects this local.
         _architecture_query = bool(architecture_context_query)
@@ -13208,18 +13302,29 @@ Memory honesty — two distinct cases:
                     consumes=("affective_state", "cognitive_prompt_context", "turn_input"),
                     turn_id=audit_turn_id,
                 )
-            elif prior_affect_review_advisory and not peer_name:
+            elif (
+                _affect_historical_followup_query or prior_affect_review_advisory
+            ) and not peer_name:
                 self._record_turn_stage(
-                    "affect_checkin_context", "skipped_prior_affect_review_scope",
-                    "A source-bound affect review is pending; current affect is omitted so it cannot explain the prior turn. A current-affect semantic route would still receive its live snapshot.",
+                    "affect_checkin_context",
+                    "skipped_historical_affect_scope"
+                    if _affect_historical_followup_query
+                    else "skipped_prior_affect_review_scope",
+                    "Current affect is omitted from this history-scoped turn so present values cannot be used as evidence about a prior statement.",
                     output={
                         "type": "affect_self_report_context_receipt",
                         "context_mode": "omitted_for_historical_affect_followup",
-                        "semantic_route_required": True,
+                        "semantic_route_required": bool(_affect_historical_followup_query),
                         "route_selected": False,
-                        "reason_code": "pending_source_turn_affect_advisory",
+                        "reason_code": (
+                            "semantic_historical_affect_followup"
+                            if _affect_historical_followup_query
+                            else "pending_source_turn_affect_advisory"
+                        ),
                     },
-                    consumes=("prior_turn_review_advisory_context", "turn_input"),
+                    consumes=("turn_evidence_routing", "turn_input")
+                    + (("prior_turn_review_advisory_context",)
+                       if prior_affect_review_advisory else ()),
                     turn_id=audit_turn_id,
                 )
 

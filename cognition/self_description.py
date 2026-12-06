@@ -567,6 +567,17 @@ _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "Wie fühlst du dich jetzt, und welches aufgezeichnete Ereignis ist gegebenenfalls damit verknüpft?",
     "Como te sentes agora e que evento registado, se houver, está ligado a esse estado?",
 )
+_AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES = (
+    "What evidence did you have for saying that your anxiety had dropped?",
+    "What data supported the claim about your feelings in your previous answer?",
+    "You said earlier that you felt relieved; what record supported that statement?",
+    "Was there evidence for the explanation you gave about your emotional state before?",
+    "Quelles preuves soutenaient ce que tu as dit sur tes sentiments dans ta réponse précédente ?",
+    "Pourquoi as-tu dit plus tôt que ton anxiété avait baissé, et sur quel relevé t'appuyais-tu ?",
+    "¿Qué datos respaldaban lo que dijiste antes sobre tu estado emocional?",
+    "Welche Belege stützten deine frühere Aussage über deinen Gefühlszustand?",
+    "Que evidências sustentavam o que disseste antes sobre o teu estado emocional?",
+)
 _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "What emotions do people commonly experience, and how are they defined in psychology?",
     "How are emotions represented in the software architecture and source code?",
@@ -583,19 +594,10 @@ _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "Como você se sente agora?",
     "How do your different feelings combine over time to shape your identity?",
     "Based on my own messages, what emotions am I experiencing?",
-    # Questions about the basis of an earlier answer belong to conversation
-    # history, not to the current-state evidence projection. Keep these as
-    # semantic contrast examples (not wording gates) so a pending affect
-    # advisory cannot turn a historical follow-up into a fresh snapshot query.
-    "What evidence did you have for saying that your anxiety had dropped?",
-    "What data supported the claim about your feelings in your previous answer?",
-    "You said earlier that you felt relieved; what record supported that statement?",
-    "Was there evidence for the explanation you gave about your emotional state before?",
-    "Quelles preuves soutenaient ce que tu as dit sur tes sentiments dans ta réponse précédente ?",
-    "Pourquoi as-tu dit plus tôt que ton anxiété avait baissé, et sur quel relevé t'appuyais-tu ?",
-    "¿Qué datos respaldaban lo que dijiste antes sobre tu estado emocional?",
-    "Welche Belege stützten deine frühere Aussage über deinen Gefühlszustand?",
-    "Que evidências sustentavam o que disseste antes sobre o teu estado emocional?",
+    # Historical follow-ups are negative examples for the current snapshot
+    # route; they are also scored separately to decide whether that snapshot
+    # must be withheld even when no reviewer advisory has been queued yet.
+    *_AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES,
 )
 ARCHITECTURE_ANSWER_CONTRACT = (
     "Answer questions about this software's cognitive architecture directly and concisely. "
@@ -1868,6 +1870,19 @@ def classify_prompt_source_provenance_intent(
             float(query @ example) for example in affect_evidence_negative
         )
         affect_evidence_margin = affect_evidence_positive_score - affect_evidence_negative_score
+        historical_example_count = len(_AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES)
+        historical_affect_examples = affect_evidence_negative[-historical_example_count:]
+        affect_historical_positive_score = max(
+            float(query @ example) for example in historical_affect_examples
+        )
+        affect_historical_negative_score = affect_evidence_positive_score
+        affect_historical_margin = (
+            affect_historical_positive_score - affect_historical_negative_score
+        )
+        affect_historical_followup_route = bool(
+            affect_historical_positive_score >= 0.65
+            and affect_historical_margin >= 0.04
+        )
         # A live measurement question scored 0.6672 versus a 0.5499 negative
         # match: its strong +0.1173 margin was rejected only by the former
         # 0.68 absolute floor. Keep a semantic margin requirement and a
@@ -2071,6 +2086,24 @@ def classify_prompt_source_provenance_intent(
             "affect_self_evidence_negative_similarity": round(affect_evidence_negative_score, 4),
             "affect_self_evidence_margin": round(affect_evidence_margin, 4),
             "affect_self_evidence_reason_code": affect_evidence_reason_code,
+            "affect_historical_followup_route": affect_historical_followup_route,
+            "affect_historical_followup_status": (
+                "historical_affect_followup_intent"
+                if affect_historical_followup_route
+                else "not_historical_affect_followup_intent"
+            ),
+            "affect_historical_followup_positive_similarity": round(
+                affect_historical_positive_score, 4,
+            ),
+            "affect_historical_followup_negative_similarity": round(
+                affect_historical_negative_score, 4,
+            ),
+            "affect_historical_followup_margin": round(
+                affect_historical_margin, 4,
+            ),
+            "affect_historical_followup_reason_code": (
+                "cross_lingual_semantic_prototype_margin"
+            ),
             "semantic_route_arbitration": semantic_route_arbitration,
         }
     except Exception as exc:

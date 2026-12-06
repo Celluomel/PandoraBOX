@@ -425,6 +425,7 @@ def audit_safe_turn_summary(
                 for key in (
                     "always_on_affect_state_included",
                     "scope_suppressed_by_prior_review",
+                    "scope_suppressed_by_historical_query",
                     "compact_snapshot_retained",
                     "structured_snapshot_retained",
                     "route_selected",
@@ -445,6 +446,7 @@ def audit_safe_turn_summary(
         for key in (
             "source_note_retained",
             "correction_contract_retained",
+            "query_scope_contract_retained",
             "current_affect_values_withheld",
             "protected_tail_preserved",
         ):
@@ -1827,6 +1829,41 @@ def audit_safe_turn_summary(
             "empty_input",
         }:
             receipt["affect_self_evidence_reason"] = affect_evidence_reason
+        historical_followup_query = value.get(
+            "affect_historical_followup_query",
+            value.get("affect_historical_followup_route"),
+        )
+        if isinstance(historical_followup_query, bool):
+            receipt["affect_historical_followup_query"] = historical_followup_query
+        historical_affect_status = str(
+            value.get("affect_historical_followup_status") or ""
+        )
+        if historical_affect_status in {
+            "historical_affect_followup_intent",
+            "not_historical_affect_followup_intent",
+            "historical_affect_followup_intent_uncertain",
+            "router_unavailable", "empty_input", "not_checked",
+        }:
+            receipt["affect_historical_followup_status"] = historical_affect_status
+        for key in (
+            "affect_historical_followup_positive_similarity",
+            "affect_historical_followup_negative_similarity",
+            "affect_historical_followup_margin",
+        ):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+        historical_affect_reason = str(
+            value.get("affect_historical_followup_reason")
+            or value.get("affect_historical_followup_reason_code") or ""
+        )
+        if historical_affect_reason in {
+            "cross_lingual_semantic_prototype_margin", "router_unavailable",
+            "empty_input",
+        }:
+            receipt["affect_historical_followup_reason"] = historical_affect_reason
         provenance_status = str(
             value.get("prompt_source_provenance_intent_status") or ""
         )
