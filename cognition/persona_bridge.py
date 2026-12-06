@@ -1169,6 +1169,25 @@ def _should_include_live_affect_checkin_snapshot(
     )
 
 
+def _affect_state_prompt_values(
+    state_description: str,
+    affect_profile_text: str,
+    *,
+    include_current_affect: bool,
+) -> tuple[str, str]:
+    """Prevent the always-on state block from bypassing affect turn scope."""
+    if include_current_affect:
+        return (
+            str(state_description or "unavailable"),
+            str(affect_profile_text or "unavailable"),
+        )
+    return (
+        "Current affect is withheld for this historical affect follow-up; "
+        "no present-state inference is available.",
+        "withheld for historical affect follow-up",
+    )
+
+
 def _body_current_observation_answer_contract(evidence: str) -> str:
     """Build the single protected evidence block for a current Body report."""
     from cognition.body_sensor_scope import (
@@ -8957,6 +8976,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "scope_suppressed_by_prior_review": bool(
                             _affect_checkin_delivery_status == "skipped_prior_affect_review_scope"
                         ),
+                        "always_on_affect_state_included": bool(
+                            _include_current_affect_prompt
+                        ),
                         "route_selected": bool(_social_affect_status_query),
                         "protected_tail_preserved": bool(
                             _prompt_budget_receipt.get("protected_tail_preserved")
@@ -10645,6 +10667,17 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         text to the streaming worker.
         """
         s = self._system
+        _current_affect_route_selected = bool(
+            affect_self_report_query
+            or affect_self_integration_query
+            or affect_self_evidence_query
+            or social_affect_status_query
+        )
+        _include_current_affect_prompt = _should_include_live_affect_checkin_snapshot(
+            peer_dialogue=bool(peer_name),
+            prior_affect_review_advisory=bool(prior_affect_review_advisory),
+            current_affect_route_selected=_current_affect_route_selected,
+        )
         _affect_review_evidence = ""
         _explicit_named_profile_query = bool(explicit_named_profile_query)
         _semantic_explicit_memory_recall = bool(explicit_memory_recall)
@@ -11772,6 +11805,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 f"{name}={float(value):.2f}"
                 for name, value in sorted(_affect_profile.items())
             ) or "unavailable"
+            _prompt_state_description, _prompt_affect_profile_text = (
+                _affect_state_prompt_values(
+                    mods.get("state_description", ""),
+                    _affect_profile_text,
+                    include_current_affect=_include_current_affect_prompt,
+                )
+            )
             _learned_affect_context = format_learned_affect_context(
                 _affect_self_model_snapshot.get("learned_channels", {}),
                 include_hypotheses=_affect_self_integration_query,
@@ -12346,8 +12386,8 @@ Never refer to yourself as the user or confuse your role with the human's role.
 {stage_block}
 
 ━━ CURRENT FUNCTIONAL STATE ━━
-Your internal state registers: {mods['state_description']}.
-Live affect channels (0–1): {_affect_profile_text}
+Your internal state registers: {_prompt_state_description}.
+Live affect channels (0–1): {_prompt_affect_profile_text}
 Recurring learned appraisal patterns (`pattern_strength` is a decayed similarity-to-pattern score; `episodes` is the distinct sourced episode count. The score is not a frequency, affect intensity, energy, or arousal. Dimensions and `measurement_refs` are evidence, not emotion labels. These learned patterns are separate from the live affect channels above: when asked about a recurring learned pattern, describe only its supplied episode count, dimensions, and measurement references; never substitute values or labels from the live affect profile. A proposed meaning is only a hypothesis if it is explicitly grounded in those dimensions and linked to an exact response quote and sourced episodes; do not infer causes or subjective experience from correlation alone. Call it provisional unless the user has explicitly accepted it, and revise or reject it when they correct it. Do not transfer the user's affect to Lumina or present a learned appraisal pattern as a directly measured feeling): {_learned_affect_context}
 Latest modeled affect-update receipt (internal appraisal, not independent proof of an outcome): {_affect_cause_text}
 {still_carry}
@@ -13038,16 +13078,7 @@ Memory honesty — two distinct cases:
                     consumes=("affective_state", "cognitive_prompt_context", "turn_input"),
                     turn_id=audit_turn_id,
                 )
-            elif _should_include_live_affect_checkin_snapshot(
-                peer_dialogue=bool(peer_name),
-                prior_affect_review_advisory=bool(prior_affect_review_advisory),
-                current_affect_route_selected=bool(
-                    _affect_self_report_query
-                    or _affect_self_integration_query
-                    or _affect_self_evidence_query
-                    or _social_affect_status_query
-                ),
-            ):
+            elif _include_current_affect_prompt:
                 # The current affect evidence must not depend on Nomic's
                 # social-intent route. Give the primary model the same compact
                 # cross-lingual evidence on ordinary human turns; the block

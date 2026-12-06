@@ -10,6 +10,7 @@ from cognition.ai_system import EnhancedAISystem
 from cognition.ai_system import generate_semantic_hash
 from cognition.persona_bridge import (
     PersonaBridge,
+    _affect_state_prompt_values,
     _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
@@ -1313,9 +1314,8 @@ def test_compact_affect_snapshot_is_suppressed_for_historical_review_followup_on
         branch = parents[branch]
         if (
             isinstance(branch, ast.If)
-            and isinstance(branch.test, ast.Call)
-            and isinstance(branch.test.func, ast.Name)
-            and branch.test.func.id == "_should_include_live_affect_checkin_snapshot"
+            and isinstance(branch.test, ast.Name)
+            and branch.test.id == "_include_current_affect_prompt"
         ):
             break
     assert isinstance(branch, ast.If)
@@ -1332,7 +1332,19 @@ def test_compact_affect_snapshot_is_suppressed_for_historical_review_followup_on
         and node.target.id == "system_prompt"
         for node in body
     )
-    scope_call = branch.test
+    scope_assignment = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_include_current_affect_prompt"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "_should_include_live_affect_checkin_snapshot"
+    )
+    scope_call = scope_assignment.value
     assert any(
         keyword.arg == "prior_affect_review_advisory"
         and any(
@@ -1365,6 +1377,26 @@ def test_live_affect_checkin_context_respects_historical_evidence_scope():
         prior_affect_review_advisory=False,
         current_affect_route_selected=True,
     )
+
+
+def test_current_affect_values_are_omitted_from_always_on_prompt_during_historical_followup():
+    state, channels = _affect_state_prompt_values(
+        "calm with current relief",
+        "relief=0.93, satisfaction=0.92",
+        include_current_affect=False,
+    )
+    assert "calm with current relief" not in state
+    assert "0.93" not in channels
+    assert "historical affect follow-up" in state
+    assert "withheld" in channels
+
+    state, channels = _affect_state_prompt_values(
+        "calm",
+        "relief=0.42",
+        include_current_affect=True,
+    )
+    assert state == "calm"
+    assert channels == "relief=0.42"
 
 
 def test_affective_state_source_receipt_is_not_gated_by_self_report_route():
