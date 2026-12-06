@@ -2050,22 +2050,29 @@ class LifeEventDreamSystem:
         # This is the mechanism by which dreams produce lasting mood change rather
         # than a transient bump that decays by the next conversation.
         if dt == DreamType.EMOTIONAL_REGULATION and success > 0.65:
-            try:
-                ems.emotions["anxiety"].baseline     = max(0.05, ems.emotions["anxiety"].baseline - 0.015 * success)
-                ems.emotions["satisfaction"].baseline= min(0.85, ems.emotions["satisfaction"].baseline + 0.010 * success)
-                logger.debug(f"Dream baseline shift: anxiety↓ satisfaction↑ (success={success:.2f})")
-            except Exception:
-                pass
+            changes = ems.adjust_baselines(
+                {"anxiety": -0.015 * success, "satisfaction": 0.010 * success},
+                source="dream_emotional_regulation",
+            )
+            logger.debug(
+                "Dream baseline shift: %s (success=%.2f)", changes, success,
+            )
         elif dt == DreamType.RELATIONSHIP_PROCESSING and success > 0.65:
-            try:
-                ems.emotions["warmth"].baseline = min(0.85, ems.emotions["warmth"].baseline + 0.010 * success)
-            except Exception:
-                pass
+            changes = ems.adjust_baselines(
+                {"warmth": 0.010 * success},
+                source="dream_relationship_processing",
+            )
+            logger.debug(
+                "Dream baseline shift: %s (success=%.2f)", changes, success,
+            )
         elif dt == DreamType.IDENTITY_CONSOLIDATION and success > 0.65:
-            try:
-                ems.emotions["confidence"].baseline = min(0.80, ems.emotions.get("curiosity", ems.emotions["satisfaction"]).baseline + 0.008 * success) if "confidence" in ems.emotions else None
-            except Exception:
-                pass
+            changes = ems.adjust_baselines(
+                {"confidence": 0.008 * success},
+                source="dream_identity_consolidation",
+            )
+            logger.debug(
+                "Dream baseline shift: %s (success=%.2f)", changes, success,
+            )
 
     def _should_dream(self) -> Tuple[bool, Optional[DreamType]]:
         try:

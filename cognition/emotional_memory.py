@@ -44,6 +44,7 @@ Persistence: data/persona/emotional_memory.json
 from __future__ import annotations
 
 import json
+import hashlib
 import logging
 import math
 import re
@@ -381,12 +382,20 @@ class EmotionalMemorySystem:
         result.reverse()
         return result
 
-    def compute_residue(self) -> EmotionalResidueVector:
+    def compute_residue(
+        self, *, after_timestamp: float = 0.0,
+    ) -> EmotionalResidueVector:
         """
-        Aggregate all active traces into a residue vector.
-        Called at session start and from slow cycle.
+        Aggregate active traces newer than the last successful application.
+        A zero timestamp preserves the one-time startup migration behavior.
         """
         now = time.time()
+        try:
+            after_timestamp = float(after_timestamp)
+        except (TypeError, ValueError, OverflowError):
+            after_timestamp = 0.0
+        if not math.isfinite(after_timestamp):
+            after_timestamp = 0.0
         valence_sum  = 0.0
         arousal_sum  = 0.0
         total_weight = 0.0
@@ -404,6 +413,8 @@ class EmotionalMemorySystem:
                     k: v for k, v in raw.items()
                     if k in EmotionalTrace.__dataclass_fields__
                 })
+                if t.timestamp <= after_timestamp:
+                    continue
                 if t.is_expired():
                     continue
                 if t.perspective != "organism":
@@ -479,8 +490,43 @@ class EmotionalMemorySystem:
         Apply computed residue as baseline nudges to the current EmotionalState.
         Scales nudge by total_weight so weak residue barely affects baseline.
         """
-        if residue is None:
-            residue = self.compute_residue()
+        # Recompute from only unapplied source traces. A caller-provided
+        # aggregate may include old traces and must not replay their influence.
+        with self._lock:
+            last_applied = float(self._state.last_residue_applied or 0.0)
+        now = time.time()
+        unapplied_traces = []
+        with self._lock:
+            raw_traces = list(self._state.traces)
+        for raw in raw_traces:
+            if not isinstance(raw, dict):
+                continue
+            try:
+                timestamp = float(raw.get("timestamp", 0.0))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if timestamp <= last_applied or timestamp > now:
+                continue
+            if raw.get("perspective", "organism") != "organism":
+                continue
+            try:
+                trace = EmotionalTrace(**{
+                    key: value for key, value in raw.items()
+                    if key in EmotionalTrace.__dataclass_fields__
+                })
+            except (TypeError, ValueError):
+                continue
+            if not trace.is_expired() and trace.residue_weight(now) >= 0.02:
+                unapplied_traces.append({
+                    "timestamp": trace.timestamp,
+                    "turn_id": trace.turn_id,
+                    "category": trace.category,
+                    "significance": trace.significance,
+                    "event_channel_changes": trace.event_channel_changes,
+                })
+        if not unapplied_traces:
+            return
+        residue = self.compute_residue(after_timestamp=last_applied)
 
         if residue.total_weight < 0.05:
             return   # not enough residue to matter
@@ -511,6 +557,10 @@ class EmotionalMemorySystem:
             if residue.arousal_nudge > 0.60:
                 nudges["curiosity"] = (residue.arousal_nudge - 0.5) * scale * 0.4
 
+        nudges = {
+            name: delta for name, delta in nudges.items()
+            if abs(delta) >= 0.0001
+        }
         if not nudges:
             return
 
@@ -520,7 +570,27 @@ class EmotionalMemorySystem:
                 "emotional_state", None
             )
             if emo_state and hasattr(emo_state, "receive_self_influence"):
-                emo_state.receive_self_influence(nudges)
+                source_receipt = hashlib.sha256(
+                    json.dumps(unapplied_traces, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                ).hexdigest()[:32]
+                before = {
+                    name: float(emotion.value)
+                    for name, emotion in getattr(emo_state, "emotions", {}).items()
+                }
+                emo_state.receive_self_influence(
+                    nudges,
+                    source="emotional_memory_residue",
+                    source_event_id=source_receipt,
+                    cause_context={"source": "emotional_memory_residue"},
+                )
+                after = {
+                    name: float(emotion.value)
+                    for name, emotion in getattr(emo_state, "emotions", {}).items()
+                }
+                if any(abs(after.get(name, value) - value) >= 0.0001 for name, value in before.items()):
+                    with self._lock:
+                        self._state.last_residue_applied = now
+                    self._save()
                 logger.debug(
                     f"[EmotionalMemory] Residue applied: "
                     f"valence={residue.valence_nudge:+.3f} "

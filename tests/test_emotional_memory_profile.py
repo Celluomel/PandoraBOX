@@ -8,6 +8,28 @@ from cognition.emotional_state import EmotionalStateManager
 
 
 class EmotionalMemoryProfileTests(unittest.TestCase):
+    def test_baseline_adjustment_persists_a_timestamped_source_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            affect_path = Path(directory) / "affect.json"
+            affect = EmotionalStateManager(str(affect_path))
+            before = affect.emotions["warmth"].baseline
+
+            changes = affect.adjust_baselines(
+                {"warmth": 0.02}, source="dream_relationship_processing",
+            )
+            reloaded = EmotionalStateManager(str(affect_path))
+            receipt = reloaded.get_recent_affect_events(1)[-1]
+
+        self.assertAlmostEqual(changes["warmth"], 0.02, places=4)
+        self.assertAlmostEqual(
+            reloaded.emotions["warmth"].baseline, before + 0.02, places=4,
+        )
+        self.assertEqual(receipt["event_type"], "baseline_shift")
+        self.assertEqual(receipt["source"], "dream_relationship_processing")
+        self.assertAlmostEqual(
+            receipt["baseline_changes"]["warmth"], 0.02, places=4,
+        )
+
     def test_interaction_trace_preserves_mixed_affect_and_turn_cause(self):
         with tempfile.TemporaryDirectory() as directory:
             affect = EmotionalStateManager(str(Path(directory) / "affect.json"))
@@ -128,9 +150,31 @@ class EmotionalMemoryProfileTests(unittest.TestCase):
             residue = memory.compute_residue()
             memory.apply_residue_to_emotional_state(residue)
             after = affect.get_current_values()
+            applied_at = memory._state.last_residue_applied
+            memory.apply_residue_to_emotional_state()
+            after_repeat = affect.get_current_values()
+            restored_memory = EmotionalMemorySystem(
+                organism, str(Path(directory) / "emotional_memory.json"),
+            )
+            restored_memory.apply_residue_to_emotional_state()
+            after_restart = affect.get_current_values()
+
+            # A genuinely new source trace should be eligible for a later
+            # residue update; the prior aggregate must not be replayed.
+            memory.record_if_significant(
+                valence=0.8, arousal=0.8, affect_profile=profile,
+                evidence_source="emotional_state_snapshot",
+                turn_id="new-residue-source",
+            )
+            memory.apply_residue_to_emotional_state()
+            after_new_trace = affect.get_current_values()
 
         self.assertGreater(after["curiosity"], before["curiosity"])
         self.assertGreater(after["anxiety"], before["anxiety"])
+        self.assertEqual(after_repeat, after)
+        self.assertEqual(after_restart, after)
+        self.assertGreater(memory._state.last_residue_applied, applied_at)
+        self.assertGreater(after_new_trace["curiosity"], after_restart["curiosity"])
         self.assertNotIn("melancholy", after)
 
     def test_recent_self_affect_history_is_structured_and_excludes_user_trace_text(self):

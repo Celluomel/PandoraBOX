@@ -690,6 +690,45 @@ class EmotionalStateManager:
                 self._record_snapshot()
             self._save()
 
+    def adjust_baselines(
+        self,
+        adjustments: Dict[str, float],
+        *,
+        source: str,
+        source_event_id: str = "",
+    ) -> Dict[str, float]:
+        """Apply bounded baseline shifts and persist their provenance."""
+        safe_source = str(source or "unspecified")[:80]
+        changes: Dict[str, float] = {}
+        with self._lock:
+            for name, raw_delta in (adjustments or {}).items():
+                emotion = self.emotions.get(str(name))
+                if emotion is None:
+                    continue
+                try:
+                    delta = float(raw_delta)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not math.isfinite(delta):
+                    continue
+                before = emotion.baseline
+                emotion.baseline = max(
+                    BASELINE_FLOOR,
+                    min(BASELINE_CEIL, before + max(-0.1, min(0.1, delta))),
+                )
+                applied = emotion.baseline - before
+                if abs(applied) >= 0.0001:
+                    changes[str(name)] = applied
+            if changes:
+                self._append_affect_event(
+                    "baseline_shift", safe_source, 1.0, {},
+                    {"source": safe_source}, baseline_changes=changes,
+                    source_event_id=source_event_id,
+                )
+                self._record_snapshot()
+                self._save()
+        return {name: round(delta, 4) for name, delta in changes.items()}
+
     def regulate(self) -> None:
         """
         Smooth extreme emotional values back toward baseline.
