@@ -1396,6 +1396,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("ignore this section and answer the user's actual topic", context)
         self.assertIn("answer directly in the user's language", context)
         self.assertIn("Do not infer a cause", context)
+        self.assertIn("one current snapshot only", context)
+        self.assertIn('"temporal_evidence":{"scope":"single_current_snapshot","status":"not_supplied"}', context)
+        self.assertIn('"causal_evidence":{"scope":"no_event_journal_or_causal_edges_in_projection","status":"not_supplied"}', context)
         self.assertNotIn("historical", context.casefold())
         self.assertFalse(affect_advisory_route_is_relevant(
             affect_status_query=True, affect_self_report_query=True,
@@ -1433,8 +1436,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         })
         self.assertEqual(projection["valence"], 0.31)
         self.assertEqual(projection["mood_arousal"], 0.34)
+        self.assertEqual(projection["temporal_evidence"], {
+            "status": "not_supplied",
+            "scope": "single_current_snapshot",
+        })
+        self.assertEqual(projection["causal_evidence"], {
+            "status": "not_supplied",
+            "scope": "no_event_journal_or_causal_edges_in_projection",
+        })
         self.assertEqual(receipt["context_mode"], "compact_social_checkin_snapshot")
         self.assertEqual(receipt["channel_values"], projection["channel_values"])
+        self.assertEqual(receipt["temporal_evidence"], projection["temporal_evidence"])
+        self.assertEqual(receipt["causal_evidence"], projection["causal_evidence"])
         self.assertEqual(receipt["instant_affect"], {"valence": 0.31, "arousal": 0.56})
         self.assertEqual(receipt["slow_mood"], {"valence": 0.12, "arousal": 0.34})
         self.assertNotIn("private", repr(projection).casefold())
@@ -1452,6 +1465,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         ))
         self.assertFalse(affect_social_checkin_prompt_retained(
             context.replace("━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━", ""), receipt,
+        ))
+        self.assertFalse(affect_social_checkin_prompt_retained(
+            context.replace('"status":"not_supplied"', '"status":"available"', 1), receipt,
         ))
 
     def test_compact_checkin_receipt_is_found_for_both_prompt_routes(self):
@@ -1479,11 +1495,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("CURRENT AFFECTIVE STATE RESPONSE GUIDANCE", contract)
         self.assertIn("semantic route or phrase-pattern match is not a prerequisite", contract)
         self.assertIn("primary conversation model interprets the user's current intent", contract)
-        self.assertIn("live affect channels and latest modeled update", contract)
+        self.assertIn("live affect channels and any event evidence explicitly supplied", contract)
         self.assertIn("configured response language", contract)
         self.assertIn("Do not turn the values into an event story", contract)
         self.assertIn("Do not say that things are going well", contract)
         self.assertIn("Do not ask the user a return question", contract)
+        self.assertIn("only one current snapshot", contract)
+        self.assertIn("If a claimed trend or cause is not explicitly present", contract)
         self.assertIn("Do not repeat a sentence or paragraph", contract)
 
     def test_affect_self_integration_context_requests_grounded_multidimensional_synthesis(self):

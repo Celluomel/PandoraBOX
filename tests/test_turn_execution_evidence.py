@@ -11,6 +11,7 @@ from cognition.ai_system import generate_semantic_hash
 from cognition.persona_bridge import (
     PersonaBridge,
     _affect_state_prompt_values,
+    _arbitrate_affect_history_memory_routes,
     _historical_affect_followup_contract,
     _historical_affect_query_scope_contract,
     _get_or_initialize_long_horizon_planner,
@@ -1396,6 +1397,17 @@ def test_live_affect_checkin_context_respects_historical_evidence_scope():
     )
 
 
+def test_specific_historical_affect_route_overrides_generic_memory_recall():
+    assert _arbitrate_affect_history_memory_routes(
+        historical_affect_followup=True,
+        explicit_memory_recall=True,
+    ) == (False, True)
+    assert _arbitrate_affect_history_memory_routes(
+        historical_affect_followup=False,
+        explicit_memory_recall=True,
+    ) == (True, False)
+
+
 def test_historical_affect_scope_contract_separates_prior_claims_from_current_state():
     contract = _historical_affect_query_scope_contract()
     assert "actual prior conversation" in contract
@@ -2580,6 +2592,8 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
         "runtime_execution_query": False,
         "explicit_memory_recall": False,
         "affect_self_evidence_query": True,
+        "affect_history_memory_route_overridden": True,
+        "affect_history_memory_route_reason": "specific_historical_affect_followup",
         "affect_historical_followup_query": True,
         "affect_historical_followup_status": "historical_affect_followup_intent",
         "affect_historical_followup_positive_similarity": 0.81,
@@ -2595,6 +2609,8 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
     })
 
     assert receipt["affect_self_evidence_query"] is True
+    assert receipt["affect_history_memory_route_overridden"] is True
+    assert receipt["affect_history_memory_route_reason"] == "specific_historical_affect_followup"
     assert receipt["affect_historical_followup_query"] is True
     assert receipt["affect_historical_followup_status"] == "historical_affect_followup_intent"
     assert receipt["affect_historical_followup_positive_similarity"] == 0.81

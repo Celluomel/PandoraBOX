@@ -3398,7 +3398,12 @@ def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None)
         "you may describe "
         "coexisting dimensions when the values support them, but do not claim more than the "
         "snapshot shows. Do not ask the user a question instead of answering. Do not infer a cause, "
-        "recent experience, or event from the current values. If the channel set is empty, say the "
+        "recent experience, change over time, or event from the current values. This block contains "
+        "one current snapshot only; it does not contain a time series or an event journal. Treat its "
+        "temporal_evidence and causal_evidence fields as explicit scope limits: do not claim that a "
+        "channel recently rose or fell, that tension eased, or that an event caused the current state. "
+        "If asked about a change or cause, say only that this snapshot does not establish it. "
+        "If the channel set is empty, say the "
         "modeled state is unavailable rather than inventing one.\n"
         "Current snapshot (0–1 for channels): "
         + json.dumps(projection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
@@ -3428,7 +3433,17 @@ def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = No
         if math.isfinite(value):
             channel_values[name] = round(max(0.0, min(1.0, value)), 3)
 
-    projection: dict[str, Any] = {"channel_values": channel_values}
+    projection: dict[str, Any] = {
+        "channel_values": channel_values,
+        "temporal_evidence": {
+            "status": "not_supplied",
+            "scope": "single_current_snapshot",
+        },
+        "causal_evidence": {
+            "status": "not_supplied",
+            "scope": "no_event_journal_or_causal_edges_in_projection",
+        },
+    }
     for key in ("valence", "arousal", "mood_valence", "mood_arousal"):
         raw_value = snapshot.get(key)
         if isinstance(raw_value, (int, float)) and math.isfinite(float(raw_value)):
@@ -3444,6 +3459,8 @@ def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None)
         "source": "EmotionalStateManager.affective_profile",
         "context_mode": "compact_social_checkin_snapshot",
         "channel_values": projection.get("channel_values", {}),
+        "temporal_evidence": projection["temporal_evidence"],
+        "causal_evidence": projection["causal_evidence"],
         "channel_baselines": {},
         "instant_affect": (
             {"valence": projection["valence"], "arousal": projection["arousal"]}
@@ -3483,7 +3500,11 @@ def affect_social_checkin_prompt_retained(prompt: Any, receipt: Any) -> bool:
     channel_values = receipt.get("channel_values")
     if not isinstance(channel_values, dict):
         return False
-    projection: dict[str, Any] = {"channel_values": channel_values}
+    projection: dict[str, Any] = {
+        "channel_values": channel_values,
+        "temporal_evidence": receipt.get("temporal_evidence"),
+        "causal_evidence": receipt.get("causal_evidence"),
+    }
     instant = receipt.get("instant_affect")
     if isinstance(instant, dict) and all(
         isinstance(instant.get(key), (int, float)) for key in ("valence", "arousal")
@@ -3513,8 +3534,11 @@ def affect_social_checkin_answer_contract() -> str:
         "The primary conversation model interprets the user's current intent; a semantic route "
         "or phrase-pattern match is not a prerequisite for answering a present-state question. "
         "When the user asks how you are or about your current modeled state, answer directly from "
-        "the live affect channels and latest modeled update already present in this prompt. "
+        "the live affect channels and any event evidence explicitly supplied in this prompt. "
+        "Do not assume an event history or trend is available when it is not included. "
         "Use only those supplied values and evidence. "
+        "A compact social check-in contains only one current snapshot, not longitudinal or event evidence. "
+        "If a claimed trend or cause is not explicitly present in supplied evidence, do not narrate it. "
         "Describe the modeled dimensions that are actually present, in the configured response "
         "language. Use one or two short sentences. Do not turn the values into an event story, "
         "explanation, motive, or claim that an outcome occurred. Do not say that things are "

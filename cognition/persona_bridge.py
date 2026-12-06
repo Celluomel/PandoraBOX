@@ -1171,6 +1171,17 @@ def _should_include_live_affect_checkin_snapshot(
     )
 
 
+def _arbitrate_affect_history_memory_routes(
+    *, historical_affect_followup: bool,
+    explicit_memory_recall: bool,
+) -> tuple[bool, bool]:
+    """Prefer the specific prior-affect claim route over generic memory recall."""
+    historical = bool(historical_affect_followup)
+    return bool(explicit_memory_recall and not historical), bool(
+        historical and explicit_memory_recall
+    )
+
+
 def _affect_state_prompt_values(
     state_description: str,
     affect_profile_text: str,
@@ -5424,6 +5435,7 @@ class PersonaBridge:
         _affect_self_integration_query = False
         _affect_self_evidence_query = False
         _affect_historical_followup_query = False
+        _affect_history_memory_route_overridden = False
         _social_affect_status_query = False
         _api_route_query = False
         _architecture_context_query = False
@@ -5471,8 +5483,19 @@ class PersonaBridge:
                     "affect_historical_followup_route"
                 ) is True
                 and not peer_name
-                and not _explicit_memory_recall
             )
+            (
+                _explicit_memory_recall,
+                _affect_history_memory_route_overridden,
+            ) = _arbitrate_affect_history_memory_routes(
+                historical_affect_followup=_affect_historical_followup_query,
+                explicit_memory_recall=_explicit_memory_recall,
+            )
+            if _affect_history_memory_route_overridden:
+                _memory_profile_intent = dict(_memory_profile_intent)
+                _memory_profile_intent["routing_override"] = (
+                    "specific_historical_affect_followup"
+                )
             _prior_affect_review_advisory = self._has_prior_affect_review_advisory(user_id)
             _affect_self_evidence_query = _select_affect_self_evidence_route(
                 _prompt_source_provenance_intent.get("affect_self_evidence_route") is True,
@@ -5599,6 +5622,7 @@ class PersonaBridge:
                 is_closed_world_cognitive_report_query(effective_input)
                 or _factual_plan_query
                 or _explicit_memory_recall
+                or _affect_historical_followup_query
                 or _explicit_named_profile_query
                 or _prompt_source_provenance_query
                 or _global_workspace_state_query
@@ -5817,6 +5841,14 @@ class PersonaBridge:
                         "affect_self_evidence_margin"
                     ),
                     "affect_historical_followup_query": _affect_historical_followup_query,
+                    "affect_history_memory_route_overridden": (
+                        _affect_history_memory_route_overridden
+                    ),
+                    "affect_history_memory_route_reason": (
+                        "specific_historical_affect_followup"
+                        if _affect_history_memory_route_overridden
+                        else "no_override"
+                    ),
                     "affect_historical_followup_status": str(
                         _prompt_source_provenance_intent.get(
                             "affect_historical_followup_status"
@@ -6600,6 +6632,7 @@ class PersonaBridge:
             voice_mode
             or bool(peer_name)
             or _explicit_memory_recall
+            or _affect_historical_followup_query
             # Explicit self-reports and audit questions are closed-world.
             # A broad architecture topic can also be an external research
             # subject; let the semantic search judge resolve that ambiguity.

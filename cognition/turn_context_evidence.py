@@ -1562,6 +1562,17 @@ def audit_safe_turn_summary(
             receipt["affect_self_integration_query"] = value["affect_self_integration_query"]
         if isinstance(value.get("affect_self_evidence_query"), bool):
             receipt["affect_self_evidence_query"] = value["affect_self_evidence_query"]
+        if isinstance(value.get("affect_history_memory_route_overridden"), bool):
+            receipt["affect_history_memory_route_overridden"] = value[
+                "affect_history_memory_route_overridden"
+            ]
+        history_memory_reason = str(
+            value.get("affect_history_memory_route_reason") or ""
+        )
+        if history_memory_reason in {
+            "specific_historical_affect_followup", "no_override",
+        }:
+            receipt["affect_history_memory_route_reason"] = history_memory_reason
         if isinstance(value.get("social_affect_status_query"), bool):
             receipt["social_affect_status_query"] = value["social_affect_status_query"]
         if isinstance(value.get("current_cognitive_focus_query"), bool):
