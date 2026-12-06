@@ -359,3 +359,10 @@ Tests locaux du correctif : **118 réussis** sur quatre suites ciblées, compila
 | Scénario | Chemin requis | Preuve locale actuelle | Vérification restante |
 |---|---|---|---|
 | Décision autonome et incertitude issue d’un échange | goal/source lineage → planificateur avec cycle de décision → `IntentionReasoner` → sources Global Workspace conservées ouvertes → lecture aval | Snapshot relu : 1 367 sources toutes ouvertes et référencées. Le raisonneur ne confond plus le cycle d’origine du but avec le cycle courant; il récupère le cycle courant de la boucle si l’appelant l’omet, et ne fabrique pas de tour utilisateur. **117 tests** couvrent cette distinction et les reçus workspace. | Correctif pas encore chargé dans Lumina. Vérifier en live une décision autonome et un but issu d’un tour utilisateur, puis relier `source_ref` au même épisode et relire le registre. Tracer séparément les 42 sources sans cycle du `semantic_extractor`, les 3 de `liberty_contradiction` et les épisodes archivés manquants. Cette piste reste ouverte; global **3/10**. |
+
+
+### Transmission du cycle aux producteurs d’incertitude — 6 décembre 2026
+
+| Scénario | Chemin requis | Preuve locale actuelle | Vérification restante |
+|---|---|---|---|
+| Incertitude explicitement issue d’un message humain ou d’une contradiction Liberty | snapshot du tour/cycle → producteur → file asynchrone ou événement → Global Workspace → synthèse/lecture aval sans résolution implicite | `SemanticExtractor` conserve le cycle capturé avant mise en file jusqu’au reçu et à la source workspace; `liberty_contradiction` joint le cycle à l’événement que l’EventBus remet au workspace. **280 tests**, 13 sous-tests couvrent ces chaînes et les contrôles peer. Aucun enregistrement historique n’est modifié ou fermé. | Correctif local non chargé. Vérifier les reçus et le disque avec Lumina rechargée; expliquer les 133 références d’épisodes manquantes; vérifier séparation du cycle d’origine et du cycle de décision et préserver toutes les sources ouvertes. Piste provenance toujours ouverte; **3/10**. |

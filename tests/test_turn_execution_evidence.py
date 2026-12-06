@@ -2303,13 +2303,18 @@ def test_contradiction_review_records_redacted_inputs_result_and_event_effect():
             "workspace_status": "returned",
         },
     })
+    emitted_payload = {}
+    def _emit_with_receipt(_event_type, payload, **_kwargs):
+        emitted_payload.update(payload)
+        return event, 2
     bridge._organism = SimpleNamespace(
         observatory=None,
+        _loop=SimpleNamespace(_slow_cycle_count=61),
         event_bus=SimpleNamespace(
             emit=lambda *args, **kwargs: (_ for _ in ()).throw(
                 AssertionError("legacy emit should not be used when a receipt API exists")
             ),
-            emit_with_receipt=lambda *args, **kwargs: (event, 2),
+            emit_with_receipt=_emit_with_receipt,
         ),
     )
     bridge._record_turn_stage("turn_input", "received", output="private user prompt")
@@ -2329,6 +2334,7 @@ def test_contradiction_review_records_redacted_inputs_result_and_event_effect():
     )
 
     bridge._review_liberty_contradiction(system, "private final answer", "turn-evidence-1")
+    assert emitted_payload["cycle_id"] == 61
     trace = bridge.get_turn_trace("turn-evidence-1")
     input_stage = trace["stages"]["contradiction_review_input"]
     review_stage = trace["stages"]["contradiction_review"]

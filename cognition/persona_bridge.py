@@ -30,7 +30,7 @@ import sys
 import threading
 import time
 from concurrent.futures import TimeoutError as _FutureTimeoutError
-from typing import Any
+from typing import Any, Optional
 from managers.settings_manager import get_persona_name as _gpn
 from cognition.identity_boundary import prompt_block as _identity_boundary_block
 from cognition.affect_concept_learning import format_learned_affect_context
@@ -2813,6 +2813,7 @@ class PersonaBridge:
 
     def _review_liberty_contradiction(
         self, system: Any, response: str, turn_id: str,
+        cycle_id: Optional[int] = None,
     ) -> None:
         """Run contradiction detection and leave attributable, redacted evidence."""
         detector = getattr(system, "liberty_contradiction", None)
@@ -2846,6 +2847,12 @@ class PersonaBridge:
         downstream_effects = {}
         try:
             organism = getattr(self, "_organism", None)
+            if cycle_id is None and organism is not None:
+                internal_loop = getattr(organism, "_loop", None)
+                cycle_id = (
+                    getattr(internal_loop, "_slow_cycle_count", None)
+                    if internal_loop else None
+                )
             identity_drift = 0.0
             observatory = getattr(organism, "observatory", None)
             if observatory is not None and callable(getattr(observatory, "snapshot", None)):
@@ -2874,6 +2881,7 @@ class PersonaBridge:
                         "actual_behavior": str(getattr(contradiction, "actual_behavior", ""))[:240],
                         "contradiction_id": str(getattr(contradiction, "contradiction_id", "")),
                         "turn_id": str(turn_id or ""),
+                        "cycle_id": cycle_id,
                         "pressure": 0.6,
                     }
                     emitted_event = None
@@ -15528,6 +15536,9 @@ Memory honesty — two distinct cases:
                         output=_semantic_topic_receipt,
                         consumes=("turn_input",),
                         turn_id=audit_turn_id,
+                        cycle_id=getattr(
+                            getattr(organism, "_loop", None), "_slow_cycle_count", None
+                        ),
                     )
                     self._record_turn_stage(
                         "pcm_post_turn_outcome",

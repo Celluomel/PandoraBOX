@@ -158,6 +158,7 @@ class SemanticExtractor:
         goal_commitment_candidate: bool = False,
         profile_claim_candidate_hint: bool = False,
         user_id: str = "",
+        cycle_id: Optional[int] = None,
     ):
         """Queue a completed turn for semantic extraction.
 
@@ -175,7 +176,7 @@ class SemanticExtractor:
             str(turn_kind_hint or "").strip().casefold(),
             bool(uncertainty_candidate), 0, completion_future,
             bool(goal_commitment_candidate), bool(profile_claim_candidate_hint),
-            str(user_id or "").strip(),
+            str(user_id or "").strip(), cycle_id,
         )
         with self._lock:
             self._queue.put_nowait(item)
@@ -208,6 +209,7 @@ class SemanticExtractor:
                             bool(item[12]) if len(item) > 12 else False
                         ),
                         user_id=(str(item[13] or "") if len(item) > 13 else ""),
+                        cycle_id=(item[14] if len(item) > 14 else None),
                     )
                 except Exception as extraction_error:
                     # A malformed/provider-specific turn must resolve its
@@ -224,6 +226,7 @@ class SemanticExtractor:
                         "status": "failed",
                         "learning_status": "worker_exception",
                         "turn_id": str(item[5] or "") or None,
+                        "cycle_id": item[14] if len(item) > 14 else None,
                         "source_message_sha256": hashlib.sha256(
                             str(item[0] or "").encode("utf-8")
                         ).hexdigest(),
@@ -240,6 +243,7 @@ class SemanticExtractor:
                             item[11] if len(item) > 11 else False,
                             item[12] if len(item) > 12 else False,
                             item[13] if len(item) > 13 else "",
+                            item[14] if len(item) > 14 else None,
                         ))
                         continue
                     receipt.update({
@@ -292,11 +296,12 @@ class SemanticExtractor:
                  observation_role="user_topic", turn_id="", completion_callback=None,
                  turn_kind_hint="", uncertainty_candidate=False,
                  goal_commitment_candidate=False,
-                 profile_claim_candidate_hint=False, user_id=""):
+                 profile_claim_candidate_hint=False, user_id="", cycle_id=None):
         receipt = {
             "type": "semantic_extraction_receipt",
             "status": "failed",
             "turn_id": str(turn_id or "") or None,
+            "cycle_id": cycle_id,
             "owner_user_id": str(user_id or "").strip() or None,
             "source_message_sha256": hashlib.sha256(
                 str(user_input or "").encode("utf-8")
@@ -479,6 +484,7 @@ class SemanticExtractor:
                             str(user_input or "").encode("utf-8")
                         ).hexdigest()[:24],
                         turn_id=str(turn_id or ""),
+                        cycle_id=cycle_id,
                         question=str(uncertainty_signal.get("issue") or ""),
                         evidence=str(uncertainty_signal.get("evidence") or ""),
                         salience=uncertainty_signal.get("salience", 0.5),

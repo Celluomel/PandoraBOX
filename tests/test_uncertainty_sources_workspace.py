@@ -365,12 +365,14 @@ def test_semantic_extractor_records_user_uncertainty_only_with_verbatim_evidence
 
     receipt = extractor._extract(
         user_text, "", None, workspace,
-        observation_role="user_topic", turn_id="turn-user-uncertainty",
+        observation_role="user_topic", turn_id="turn-user-uncertainty", cycle_id=44,
     )
 
     assert receipt["uncertainty_source_receipt"]["recorded"] is True
     record = workspace.get_state().uncertainty_sources[0]
     assert record["turn_id"] == "turn-user-uncertainty"
+    assert record["cycle_id"] == 44
+    assert receipt["cycle_id"] == 44
     assert record["source_type"] == "user_exchange:user_stated_doubt"
     assert record["evidence"] in user_text
 
@@ -421,6 +423,32 @@ def test_retrieval_hint_does_not_suppress_semantically_routed_user_uncertainty()
     )
 
 
+def test_semantic_extractor_async_queue_preserves_source_cycle_id():
+    user_text = "I remain uncertain which explanation matches the evidence."
+    parsed = {
+        "turn_kind": "topic", "goal_signal": "none", "goal_signal_evidence": "",
+        "uncertainty_signal": {
+            "present": True, "issue": "Which explanation matches the evidence",
+            "evidence": user_text, "kind": "user_stated_doubt", "salience": 0.7,
+        },
+        "concepts": [], "relations": [], "profile_claims": [],
+        "dominant_topic": "", "cognitive_load": 0.2,
+    }
+    workspace = GlobalWorkspace()
+    extractor = SemanticExtractor(_Memory(), llm_fn=lambda _prompt: json.dumps(parsed))
+
+    receipt = extractor.extract_async(
+        user_text, "", workspace=workspace, turn_id="turn-async-uncertainty",
+        cycle_id=76,
+    ).result(timeout=5)
+
+    assert receipt["status"] == "completed"
+    assert receipt["cycle_id"] == 76
+    source = workspace.get_state().uncertainty_sources[0]
+    assert source["turn_id"] == "turn-async-uncertainty"
+    assert source["cycle_id"] == 76
+
+
 def test_peer_turn_never_becomes_user_uncertainty_source():
     workspace = GlobalWorkspace()
     extractor = SemanticExtractor(
@@ -447,7 +475,8 @@ def test_event_bus_routes_conflict_and_prediction_error_as_distinct_sources():
     conflict, _ = bus.emit_with_receipt(
         CONTRADICTION_DETECTED,
         {"topic": "belief", "claimed_belief": "claim A", "actual_behavior": "evidence B",
-         "contradiction_id": "contradiction-1", "turn_id": "turn-2", "pressure": 0.6},
+         "contradiction_id": "contradiction-1", "turn_id": "turn-2", "cycle_id": 45,
+         "pressure": 0.6},
         source="belief_reviser",
     )
     surprise, _ = bus.emit_with_receipt(
@@ -458,6 +487,8 @@ def test_event_bus_routes_conflict_and_prediction_error_as_distinct_sources():
     )
 
     assert conflict.payload["uncertainty_workspace_receipt"]["recorded"] is True
+    conflict_source = workspace.get_state().uncertainty_sources[0]
+    assert conflict_source["cycle_id"] == 45
     assert surprise.payload["uncertainty_workspace_receipt"]["recorded"] is True
     records = workspace.get_state().uncertainty_sources
     assert {item["source_type"] for item in records} == {
@@ -467,7 +498,7 @@ def test_event_bus_routes_conflict_and_prediction_error_as_distinct_sources():
         "belief_reviser", "predictive_mind",
     }
     assert {item["turn_id"] for item in records if item["turn_id"]} == {"turn-2", "turn-3"}
-    assert [item["cycle_id"] for item in records if item["cycle_id"]] == [12]
+    assert [item["cycle_id"] for item in records if item["cycle_id"]] == [45, 12]
 
 
 def test_workspace_prompt_surfaces_open_uncertainty_without_flattening_source():

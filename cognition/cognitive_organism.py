@@ -929,6 +929,8 @@ class CognitiveOrganism:
     def _update_cycle(self, user_input: str, *, user_present: bool = True) -> Dict[str, Any]:
         """Run all internal state updates and return a cycle_data dict."""
         now = time.time()
+        internal_loop = getattr(self, "_loop", None)
+        cycle_id = getattr(internal_loop, "_slow_cycle_count", None) if internal_loop else None
 
         # ── Gather existing system state ──────────────────────────────────────
         emo_values = self._get_emotion_values()
@@ -990,6 +992,7 @@ class CognitiveOrganism:
         h_report = self.homeostasis.evaluate(**h_inputs)
 
         return {
+            "cycle_id": cycle_id,
             "tensions": tensions,
             "emo_values": emo_values,
             "identity_stability": identity_stability,
@@ -1945,6 +1948,7 @@ class CognitiveOrganism:
         human_interaction: bool = True,
         attention_feedback_context: Optional[Dict[str, Any]] = None,
         turn_id: str = "",
+        cycle_id: Optional[int] = None,
         semantic_topic_callback=None,
         semantic_turn_kind_hint: str = "",
         profile_learning_allowed: bool = False,
@@ -2093,6 +2097,11 @@ class CognitiveOrganism:
             "turn_id": str(turn_id or "") or None,
         }
         semantic_topic_future = None
+        if cycle_id is None and isinstance(cycle_data, dict):
+            cycle_id = cycle_data.get("cycle_id")
+        if cycle_id is None:
+            internal_loop = getattr(self, "_loop", None)
+            cycle_id = getattr(internal_loop, "_slow_cycle_count", None) if internal_loop else None
         try:
             semantic_topic_future = self._semantic_extractor.extract_async(
                 user_input=user_input or "",
@@ -2100,6 +2109,7 @@ class CognitiveOrganism:
                 workspace=self.workspace,
                 observation_role=("user_topic" if human_interaction else "peer_topic"),
                 turn_id=turn_id,
+                **({"cycle_id": cycle_id} if cycle_id is not None else {}),
                 completion_callback=semantic_topic_callback,
                 turn_kind_hint=semantic_turn_kind_hint,
                 profile_claim_candidate_hint=bool(
