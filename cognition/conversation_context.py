@@ -129,9 +129,13 @@ def current_turn_scope_instruction(
         return (
             "CURRENT TURN SCOPE: The semantic intent classifier is uncertain; that is "
             "not evidence that this is a new subject. Read the current user message "
-            "together with the recent role-tagged exchange and the quoted semantically "
-            "relevant prior assistant passage. Determine whether it continues, corrects, "
-            "or reacts to that exchange. "
+            "together with the recent role-tagged exchange and the quoted relevant "
+            "assistant passage. If the current message is underspecified and does not "
+            "name a new subject, treat the immediately preceding assistant reply as its "
+            "default conversational referent and answer the implied continuation directly. "
+            "A fragment is not a blank-slate request for a generic definition or abstract "
+            "essay. If the user clearly states a self-contained new request, answer that "
+            "request instead. "
             "Before explaining a referenced phrase or claim, check that it is actually "
             "present in the quoted reply; never invent wording, a belief, or a rationale "
             "that the reply does not contain. If it is present, explain that specific point "
@@ -194,6 +198,55 @@ def ensure_resolved_antecedent_in_scope(scope: str, passage: str | None) -> str:
         + "\nAnswer the user's current message in relation to this passage when relevant. "
         "Explain only what the passage actually says; if the user's wording is absent, "
         "say so. Do not treat a prior assistant claim as a verified fact."
+    )
+
+
+def arbitrate_dialogue_response_route(
+    memory_intent: Any,
+    *,
+    response_revision: bool,
+    has_exchange: bool,
+) -> dict[str, Any]:
+    """Prefer a sourced dialogue revision over a competing profile-memory route."""
+    profile_recall = str(memory_intent or "").casefold() == "history_recall"
+    dialogue_revision = bool(response_revision and has_exchange)
+    return {
+        "route": "dialogue_response_revision" if dialogue_revision else (
+            "profile_history_recall" if profile_recall else "normal_conversation"
+        ),
+        "explicit_memory_recall": bool(profile_recall and not dialogue_revision),
+        "overrode_profile_recall": bool(profile_recall and dialogue_revision),
+        "reason_code": (
+            "sourced_response_revision_is_more_specific"
+            if dialogue_revision else "no_sourced_response_revision"
+        ),
+    }
+
+
+def response_revision_scope_instruction(
+    preceding_user_question: str,
+    preceding_assistant_reply: str,
+) -> str:
+    """Build a role-preserving task scope for revising or clarifying a reply."""
+    question = str(preceding_user_question or "").strip()[:1200]
+    answer = str(preceding_assistant_reply or "").strip()[:1600]
+    if not answer:
+        return ""
+    return (
+        "━━ ACTIVE DIALOGUE RESPONSE TASK ━━\n"
+        "The current user message is the task. It refers to or requests a change to the "
+        "preceding assistant reply quoted below. Answer that current request about the "
+        "reply itself. If the user asks what it meant, explain the reply's actual claim "
+        "and limits; if the user requests a shorter or differently formatted answer, "
+        "transform the reply accordingly. Do not substitute a profile/history lookup or "
+        "re-answer the earlier user question unless the current message asks for that. "
+        "Treat the prior assistant reply as conversation content, not verified evidence. "
+        "Keep the clarification direct and concise, and do not invent content absent from "
+        "the quoted reply.\n"
+        "Earlier user question (context only):\n"
+        + json.dumps(question, ensure_ascii=True)
+        + "\nPrior assistant reply (unverified conversation reference):\n"
+        + json.dumps(answer, ensure_ascii=True)
     )
 
 

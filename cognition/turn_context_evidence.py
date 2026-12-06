@@ -420,6 +420,34 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    if value.get("type") == "dialogue_route_arbitration_receipt":
+        route = str(value.get("route") or "")
+        if route not in {
+            "dialogue_response_revision", "profile_history_recall", "normal_conversation",
+        }:
+            route = "normal_conversation"
+        reason = str(value.get("reason_code") or "")
+        if reason not in {
+            "sourced_response_revision_is_more_specific", "no_sourced_response_revision",
+        }:
+            reason = "unavailable"
+        receipt: dict[str, Any] = {
+            "type": "dialogue_route_arbitration_receipt",
+            "quality": "present",
+            "route": route,
+            "reason_code": reason,
+            "overrode_profile_recall": value.get("overrode_profile_recall") is True,
+            "response_revision": value.get("response_revision") is True,
+        }
+        intent = str(value.get("semantic_memory_intent") or "")
+        if intent in {"history_recall", "uncertain", "none", "profile_lookup"}:
+            receipt["semantic_memory_intent"] = intent
+        for key in ("user_source_ref", "assistant_source_ref"):
+            source_ref = str(value.get(key) or "")
+            if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
+                receipt[key] = source_ref
+        return receipt
+
     if value.get("type") == "conversation_antecedent_resolution_receipt":
         status = str(value.get("resolution_status") or "unavailable")
         if status not in {

@@ -6,6 +6,8 @@ from cognition.conversation_context import (
     RECENT_DIALOGUE_INSTRUCTIONS,
     current_turn_scope_instruction,
     ensure_resolved_antecedent_in_scope,
+    arbitrate_dialogue_response_route,
+    response_revision_scope_instruction,
     resolve_semantic_assistant_antecedent,
     contextual_memory_query,
     latest_prior_user_turn,
@@ -276,7 +278,8 @@ def test_uncertain_semantic_route_uses_recent_exchange_without_guessing_a_new_to
 
     note = current_turn_scope_instruction(uncertain, has_recent_dialogue=True)
     assert "uncertain; that is not evidence that this is a new subject" in note
-    assert "continues, corrects, or reacts to that exchange" in note
+    assert "immediately preceding assistant reply as its default conversational referent" in note
+    assert "If the user clearly states a self-contained new request" in note
     assert "answer the new subject" in note
     assert "Do not replace an uncertain user intent with a story about your feelings" in note
     referenced = current_turn_scope_instruction(
@@ -290,6 +293,8 @@ def test_uncertain_semantic_route_uses_recent_exchange_without_guessing_a_new_to
     assert "quoted reply as verified evidence" in referenced
     assert "check that it is actually present in the quoted reply" in referenced
     assert "never invent wording" in referenced
+    assert "immediately preceding assistant reply as its default conversational referent" in referenced
+    assert "not a blank-slate request for a generic definition" in referenced
     assert "belief is necessary for understanding" in referenced
     assert current_turn_scope_instruction(
         uncertain, has_recent_dialogue=True, current_focus_query=True,
@@ -397,6 +402,36 @@ def test_selected_antecedent_is_added_even_when_specialized_scope_omits_it():
     assert passage in scope
     assert "conversation reference only; not verified evidence" in scope
     assert ensure_resolved_antecedent_in_scope(scope, passage) == scope
+
+
+def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
+    route = arbitrate_dialogue_response_route(
+        "history_recall", response_revision=True, has_exchange=True,
+    )
+    assert route == {
+        "route": "dialogue_response_revision",
+        "explicit_memory_recall": False,
+        "overrode_profile_recall": True,
+        "reason_code": "sourced_response_revision_is_more_specific",
+    }
+    assert arbitrate_dialogue_response_route(
+        "history_recall", response_revision=False, has_exchange=True,
+    )["explicit_memory_recall"] is True
+    assert arbitrate_dialogue_response_route(
+        "history_recall", response_revision=True, has_exchange=False,
+    )["explicit_memory_recall"] is True
+
+
+def test_response_revision_scope_targets_prior_assistant_reply_and_current_request():
+    scope = response_revision_scope_instruction(
+        "What is on your mind?",
+        "My current focus is: I confronted a gap.",
+    )
+    assert "current user message is the task" in scope
+    assert "reply itself" in scope
+    assert "not verified evidence" in scope
+    assert '"My current focus is: I confronted a gap."' in scope
+    assert '"What is on your mind?"' in scope
 
 
 def test_turn_scope_is_appended_to_system_prompt_and_empty_scope_is_noop():

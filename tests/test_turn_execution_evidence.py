@@ -1892,6 +1892,29 @@ def test_conversation_antecedent_receipt_is_bounded_and_hides_passage_text():
     assert "private previous assistant wording" not in repr(summary)
 
 
+def test_dialogue_route_arbitration_receipt_exposes_only_route_provenance():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    summary = audit_safe_turn_summary({
+        "type": "dialogue_route_arbitration_receipt",
+        "route": "dialogue_response_revision",
+        "reason_code": "sourced_response_revision_is_more_specific",
+        "overrode_profile_recall": True,
+        "response_revision": True,
+        "semantic_memory_intent": "history_recall",
+        "user_source_ref": "a1b2c3d4e5f678901234",
+        "assistant_source_ref": "b1b2c3d4e5f678901234",
+        "user_text": "private user question",
+        "assistant_text": "private assistant answer",
+    })
+
+    assert summary["route"] == "dialogue_response_revision"
+    assert summary["overrode_profile_recall"] is True
+    assert summary["semantic_memory_intent"] == "history_recall"
+    assert "private user question" not in repr(summary)
+    assert "private assistant answer" not in repr(summary)
+
+
 def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_text():
     receipt = audit_safe_turn_summary({
         "type": "affect_self_report_context_receipt",
