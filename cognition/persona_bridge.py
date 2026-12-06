@@ -8929,7 +8929,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _affect_checkin_delivery_status = (
                     "skipped_by_scope" if peer_name else
                     "skipped_prior_affect_review_scope" if (
-                        prior_affect_review_advisory
+                        _prior_affect_review_advisory
                         and not (
                             _affect_self_report_query
                             or _affect_self_integration_query

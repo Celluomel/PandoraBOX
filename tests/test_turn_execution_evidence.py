@@ -2608,6 +2608,23 @@ def test_primary_generation_failure_records_safe_exception_type_and_location():
     assert error_symbol.test.args[1].id == "NameError"
 
 
+def test_affect_followup_scope_flag_uses_the_captured_outer_binding():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    method = next(
+        node for cls in tree.body if isinstance(cls, ast.ClassDef)
+        and cls.name == "PersonaBridge"
+        for node in cls.body if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    loaded_names = {
+        node.id for node in ast.walk(method)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    }
+    assert "_prior_affect_review_advisory" in loaded_names
+    assert "prior_affect_review_advisory" not in loaded_names
+
+
 def test_exact_turn_trace_is_retrievable_without_prompt_or_user_content():
     bridge = _bridge()
     bridge._last_turn_trace = {
