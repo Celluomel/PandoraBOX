@@ -9,6 +9,107 @@ sys.path.insert(0, str(ROOT))
 
 
 class BrainBodyStatusResponseTest(unittest.TestCase):
+    def test_social_greetings_are_semantic_non_actions_and_skip_body_classifier(self):
+        import numpy as np
+        import cognition.self_description as self_description
+        from cognition.persona_bridge import PersonaBridge
+
+        social_prototypes = {
+            "Hi Lumina, how are you today?",
+            "How are you doing today?",
+            "What is on your mind?",
+            "Thank you, that's helpful.",
+            "Bonjour, comment vas-tu aujourd'hui ?",
+            "Que penses-tu en ce moment ?",
+            "Merci, c'est très utile.",
+            "Hola, ¿cómo estás hoy?",
+            "¿Qué estás pensando ahora?",
+            "Gracias, eso ayuda.",
+            "Wie geht es dir heute?",
+            "Woran denkst du gerade?",
+            "Danke, das hilft mir.",
+            "Olá, como você está hoje?",
+            "O que está pensando agora?",
+            "Obrigado, isso ajuda.",
+            "元気ですか。今日は何を考えていますか。",
+            "كيف حالك اليوم؟ بماذا تفكر الآن؟",
+            "The user is greeting the assistant or checking in socially and expects a conversational reply; no physical action is requested.",
+            "The user is thanking the assistant or continuing a conversation, not asking it to move, manipulate, or operate a robot.",
+            "L'utilisateur salue l'assistant ou prend de ses nouvelles pour engager l'échange; aucune action physique n'est demandée.",
+            "L'utilisateur remercie l'assistant ou poursuit une conversation, sans demander au robot de bouger ni de manipuler un objet.",
+            "El usuario saluda al asistente o pregunta cómo está para iniciar una conversación; no solicita ninguna acción física.",
+            "El usuario agradece o continúa una conversación, sin pedir que el robot se mueva ni manipule un objeto.",
+            "Der Nutzer begrüßt den Assistenten oder fragt aus Höflichkeit nach seinem Befinden; er fordert keine körperliche Handlung an.",
+            "Der Nutzer bedankt sich oder führt ein Gespräch fort, ohne den Roboter um Bewegung oder Manipulation zu bitten.",
+            "O usuário cumprimenta o assistente ou pergunta como ele está para iniciar uma conversa; nenhuma ação física é solicitada.",
+            "ユーザーは挨拶や近況確認をして会話を始めている。ロボットへの物理的な動作要求はしていない。",
+            "يحيّي المستخدم المساعد أو يسأل عن حاله لبدء محادثة، ولا يطلب أي فعل مادي من الروبوت.",
+        }
+        social_prompts = {
+            "Bonjour Lumina.",
+            "How are you doing today?",
+            "What's on your mind?",
+            "Thank you, that's helpful.",
+        }
+
+        class FakeEmbedder:
+            embedding_space_id = "fixture:text-embedding-nomic-embed-text-v1.5"
+
+            def encode_interactive_with_metadata(self, values):
+                def vector(value):
+                    if value in self_description._BODY_ACTION_POSITIVE:
+                        return [1.0, 0.0, 0.0]
+                    if value == "Bonjour Lumina.":
+                        # Exercise the comparative non-action margin with an
+                        # action-positive score above 0.60, rather than only
+                        # the easier low-positive branch.
+                        return [0.61, 0.70, 0.38]
+                    if value in social_prototypes:
+                        return [0.0, 1.0, 0.0]
+                    if value in self_description._BODY_ACTION_NEGATIVE:
+                        return [0.0, 1.0, 0.0]
+                    if value in social_prompts:
+                        return [0.0, 1.0, 0.0]
+                    return [0.8, 0.6, 0.0]
+
+                rows = [vector(value) for value in values] if isinstance(values, list) else [vector(values)]
+                return np.asarray(rows, dtype=float), self.embedding_space_id
+
+        self_description._BODY_ACTION_CENTROIDS.clear()
+        self_description._BODY_OBSERVATION_CENTROIDS.clear()
+        try:
+            with patch("utils.shared_embedder.get_quality_embedder", return_value=FakeEmbedder()):
+                for prompt in (
+                    "Bonjour Lumina.",
+                    "How are you doing today?",
+                    *social_prompts,
+                ):
+                    with self.subTest(prompt=prompt):
+                        intent = self_description.classify_body_observation_intent(prompt)
+                        self.assertFalse(intent["action_intent"]["route_to_classifier"])
+                        self.assertEqual(
+                            intent["action_intent"]["status"], "non_body_action_intent"
+                        )
+
+                        bridge = PersonaBridge.__new__(PersonaBridge)
+                        bridge._pending_body_plans = {}
+                        bridge._organism = None
+                        bridge._classify_body_chat_turn = lambda *args, **kwargs: self.fail(
+                            "a social greeting must skip the Body action classifier"
+                        )
+                        routing_evidence = {}
+                        result = bridge.handle_body_chat_turn(
+                            prompt,
+                            body_observation_intent=intent,
+                            routing_evidence=routing_evidence,
+                        )
+                        self.assertIsNone(result)
+                        self.assertFalse(routing_evidence["classifier_invoked"])
+                        self.assertEqual(routing_evidence["classifier_trigger"], "semantic_non_action")
+        finally:
+            self_description._BODY_ACTION_CENTROIDS.clear()
+            self_description._BODY_OBSERVATION_CENTROIDS.clear()
+
     def test_body_observation_router_carries_action_intent_without_word_gate(self):
         import numpy as np
         import cognition.self_description as self_description

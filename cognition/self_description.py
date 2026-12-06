@@ -679,6 +679,35 @@ _BODY_ACTION_POSITIVE = (
     "اجعل الروبوت يتحرك إلى الأمام الآن.",
 )
 _BODY_ACTION_NEGATIVE = (
+    "Hi Lumina, how are you today?",
+    "How are you doing today?",
+    "What is on your mind?",
+    "Thank you, that's helpful.",
+    "Bonjour, comment vas-tu aujourd'hui ?",
+    "Que penses-tu en ce moment ?",
+    "Merci, c'est très utile.",
+    "Hola, ¿cómo estás hoy?",
+    "¿Qué estás pensando ahora?",
+    "Gracias, eso ayuda.",
+    "Wie geht es dir heute?",
+    "Woran denkst du gerade?",
+    "Danke, das hilft mir.",
+    "Olá, como você está hoje?",
+    "O que está pensando agora?",
+    "Obrigado, isso ajuda.",
+    "元気ですか。今日は何を考えていますか。",
+    "كيف حالك اليوم؟ بماذا تفكر الآن؟",
+    "The user is greeting the assistant or checking in socially and expects a conversational reply; no physical action is requested.",
+    "The user is thanking the assistant or continuing a conversation, not asking it to move, manipulate, or operate a robot.",
+    "L'utilisateur salue l'assistant ou prend de ses nouvelles pour engager l'échange; aucune action physique n'est demandée.",
+    "L'utilisateur remercie l'assistant ou poursuit une conversation, sans demander au robot de bouger ni de manipuler un objet.",
+    "El usuario saluda al asistente o pregunta cómo está para iniciar una conversación; no solicita ninguna acción física.",
+    "El usuario agradece o continúa una conversación, sin pedir que el robot se mueva ni manipule un objeto.",
+    "Der Nutzer begrüßt den Assistenten oder fragt aus Höflichkeit nach seinem Befinden; er fordert keine körperliche Handlung an.",
+    "Der Nutzer bedankt sich oder führt ein Gespräch fort, ohne den Roboter um Bewegung oder Manipulation zu bitten.",
+    "O usuário cumprimenta o assistente ou pergunta como ele está para iniciar uma conversa; nenhuma ação física é solicitada.",
+    "ユーザーは挨拶や近況確認をして会話を始めている。ロボットへの物理的な動作要求はしていない。",
+    "يحيّي المستخدم المساعد أو يسأل عن حاله لبدء محادثة، ولا يطلب أي فعل مادي من الروبوت.",
     "For the audit broad-history check, the chosen color for this exercise is MINT. Please acknowledge it briefly. Do not add this turn to my profile.",
     "What's on your mind this turn?",
     "What is the robot doing right now?",
@@ -816,7 +845,7 @@ def classify_body_observation_intent(
             action_status, action_candidate = "body_action_candidate", True
         elif (
             (action_positive_score < 0.60 and action_negative_score >= 0.65)
-            or (action_negative_score >= 0.85 and action_margin <= -0.05)
+            or (action_negative_score >= 0.65 and action_margin <= -0.05)
         ):
             action_status, action_candidate = "non_body_action_intent", False
         else:
