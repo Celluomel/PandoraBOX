@@ -2325,7 +2325,7 @@ class PersonaBridge:
 
     def _record_turn_stage(
         self, name: str, status: str, detail: str = "", *, turn_id: str = "",
-        error_type: str = "", diagnostic_ref: str = "",
+        error_type: str = "", error_symbol: str = "", diagnostic_ref: str = "",
         output: Any = _TURN_OUTPUT_UNSET,
         consumes: tuple[str, ...] | list[str] = (), side_effect_only: bool = False,
     ) -> None:
@@ -2352,6 +2352,8 @@ class PersonaBridge:
                 stage["detail"] = str(detail)[:240]
             if error_type:
                 stage["error_type"] = str(error_type).rsplit(".", 1)[-1][:64]
+            if error_symbol and str(error_symbol).isidentifier():
+                stage["error_symbol"] = str(error_symbol)[:64]
             if diagnostic_ref:
                 # Safe code-location breadcrumb; never include exception text or prompt data.
                 stage["diagnostic_ref"] = str(diagnostic_ref)[:180]
@@ -9471,6 +9473,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 self._record_turn_stage(
                     "primary_generation", "failed", str(e),
                     error_type=type(e).__name__,
+                    error_symbol=(
+                        str(getattr(e, "name", ""))
+                        if isinstance(e, NameError) else ""
+                    ),
                     diagnostic_ref="persona_bridge._stream.llm_stream_fn",
                     turn_id=_audit_turn_id,
                 )

@@ -2551,6 +2551,7 @@ def test_turn_trace_exposes_safe_stream_failure_type_but_redacts_exception_text(
     bridge._record_turn_stage(
         "streaming_lifecycle", "failed", secret_detail,
         error_type="ProviderStreamError",
+        error_symbol="missing_local",
     )
 
     trace = bridge.get_last_turn_trace()
@@ -2558,8 +2559,14 @@ def test_turn_trace_exposes_safe_stream_failure_type_but_redacts_exception_text(
     stage = trace["stages"]["streaming_lifecycle"]
     assert stage["status"] == "failed"
     assert stage["error_type"] == "ProviderStreamError"
+    assert stage["error_symbol"] == "missing_local"
     assert "detail" not in stage
     assert secret_detail not in repr(trace)
+
+    bridge._record_turn_stage(
+        "unsafe_error_symbol", "failed", error_symbol="not an identifier"
+    )
+    assert "error_symbol" not in bridge.get_last_turn_trace()["stages"]["unsafe_error_symbol"]
 
 
 def test_primary_generation_failure_records_safe_exception_type_and_location():
@@ -2578,6 +2585,7 @@ def test_primary_generation_failure_records_safe_exception_type_and_location():
         and call.args[1].value == "failed"
         and any(keyword.arg == "diagnostic_ref" for keyword in call.keywords)
         and any(keyword.arg == "error_type" for keyword in call.keywords)
+        and any(keyword.arg == "error_symbol" for keyword in call.keywords)
     )
     error_type = next(keyword.value for keyword in failure_call.keywords if keyword.arg == "error_type")
     diagnostic_ref = next(
@@ -2589,6 +2597,15 @@ def test_primary_generation_failure_records_safe_exception_type_and_location():
     assert error_type.value.func.id == "type"
     assert isinstance(diagnostic_ref, ast.Constant)
     assert diagnostic_ref.value == "persona_bridge._stream.llm_stream_fn"
+    error_symbol = next(
+        keyword.value for keyword in failure_call.keywords if keyword.arg == "error_symbol"
+    )
+    assert isinstance(error_symbol, ast.IfExp)
+    assert isinstance(error_symbol.test, ast.Call)
+    assert isinstance(error_symbol.test.func, ast.Name)
+    assert error_symbol.test.func.id == "isinstance"
+    assert isinstance(error_symbol.test.args[1], ast.Name)
+    assert error_symbol.test.args[1].id == "NameError"
 
 
 def test_exact_turn_trace_is_retrievable_without_prompt_or_user_content():
