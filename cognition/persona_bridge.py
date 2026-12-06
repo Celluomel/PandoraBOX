@@ -1263,7 +1263,9 @@ def _historical_affect_exchange_prompt(
         "or cause was recorded. Compare it only with source records explicitly "
         "available in this turn. Do not replace the historical question with a "
         "description of current affect. If no linked record establishes the claim "
-        "or its cause, say that the record does not establish it.\n"
+        "or its cause, say that the record does not establish it. An absent causal "
+        "record means the cause is unknown from this evidence; it does not prove "
+        "that the state had no cause. Do not call it uncaused.\n"
         f"Prior user question (JSON): {json.dumps(question, ensure_ascii=False)}\n"
         f"Prior assistant answer (JSON, claim only): {json.dumps(answer, ensure_ascii=False)}"
     )

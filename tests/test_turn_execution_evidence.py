@@ -1428,6 +1428,8 @@ def test_historical_affect_exchange_prompt_binds_claim_without_treating_it_as_ev
     assert "Prior assistant answer (JSON, claim only)" in block
     assert "claim, not evidence" in block
     assert "the record does not establish it" in block
+    assert "it does not prove" in block
+    assert "Do not call it uncaused" in block
     assert receipt == {
         "prior_exchange_available": True,
         "prior_exchange_user_source_ref": "a" * 20,
