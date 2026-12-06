@@ -429,7 +429,7 @@ def audit_safe_turn_summary(
         reason = str(value.get("reason_code") or "")
         if reason not in {
             "sourced_response_revision_is_more_specific", "no_sourced_response_revision",
-            "semantic_antecedent_selected",
+            "semantic_antecedent_selected", "ambiguous_turn_defaults_to_adjacent_exchange",
         }:
             reason = "unavailable"
         receipt: dict[str, Any] = {
@@ -440,7 +440,24 @@ def audit_safe_turn_summary(
             "overrode_profile_recall": value.get("overrode_profile_recall") is True,
             "response_revision": value.get("response_revision") is True,
             "antecedent_selected": value.get("antecedent_selected") is True,
+            "adjacent_context_selected": value.get("adjacent_context_selected") is True,
         }
+        adjacent_reason = str(value.get("adjacent_context_reason_code") or "")
+        if adjacent_reason in {
+            "adjacent_exchange_not_selected", "no_preceding_exchange",
+            "semantic_turn_kind_unavailable", "semantic_turn_kind_not_uncertain",
+            "semantic_scores_unavailable", "semantic_scores_invalid",
+            "semantic_support_below_context_threshold",
+            "topic_follow_up_margin_not_ambiguous",
+            "strong_topic_follow_up_ambiguity_defaults_to_adjacency",
+        }:
+            receipt["adjacent_context_reason_code"] = adjacent_reason
+        for key in ("topic_similarity", "follow_up_similarity", "topic_follow_up_margin"):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-1.0, min(1.0, numeric)), 4)
         intent = str(value.get("semantic_memory_intent") or "")
         if intent in {"history_recall", "uncertain", "none", "profile_lookup"}:
             receipt["semantic_memory_intent"] = intent
@@ -450,12 +467,22 @@ def audit_safe_turn_summary(
                 receipt[key] = source_ref
         return receipt
 
-    if value.get("type") == "dialogue_antecedent_revision_receipt":
+    if value.get("type") == "dialogue_reference_revision_receipt":
         receipt: dict[str, Any] = {
-            "type": "dialogue_antecedent_revision_receipt",
+            "type": "dialogue_reference_revision_receipt",
             "quality": "present",
             "route": "dialogue_response_revision",
         }
+        selection = str(value.get("reference_selection") or "")
+        if selection in {"semantic_antecedent", "adjacent_exchange_default"}:
+            receipt["reference_selection"] = selection
+        route_reason = str(value.get("route_reason_code") or "")
+        if route_reason in {
+            "semantic_antecedent_selected",
+            "ambiguous_turn_defaults_to_adjacent_exchange",
+            "sourced_response_revision_is_more_specific",
+        }:
+            receipt["route_reason_code"] = route_reason
         source_ref = str(value.get("source_ref") or "")
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
             receipt["source_ref"] = source_ref

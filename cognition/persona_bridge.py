@@ -89,6 +89,7 @@ from cognition.conversation_context import (
     arbitrate_dialogue_response_route,
     response_revision_scope_instruction,
     semantic_antecedent_revision_scope_instruction,
+    should_default_uncertain_turn_to_adjacent_exchange,
     arbitrate_focus_route_with_dialogue,
     arbitrate_abstract_reasoning_with_dialogue,
     append_system_scope,
@@ -5686,6 +5687,10 @@ class PersonaBridge:
                 consumes=("turn_input", "conversation_history"),
                 turn_id=_audit_turn_id,
             )
+        _adjacent_dialogue_resolution = should_default_uncertain_turn_to_adjacent_exchange(
+            _memory_profile_intent.get("semantic_turn_kind"),
+            has_exchange=bool(_response_revision_exchange),
+        )
         _response_format_revision = bool(
             not peer_name
             and _response_revision_exchange
@@ -5801,6 +5806,9 @@ class PersonaBridge:
                 isinstance(_conversation_antecedent, dict)
                 and _conversation_antecedent.get("status") == "selected"
             ),
+            adjacent_context_selected=bool(
+                _adjacent_dialogue_resolution.get("selected")
+            ),
         )
         _explicit_memory_recall = bool(
             _dialogue_response_route.get("explicit_memory_recall")
@@ -5823,6 +5831,21 @@ class PersonaBridge:
                     "response_revision": _response_format_revision,
                     "antecedent_selected": _dialogue_response_route.get(
                         "antecedent_selected", False,
+                    ),
+                    "adjacent_context_selected": _dialogue_response_route.get(
+                        "adjacent_context_selected", False,
+                    ),
+                    "adjacent_context_reason_code": _adjacent_dialogue_resolution.get(
+                        "reason_code"
+                    ),
+                    "topic_similarity": _adjacent_dialogue_resolution.get(
+                        "topic_similarity"
+                    ),
+                    "follow_up_similarity": _adjacent_dialogue_resolution.get(
+                        "follow_up_similarity"
+                    ),
+                    "topic_follow_up_margin": _adjacent_dialogue_resolution.get(
+                        "topic_follow_up_margin"
                     ),
                     "antecedent_source_ref": (
                         _conversation_antecedent.get("source_ref")
@@ -10226,26 +10249,32 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     previous_assistant_reply=_scope_reference_passage or None,
                 )
-                _dialogue_antecedent_revision_note = ""
+                _dialogue_reference_revision_note = ""
                 if (
-                    _dialogue_response_route.get("antecedent_selected")
+                    _dialogue_response_route.get("route") == "dialogue_response_revision"
                     and _scope_reference_passage
                 ):
-                    _dialogue_antecedent_revision_note = (
+                    _dialogue_reference_revision_note = (
                         semantic_antecedent_revision_scope_instruction(
                             effective_input, _scope_reference_passage,
                         )
                     )
                     _turn_scope_note += (
                         ("\n\n" if _turn_scope_note else "")
-                        + _dialogue_antecedent_revision_note
+                        + _dialogue_reference_revision_note
                     )
                     self._record_turn_stage(
-                        "dialogue_antecedent_revision_context", "injected",
+                        "dialogue_reference_revision_context", "injected",
                         output={
-                            "type": "dialogue_antecedent_revision_receipt",
+                            "type": "dialogue_reference_revision_receipt",
                             "route": "dialogue_response_revision",
                             "source_ref": _scope_reference_source_ref,
+                            "reference_selection": (
+                                "semantic_antecedent"
+                                if _dialogue_response_route.get("antecedent_selected")
+                                else "adjacent_exchange_default"
+                            ),
+                            "route_reason_code": _dialogue_response_route.get("reason_code"),
                             "passage_fingerprint": hashlib.sha256(
                                 _scope_reference_passage.encode("utf-8")
                             ).hexdigest(),
@@ -10257,7 +10286,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         },
                         consumes=(
                             "conversation_antecedent_resolution",
-                            "turn_input",
+                            "dialogue_route_arbitration", "turn_input",
                         ),
                         turn_id=_audit_turn_id,
                     )
@@ -10388,10 +10417,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             if _conversation_antecedent is not None else ()
                         ) + (
                             ("dialogue_route_arbitration",)
-                            if _dialogue_response_route.get("antecedent_selected") else ()
+                            if _dialogue_response_route.get("route")
+                            == "dialogue_response_revision" else ()
                         ) + (
-                            ("dialogue_antecedent_revision_context",)
-                            if _dialogue_antecedent_revision_note else ()
+                            ("dialogue_reference_revision_context",)
+                            if _dialogue_reference_revision_note else ()
                         ),
                         turn_id=_audit_turn_id,
                     )

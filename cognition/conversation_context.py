@@ -223,16 +223,23 @@ def arbitrate_dialogue_response_route(
     response_revision: bool,
     has_exchange: bool,
     antecedent_selected: bool = False,
+    adjacent_context_selected: bool = False,
 ) -> dict[str, Any]:
     """Prefer a resolved dialogue reference over competing profile-memory routes."""
     profile_recall = str(memory_intent or "").casefold() == "history_recall"
     antecedent_revision = bool(antecedent_selected and has_exchange)
-    dialogue_revision = bool((response_revision or antecedent_revision) and has_exchange)
+    adjacent_revision = bool(adjacent_context_selected and has_exchange)
+    dialogue_revision = bool(
+        (response_revision or antecedent_revision or adjacent_revision) and has_exchange
+    )
     reason_code = (
         "semantic_antecedent_selected"
         if antecedent_revision else (
-            "sourced_response_revision_is_more_specific"
-            if dialogue_revision else "no_sourced_response_revision"
+            "ambiguous_turn_defaults_to_adjacent_exchange"
+            if adjacent_revision else (
+                "sourced_response_revision_is_more_specific"
+                if dialogue_revision else "no_sourced_response_revision"
+            )
         )
     )
     return {
@@ -242,8 +249,70 @@ def arbitrate_dialogue_response_route(
         "explicit_memory_recall": bool(profile_recall and not dialogue_revision),
         "overrode_profile_recall": bool(profile_recall and dialogue_revision),
         "antecedent_selected": antecedent_revision,
+        "adjacent_context_selected": adjacent_revision,
         "reason_code": reason_code,
     }
+
+
+def should_default_uncertain_turn_to_adjacent_exchange(
+    semantic_turn_kind: Any,
+    *,
+    has_exchange: bool,
+    minimum_similarity: float = 0.65,
+    maximum_topic_follow_up_margin: float = 0.03,
+) -> dict[str, Any]:
+    """Resolve strong-but-ambiguous topic/follow-up evidence toward adjacency.
+
+    Nomic cosine values are uncalibrated similarities, not probabilities. This
+    only applies when both competing semantic prototypes are strongly similar
+    and nearly tied; otherwise the ordinary route stays in control.
+    """
+    result: dict[str, Any] = {
+        "selected": False,
+        "reason_code": "adjacent_exchange_not_selected",
+        "topic_similarity": None,
+        "follow_up_similarity": None,
+        "topic_follow_up_margin": None,
+    }
+    if not has_exchange:
+        result["reason_code"] = "no_preceding_exchange"
+        return result
+    if not isinstance(semantic_turn_kind, dict):
+        result["reason_code"] = "semantic_turn_kind_unavailable"
+        return result
+    if str(semantic_turn_kind.get("status") or "").casefold() != "uncertain":
+        result["reason_code"] = "semantic_turn_kind_not_uncertain"
+        return result
+    scores = semantic_turn_kind.get("scores")
+    if not isinstance(scores, dict):
+        result["reason_code"] = "semantic_scores_unavailable"
+        return result
+    try:
+        topic = float(scores["topic"])
+        follow_up = float(scores["follow_up"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        result["reason_code"] = "semantic_scores_invalid"
+        return result
+    if not all(math.isfinite(value) for value in (topic, follow_up)):
+        result["reason_code"] = "semantic_scores_invalid"
+        return result
+    margin = abs(topic - follow_up)
+    result.update(
+        topic_similarity=round(topic, 4),
+        follow_up_similarity=round(follow_up, 4),
+        topic_follow_up_margin=round(margin, 4),
+    )
+    if min(topic, follow_up) < float(minimum_similarity):
+        result["reason_code"] = "semantic_support_below_context_threshold"
+        return result
+    if margin > float(maximum_topic_follow_up_margin):
+        result["reason_code"] = "topic_follow_up_margin_not_ambiguous"
+        return result
+    result.update(
+        selected=True,
+        reason_code="strong_topic_follow_up_ambiguity_defaults_to_adjacency",
+    )
+    return result
 
 
 def response_revision_scope_instruction(

@@ -2653,24 +2653,47 @@ def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
         "overrode_profile_recall": True,
         "response_revision": False,
         "antecedent_selected": True,
+        "adjacent_context_selected": False,
         "semantic_memory_intent": "history_recall",
         "private_passage": "do not expose",
     })
     revision = audit_safe_turn_summary({
-        "type": "dialogue_antecedent_revision_receipt",
+        "type": "dialogue_reference_revision_receipt",
         "source_ref": "a1b2c3d4e5f6",
+        "reference_selection": "semantic_antecedent",
+        "route_reason_code": "semantic_antecedent_selected",
         "passage_fingerprint": "a" * 64,
         "request_fingerprint": "b" * 64,
         "source_is_unverified_conversation": True,
         "no_reason_in_source_must_be_reported": True,
         "private_passage": "do not expose",
     })
+    adjacent_route = audit_safe_turn_summary({
+        "type": "dialogue_route_arbitration_receipt",
+        "route": "dialogue_response_revision",
+        "reason_code": "ambiguous_turn_defaults_to_adjacent_exchange",
+        "overrode_profile_recall": False,
+        "response_revision": False,
+        "antecedent_selected": False,
+        "adjacent_context_selected": True,
+        "adjacent_context_reason_code": "strong_topic_follow_up_ambiguity_defaults_to_adjacency",
+        "topic_similarity": 0.7149,
+        "follow_up_similarity": 0.7138,
+        "topic_follow_up_margin": 0.0011,
+    })
 
     assert route["reason_code"] == "semantic_antecedent_selected"
     assert route["antecedent_selected"] is True
     assert revision["source_ref"] == "a1b2c3d4e5f6"
+    assert revision["reference_selection"] == "semantic_antecedent"
     assert revision["source_is_unverified_conversation"] is True
     assert revision["no_reason_in_source_must_be_reported"] is True
+    assert adjacent_route["reason_code"] == "ambiguous_turn_defaults_to_adjacent_exchange"
+    assert adjacent_route["adjacent_context_selected"] is True
+    assert adjacent_route["adjacent_context_reason_code"] == (
+        "strong_topic_follow_up_ambiguity_defaults_to_adjacency"
+    )
+    assert adjacent_route["topic_follow_up_margin"] == 0.0011
     assert "private_passage" not in repr(route)
     assert "private_passage" not in repr(revision)
 

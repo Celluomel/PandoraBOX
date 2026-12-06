@@ -8,6 +8,7 @@ from cognition.conversation_context import (
     ensure_resolved_antecedent_in_scope,
     scope_contains_quoted_passage,
     arbitrate_dialogue_response_route,
+    should_default_uncertain_turn_to_adjacent_exchange,
     response_revision_scope_instruction,
     semantic_antecedent_revision_scope_instruction,
     resolve_semantic_assistant_antecedent,
@@ -487,6 +488,7 @@ def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
         "explicit_memory_recall": False,
         "overrode_profile_recall": True,
         "antecedent_selected": False,
+        "adjacent_context_selected": False,
         "reason_code": "sourced_response_revision_is_more_specific",
     }
     assert arbitrate_dialogue_response_route(
@@ -510,6 +512,7 @@ def test_selected_semantic_antecedent_preempts_competing_profile_recall():
         "explicit_memory_recall": False,
         "overrode_profile_recall": True,
         "antecedent_selected": True,
+        "adjacent_context_selected": False,
         "reason_code": "semantic_antecedent_selected",
     }
     no_exchange = arbitrate_dialogue_response_route(
@@ -520,6 +523,42 @@ def test_selected_semantic_antecedent_preempts_competing_profile_recall():
     )
     assert no_exchange["route"] == "profile_history_recall"
     assert no_exchange["explicit_memory_recall"] is True
+
+
+def test_strong_ambiguous_topic_follow_up_defaults_to_adjacent_exchange():
+    result = should_default_uncertain_turn_to_adjacent_exchange(
+        {
+            "status": "uncertain",
+            "scores": {"topic": 0.7149, "follow_up": 0.7138},
+        },
+        has_exchange=True,
+    )
+    route = arbitrate_dialogue_response_route(
+        "history_recall",
+        response_revision=False,
+        has_exchange=True,
+        adjacent_context_selected=result["selected"],
+    )
+
+    assert result["selected"] is True
+    assert result["reason_code"] == "strong_topic_follow_up_ambiguity_defaults_to_adjacency"
+    assert route["route"] == "dialogue_response_revision"
+    assert route["explicit_memory_recall"] is False
+    assert route["adjacent_context_selected"] is True
+
+
+def test_low_support_or_clear_topic_does_not_override_normal_route():
+    low_support = should_default_uncertain_turn_to_adjacent_exchange(
+        {"status": "uncertain", "scores": {"topic": 0.5314, "follow_up": 0.5208}},
+        has_exchange=True,
+    )
+    clear_topic = should_default_uncertain_turn_to_adjacent_exchange(
+        {"status": "uncertain", "scores": {"topic": 0.71, "follow_up": 0.61}},
+        has_exchange=True,
+    )
+
+    assert low_support["selected"] is False
+    assert clear_topic["selected"] is False
 
 
 def test_semantic_antecedent_revision_scope_requires_source_bounded_explanation():
