@@ -1053,6 +1053,7 @@ def audit_safe_turn_summary(
             "typed_evidence_snapshot",
             "integrated_narrative_evidence",
             "compact_social_checkin_snapshot",
+            "omitted_for_historical_affect_followup",
         }:
             receipt["context_mode"] = context_mode
         for source_key, receipt_key in (

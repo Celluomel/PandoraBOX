@@ -13,6 +13,7 @@ from cognition.persona_bridge import (
     _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
+    _should_include_live_affect_checkin_snapshot,
     _should_schedule_semantic_review_post_response,
     _prior_assistant_evidence_detail,
     _prior_assistant_evidence_summary,
@@ -1281,7 +1282,7 @@ def test_current_affect_answer_guidance_is_injected_without_semantic_route():
     )
 
 
-def test_compact_affect_snapshot_is_injected_when_social_route_is_not_selected():
+def test_compact_affect_snapshot_is_suppressed_for_historical_review_followup_only():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
     bridge = next(
@@ -1307,10 +1308,15 @@ def test_compact_affect_snapshot_is_injected_when_social_route_is_not_selected()
         and isinstance(node.args[0], ast.Constant)
         and node.args[0].value == "affect_checkin_context"
     )
-    branch = stage_call
+    branch = parents[stage_call]
     while branch is not builder:
         branch = parents[branch]
-        if isinstance(branch, ast.If) and ast.unparse(branch.test) == "not peer_name":
+        if (
+            isinstance(branch, ast.If)
+            and isinstance(branch.test, ast.Call)
+            and isinstance(branch.test.func, ast.Name)
+            and branch.test.func.id == "_should_include_live_affect_checkin_snapshot"
+        ):
             break
     assert isinstance(branch, ast.If)
     body = list(ast.walk(ast.Module(body=branch.body, type_ignores=[])))
@@ -1325,6 +1331,39 @@ def test_compact_affect_snapshot_is_injected_when_social_route_is_not_selected()
         and isinstance(node.target, ast.Name)
         and node.target.id == "system_prompt"
         for node in body
+    )
+    scope_call = branch.test
+    assert any(
+        keyword.arg == "prior_affect_review_advisory"
+        and any(
+            isinstance(node, ast.Name)
+            and node.id == "prior_affect_review_advisory"
+            for node in ast.walk(keyword.value)
+        )
+        for keyword in scope_call.keywords
+    )
+
+
+def test_live_affect_checkin_context_respects_historical_evidence_scope():
+    assert _should_include_live_affect_checkin_snapshot(
+        peer_dialogue=False,
+        prior_affect_review_advisory=False,
+        current_affect_route_selected=False,
+    )
+    assert not _should_include_live_affect_checkin_snapshot(
+        peer_dialogue=False,
+        prior_affect_review_advisory=True,
+        current_affect_route_selected=False,
+    )
+    assert _should_include_live_affect_checkin_snapshot(
+        peer_dialogue=False,
+        prior_affect_review_advisory=True,
+        current_affect_route_selected=True,
+    )
+    assert not _should_include_live_affect_checkin_snapshot(
+        peer_dialogue=True,
+        prior_affect_review_advisory=False,
+        current_affect_route_selected=True,
     )
 
 

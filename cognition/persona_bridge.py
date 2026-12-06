@@ -1150,6 +1150,25 @@ def _should_schedule_semantic_review_post_response(
     )
 
 
+def _should_include_live_affect_checkin_snapshot(
+    *,
+    peer_dialogue: bool,
+    prior_affect_review_advisory: bool,
+    current_affect_route_selected: bool,
+) -> bool:
+    """Keep present-state affect out of a source-scoped historical follow-up.
+
+    Ordinary human turns retain the route-independent snapshot so a missed
+    social-intent route does not make check-ins ungrounded. Once the previous
+    affect answer has a pending, source-bound review, only a semantically
+    selected current-affect route may add a new snapshot to that follow-up.
+    """
+    return bool(
+        not peer_dialogue
+        and (not prior_affect_review_advisory or current_affect_route_selected)
+    )
+
+
 def _body_current_observation_answer_contract(evidence: str) -> str:
     """Build the single protected evidence block for a current Body report."""
     from cognition.body_sensor_scope import (
@@ -5396,13 +5415,14 @@ class PersonaBridge:
                 _prompt_source_provenance_intent.get("affect_self_integration_route") is True
                 and not peer_name
             )
+            _prior_affect_review_advisory = self._has_prior_affect_review_advisory(user_id)
             _affect_self_evidence_query = _select_affect_self_evidence_route(
                 _prompt_source_provenance_intent.get("affect_self_evidence_route") is True,
                 peer_name=peer_name,
                 affect_integration_selected=_affect_self_integration_query,
                 explicit_memory_recall=_explicit_memory_recall,
                 semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
-                prior_affect_review_advisory=self._has_prior_affect_review_advisory(user_id),
+                prior_affect_review_advisory=_prior_affect_review_advisory,
                 affect_evidence_margin=(
                     _prompt_source_provenance_intent.get("affect_self_evidence_margin", 0.0)
                 ),
@@ -6570,6 +6590,7 @@ class PersonaBridge:
             affect_self_evidence_query=_affect_self_evidence_query,
             affect_self_report_query=_affect_self_report_query,
             social_affect_status_query=_social_affect_status_query,
+            prior_affect_review_advisory=_prior_affect_review_advisory,
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
             current_cognitive_focus_query=_current_cognitive_focus_query,
             minimal_current_focus_context=_minimal_current_focus_context,
@@ -8905,6 +8926,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _affect_checkin_context_retained = _live_affect_snapshot_retained
                 _affect_checkin_delivery_status = (
                     "skipped_by_scope" if peer_name else
+                    "skipped_prior_affect_review_scope" if (
+                        prior_affect_review_advisory
+                        and not (
+                            _affect_self_report_query
+                            or _affect_self_integration_query
+                            or _affect_self_evidence_query
+                            or _social_affect_status_query
+                        )
+                    ) else
                     "retained" if (
                         _affect_checkin_guidance_retained
                         and _live_affect_snapshot_retained
@@ -8922,6 +8952,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "compact_snapshot_retained": _compact_affect_snapshot_retained,
                         "structured_snapshot_retained": _structured_affect_snapshot_retained,
                         "compact_or_structured_context_retained": _affect_checkin_context_retained,
+                        "scope_suppressed_by_prior_review": bool(
+                            _affect_checkin_delivery_status == "skipped_prior_affect_review_scope"
+                        ),
                         "route_selected": bool(_social_affect_status_query),
                         "protected_tail_preserved": bool(
                             _prompt_budget_receipt.get("protected_tail_preserved")
@@ -10580,6 +10613,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         affect_self_evidence_query: bool = False,
         affect_self_report_query: bool = False,
         social_affect_status_query: bool = False,
+        prior_affect_review_advisory: bool = False,
         semantic_turn_kind: dict[str, Any] | None = None,
         current_cognitive_focus_query: bool = False,
         minimal_current_focus_context: bool = False,
@@ -12995,11 +13029,23 @@ Memory honesty — two distinct cases:
                     consumes=("affective_state", "cognitive_prompt_context", "turn_input"),
                     turn_id=audit_turn_id,
                 )
-            elif not peer_name:
+            elif _should_include_live_affect_checkin_snapshot(
+                peer_dialogue=bool(peer_name),
+                prior_affect_review_advisory=bool(prior_affect_review_advisory),
+                current_affect_route_selected=bool(
+                    _affect_self_report_query
+                    or _affect_self_integration_query
+                    or _affect_self_evidence_query
+                    or _social_affect_status_query
+                ),
+            ):
                 # The current affect evidence must not depend on Nomic's
                 # social-intent route. Give the primary model the same compact
                 # cross-lingual evidence on ordinary human turns; the block
-                # explicitly tells it to ignore the data when unrelated.
+                # explicitly tells it to ignore the data when unrelated. A
+                # pending source-bound affect review changes this scope: do not
+                # mix a current snapshot into a historical follow-up unless
+                # the semantic router selected a request about current affect.
                 from cognition.self_description import (
                     affect_social_checkin_context,
                     affect_social_checkin_receipt,
@@ -13024,6 +13070,20 @@ Memory honesty — two distinct cases:
                     "Compact live affect evidence is available independent of semantic intent routing; the model is instructed to ignore it for unrelated topics.",
                     output=_affect_context_output,
                     consumes=("affective_state", "cognitive_prompt_context", "turn_input"),
+                    turn_id=audit_turn_id,
+                )
+            elif prior_affect_review_advisory and not peer_name:
+                self._record_turn_stage(
+                    "affect_checkin_context", "skipped_prior_affect_review_scope",
+                    "A source-bound affect review is pending; current affect is omitted so it cannot explain the prior turn. A current-affect semantic route would still receive its live snapshot.",
+                    output={
+                        "type": "affect_self_report_context_receipt",
+                        "context_mode": "omitted_for_historical_affect_followup",
+                        "semantic_route_required": True,
+                        "route_selected": False,
+                        "reason_code": "pending_source_turn_affect_advisory",
+                    },
+                    consumes=("prior_turn_review_advisory_context", "turn_input"),
                     turn_id=audit_turn_id,
                 )
 
