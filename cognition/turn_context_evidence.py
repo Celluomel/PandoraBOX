@@ -420,6 +420,47 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    if value.get("type") == "conversation_antecedent_resolution_receipt":
+        status = str(value.get("resolution_status") or "unavailable")
+        if status not in {
+            "selected", "no_semantic_match", "ambiguous", "no_assistant_candidates",
+            "no_scored_candidates", "empty_query", "embedding_failed", "unavailable",
+            "not_attempted",
+        }:
+            status = "unavailable"
+        receipt: dict[str, Any] = {
+            "type": "conversation_antecedent_resolution_receipt",
+            "quality": "present",
+            "resolution_status": status,
+        }
+        for key in ("candidate_count",):
+            count = value.get(key)
+            if isinstance(count, int) and not isinstance(count, bool):
+                receipt[key] = max(0, min(count, 18))
+        for key in (
+            "cache_hit_inputs", "cache_miss_inputs", "endpoint_requests", "endpoint_inputs",
+        ):
+            count = value.get(key)
+            if isinstance(count, int) and not isinstance(count, bool):
+                receipt[key] = max(0, min(count, 100000))
+        for key in ("similarity", "margin"):
+            try:
+                number = float(value.get(key))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(number):
+                receipt[key] = round(max(-1.0, min(1.0, number)), 4)
+        source_ref = str(value.get("source_ref") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
+            receipt["source_ref"] = source_ref
+        fingerprint = str(value.get("passage_fingerprint") or "")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
+            receipt["passage_fingerprint"] = fingerprint.lower()
+        space = str(value.get("embedding_space") or "")
+        if space and len(space) <= 64:
+            receipt["embedding_space"] = space
+        return receipt
+
     if value.get("type") == "conversation_turn_scope_receipt":
         receipt: dict[str, Any] = {
             "type": "conversation_turn_scope_receipt",
@@ -444,7 +485,10 @@ def audit_safe_turn_summary(
         if isinstance(chars, int) and not isinstance(chars, bool):
             receipt["prior_assistant_reply_chars"] = max(0, min(chars, 1200))
         policy = str(value.get("reference_policy") or "")
-        if policy in {"quoted_conditional_not_evidence", "native_history_only"}:
+        if policy in {
+            "quoted_conditional_not_evidence", "native_history_only",
+            "semantically_matched_unverified",
+        }:
             receipt["reference_policy"] = policy
         return receipt
 

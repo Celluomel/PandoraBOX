@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from typing import Any
 
 
@@ -94,7 +95,8 @@ def current_turn_scope_instruction(
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
     prior_reply = str(previous_assistant_reply or "").strip()[:1200]
     referent = (
-        "\n\nIMMEDIATE ASSISTANT REPLY TO CLARIFY (conversation reference, not verified fact):\n"
+        "\n\nRELEVANT PRIOR ASSISTANT PASSAGE TO CLARIFY "
+        "(conversation reference, not verified fact):\n"
         + json.dumps(prior_reply, ensure_ascii=False)
         if prior_reply else ""
     )
@@ -127,8 +129,9 @@ def current_turn_scope_instruction(
         return (
             "CURRENT TURN SCOPE: The semantic intent classifier is uncertain; that is "
             "not evidence that this is a new subject. Read the current user message "
-            "together with the recent role-tagged exchange and the quoted last assistant "
-            "reply. Determine whether it continues, corrects, or reacts to that exchange. "
+            "together with the recent role-tagged exchange and the quoted semantically "
+            "relevant prior assistant passage. Determine whether it continues, corrects, "
+            "or reacts to that exchange. "
             "Before explaining a referenced phrase or claim, check that it is actually "
             "present in the quoted reply; never invent wording, a belief, or a rationale "
             "that the reply does not contain. If it is present, explain that specific point "
@@ -146,8 +149,8 @@ def current_turn_scope_instruction(
     if status == "classified" and kind == "follow_up" and has_recent_dialogue:
         return (
             "CURRENT TURN SCOPE: The current message is semantically classified as a "
-            "follow-up and recent dialogue is available. Resolve what it asks against "
-            "the immediately preceding exchange. If it asks what the preceding answer "
+            "follow-up and recent dialogue is available. Resolve it against the most "
+            "relevant prior exchange, not automatically the last assistant turn. If it asks what the prior answer "
             "meant, verify the phrase or claim against that answer, then explain its "
             "specific point directly before adding anything else. Never invent a phrase, "
             "belief, or rationale absent from the answer; if the user's wording is absent, "
@@ -408,6 +411,124 @@ def recent_dialogue_messages(
 
     selected.reverse()
     return [{"role": role, "content": content} for role, content in selected]
+
+
+def resolve_semantic_assistant_antecedent(
+    current_input: str,
+    history: Any,
+    *,
+    embedder: Any = None,
+    min_similarity: float = 0.62,
+    min_margin: float = 0.025,
+    max_candidates: int = 18,
+) -> dict[str, Any]:
+    """Find which prior assistant passage an ambiguous turn most resembles.
+
+    This uses the existing cross-lingual embedding model over bounded recent
+    dialogue. Assistant text is returned only as a continuity reference; it is
+    never treated as evidence that the earlier claim was true.
+    """
+    result: dict[str, Any] = {
+        "status": "unavailable",
+        "source_ref": "",
+        "passage_fingerprint": "",
+        "passage": "",
+        "similarity": None,
+        "margin": None,
+        "candidate_count": 0,
+        "embedding_space": "",
+        "embedding_work": {},
+    }
+    query = " ".join(str(current_input or "").split())
+    if not query:
+        result["status"] = "empty_query"
+        return result
+
+    messages = recent_dialogue_messages(
+        history, query, max_chars=9000, max_messages=12, max_message_chars=1400,
+    )
+    candidates: list[dict[str, str]] = []
+    for item in messages:
+        if item.get("role") != "assistant":
+            continue
+        content = str(item.get("content") or "").strip()
+        if not content:
+            continue
+        source_ref = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[:20]
+        passages = [
+            re.sub(r"^[\s#>*-]+", "", piece).strip()
+            for piece in re.split(r"(?<=[.!?…])\s+|\n+", content)
+        ]
+        passages = [piece[:900] for piece in passages if len(piece.strip()) >= 12]
+        if not passages:
+            passages = [content[:900]]
+        # Prefer passages near the end of each answer while preserving the
+        # message order used for tie-breaking below.
+        for passage in passages[-6:]:
+            candidates.append({"source_ref": source_ref, "passage": passage})
+    if not candidates:
+        result["status"] = "no_assistant_candidates"
+        return result
+    candidates = candidates[-max(1, int(max_candidates)):]
+    result["candidate_count"] = len(candidates)
+
+    try:
+        if embedder is None:
+            from utils.shared_embedder import get_quality_embedder
+            embedder = get_quality_embedder()
+        encoder = getattr(embedder, "encode_interactive_with_metadata", None)
+        if not callable(encoder):
+            raise RuntimeError("interactive quality embedding unavailable")
+        from utils.shared_embedder import observe_interactive_embedding_work
+        with observe_interactive_embedding_work() as work:
+            vectors, embedding_space = encoder([query, *(item["passage"] for item in candidates)])
+        result["embedding_work"] = dict(work)
+        import numpy as np
+        matrix = np.asarray(vectors, dtype="float64")
+        if matrix.ndim != 2 or matrix.shape[0] != len(candidates) + 1:
+            raise ValueError("antecedent embedding batch has an invalid shape")
+        if not np.isfinite(matrix).all():
+            raise ValueError("antecedent embedding batch contains non-finite values")
+        matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
+        scores = matrix[1:] @ matrix[0]
+        # Combine sentence-level scores by source answer so a long answer does
+        # not win merely because it supplied more candidate sentences.
+        by_source: dict[str, tuple[float, str]] = {}
+        for candidate, raw_score in zip(candidates, scores):
+            score = float(raw_score)
+            prior = by_source.get(candidate["source_ref"])
+            if prior is None or score > prior[0]:
+                by_source[candidate["source_ref"]] = (score, candidate["passage"])
+        ranked = sorted(by_source.items(), key=lambda item: item[1][0], reverse=True)
+        if not ranked:
+            result["status"] = "no_scored_candidates"
+            return result
+        best_ref, (best_score, best_passage) = ranked[0]
+        margin = best_score - ranked[1][1][0] if len(ranked) > 1 else best_score
+        result.update(
+            similarity=round(best_score, 4),
+            margin=round(margin, 4),
+            embedding_space=str(embedding_space or "")[:160],
+        )
+        if best_score < float(min_similarity):
+            result["status"] = "no_semantic_match"
+            return result
+        if len(ranked) > 1 and margin < float(min_margin):
+            result["status"] = "ambiguous"
+            return result
+        result.update(
+            status="selected",
+            source_ref=best_ref,
+            passage_fingerprint=hashlib.sha256(
+                best_passage.encode("utf-8", errors="replace")
+            ).hexdigest(),
+            passage=best_passage,
+        )
+        return result
+    except Exception as exc:
+        result["status"] = "embedding_failed"
+        result["error_type"] = type(exc).__name__
+        return result
 
 
 def previous_assistant_exchange_context(

@@ -5,6 +5,7 @@ from cognition.conversation_context import (
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
     RECENT_DIALOGUE_INSTRUCTIONS,
     current_turn_scope_instruction,
+    resolve_semantic_assistant_antecedent,
     contextual_memory_query,
     latest_prior_user_turn,
     previous_assistant_exchange_sources,
@@ -284,7 +285,7 @@ def test_uncertain_semantic_route_uses_recent_exchange_without_guessing_a_new_to
             "My architecture strongly suggests that belief is necessary for understanding."
         ),
     )
-    assert "IMMEDIATE ASSISTANT REPLY TO CLARIFY" in referenced
+    assert "RELEVANT PRIOR ASSISTANT PASSAGE TO CLARIFY" in referenced
     assert "quoted reply as verified evidence" in referenced
     assert "check that it is actually present in the quoted reply" in referenced
     assert "never invent wording" in referenced
@@ -319,13 +320,67 @@ def test_classified_semantic_follow_up_resolves_against_recent_exchange():
         ),
     )
     assert "semantically classified as a follow-up" in note
-    assert "immediately preceding exchange" in note
+    assert "most relevant prior exchange" in note
     assert "verify the phrase or claim against that answer" in note
     assert "verify the phrase or claim against that answer" in note
-    assert "IMMEDIATE ASSISTANT REPLY TO CLARIFY" in note
+    assert "RELEVANT PRIOR ASSISTANT PASSAGE TO CLARIFY" in note
     assert "not verified fact" in note
     assert "directly recorded position" in note
     assert current_turn_scope_instruction(follow_up, has_recent_dialogue=False) == ""
+
+
+def test_semantic_antecedent_resolver_selects_relevant_older_assistant_passage():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if "necessary for understanding?" in normalized:
+                    vectors.append([1.0, 0.0])
+                elif "belief is necessary for understanding" in normalized:
+                    vectors.append([0.88, 0.48])
+                else:
+                    vectors.append([0.25, 0.97])
+            return vectors, self.embedding_space_id
+
+    history = [
+        {"role": "user", "content": "Do you believe in God?"},
+        {
+            "role": "assistant",
+            "content": (
+                "My architecture suggests that belief is necessary for understanding. "
+                "That was an unsupported personal claim."
+            ),
+        },
+        {"role": "user", "content": "How was your day?"},
+        {"role": "assistant", "content": "It was a calm day in the system."},
+    ]
+    result = resolve_semantic_assistant_antecedent(
+        "necessary for understanding?", history, embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert "belief is necessary for understanding" in result["passage"]
+    assert result["source_ref"]
+    assert len(result["passage_fingerprint"]) == 64
+    assert result["similarity"] > 0.8
+
+
+def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
+    class FakeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            return [[1.0, 0.0], *([[0.2, 0.98]] * (len(values) - 1))], "test-space"
+
+    result = resolve_semantic_assistant_antecedent(
+        "a new unrelated question",
+        [{"role": "assistant", "content": "An earlier unrelated response."}],
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "no_semantic_match"
+    assert not result["passage"]
 
 
 def test_turn_scope_is_appended_to_system_prompt_and_empty_scope_is_noop():

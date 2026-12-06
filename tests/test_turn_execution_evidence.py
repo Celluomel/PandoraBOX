@@ -1862,6 +1862,36 @@ def test_conversation_scope_receipt_links_quoted_prior_reply_without_exposing_te
     assert "private answer content" not in repr(summary)
 
 
+def test_conversation_antecedent_receipt_is_bounded_and_hides_passage_text():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    summary = audit_safe_turn_summary({
+        "type": "conversation_antecedent_resolution_receipt",
+        "resolution_status": "selected",
+        "candidate_count": 999,
+        "similarity": 0.79,
+        "margin": 0.12,
+        "source_ref": "a1b2c3d4e5f678901234",
+        "passage_fingerprint": "b" * 64,
+        "embedding_space": "nomic_v1.5",
+        "passage": "private previous assistant wording",
+        "error_detail": "must not leak",
+    })
+
+    assert summary == {
+        "type": "conversation_antecedent_resolution_receipt",
+        "quality": "present",
+        "resolution_status": "selected",
+        "candidate_count": 18,
+        "similarity": 0.79,
+        "margin": 0.12,
+        "source_ref": "a1b2c3d4e5f678901234",
+        "passage_fingerprint": "b" * 64,
+        "embedding_space": "nomic_v1.5",
+    }
+    assert "private previous assistant wording" not in repr(summary)
+
+
 def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_text():
     receipt = audit_safe_turn_summary({
         "type": "affect_self_report_context_receipt",

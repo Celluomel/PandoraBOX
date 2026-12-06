@@ -80,6 +80,7 @@ from cognition.conversation_context import (
     contextual_memory_query,
     previous_assistant_exchange_context,
     previous_assistant_exchange_sources,
+    resolve_semantic_assistant_antecedent,
     recent_dialogue_anchor,
     recent_dialogue_messages,
     current_turn_scope_instruction,
@@ -10032,6 +10033,63 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("conversation_history", "conversation_continuity_context"),
                         turn_id=_audit_turn_id,
                     )
+                _conversation_antecedent: dict[str, Any] | None = None
+                _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
+                _scope_semantic_status = (
+                    str(_scope_semantic_kind.get("status") or "").casefold()
+                    if isinstance(_scope_semantic_kind, dict) else ""
+                )
+                _scope_semantic_name = (
+                    str(_scope_semantic_kind.get("kind") or "").casefold()
+                    if isinstance(_scope_semantic_kind, dict) else ""
+                )
+                if (
+                    _recent_anchor
+                    and not _current_cognitive_focus_query
+                    and not _social_affect_status_query
+                    and (
+                        _scope_semantic_status == "uncertain"
+                        or (
+                            _scope_semantic_status == "classified"
+                            and _scope_semantic_name == "follow_up"
+                        )
+                    )
+                ):
+                    _antecedent_history = _stream_kwargs.get(
+                        "history_override", _history_for_anchor,
+                    )
+                    _conversation_antecedent = resolve_semantic_assistant_antecedent(
+                        effective_input,
+                        _antecedent_history,
+                    )
+                    _antecedent_receipt = {
+                        "type": "conversation_antecedent_resolution_receipt",
+                        "resolution_status": _conversation_antecedent.get("status"),
+                        "candidate_count": _conversation_antecedent.get("candidate_count", 0),
+                        "similarity": _conversation_antecedent.get("similarity"),
+                        "margin": _conversation_antecedent.get("margin"),
+                        "source_ref": _conversation_antecedent.get("source_ref", ""),
+                        "passage_fingerprint": _conversation_antecedent.get(
+                            "passage_fingerprint", "",
+                        ),
+                        "embedding_space": "nomic_v1.5",
+                    }
+                    _antecedent_work = _conversation_antecedent.get("embedding_work")
+                    if isinstance(_antecedent_work, dict):
+                        for _work_key in (
+                            "cache_hit_inputs", "cache_miss_inputs",
+                            "endpoint_requests", "endpoint_inputs",
+                        ):
+                            _work_value = _antecedent_work.get(_work_key)
+                            if isinstance(_work_value, int) and not isinstance(_work_value, bool):
+                                _antecedent_receipt[_work_key] = max(0, _work_value)
+                    self._record_turn_stage(
+                        "conversation_antecedent_resolution",
+                        str(_conversation_antecedent.get("status") or "unavailable"),
+                        output=_antecedent_receipt,
+                        consumes=("turn_input", "conversation_history"),
+                        turn_id=_audit_turn_id,
+                    )
                 if _recent_anchor:
                     # Keep the current-turn authority near generation without
                     # duplicating prior assistant prose into the system or
@@ -10046,6 +10104,45 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "directly and treat prior assistant claims as unverified. If it clearly "
                         "starts a new subject, follow that subject."
                     )
+                _scope_reference_passage = ""
+                _scope_reference_source_ref = ""
+                _scope_reference_policy = "native_history_only"
+                if (
+                    isinstance(_conversation_antecedent, dict)
+                    and _conversation_antecedent.get("status") == "selected"
+                ):
+                    _scope_reference_passage = str(
+                        _conversation_antecedent.get("passage") or ""
+                    ).strip()[:1200]
+                    _scope_reference_source_ref = str(
+                        _conversation_antecedent.get("source_ref") or ""
+                    )[:24]
+                    if _scope_reference_passage:
+                        _scope_reference_policy = "semantically_matched_unverified"
+                elif (
+                    isinstance(_response_revision_exchange, dict)
+                    and _recent_anchor
+                    and (
+                        (
+                            _focus_route_dialogue_arbitration.get("status")
+                            == "deferred_to_dialogue"
+                            and not _current_focus_progress_evidence_query
+                        )
+                        or _scope_semantic_status == "uncertain"
+                        or (
+                            _scope_semantic_status == "classified"
+                            and _scope_semantic_name == "follow_up"
+                        )
+                    )
+                ):
+                    _scope_reference_passage = str(
+                        _response_revision_exchange.get("answer_text") or ""
+                    ).strip()[:1200]
+                    _scope_reference_source_ref = str(
+                        _response_revision_exchange.get("assistant_source_ref") or ""
+                    )[:24]
+                    if _scope_reference_passage:
+                        _scope_reference_policy = "quoted_conditional_not_evidence"
                 _turn_scope_note = current_turn_scope_instruction(
                     _memory_profile_intent.get("semantic_turn_kind"),
                     current_focus_query=_current_cognitive_focus_query,
@@ -10056,39 +10153,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         == "deferred_to_dialogue"
                         and not _current_focus_progress_evidence_query
                     ),
-                    previous_assistant_reply=(
-                        _response_revision_exchange.get("answer_text")
-                        if (
-                            _response_revision_exchange
-                            and _recent_anchor
-                            and (
-                                (
-                                    _focus_route_dialogue_arbitration.get("status")
-                                    == "deferred_to_dialogue"
-                                    and not _current_focus_progress_evidence_query
-                                )
-                                or (
-                                    isinstance(
-                                        _memory_profile_intent.get("semantic_turn_kind"), dict
-                                    )
-                                    and _memory_profile_intent["semantic_turn_kind"].get(
-                                        "status"
-                                    ) == "classified"
-                                    and _memory_profile_intent["semantic_turn_kind"].get(
-                                        "kind"
-                                    ) == "follow_up"
-                                )
-                                or (
-                                    isinstance(
-                                        _memory_profile_intent.get("semantic_turn_kind"), dict
-                                    )
-                                    and _memory_profile_intent["semantic_turn_kind"].get(
-                                        "status"
-                                    ) == "uncertain"
-                                )
-                            )
-                        ) else None
-                    ),
+                    previous_assistant_reply=_scope_reference_passage or None,
                 )
                 if _turn_scope_note:
                     _semantic_turn_kind = _memory_profile_intent.get("semantic_turn_kind")
@@ -10123,10 +10188,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # that could be treated as part of the request.
                     system_prompt = append_system_scope(system_prompt, _turn_scope_note)
                     _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
-                    _scope_prior_reply = (
-                        str(_response_revision_exchange.get("answer_text") or "").strip()[:1200]
-                        if isinstance(_response_revision_exchange, dict) else ""
-                    )
+                    _scope_prior_reply = _scope_reference_passage
                     _scope_prior_reply_included = bool(
                         _scope_prior_reply and _scope_prior_reply in _turn_scope_note
                     )
@@ -10146,9 +10208,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "dialogue_available": bool(_recent_anchor),
                             "prior_assistant_reply_included": _scope_prior_reply_included,
                             "prior_assistant_source_ref": (
-                                str(_response_revision_exchange.get("assistant_source_ref") or "")[:24]
-                                if _scope_prior_reply_included
-                                and isinstance(_response_revision_exchange, dict) else ""
+                                _scope_reference_source_ref if _scope_prior_reply_included else ""
                             ),
                             "prior_assistant_reply_fingerprint": (
                                 hashlib.sha256(_scope_prior_reply.encode("utf-8")).hexdigest()
@@ -10158,7 +10218,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 len(_scope_prior_reply) if _scope_prior_reply_included else 0
                             ),
                             "reference_policy": (
-                                "quoted_conditional_not_evidence"
+                                _scope_reference_policy
                                 if _scope_prior_reply_included else "native_history_only"
                             ),
                             "focus_route_arbitration": {
@@ -10188,6 +10248,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=(
                             "turn_input", "conversation_history", "memory_profile_intent",
                             "turn_evidence_routing",
+                        ) + (
+                            ("conversation_antecedent_resolution",)
+                            if _conversation_antecedent is not None else ()
                         ),
                         turn_id=_audit_turn_id,
                     )
