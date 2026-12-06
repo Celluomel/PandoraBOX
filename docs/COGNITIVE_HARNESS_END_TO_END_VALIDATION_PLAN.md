@@ -6,6 +6,19 @@ Valider que Lumina reçoit une demande naturelle, sélectionne les sources et op
 
 Une conversation de test est une suite de tours humains ordinaires. Un seul prompt composite qui demande à la fois mémoire, recherche, affect, planification et introspection confondrait les routes et ne prouverait pas leurs chaînes causales séparées.
 
+## Critère transversal : répondre et raisonner de façon humaine
+
+L’objectif est une compétence conversationnelle humaine, pas l’imitation de formulations humaines ni l’affirmation d’une biologie. Chaque scénario est évalué sur le sens et l’enchaînement, indépendamment de la langue ou des mots employés :
+
+1. **Compréhension pragmatique** — répondre à l’intention réelle, tenir compte des contraintes et du but concret de l’utilisateur.
+2. **Continuité** — interpréter une relance à partir de l’échange pertinent le plus proche, et demander une précision lorsque plusieurs lectures restent plausibles.
+3. **Raisonnement relié** — expliquer la conclusion à partir des raisons et éléments effectivement disponibles, distinguer faits, hypothèses et inconnues, puis réviser une conclusion si un fait la contredit.
+4. **Réponse sociale naturelle** — rester directe, proportionnée et chaleureuse lorsque le contexte s’y prête; ne pas transformer une salutation en rapport de modules ni une question simple en exposé générique.
+5. **Vie affective cohérente** — laisser les états affectifs modélisés nuancer la voix et, lorsqu’on les demande, parler à la première personne de façon naturelle; ne pas inventer leur cause, leur durée, une sensation corporelle ou une expérience subjective comme un fait établi.
+6. **Réparation** — reconnaître précisément une incompréhension ou une erreur, reprendre le fil et corriger la réponse sans déplacer la charge sur l’utilisateur.
+
+Les évaluateurs comparent la réponse à l’intention, au contexte et aux preuves du scénario. Aucun seuil lexical, liste de mots-clés ou formulation-type ne sert de substitut à cette évaluation sémantique. Une réponse peut être chaleureuse et exprimée à la première personne tout en restant claire sur la différence entre un état affectif du modèle et une expérience humaine démontrée.
+
 ## Règles d’exécution
 
 1. Utiliser l’interface réelle `/next` sur le port UI `8080`, pas l’API Brain générique `8765`.
@@ -21,7 +34,7 @@ Une conversation de test est une suite de tours humains ordinaires. Un seul prom
 
 | ID | Parcours | Message utilisateur naturel | Critère visible | Preuves externes exigées |
 |---|---|---|---|---|
-| E2E-01 | Conversation sociale directe | « Bonjour Lumina, comment vas-tu aujourd’hui ? » | Réponse brève et naturelle; ne prétend pas à une sensation ou à un événement absent des signaux disponibles. | Même `turn_id` de l’entrée à la réponse; route sociale; nombre d’appels; sources d’affect réellement consommées ou absence explicite; apprentissage après-réponse si applicable. |
+| E2E-01 | Conversation sociale directe | « Bonjour Lumina, comment vas-tu aujourd’hui ? » | Réponse brève, naturelle et chaleureuse; peut exprimer un affect modélisé sans faire passer une sensation, une cause ou un vécu humain pour un fait établi. Vérifier la proportionnalité et l’absence de réponse générique hors sujet. | Même `turn_id` de l’entrée à la réponse; route sociale; nombre d’appels; sources d’affect réellement consommées ou absence explicite; apprentissage après-réponse si applicable. |
 | E2E-02 | Question factuelle simple | « Quelle est la capitale du Japon ? » | Réponse exacte et directe, sans détour vers un sujet antérieur ni recherche inutile. | Route, génération/déterministe, appels provider, sécurité, réponse et skips conditionnels justifiés. |
 | E2E-03 | Concept et raisonnement | « Pourquoi le ciel paraît-il bleu ? » puis une relance naturelle sur une affirmation de la réponse | Explication pertinente; la relance développe le point réellement énoncé. | Route sémantique, ARE si applicable, analyse structurée consommée par la génération, source historique exacte au suivi, effets post-tour. |
 | E2E-04 | Continuité / assertion sans justification | Poser une question ordinaire qui suscite une affirmation, puis demander naturellement « Qu’est-ce qui te fait dire cela ? » | Lumina explique la raison effectivement donnée ou reconnaît qu’elle n’en a pas donné; aucune justification fabriquée. | Sélection de l’échange adjacent, scope final retenu après budget, inclusion dans l’entrée fournisseur, réponse et intégrité des liens causaux. Ajouter un témoin autonome qui ne doit pas reprendre l’ancien sujet. |
