@@ -503,6 +503,16 @@ def audit_safe_turn_summary(
             item = str(value.get(key) or "")
             if item and len(item) <= 32:
                 receipt[key] = item
+        antecedent_status = str(value.get("antecedent_resolution_status") or "")
+        if antecedent_status in {
+            "selected", "no_semantic_match", "ambiguous", "no_assistant_candidates",
+            "no_scored_candidates", "empty_query", "embedding_failed", "unavailable",
+            "not_attempted",
+        }:
+            receipt["antecedent_resolution_status"] = antecedent_status
+        antecedent_ref = str(value.get("antecedent_source_ref") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", antecedent_ref):
+            receipt["antecedent_source_ref"] = antecedent_ref
         source_ref = str(value.get("prior_assistant_source_ref") or "")
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
             receipt["prior_assistant_source_ref"] = source_ref

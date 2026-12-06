@@ -1915,6 +1915,21 @@ def test_dialogue_route_arbitration_receipt_exposes_only_route_provenance():
     assert "private assistant answer" not in repr(summary)
 
 
+def test_conversation_scope_receipt_links_selected_antecedent_resolution():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    summary = audit_safe_turn_summary({
+        "type": "conversation_turn_scope_receipt",
+        "antecedent_resolution_status": "selected",
+        "antecedent_source_ref": "a1b2c3d4e5f678901234",
+        "prior_assistant_reply_included": True,
+        "prior_assistant_reply_chars": 54,
+    })
+    assert summary["antecedent_resolution_status"] == "selected"
+    assert summary["antecedent_source_ref"] == "a1b2c3d4e5f678901234"
+    assert summary["prior_assistant_reply_included"] is True
+
+
 def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_text():
     receipt = audit_safe_turn_summary({
         "type": "affect_self_report_context_receipt",

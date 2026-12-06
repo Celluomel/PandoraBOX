@@ -10184,6 +10184,23 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _scope_reference_passage,
                 )
                 if _turn_scope_note:
+                    if (
+                        isinstance(_conversation_antecedent, dict)
+                        and _conversation_antecedent.get("status") == "selected"
+                    ):
+                        # Rebind directly from the resolver result at the last
+                        # prompt boundary so an intermediate scope branch can
+                        # never drop the selected passage before delivery.
+                        _scope_reference_passage = str(
+                            _conversation_antecedent.get("passage") or ""
+                        ).strip()[:1200]
+                        _scope_reference_source_ref = str(
+                            _conversation_antecedent.get("source_ref") or ""
+                        )[:24]
+                        _scope_reference_policy = "semantically_matched_unverified"
+                        _turn_scope_note = ensure_resolved_antecedent_in_scope(
+                            _turn_scope_note, _scope_reference_passage,
+                        )
                     _semantic_turn_kind = _memory_profile_intent.get("semantic_turn_kind")
                     if (
                         isinstance(_semantic_turn_kind, dict)
@@ -10234,6 +10251,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 if isinstance(_scope_semantic_kind, dict) else "unavailable"
                             ),
                             "dialogue_available": bool(_recent_anchor),
+                            "antecedent_resolution_status": (
+                                str(_conversation_antecedent.get("status") or "")
+                                if isinstance(_conversation_antecedent, dict) else "not_attempted"
+                            ),
+                            "antecedent_source_ref": (
+                                str(_conversation_antecedent.get("source_ref") or "")[:24]
+                                if isinstance(_conversation_antecedent, dict) else ""
+                            ),
                             "prior_assistant_reply_included": _scope_prior_reply_included,
                             "prior_assistant_source_ref": (
                                 _scope_reference_source_ref if _scope_prior_reply_included else ""
