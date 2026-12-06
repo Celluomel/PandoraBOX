@@ -4366,6 +4366,28 @@ def test_final_dialogue_scope_budget_is_a_causal_input_to_generation():
     assert final_fit.lineno < final_budget.lineno < generation_input.lineno
 
 
+def test_skipped_goal_means_route_emits_receipt_before_are_arbitration():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    source_text = ast.get_source_segment(source.read_text(encoding="utf-8"), stream)
+    assert source_text is not None
+    skip_receipt = source_text.index('"reason_code": _route_skip_reason')
+    are_arbitration = source_text.index('"abstract_reasoning_dialogue_arbitration"')
+    assert skip_receipt < are_arbitration
+    assert "if _goal_means_route is None and not _body_current_observation_turn" in source_text
+    assert '"goal_means_semantic_route"' in source_text[skip_receipt:are_arbitration]
+    assert '"provider_call": False' in source_text[skip_receipt:are_arbitration]
+
+
 def test_memory_profile_and_affect_context_stages_are_bound_to_prompt_turn():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))

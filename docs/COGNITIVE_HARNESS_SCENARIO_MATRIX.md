@@ -1,5 +1,7 @@
 # Cognitive harness audit — scenario evidence matrix
 
+Le protocole de rejeu humain, les prompts naturels et les critères de fermeture bout en bout sont maintenus dans [`COGNITIVE_HARNESS_END_TO_END_VALIDATION_PLAN.md`](COGNITIVE_HARNESS_END_TO_END_VALIDATION_PLAN.md). Cette matrice reste le registre des preuves observées par scénario.
+
 This matrix is the working coverage map for the audit. It describes the modules required by a scenario, not every Python file that may exist in the repository. Conditional/background modules are expected only when their trigger applies. A test pass proves the tested contract, not general semantic quality.
 
 ## Evidence labels

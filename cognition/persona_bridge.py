@@ -6846,6 +6846,55 @@ class PersonaBridge:
                 "Je n’ai pas pu valider les prérequis de cette décision; "
                 "je ne vais donc pas présenter une option comme faisable sans preuve."
             )
+        if _goal_means_route is None and not _body_current_observation_turn:
+            # The ARE dialogue-arbitration stage always consumes this semantic
+            # route receipt. Some policy scopes (for example a closed-world
+            # self-report) intentionally bypass classification, so publish an
+            # explicit negative receipt instead of leaving a dangling edge.
+            if _goal_means_gate_failed:
+                _route_skip_reason = "route_or_analysis_unavailable"
+                _route_skip_status = "unavailable"
+            elif peer_name:
+                _route_skip_reason = "peer_scope"
+                _route_skip_status = "skipped_by_scope"
+            elif _closed_world_cognitive_report_query:
+                _route_skip_reason = "closed_world_report_scope"
+                _route_skip_status = "skipped_by_scope"
+            elif _explicit_memory_recall:
+                _route_skip_reason = "explicit_memory_recall_scope"
+                _route_skip_status = "skipped_by_scope"
+            elif _explicit_named_profile_query:
+                _route_skip_reason = "named_profile_query_scope"
+                _route_skip_status = "skipped_by_scope"
+            elif _prompt_source_provenance_query:
+                _route_skip_reason = "prompt_source_provenance_scope"
+                _route_skip_status = "skipped_by_scope"
+            elif _api_route_query:
+                _route_skip_reason = "runtime_api_scope"
+                _route_skip_status = "skipped_by_scope"
+            elif _internal_cognitive_query:
+                _route_skip_reason = "internal_cognitive_query_scope"
+                _route_skip_status = "skipped_by_scope"
+            elif _goal_means_scope_skip_status:
+                _route_skip_reason = str(_goal_means_scope_skip_status)
+                _route_skip_status = "skipped_by_scope"
+            else:
+                _route_skip_reason = "route_not_selected"
+                _route_skip_status = "skipped_not_selected"
+            self._record_turn_stage(
+                "goal_means_semantic_route",
+                _route_skip_status,
+                "Goal-means classification was not run for this turn; the route policy and reason are explicit.",
+                output={
+                    "type": "goal_means_semantic_route_receipt",
+                    "route": "skip",
+                    "status": _route_skip_status,
+                    "reason_code": _route_skip_reason,
+                    "provider_call": False,
+                },
+                consumes=("turn_input", "turn_evidence_routing"),
+                turn_id=_audit_turn_id,
+            )
         _are_route_receipt = "goal_means_semantic_route"
         _are_semantic_route = _goal_means_route
         if (
