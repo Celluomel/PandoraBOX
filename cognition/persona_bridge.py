@@ -84,6 +84,7 @@ from cognition.conversation_context import (
     recent_dialogue_messages,
     current_turn_scope_instruction,
     arbitrate_focus_route_with_dialogue,
+    arbitrate_abstract_reasoning_with_dialogue,
     append_system_scope,
     latest_prior_user_turn,
 )
@@ -6712,6 +6713,38 @@ class PersonaBridge:
                     output=_are_semantic_route["abstract_reasoning"],
                     consumes=("turn_input",), turn_id=_audit_turn_id,
                 )
+        _are_dialogue_context = recent_dialogue_messages(
+            _history_for_anchor if not peer_name else [],
+            effective_input,
+            max_chars=2400,
+            max_messages=6,
+            max_message_chars=700,
+        )
+        _are_abstract_route = (
+            _are_semantic_route.get("abstract_reasoning")
+            if isinstance(_are_semantic_route, dict) else None
+        )
+        _are_dialogue_arbitration = arbitrate_abstract_reasoning_with_dialogue(
+            _are_abstract_route,
+            _memory_profile_intent.get("semantic_turn_kind"),
+            has_preceding_exchange=bool(_are_dialogue_context),
+        )
+        self._record_turn_stage(
+            "abstract_reasoning_dialogue_arbitration",
+            str(_are_dialogue_arbitration.get("status") or "unavailable"),
+            output={
+                "route": _are_dialogue_arbitration.get("route"),
+                "reason_code": _are_dialogue_arbitration.get("reason_code"),
+                "has_preceding_exchange": bool(_are_dialogue_context),
+                "semantic_turn_kind_status": (
+                    _memory_profile_intent.get("semantic_turn_kind") or {}
+                ).get("status")
+                if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict)
+                else "unavailable",
+            },
+            consumes=(_are_route_receipt, "memory_profile_intent", "conversation_history"),
+            turn_id=_audit_turn_id,
+        )
         _temporal_analysis = None
         _temporal_frame = None
         _are_turn_status = "unavailable"
@@ -6762,14 +6795,19 @@ class PersonaBridge:
                     consumes=("goal_means_pre_response_analysis",),
                     turn_id=_audit_turn_id,
                 )
-            elif _state_are.are:
-                _are_dialogue_context = recent_dialogue_messages(
-                    _history_for_anchor if not peer_name else [],
-                    effective_input,
-                    max_chars=2400,
-                    max_messages=6,
-                    max_message_chars=700,
+            elif _are_dialogue_arbitration.get("status") == "deferred_to_dialogue":
+                _are_turn_status = "skipped_followup_dialogue_scope"
+                self._record_turn_stage(
+                    "abstract_reasoning", _are_turn_status,
+                    output={
+                        "provider_call": False,
+                        "reason_code": _are_dialogue_arbitration.get("reason_code"),
+                        "dialogue_context_messages": len(_are_dialogue_context),
+                    },
+                    consumes=("abstract_reasoning_dialogue_arbitration", "conversation_history"),
+                    turn_id=_audit_turn_id,
                 )
+            elif _state_are.are:
                 _are_result = await asyncio.to_thread(
                     _state_are.are.reason, user_id, effective_input,
                     allow_interactive_turn=True,

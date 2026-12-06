@@ -1,4 +1,5 @@
 from cognition.conversation_context import (
+    arbitrate_abstract_reasoning_with_dialogue,
     arbitrate_focus_route_with_dialogue,
     append_system_scope,
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
@@ -10,6 +11,45 @@ from cognition.conversation_context import (
     recent_dialogue_anchor,
     recent_dialogue_messages,
 )
+
+
+def test_abstract_reasoning_defers_ambiguous_contextual_followup_to_primary_dialogue():
+    result = arbitrate_abstract_reasoning_with_dialogue(
+        {"route": "analyze", "status": "semantic_abstract_candidate"},
+        {"status": "uncertain", "kind": "uncertain"},
+        has_preceding_exchange=True,
+    )
+
+    assert result["route"] == "skip"
+    assert result["status"] == "deferred_to_dialogue"
+    assert result["reason_code"] == "ambiguous_turn_with_preceding_exchange"
+
+
+def test_abstract_reasoning_defers_classified_followup_without_language_rules():
+    result = arbitrate_abstract_reasoning_with_dialogue(
+        {"route": "analyze"},
+        {"status": "classified", "kind": "follow_up"},
+        has_preceding_exchange=True,
+    )
+
+    assert result["route"] == "skip"
+    assert result["reason_code"] == "classified_follow_up"
+
+
+def test_abstract_reasoning_keeps_standalone_or_new_topic_analysis():
+    route = {"route": "analyze", "status": "semantic_abstract_candidate"}
+    uncertain = {"status": "uncertain", "kind": "uncertain"}
+    fresh = {"status": "classified", "kind": "new_topic"}
+
+    assert arbitrate_abstract_reasoning_with_dialogue(
+        route, uncertain, has_preceding_exchange=False,
+    )["route"] == "analyze"
+    assert arbitrate_abstract_reasoning_with_dialogue(
+        route, fresh, has_preceding_exchange=True,
+    )["route"] == "analyze"
+    assert arbitrate_abstract_reasoning_with_dialogue(
+        {"route": "skip"}, uncertain, has_preceding_exchange=True,
+    )["reason_code"] == "abstract_reasoning_not_selected"
 
 
 def test_current_focus_route_defers_to_recent_dialogue_when_follow_up_competes():

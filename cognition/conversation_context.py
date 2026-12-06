@@ -231,6 +231,54 @@ def arbitrate_focus_route_with_dialogue(
     return result
 
 
+def arbitrate_abstract_reasoning_with_dialogue(
+    abstract_route: Any,
+    semantic_turn_kind: Any,
+    *,
+    has_preceding_exchange: bool,
+) -> dict[str, Any]:
+    """Defer auxiliary abstraction when an ambiguous turn needs dialogue resolution.
+
+    The primary conversational model still receives the exchange and answers
+    the user. This prevents a second, context-insensitive analysis from
+    competing with a follow-up whose meaning depends on the preceding reply.
+    It uses the existing semantic speech-act result, not language-specific
+    words or an additional classifier call.
+    """
+    route = str(abstract_route.get("route") or "").casefold() if isinstance(abstract_route, dict) else ""
+    result: dict[str, Any] = {
+        "route": route or "skip",
+        "status": "not_applicable",
+        "reason_code": "abstract_reasoning_not_selected",
+    }
+    if route != "analyze":
+        return result
+    if not has_preceding_exchange:
+        result.update(status="kept", reason_code="no_preceding_exchange")
+        return result
+    if not isinstance(semantic_turn_kind, dict):
+        result.update(status="kept", reason_code="speech_act_unavailable")
+        return result
+
+    status = str(semantic_turn_kind.get("status") or "").casefold()
+    kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    if status == "classified" and kind == "follow_up":
+        result.update(
+            route="skip",
+            status="deferred_to_dialogue",
+            reason_code="classified_follow_up",
+        )
+    elif status == "uncertain":
+        result.update(
+            route="skip",
+            status="deferred_to_dialogue",
+            reason_code="ambiguous_turn_with_preceding_exchange",
+        )
+    else:
+        result.update(status="kept", reason_code="speech_act_not_follow_up")
+    return result
+
+
 def append_system_scope(system_prompt: str, scope_instruction: str) -> str:
     """Place turn authority in the system channel, never in user-authored text."""
     instruction = str(scope_instruction or "").strip()
