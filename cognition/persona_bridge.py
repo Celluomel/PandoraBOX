@@ -10060,6 +10060,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _response_revision_exchange.get("answer_text")
                         if (
                             _response_revision_exchange
+                            and _recent_anchor
                             and (
                                 (
                                     _focus_route_dialogue_arbitration.get("status")
@@ -10076,6 +10077,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     and _memory_profile_intent["semantic_turn_kind"].get(
                                         "kind"
                                     ) == "follow_up"
+                                )
+                                or (
+                                    isinstance(
+                                        _memory_profile_intent.get("semantic_turn_kind"), dict
+                                    )
+                                    and _memory_profile_intent["semantic_turn_kind"].get(
+                                        "status"
+                                    ) == "uncertain"
                                 )
                             )
                         ) else None
@@ -10113,12 +10122,44 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # "applied" while giving the model only user-level text
                     # that could be treated as part of the request.
                     system_prompt = append_system_scope(system_prompt, _turn_scope_note)
+                    _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
+                    _scope_prior_reply = (
+                        str(_response_revision_exchange.get("answer_text") or "").strip()[:1200]
+                        if isinstance(_response_revision_exchange, dict) else ""
+                    )
+                    _scope_prior_reply_included = bool(
+                        _scope_prior_reply and _scope_prior_reply in _turn_scope_note
+                    )
                     self._record_turn_stage(
                         "conversation_turn_scope", "applied",
                         output={
+                            "type": "conversation_turn_scope_receipt",
                             "delivery_channel": "system_prompt",
-                            "semantic_turn_kind": _memory_profile_intent.get(
-                                "semantic_turn_kind"
+                            "semantic_status": (
+                                str(_scope_semantic_kind.get("status") or "")
+                                if isinstance(_scope_semantic_kind, dict) else "unavailable"
+                            ),
+                            "semantic_kind": (
+                                str(_scope_semantic_kind.get("kind") or "")
+                                if isinstance(_scope_semantic_kind, dict) else "unavailable"
+                            ),
+                            "dialogue_available": bool(_recent_anchor),
+                            "prior_assistant_reply_included": _scope_prior_reply_included,
+                            "prior_assistant_source_ref": (
+                                str(_response_revision_exchange.get("assistant_source_ref") or "")[:24]
+                                if _scope_prior_reply_included
+                                and isinstance(_response_revision_exchange, dict) else ""
+                            ),
+                            "prior_assistant_reply_fingerprint": (
+                                hashlib.sha256(_scope_prior_reply.encode("utf-8")).hexdigest()
+                                if _scope_prior_reply_included else ""
+                            ),
+                            "prior_assistant_reply_chars": (
+                                len(_scope_prior_reply) if _scope_prior_reply_included else 0
+                            ),
+                            "reference_policy": (
+                                "quoted_conditional_not_evidence"
+                                if _scope_prior_reply_included else "native_history_only"
                             ),
                             "focus_route_arbitration": {
                                 "status": _focus_route_dialogue_arbitration.get("status"),

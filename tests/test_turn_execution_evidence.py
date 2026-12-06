@@ -1829,6 +1829,39 @@ def test_current_observation_receipt_is_bounded_and_drops_private_fields():
     assert "sensitive detail" not in repr(summary)
 
 
+def test_conversation_scope_receipt_links_quoted_prior_reply_without_exposing_text():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    reply_fingerprint = "a" * 64
+    summary = audit_safe_turn_summary({
+        "type": "conversation_turn_scope_receipt",
+        "semantic_status": "uncertain",
+        "semantic_kind": "uncertain",
+        "dialogue_available": True,
+        "prior_assistant_reply_included": True,
+        "prior_assistant_source_ref": "assistantturn1234567890a",
+        "prior_assistant_reply_fingerprint": reply_fingerprint,
+        "prior_assistant_reply_chars": 81,
+        "reference_policy": "quoted_conditional_not_evidence",
+        "quoted_reply": "private answer content must not leak",
+        "invalid_extra": "discard",
+    })
+
+    assert summary == {
+        "type": "conversation_turn_scope_receipt",
+        "quality": "present",
+        "dialogue_available": True,
+        "prior_assistant_reply_included": True,
+        "semantic_status": "uncertain",
+        "semantic_kind": "uncertain",
+        "prior_assistant_source_ref": "assistantturn1234567890a",
+        "prior_assistant_reply_fingerprint": reply_fingerprint,
+        "prior_assistant_reply_chars": 81,
+        "reference_policy": "quoted_conditional_not_evidence",
+    }
+    assert "private answer content" not in repr(summary)
+
+
 def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_text():
     receipt = audit_safe_turn_summary({
         "type": "affect_self_report_context_receipt",

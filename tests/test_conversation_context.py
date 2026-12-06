@@ -274,9 +274,19 @@ def test_uncertain_semantic_route_uses_recent_exchange_without_guessing_a_new_to
 
     note = current_turn_scope_instruction(uncertain, has_recent_dialogue=True)
     assert "uncertain; that is not evidence that this is a new subject" in note
-    assert "continues, corrects, or reacts to the active issue" in note
-    assert "answer that issue directly" in note
+    assert "continues, corrects, or reacts to that exchange" in note
+    assert "answer the new subject" in note
     assert "Do not replace an uncertain user intent with a story about your feelings" in note
+    referenced = current_turn_scope_instruction(
+        uncertain,
+        has_recent_dialogue=True,
+        previous_assistant_reply=(
+            "My architecture strongly suggests that belief is necessary for understanding."
+        ),
+    )
+    assert "IMMEDIATE ASSISTANT REPLY TO CLARIFY" in referenced
+    assert "quoted reply as verified evidence" in referenced
+    assert "belief is necessary for understanding" in referenced
     assert current_turn_scope_instruction(
         uncertain, has_recent_dialogue=True, current_focus_query=True,
     ) == ""

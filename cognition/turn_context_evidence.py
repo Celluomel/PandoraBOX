@@ -420,6 +420,34 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    if value.get("type") == "conversation_turn_scope_receipt":
+        receipt: dict[str, Any] = {
+            "type": "conversation_turn_scope_receipt",
+            "quality": "present",
+        }
+        for key in (
+            "dialogue_available", "prior_assistant_reply_included",
+        ):
+            if isinstance(value.get(key), bool):
+                receipt[key] = value[key]
+        for key in ("semantic_status", "semantic_kind"):
+            item = str(value.get(key) or "")
+            if item and len(item) <= 32:
+                receipt[key] = item
+        source_ref = str(value.get("prior_assistant_source_ref") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
+            receipt["prior_assistant_source_ref"] = source_ref
+        fingerprint = str(value.get("prior_assistant_reply_fingerprint") or "")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
+            receipt["prior_assistant_reply_fingerprint"] = fingerprint.lower()
+        chars = value.get("prior_assistant_reply_chars")
+        if isinstance(chars, int) and not isinstance(chars, bool):
+            receipt["prior_assistant_reply_chars"] = max(0, min(chars, 1200))
+        policy = str(value.get("reference_policy") or "")
+        if policy in {"quoted_conditional_not_evidence", "native_history_only"}:
+            receipt["reference_policy"] = policy
+        return receipt
+
     if value.get("type") == "affect_checkin_prompt_delivery_receipt":
         return {
             "type": "affect_checkin_prompt_delivery_receipt",

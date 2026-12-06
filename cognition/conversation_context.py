@@ -127,13 +127,16 @@ def current_turn_scope_instruction(
         return (
             "CURRENT TURN SCOPE: The semantic intent classifier is uncertain; that is "
             "not evidence that this is a new subject. Read the current user message "
-            "together with the recent role-tagged exchange and determine whether it "
-            "continues, corrects, or reacts to the active issue. If it does, answer that "
-            "issue directly and preserve the user's meaning. If it clearly starts a new "
-            "subject, answer the new subject. If the referent remains genuinely unclear, "
-            "ask one concise question tied to the plausible context. Do not replace an "
+            "together with the recent role-tagged exchange and the quoted last assistant "
+            "reply. Determine whether it continues, corrects, or reacts to that exchange. "
+            "If it refers to a phrase or claim in the reply, explain that specific point "
+            "directly and correct any overstatement; do not treat the quoted reply as "
+            "verified evidence. If it clearly starts a new subject, answer the new subject. "
+            "Ask one concise question tied to the plausible context only when the exchange "
+            "does not resolve the referent. Do not replace an "
             "uncertain user intent with a story about your feelings, motives, or internal "
             "focus; affect context may shape tone only unless the user asks about affect."
+            + referent
         )
 
     if status == "classified" and kind == "follow_up" and has_recent_dialogue:
