@@ -8,6 +8,7 @@ from cognition.conversation_context import (
     ensure_resolved_antecedent_in_scope,
     arbitrate_dialogue_response_route,
     response_revision_scope_instruction,
+    semantic_antecedent_revision_scope_instruction,
     resolve_semantic_assistant_antecedent,
     contextual_memory_query,
     latest_prior_user_turn,
@@ -412,6 +413,7 @@ def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
         "route": "dialogue_response_revision",
         "explicit_memory_recall": False,
         "overrode_profile_recall": True,
+        "antecedent_selected": False,
         "reason_code": "sourced_response_revision_is_more_specific",
     }
     assert arbitrate_dialogue_response_route(
@@ -420,6 +422,45 @@ def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
     assert arbitrate_dialogue_response_route(
         "history_recall", response_revision=True, has_exchange=False,
     )["explicit_memory_recall"] is True
+
+
+def test_selected_semantic_antecedent_preempts_competing_profile_recall():
+    route = arbitrate_dialogue_response_route(
+        "history_recall",
+        response_revision=False,
+        has_exchange=True,
+        antecedent_selected=True,
+    )
+
+    assert route == {
+        "route": "dialogue_response_revision",
+        "explicit_memory_recall": False,
+        "overrode_profile_recall": True,
+        "antecedent_selected": True,
+        "reason_code": "semantic_antecedent_selected",
+    }
+    no_exchange = arbitrate_dialogue_response_route(
+        "history_recall",
+        response_revision=False,
+        has_exchange=False,
+        antecedent_selected=True,
+    )
+    assert no_exchange["route"] == "profile_history_recall"
+    assert no_exchange["explicit_memory_recall"] is True
+
+
+def test_semantic_antecedent_revision_scope_requires_source_bounded_explanation():
+    scope = semantic_antecedent_revision_scope_instruction(
+        "necessary for understanding?",
+        "My architecture suggests that belief is necessary for understanding.",
+    )
+
+    assert "do not answer the same words as a standalone general topic" in scope
+    assert "what Lumina previously said, never as proof" in scope
+    assert "If it gives no reason, say that no reason was provided" in scope
+    assert '"necessary for understanding?"' in scope
+    assert '"My architecture suggests that belief is necessary for understanding."' in scope
+    assert semantic_antecedent_revision_scope_instruction("new request", "") == ""
 
 
 def test_response_revision_scope_targets_prior_assistant_reply_and_current_request():

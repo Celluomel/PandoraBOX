@@ -87,6 +87,7 @@ from cognition.conversation_context import (
     ensure_resolved_antecedent_in_scope,
     arbitrate_dialogue_response_route,
     response_revision_scope_instruction,
+    semantic_antecedent_revision_scope_instruction,
     arbitrate_focus_route_with_dialogue,
     arbitrate_abstract_reasoning_with_dialogue,
     append_system_scope,
@@ -5620,6 +5621,65 @@ class PersonaBridge:
                     "Current sensor-scope preflight unavailable: %s",
                     type(_body_sensor_preflight_error).__name__,
                 )
+        _conversation_antecedent: dict[str, Any] | None = None
+        _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
+        _scope_semantic_status = (
+            str(_scope_semantic_kind.get("status") or "").casefold()
+            if isinstance(_scope_semantic_kind, dict) else ""
+        )
+        _scope_semantic_name = (
+            str(_scope_semantic_kind.get("kind") or "").casefold()
+            if isinstance(_scope_semantic_kind, dict) else ""
+        )
+        if (
+            not peer_name
+            and _response_revision_exchange
+            and not _body_current_observation_turn
+            and not _prompt_source_provenance_intent.get(
+                "current_cognitive_focus_route"
+            )
+            and not _prompt_source_provenance_intent.get(
+                "social_affect_status_route"
+            )
+            and (
+                _scope_semantic_status == "uncertain"
+                or (
+                    _scope_semantic_status == "classified"
+                    and _scope_semantic_name == "follow_up"
+                )
+            )
+        ):
+            _conversation_antecedent = resolve_semantic_assistant_antecedent(
+                effective_input, _history_for_anchor,
+            )
+            _antecedent_receipt = {
+                "type": "conversation_antecedent_resolution_receipt",
+                "resolution_status": _conversation_antecedent.get("status"),
+                "candidate_count": _conversation_antecedent.get("candidate_count", 0),
+                "similarity": _conversation_antecedent.get("similarity"),
+                "margin": _conversation_antecedent.get("margin"),
+                "source_ref": _conversation_antecedent.get("source_ref", ""),
+                "passage_fingerprint": _conversation_antecedent.get(
+                    "passage_fingerprint", "",
+                ),
+                "embedding_space": "nomic_v1.5",
+            }
+            _antecedent_work = _conversation_antecedent.get("embedding_work")
+            if isinstance(_antecedent_work, dict):
+                for _work_key in (
+                    "cache_hit_inputs", "cache_miss_inputs",
+                    "endpoint_requests", "endpoint_inputs",
+                ):
+                    _work_value = _antecedent_work.get(_work_key)
+                    if isinstance(_work_value, int) and not isinstance(_work_value, bool):
+                        _antecedent_receipt[_work_key] = max(0, _work_value)
+            self._record_turn_stage(
+                "conversation_antecedent_resolution",
+                str(_conversation_antecedent.get("status") or "unavailable"),
+                output=_antecedent_receipt,
+                consumes=("turn_input", "conversation_history"),
+                turn_id=_audit_turn_id,
+            )
         _response_format_revision = bool(
             not peer_name
             and _response_revision_exchange
@@ -5650,6 +5710,14 @@ class PersonaBridge:
                 "profile_fact_scope": _memory_profile_intent.get("profile_fact_scope"),
                 "communicative_posture": _memory_profile_intent.get("communicative_posture"),
                 "semantic_turn_kind": _memory_profile_intent.get("semantic_turn_kind"),
+                "antecedent_resolution_status": (
+                    _conversation_antecedent.get("status")
+                    if isinstance(_conversation_antecedent, dict) else "not_attempted"
+                ),
+                "antecedent_source_ref": (
+                    _conversation_antecedent.get("source_ref", "")
+                    if isinstance(_conversation_antecedent, dict) else ""
+                ),
                 "embedding_space": _memory_profile_intent.get("embedding_space"),
                 "embedding_work": _memory_profile_intent.get("embedding_work"),
                 "last_user_question_recall": bool(
@@ -5723,11 +5791,18 @@ class PersonaBridge:
             _memory_profile_intent.get("intent"),
             response_revision=_response_format_revision,
             has_exchange=bool(_response_revision_exchange),
+            antecedent_selected=bool(
+                isinstance(_conversation_antecedent, dict)
+                and _conversation_antecedent.get("status") == "selected"
+            ),
         )
         _explicit_memory_recall = bool(
             _dialogue_response_route.get("explicit_memory_recall")
         )
-        if _response_format_revision and _response_revision_exchange:
+        if (
+            _dialogue_response_route.get("route") == "dialogue_response_revision"
+            and _response_revision_exchange
+        ):
             self._record_turn_stage(
                 "dialogue_route_arbitration",
                 "selected",
@@ -5739,13 +5814,27 @@ class PersonaBridge:
                         "overrode_profile_recall"
                     ),
                     "semantic_memory_intent": _memory_profile_intent.get("intent"),
-                    "response_revision": True,
+                    "response_revision": _response_format_revision,
+                    "antecedent_selected": _dialogue_response_route.get(
+                        "antecedent_selected", False,
+                    ),
+                    "antecedent_source_ref": (
+                        _conversation_antecedent.get("source_ref")
+                        if isinstance(_conversation_antecedent, dict)
+                        and _conversation_antecedent.get("status") == "selected"
+                        else None
+                    ),
                     "user_source_ref": _response_revision_exchange.get("user_source_ref"),
                     "assistant_source_ref": _response_revision_exchange.get(
                         "assistant_source_ref"
                     ),
                 },
-                consumes=("memory_profile_intent", "response_format_revision", "conversation_history"),
+                consumes=(
+                    "memory_profile_intent", "response_format_revision", "conversation_history",
+                ) + (
+                    ("conversation_antecedent_resolution",)
+                    if _dialogue_response_route.get("antecedent_selected") else ()
+                ),
                 turn_id=_audit_turn_id,
             )
         _assistant_self_profile_query = is_assistant_self_profile_query(
@@ -10057,7 +10146,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("conversation_history", "conversation_continuity_context"),
                         turn_id=_audit_turn_id,
                     )
-                _conversation_antecedent: dict[str, Any] | None = None
                 _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
                 _scope_semantic_status = (
                     str(_scope_semantic_kind.get("status") or "").casefold()
@@ -10067,53 +10155,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     str(_scope_semantic_kind.get("kind") or "").casefold()
                     if isinstance(_scope_semantic_kind, dict) else ""
                 )
-                if (
-                    _recent_anchor
-                    and not _current_cognitive_focus_query
-                    and not _social_affect_status_query
-                    and (
-                        _scope_semantic_status == "uncertain"
-                        or (
-                            _scope_semantic_status == "classified"
-                            and _scope_semantic_name == "follow_up"
-                        )
-                    )
-                ):
-                    _antecedent_history = _stream_kwargs.get(
-                        "history_override", _history_for_anchor,
-                    )
-                    _conversation_antecedent = resolve_semantic_assistant_antecedent(
-                        effective_input,
-                        _antecedent_history,
-                    )
-                    _antecedent_receipt = {
-                        "type": "conversation_antecedent_resolution_receipt",
-                        "resolution_status": _conversation_antecedent.get("status"),
-                        "candidate_count": _conversation_antecedent.get("candidate_count", 0),
-                        "similarity": _conversation_antecedent.get("similarity"),
-                        "margin": _conversation_antecedent.get("margin"),
-                        "source_ref": _conversation_antecedent.get("source_ref", ""),
-                        "passage_fingerprint": _conversation_antecedent.get(
-                            "passage_fingerprint", "",
-                        ),
-                        "embedding_space": "nomic_v1.5",
-                    }
-                    _antecedent_work = _conversation_antecedent.get("embedding_work")
-                    if isinstance(_antecedent_work, dict):
-                        for _work_key in (
-                            "cache_hit_inputs", "cache_miss_inputs",
-                            "endpoint_requests", "endpoint_inputs",
-                        ):
-                            _work_value = _antecedent_work.get(_work_key)
-                            if isinstance(_work_value, int) and not isinstance(_work_value, bool):
-                                _antecedent_receipt[_work_key] = max(0, _work_value)
-                    self._record_turn_stage(
-                        "conversation_antecedent_resolution",
-                        str(_conversation_antecedent.get("status") or "unavailable"),
-                        output=_antecedent_receipt,
-                        consumes=("turn_input", "conversation_history"),
-                        turn_id=_audit_turn_id,
-                    )
                 if _recent_anchor:
                     # Keep the current-turn authority near generation without
                     # duplicating prior assistant prose into the system or
@@ -10179,6 +10220,41 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     previous_assistant_reply=_scope_reference_passage or None,
                 )
+                _dialogue_antecedent_revision_note = ""
+                if (
+                    _dialogue_response_route.get("antecedent_selected")
+                    and _scope_reference_passage
+                ):
+                    _dialogue_antecedent_revision_note = (
+                        semantic_antecedent_revision_scope_instruction(
+                            effective_input, _scope_reference_passage,
+                        )
+                    )
+                    _turn_scope_note += (
+                        ("\n\n" if _turn_scope_note else "")
+                        + _dialogue_antecedent_revision_note
+                    )
+                    self._record_turn_stage(
+                        "dialogue_antecedent_revision_context", "injected",
+                        output={
+                            "type": "dialogue_antecedent_revision_receipt",
+                            "route": "dialogue_response_revision",
+                            "source_ref": _scope_reference_source_ref,
+                            "passage_fingerprint": hashlib.sha256(
+                                _scope_reference_passage.encode("utf-8")
+                            ).hexdigest(),
+                            "request_fingerprint": hashlib.sha256(
+                                effective_input.encode("utf-8", errors="replace")
+                            ).hexdigest(),
+                            "source_is_unverified_conversation": True,
+                            "no_reason_in_source_must_be_reported": True,
+                        },
+                        consumes=(
+                            "conversation_antecedent_resolution",
+                            "turn_input",
+                        ),
+                        turn_id=_audit_turn_id,
+                    )
                 _turn_scope_note = ensure_resolved_antecedent_in_scope(
                     _turn_scope_note,
                     _scope_reference_passage,
@@ -10304,6 +10380,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) + (
                             ("conversation_antecedent_resolution",)
                             if _conversation_antecedent is not None else ()
+                        ) + (
+                            ("dialogue_route_arbitration",)
+                            if _dialogue_response_route.get("antecedent_selected") else ()
+                        ) + (
+                            ("dialogue_antecedent_revision_context",)
+                            if _dialogue_antecedent_revision_note else ()
                         ),
                         turn_id=_audit_turn_id,
                     )

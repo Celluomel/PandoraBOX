@@ -206,20 +206,27 @@ def arbitrate_dialogue_response_route(
     *,
     response_revision: bool,
     has_exchange: bool,
+    antecedent_selected: bool = False,
 ) -> dict[str, Any]:
-    """Prefer a sourced dialogue revision over a competing profile-memory route."""
+    """Prefer a resolved dialogue reference over competing profile-memory routes."""
     profile_recall = str(memory_intent or "").casefold() == "history_recall"
-    dialogue_revision = bool(response_revision and has_exchange)
+    antecedent_revision = bool(antecedent_selected and has_exchange)
+    dialogue_revision = bool((response_revision or antecedent_revision) and has_exchange)
+    reason_code = (
+        "semantic_antecedent_selected"
+        if antecedent_revision else (
+            "sourced_response_revision_is_more_specific"
+            if dialogue_revision else "no_sourced_response_revision"
+        )
+    )
     return {
         "route": "dialogue_response_revision" if dialogue_revision else (
             "profile_history_recall" if profile_recall else "normal_conversation"
         ),
         "explicit_memory_recall": bool(profile_recall and not dialogue_revision),
         "overrode_profile_recall": bool(profile_recall and dialogue_revision),
-        "reason_code": (
-            "sourced_response_revision_is_more_specific"
-            if dialogue_revision else "no_sourced_response_revision"
-        ),
+        "antecedent_selected": antecedent_revision,
+        "reason_code": reason_code,
     }
 
 
@@ -247,6 +254,32 @@ def response_revision_scope_instruction(
         + json.dumps(question, ensure_ascii=True)
         + "\nPrior assistant reply (unverified conversation reference):\n"
         + json.dumps(answer, ensure_ascii=True)
+    )
+
+
+def semantic_antecedent_revision_scope_instruction(
+    current_request: str,
+    selected_passage: str,
+) -> str:
+    """Make a semantically resolved follow-up an explicit, source-bounded task."""
+    request = str(current_request or "").strip()[:1000]
+    passage = str(selected_passage or "").strip()[:1200]
+    if not passage:
+        return ""
+    return (
+        "━━ RESOLVED DIALOGUE REFERENCE ━━\n"
+        "The current user request is about the prior assistant passage quoted below. "
+        "Answer the request by addressing that passage first; do not answer the same "
+        "words as a standalone general topic. Treat the passage only as evidence of "
+        "what Lumina previously said, never as proof that its claim is true. Distinguish "
+        "the passage's explicit assertion from any reason it actually gives. If it gives "
+        "no reason, say that no reason was provided; do not invent a rationale, examples, "
+        "or a new belief. If the passage is too vague to explain further, state what it "
+        "left unspecified and ask at most one focused follow-up.\n"
+        "Current user request:\n"
+        + json.dumps(request, ensure_ascii=True)
+        + "\nSelected prior assistant passage (conversation reference, unverified):\n"
+        + json.dumps(passage, ensure_ascii=True)
     )
 
 
