@@ -134,6 +134,11 @@ class CognitiveLogRegressionTests(unittest.TestCase):
         empty_profile = profile_context_evidence("empty", "no_named_profile", "")
         self.assertEqual(empty_profile["quality"], "empty")
         self.assertEqual(audit_safe_turn_summary(empty_profile)["quality"], "empty")
+        skipped_profile = profile_context_evidence(
+            "skipped_by_subject", "assistant_self_description", "",
+        )
+        self.assertEqual(skipped_profile["quality"], "skipped")
+        self.assertEqual(audit_safe_turn_summary(skipped_profile)["quality"], "skipped")
 
     def test_memory_retrieval_keeps_user_query_separate_from_attention_mode(self):
         query = "Quelle règle avons-nous définie pour Lumina et Flux ?"

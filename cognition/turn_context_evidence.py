@@ -367,6 +367,7 @@ def profile_context_evidence(
         "fallback_identity_only": "present",
         "empty": "empty",
         "skipped_by_scope": "skipped",
+        "skipped_by_subject": "skipped",
         "unavailable": "unavailable",
         "learning_pending": "unavailable",
         "failed": "failed",
@@ -2634,6 +2635,7 @@ def audit_safe_turn_summary(
             "fallback_identity_only": "present",
             "empty": "empty",
             "skipped_by_scope": "skipped",
+            "skipped_by_subject": "skipped",
             "unavailable": "unavailable",
             "failed": "failed",
         }

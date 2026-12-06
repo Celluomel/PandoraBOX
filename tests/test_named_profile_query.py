@@ -11,6 +11,7 @@ from cognition.profile_flow import (
     classify_profile_fact_scope,
     classify_memory_profile_intent,
     classify_memory_profile_intents,
+    is_assistant_self_profile_query,
     _resolve_memory_profile_centroid_route,
     _semantic_retrieval_supports_history_route,
     is_explicit_named_profile_query,
@@ -351,6 +352,9 @@ def test_profile_route_resolves_who_the_profile_question_is_about():
     assert user["intent"] == "profile_lookup"
     assert user["profile_subject"]["subject"] == "user"
     assert assistant["profile_subject"]["subject"] == "assistant"
+    assert assistant["intent"] == "uncertain"
+    assert is_assistant_self_profile_query(assistant)
+    assert not is_assistant_self_profile_query(user)
     assert not is_explicit_named_profile_query(
         "ASSISTANT_PERSONALITY_QUERY", embedder=_ProfileSubjectAndShapeEmbedder(),
     )
@@ -369,6 +373,16 @@ def test_communication_preference_recall_routes_to_user_profile_not_assistant_se
         "COMMUNICATION_PREFERENCE_QUERY", intent_result=result,
     )
     assert result["profile_query_shape"]["shape"] == "specific_fact"
+
+
+def test_unclassified_or_user_subject_does_not_suppress_profile_context():
+    assert not is_assistant_self_profile_query({
+        "profile_subject": {"subject": "assistant", "status": "uncertain"},
+    })
+    assert not is_assistant_self_profile_query({
+        "profile_subject": {"subject": "user", "status": "classified"},
+    })
+    assert not is_assistant_self_profile_query(None)
 
 
 class _ProfileFactMatchEmbedder:

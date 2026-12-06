@@ -91,6 +91,7 @@ from cognition.conversation_context import (
 from cognition.profile_flow import (
     classify_memory_profile_intents,
     has_explicit_profile_learning_opt_out,
+    is_assistant_self_profile_query,
     render_explicit_profile_facts,
 )
 from cognition.stream_channels import ProgressiveOutputGate, strip_private_reasoning
@@ -5715,6 +5716,9 @@ class PersonaBridge:
         # classifier is the authority. A lexical fallback silently makes
         # unsupported languages behave differently and can misroute topics.
         _explicit_memory_recall = _memory_profile_intent.get("intent") == "history_recall"
+        _assistant_self_profile_query = is_assistant_self_profile_query(
+            _memory_profile_intent
+        )
         _user_uncertainty_candidate = bool(
             _memory_profile_intent.get("uncertainty_signal_candidate")
             and not peer_name
@@ -11815,6 +11819,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     f"The current interlocutor is another AI system named {peer_name}, "
                     "not the human operator."
                 )
+            elif _assistant_self_profile_query:
+                # The profile router identified Lumina as the subject. Do not
+                # load Fred's stored preferences/interests into a question
+                # about Lumina's personality; the interlocutor's name remains
+                # available through the independent identity boundary below.
+                _user_identity_line = ""
             elif _profile_context_unavailable:
                 # Never answer a profile read from a stale snapshot when its
                 # immediately preceding write is still pending or unverified.
@@ -11834,6 +11844,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             if peer_name:
                 _profile_status = "skipped_by_scope"
                 _profile_source = "peer_identity"
+            elif _assistant_self_profile_query:
+                _profile_status = "skipped_by_subject"
+                _profile_source = "assistant_self_description"
             elif _profile_context_unavailable:
                 _profile_status = _profile_context_unavailable
                 _profile_source = "preceding_profile_learning_not_confirmed"

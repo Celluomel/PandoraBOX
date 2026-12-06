@@ -1205,6 +1205,18 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 }
             else:
                 profile_subject = {"subject": "uncertain", "status": "uncertain"}
+            # A semantic match to the assistant as the subject must not be
+            # allowed to remain a lookup in the named *user* profile. Keep the
+            # candidate scores and subject receipt for audit, but route the
+            # request back to ordinary self-description/generation. This is a
+            # subject/authority boundary, not a wording rule.
+            if (
+                intent == "profile_lookup"
+                and profile_subject.get("status") == "classified"
+                and profile_subject.get("subject") == "assistant"
+            ):
+                status, intent = "intent_uncertain", "uncertain"
+                intent_resolution_reason = "assistant_subject_is_not_named_user_profile"
             profile_broad_score = float(query @ profile_broad_query)
             profile_specific_score = float(query @ profile_specific_query)
             profile_shape_margin = profile_specific_score - profile_broad_score
@@ -1611,6 +1623,22 @@ def is_explicit_named_profile_query(
         result.get("intent") == "profile_lookup"
         and isinstance(subject, dict)
         and subject.get("subject") == "user"
+        and subject.get("status") == "classified"
+    )
+
+
+def is_assistant_self_profile_query(intent_result: object) -> bool:
+    """Whether semantic routing identifies Lumina as a profile's subject.
+
+    This is used to keep the human's stored profile out of self-description
+    turns, even when the broad profile-intent centroid also scores highly.
+    """
+    if not isinstance(intent_result, dict):
+        return False
+    subject = intent_result.get("profile_subject")
+    return bool(
+        isinstance(subject, dict)
+        and subject.get("subject") == "assistant"
         and subject.get("status") == "classified"
     )
 
