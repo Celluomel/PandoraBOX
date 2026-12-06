@@ -1414,6 +1414,7 @@ def test_historical_affect_scope_contract_separates_prior_claims_from_current_st
     contract = _historical_affect_query_scope_contract()
     assert "actual prior conversation" in contract
     assert "A previous assistant statement is a claim, not proof" in contract
+    assert "linked structured source snapshot for modeled channel values" in contract
     assert "`source` names the emitting module and is not a cause" in contract
     assert "event count by exact `cause_attribution`" in contract
     assert "Current affect values cannot establish what was true earlier" in contract
@@ -1458,7 +1459,7 @@ def test_historical_affect_exchange_prompt_reports_missing_source_without_invent
     assert receipt["prior_exchange_user_source_ref"] is None
 
 
-def test_historical_affect_source_evidence_projects_linked_cause_receipts_only():
+def test_historical_affect_source_evidence_projects_linked_snapshot_and_cause_receipts():
     exchange = {
         "trace_linked": True,
         "turn_id": "source-turn-7",
@@ -1475,6 +1476,14 @@ def test_historical_affect_source_evidence_projects_linked_cause_receipts_only()
                 "output_summary": {
                     "type": "affect_self_report_context_receipt",
                     "context_mode": "typed_evidence_snapshot",
+                    "source": "EmotionalStateManager.affective_profile",
+                    "channel_values": {
+                        "relational_curiosity": 0.63,
+                        "warmth": 0.81,
+                        "invalid private label!": 0.99,
+                    },
+                    "instant_affect": {"valence": 0.4, "arousal": 0.7},
+                    "slow_mood": {"valence": 0.3, "arousal": 0.5},
                     "recorded_events": [{
                         "event_type": "affect_regulation",
                         "source": "emotional_state_regulator",
@@ -1502,6 +1511,14 @@ def test_historical_affect_source_evidence_projects_linked_cause_receipts_only()
     assert receipt["status"] == "linked_source_record"
     assert receipt["source_turn_id"] == "source-turn-7"
     assert receipt["cause_recording_status"] == "mixed_recorded_attribution"
+    snapshot = receipt["modeled_affect_snapshot"]
+    assert snapshot["channel_values"] == {
+        "relational_curiosity": 0.63,
+        "warmth": 0.81,
+    }
+    assert snapshot["instant_affect"] == {"valence": 0.4, "arousal": 0.7}
+    assert "internal channels" in block
+    assert "human subjective feeling" in block
     assert receipt["events"][0]["current_turn_causal_link"] == "not_established"
     assert receipt["events"][0]["cause_attribution"] == "no_cause_recorded"
     assert receipt["events"][1]["event_type"] == "drive_satisfied"

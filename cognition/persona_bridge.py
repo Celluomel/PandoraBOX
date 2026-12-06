@@ -1208,7 +1208,10 @@ def _historical_affect_followup_contract() -> str:
         "This turn inherits a post-response affect review tied to a specific earlier turn. "
         "Answer claims about that earlier turn only from the protected source-turn evidence "
         "and review note. Earlier assistant answers and retrieved memories may contain mistakes; "
-        "they are not evidence. When the source contains affect events, report event counts by "
+        "they are not evidence. When asked what data supported the earlier affect description, "
+        "report the modeled channel values from the linked source snapshot; do not present them "
+        "as human subjective feelings. Keep those measurements distinct from the event/cause "
+        "record. When the source contains affect events, report event counts by "
         "`cause_attribution`; "
         "distinguish `no_cause_recorded` from `internal_drive_tag_only`, and include the exact "
         "recorded drive tag for the latter. A drive tag is metadata, not a cause or trigger. Do "
@@ -1227,7 +1230,9 @@ def _historical_affect_query_scope_contract() -> str:
         "The user is asking about an earlier affect-related statement or exchange. "
         "Use the actual prior conversation and any source receipts available in this prompt. "
         "A previous assistant statement is a claim, not proof that the claimed feeling or cause "
-        "was recorded. In each event, `source` names the emitting module and is not a cause; "
+        "was recorded. Use the linked structured source snapshot for modeled channel values, "
+        "and the linked event records for attribution; these are different evidence types. "
+        "In each event, `source` names the emitting module and is not a cause; "
         "`cause_attribution` is the recorded attribution. Report the event count by exact "
         "`cause_attribution`, distinguish `no_cause_recorded` from `internal_drive_tag_only`, "
         "and name `recorded_drive_tag` only as metadata. Current affect values cannot establish "
@@ -1323,6 +1328,43 @@ def _historical_affect_source_evidence(
     ):
         return empty, ""
     raw_events = context_receipt.get("recorded_events")
+    raw_channel_values = context_receipt.get("channel_values")
+    channel_values: dict[str, float] = {}
+    if isinstance(raw_channel_values, dict):
+        for raw_name, raw_value in list(raw_channel_values.items())[:32]:
+            name = str(raw_name or "").casefold()
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,47}", name):
+                continue
+            try:
+                number = float(raw_value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(number) and 0.0 <= number <= 1.0:
+                channel_values[name] = round(number, 4)
+
+    def project_affect_axes(value: Any) -> dict[str, float]:
+        if not isinstance(value, dict):
+            return {}
+        axes: dict[str, float] = {}
+        for raw_name, raw_value in list(value.items())[:8]:
+            name = str(raw_name or "").casefold()
+            if name not in {"valence", "arousal"}:
+                continue
+            try:
+                number = float(raw_value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            lower = -1.0 if name == "valence" else 0.0
+            if math.isfinite(number) and lower <= number <= 1.0:
+                axes[name] = round(number, 4)
+        return axes
+
+    snapshot = {
+        "source": str(context_receipt.get("source") or "")[:96],
+        "channel_values": channel_values,
+        "instant_affect": project_affect_axes(context_receipt.get("instant_affect")),
+        "slow_mood": project_affect_axes(context_receipt.get("slow_mood")),
+    }
     events: list[dict[str, Any]] = []
     if isinstance(raw_events, list):
         for raw in raw_events[:8]:
@@ -1384,15 +1426,21 @@ def _historical_affect_source_evidence(
         "source_turn_id": str(prior_trace.get("turn_id") or "")[:96],
         "source_response_fingerprint": response_fingerprint or None,
         "context_fingerprint": context_fingerprint or None,
+        "modeled_affect_snapshot": snapshot,
         "event_count": len(events),
         "cause_recording_status": cause_status,
         "events": events,
     }
     block = (
         "━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n"
-        "The following structured provenance was recorded in the exact source turn "
+        "The following structured evidence was recorded in the exact source turn "
         "that produced the preceding assistant answer. Treat these fields as the "
         "source record; the quoted assistant answer only identifies the claim. "
+        "`modeled_affect_snapshot` contains modeled values that support a description "
+        "of the system's internal channels; it is not evidence of human subjective feeling. "
+        "The separate `events` list is for changes and their attribution, not a substitute "
+        "for the snapshot values. `source` is the event-emitting module, not a cause; "
+        "`cause_attribution` is the recorded causal status. "
         "Report the recorded cause-attribution status precisely. `internal_drive_tag_only` "
         "means only that a modeled drive label was logged; it is not evidence of a trigger, "
         "external cause, user action, or goal outcome. Name the drive label only as recorded "
