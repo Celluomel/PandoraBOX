@@ -9919,3 +9919,18 @@ Le rejeu social du `turn_id=beace45c-0b26-4c73-ac19-0db0e88200e6` montre un éch
 **Validation locale :** `tests/test_identity_affect_transition.py` plus les trois suites affectives : **38 tests passés**; `py_compile` et `git diff --check` réussis. Les tests couvrent un plateau élevé sans répétition, un nouveau franchissement après baisse, le premier état et la valeur non finie.
 
 **État live et effet aval :** aucune instance Python ni écouteur local sur 8080/8765/8786 n’a été observé lors de la vérification; `/status` et `/next/` ont expiré. Aucun événement live n’a donc été produit ni observé après ce changement. Après chargement, vérifier dans un même historique d’affect qu’un plateau de cohérence élevée produit zéro nouvel événement après le premier, qu’un franchissement réel produit un reçu `IDENTITY_AFFIRMED` lié au `turn_id`/`cycle_id`, puis que warmth/satisfaction ne reçoivent pas de nudges répétés. Les baselines déjà stockées ne sont pas automatiquement réinitialisées. Aucun critère global n’est fermé; progression **3/10 (30 %)**.
+
+
+### Provenance du cycle pour les sources d’incertitude du raisonneur — 6 décembre 2026
+
+**État local relu sans modification des données :** le registre persistant contient 1 367 sources, toutes encore `open`, avec 1 367 identifiants et références distincts. Il comprend 1 322 entrées `intention_reasoner` (toutes sans `turn_id`, 1 037 sans `cycle_id`), 42 `semantic_extractor` (toutes sans cycle) et 3 `liberty_contradiction` (toutes sans cycle). L’absence de `turn_id` du raisonneur est conservée comme provenance autonome; aucun tour utilisateur n’est inventé. Aucune source n’a été fusionnée, résolue ou supprimée.
+
+**Cause de code confirmée :** quand `planning_cycle_id` était omis, `IntentionReasoner.deliberate()` utilisait `goal_source_cycle_id` comme `cycle_id` de la décision. Cela mélangeait le cycle d’origine du but et le cycle où le raisonneur produit son analyse; si les deux étaient absents, le reçu restait sans cycle. L’épisode contenait déjà séparément `goal_source_cycle_id` et `source_turn_id`, et chaque source workspace pointait vers l’épisode par `source_ref`.
+
+**Correction locale :** le raisonneur utilise maintenant le cycle fourni par le planificateur ou, s’il manque, le compteur courant de la boucle interne. Il n’emploie plus le cycle d’origine du but comme cycle de décision. En l’absence réelle d’un runtime/cycle, le champ reste `null`; le cycle d’origine et le tour source éventuel demeurent dans l’épisode. Le registre conserve chaque source ouverte indépendamment.
+
+**Validation locale :** `tests/test_uncertainty_sources_workspace.py` et `tests/test_intention_planning.py` : **117 tests réussis**, 9 avertissements préexistants. `py_compile` et `git diff --check` réussis. Les tests couvrent un cycle de boucle découvert automatiquement, la séparation entre cycle de décision et cycle d’origine, et l’absence de faux `turn_id` pour un but autonome.
+
+**État live :** aucune instance Python et aucun listener sur 8080, 8765 ou 8786 pendant ce contrôle. Le correctif n’est donc pas chargé et aucune réduction live des entrées sans cycle n’est revendiquée. Le registre local existant reste inchangé. La validation live devra vérifier les reçus de nouvelles décisions du raisonneur et la persistance indépendante de leur statut ouvert.
+
+**Suite de l’audit :** les 42 sources du `semantic_extractor` et les 3 de `liberty_contradiction` restent sans cycle; leurs producteurs doivent être tracés séparément avant correction. Les liens vers 133 épisodes absents du fichier actif/archives, observés lors du relevé du 5 décembre, restent à expliquer. La piste provenance workspace reste ouverte; progression globale inchangée : **3/10 (30 %)**.

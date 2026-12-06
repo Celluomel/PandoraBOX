@@ -151,6 +151,49 @@ def test_reasoning_episode_and_outcome_keep_workspace_uncertainty_lineage(tmp_pa
     assert len(workspace.get_state().uncertainty_sources) == len(updated_records)
 
 
+def test_reasoner_uses_live_internal_cycle_without_fabricating_user_turn(tmp_path):
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "workspace.json")
+    loop = SimpleNamespace(_slow_cycle_count=71)
+    organism = SimpleNamespace(workspace=workspace, _loop=loop)
+    reasoner = IntentionReasoner(organism, path=str(tmp_path / "reasoning.json"))
+    goal = SimpleNamespace(
+        id="goal-autonomous", topic="compare unresolved explanations",
+        origin="resolve_uncertainty", priority=0.7,
+        source_turn_id="", source_cycle_id=12,
+    )
+
+    episode = reasoner.deliberate(goal, ["memory_recall", "self_question"])
+
+    assert episode.planning_cycle_id == 71
+    assert episode.goal_source_cycle_id == 12
+    assert episode.source_turn_id == ""
+    assert episode.uncertainty_sources
+    assert all(
+        record["cycle_id"] == 71 and record["turn_id"] is None
+        for record in workspace.get_state().uncertainty_sources
+    )
+
+
+def test_reasoner_does_not_mislabel_goal_origin_as_deliberation_cycle(tmp_path):
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "workspace.json")
+    organism = SimpleNamespace(workspace=workspace, _loop=None)
+    reasoner = IntentionReasoner(organism, path=str(tmp_path / "reasoning.json"))
+    goal = SimpleNamespace(
+        id="goal-no-runtime-cycle", topic="compare unresolved explanations",
+        origin="resolve_uncertainty", priority=0.7,
+        source_turn_id="turn-origin", source_cycle_id=12,
+    )
+
+    episode = reasoner.deliberate(goal, ["memory_recall", "self_question"])
+
+    assert episode.planning_cycle_id is None
+    assert episode.goal_source_cycle_id == 12
+    assert all(
+        record["cycle_id"] is None and record["turn_id"] == "turn-origin"
+        for record in workspace.get_state().uncertainty_sources
+    )
+
+
 def test_pruned_reasoning_episodes_remain_retrievable_with_uncertainty_provenance(
     tmp_path, monkeypatch,
 ):
@@ -1052,5 +1095,6 @@ def test_intention_reasoning_limits_enter_workspace_as_separate_evidence(tmp_pat
     records = workspace.get_state().uncertainty_sources
     assert len(records) == len(episode.uncertainties)
     assert all(item["source_type"] == "decision_reasoning_limit" for item in records)
-    assert all(item["turn_id"] == "turn-goal" and item["cycle_id"] == 17 for item in records)
+    assert all(item["turn_id"] == "turn-goal" and item["cycle_id"] is None for item in records)
+    assert episode.goal_source_cycle_id == 17
     assert len({item["source_ref"] for item in records}) == len(records)

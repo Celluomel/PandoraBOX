@@ -89,6 +89,30 @@ class ReasoningEpisode:
 class IntentionReasoner:
     """Record candidate operations and learn only from measured effects."""
 
+    def _resolve_planning_cycle_id(self, planning_cycle_id: Optional[int]) -> Optional[int]:
+        """Return the cycle that produced this decision, never the goal's origin.
+
+        A goal's ``created_cycle`` is causal source provenance, not the cycle
+        in which this deliberation ran. When a caller omits the current cycle,
+        use the owning internal loop's live counter if available; otherwise
+        preserve the missing value instead of relabeling the source cycle.
+        """
+        candidate = planning_cycle_id
+        if candidate is None:
+            loop = getattr(self._organism, "_loop", None)
+            candidate = getattr(loop, "_slow_cycle_count", None) if loop else None
+        if isinstance(candidate, bool):
+            return None
+        try:
+            resolved = int(candidate) if candidate is not None else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if resolved is None or resolved < 0:
+            return None
+        if isinstance(candidate, float) and not candidate.is_integer():
+            return None
+        return resolved
+
     def __init__(self, organism: Any, path: str = SAVE_PATH, *, operation_llm: Any = None):
         self._organism = organism
         self._path = Path(path)
@@ -115,6 +139,7 @@ class IntentionReasoner:
         self, goal: Any, operations: List[str], *,
         planning_cycle_id: Optional[int] = None,
     ) -> ReasoningEpisode:
+        planning_cycle_id = self._resolve_planning_cycle_id(planning_cycle_id)
         goal_id = str(getattr(goal, "id", "unknown"))
         topic = str(getattr(goal, "topic", "an unresolved goal"))
         origin = str(getattr(goal, "origin", "unknown"))
@@ -124,10 +149,9 @@ class IntentionReasoner:
             else getattr(goal, "created_cycle", None)
         )
         source_turn_id = str(getattr(goal, "source_turn_id", "") or "")
-        selection_cycle_id = (
-            planning_cycle_id if planning_cycle_id is not None
-            else goal_source_cycle_id
-        )
+        # ``cycle_id`` on uncertainty records denotes the deliberation event.
+        # Keep goal_source_cycle_id separately on the episode as origin lineage.
+        selection_cycle_id = planning_cycle_id
         context = self._read_context()
 
         evidence = [
