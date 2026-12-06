@@ -172,6 +172,31 @@ def current_turn_scope_instruction(
     )
 
 
+def ensure_resolved_antecedent_in_scope(scope: str, passage: str | None) -> str:
+    """Make a selected dialogue antecedent explicit in the generation scope.
+
+    Some specialized scope branches return their own instruction and do not
+    include the optional passage. A selected antecedent must still reach the
+    primary prompt, or its execution receipt would overstate continuity.
+    """
+    text = str(scope or "").strip()
+    reference = str(passage or "").strip()[:1200]
+    if not reference:
+        return text
+    if reference in text:
+        return text
+    return (
+        text
+        + ("\n\n" if text else "")
+        + "RESOLVED PRIOR ASSISTANT PASSAGE TO INTERPRET "
+        "(conversation reference only; not verified evidence):\n"
+        + json.dumps(reference, ensure_ascii=False)
+        + "\nAnswer the user's current message in relation to this passage when relevant. "
+        "Explain only what the passage actually says; if the user's wording is absent, "
+        "say so. Do not treat a prior assistant claim as a verified fact."
+    )
+
+
 def arbitrate_focus_route_with_dialogue(
     focus_route: bool,
     semantic_turn_kind: Any,

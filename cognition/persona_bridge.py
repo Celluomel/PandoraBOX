@@ -84,6 +84,7 @@ from cognition.conversation_context import (
     recent_dialogue_anchor,
     recent_dialogue_messages,
     current_turn_scope_instruction,
+    ensure_resolved_antecedent_in_scope,
     arbitrate_focus_route_with_dialogue,
     arbitrate_abstract_reasoning_with_dialogue,
     append_system_scope,
@@ -10154,6 +10155,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         and not _current_focus_progress_evidence_query
                     ),
                     previous_assistant_reply=_scope_reference_passage or None,
+                )
+                _turn_scope_note = ensure_resolved_antecedent_in_scope(
+                    _turn_scope_note,
+                    _scope_reference_passage,
                 )
                 if _turn_scope_note:
                     _semantic_turn_kind = _memory_profile_intent.get("semantic_turn_kind")

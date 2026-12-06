@@ -5,6 +5,7 @@ from cognition.conversation_context import (
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
     RECENT_DIALOGUE_INSTRUCTIONS,
     current_turn_scope_instruction,
+    ensure_resolved_antecedent_in_scope,
     resolve_semantic_assistant_antecedent,
     contextual_memory_query,
     latest_prior_user_turn,
@@ -381,6 +382,21 @@ def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
 
     assert result["status"] == "no_semantic_match"
     assert not result["passage"]
+
+
+def test_selected_antecedent_is_added_even_when_specialized_scope_omits_it():
+    passage = "A prior answer said belief is necessary for understanding."
+    specialized_scope = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "social"},
+        affect_status_query=True,
+        has_recent_dialogue=True,
+    )
+
+    scope = ensure_resolved_antecedent_in_scope(specialized_scope, passage)
+
+    assert passage in scope
+    assert "conversation reference only; not verified evidence" in scope
+    assert ensure_resolved_antecedent_in_scope(scope, passage) == scope
 
 
 def test_turn_scope_is_appended_to_system_prompt_and_empty_scope_is_noop():
