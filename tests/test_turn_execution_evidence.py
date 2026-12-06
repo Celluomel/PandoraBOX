@@ -2655,6 +2655,19 @@ def test_affect_followup_scope_flag_uses_the_captured_outer_binding():
     }
     assert "_prior_affect_review_advisory" in loaded_names
     assert "prior_affect_review_advisory" not in loaded_names
+    assert "_include_current_affect_prompt" not in loaded_names
+    delivery_value = next(
+        value for node in ast.walk(method) if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values)
+        if isinstance(key, ast.Constant)
+        and key.value == "always_on_affect_state_included"
+    )
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_should_include_live_affect_checkin_snapshot"
+        for node in ast.walk(delivery_value)
+    )
 
 
 def test_exact_turn_trace_is_retrievable_without_prompt_or_user_content():

@@ -8977,7 +8977,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             _affect_checkin_delivery_status == "skipped_prior_affect_review_scope"
                         ),
                         "always_on_affect_state_included": bool(
-                            _include_current_affect_prompt
+                            _should_include_live_affect_checkin_snapshot(
+                                peer_dialogue=bool(peer_name),
+                                prior_affect_review_advisory=bool(
+                                    _prior_affect_review_advisory
+                                ),
+                                current_affect_route_selected=bool(
+                                    _affect_self_report_query
+                                    or _affect_self_integration_query
+                                    or _affect_self_evidence_query
+                                    or _social_affect_status_query
+                                ),
+                            )
                         ),
                         "route_selected": bool(_social_affect_status_query),
                         "protected_tail_preserved": bool(
