@@ -413,3 +413,7 @@ def test_personal_state_evidence_contract_covers_unrecorded_intentions_without_l
     assert "record is absent, stale, or ambiguous" in PERSONAL_STATE_EVIDENCE_CONTRACT
     assert "clearly labeled as a suggestion" in PERSONAL_STATE_EVIDENCE_CONTRACT
     assert "explicit creative or role-play requests" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "explicit recorded proposition" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "personality traits" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "not an exhaustive registry" in PERSONAL_STATE_EVIDENCE_CONTRACT
+    assert "discuss the question analytically without adopting a stance" in PERSONAL_STATE_EVIDENCE_CONTRACT
