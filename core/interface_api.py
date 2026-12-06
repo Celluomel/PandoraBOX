@@ -100,6 +100,27 @@ def _bounded_post_response_review_context(value: Any, evidence_scope: str = "") 
         return text if text and len(text) <= 8000 else ''
     try:
         from cognition.self_description import AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
+        if str(evidence_scope or '') == 'historical_affect_followup':
+            marker = '━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n'
+            if not text.startswith(marker) or len(text) > AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS:
+                return ''
+            json_start = text.find('{', len(marker))
+            if json_start < 0:
+                return ''
+            projected, json_end = json.JSONDecoder().raw_decode(text, json_start)
+            if text[json_end:].strip():
+                return ''
+            events = projected.get('events') if isinstance(projected, dict) else None
+            if (
+                not isinstance(projected, dict)
+                or projected.get('status') != 'linked_source_record'
+                or not isinstance(projected.get('source_turn_id'), str)
+                or not projected.get('source_turn_id')
+                or not isinstance(events, list)
+                or projected.get('event_count') != len(events)
+            ):
+                return ''
+            return text
         parsed = json.loads(text)
         if isinstance(parsed, dict) and len(text) <= AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS:
             return text

@@ -450,6 +450,35 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             '',
         )
 
+    def test_post_response_context_handoff_accepts_only_linked_historical_affect_record(self):
+        record = {
+            'status': 'linked_source_record',
+            'source_turn_id': 'source-turn-1',
+            'event_count': 1,
+            'events': [{'cause_attribution': 'internal_drive_tag_only'}],
+        }
+        evidence = (
+            '━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n'
+            'Bounded source-turn provenance follows.\n'
+            + json.dumps(record, ensure_ascii=False)
+        )
+        self.assertEqual(
+            api._bounded_post_response_review_context(
+                evidence, 'historical_affect_followup',
+            ),
+            evidence,
+        )
+        self.assertEqual(
+            api._bounded_post_response_review_context(
+                evidence.replace('source-turn-1', ''), 'historical_affect_followup',
+            ),
+            '',
+        )
+        self.assertEqual(
+            api._bounded_post_response_review_context(evidence, 'affect_self_evidence'),
+            '',
+        )
+
     async def test_terminal_response_replaces_progressive_prefix_for_clients_and_learning(self):
         class ReplacingPersona(Persona):
             async def get_response_stream(self, text, **kwargs):
