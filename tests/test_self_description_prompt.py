@@ -755,6 +755,16 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Tell me more about the emotions and feelings modeled in you, using the state and source records currently available.",
             embedder=FakeEmbedder([0.0] * 12 + [0.98, 0.02]),
         )
+        historical_affect_evidence = classify_prompt_source_provenance_intent(
+            "What evidence did you have for saying that anxiety had dropped significantly?",
+            # Historical answer review is a semantic negative for a current
+            # affect snapshot request, even when a prior affect advisory exists.
+            embedder=FakeEmbedder([0.0] * 12 + [0.02, 0.98]),
+        )
+        current_affect_with_cause = classify_prompt_source_provenance_intent(
+            "How are you feeling now, and what recorded event, if any, caused that state?",
+            embedder=FakeEmbedder([0.0] * 12 + [0.98, 0.02]),
+        )
         affect_self_evidence_borderline = classify_prompt_source_provenance_intent(
             "Describe your modeled affect state and its recorded evidence.",
             embedder=FakeEmbedder([0.0] * 12 + [0.74, 0.69]),
@@ -907,6 +917,20 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(
             affect_self_evidence["affect_self_evidence_status"],
             "affect_self_evidence_intent",
+        )
+        self.assertFalse(historical_affect_evidence["affect_self_evidence_route"])
+        self.assertEqual(
+            historical_affect_evidence["affect_self_evidence_status"],
+            "not_affect_self_evidence_intent",
+        )
+        self.assertTrue(current_affect_with_cause["affect_self_evidence_route"])
+        self.assertEqual(
+            affect_report_mode(
+                "How are you feeling now, and what recorded event, if any, caused that state?",
+                semantic_evidence_query=current_affect_with_cause["affect_self_evidence_route"],
+                semantic_routing_resolved=True,
+            ),
+            "detailed",
         )
         self.assertGreaterEqual(
             affect_self_evidence_borderline["affect_self_evidence_margin"], 0.03,

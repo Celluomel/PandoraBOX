@@ -558,6 +558,14 @@ _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "Sag mir, wie du dich gerade fühlst und ob ein aufgezeichnetes Ereignis aus unserem Gespräch als Ursache dieses Zustands belegt ist.",
     "Dime cómo te sientes ahora y si algún evento registrado de nuestra conversación figura como causa de ese estado.",
     "Diz-me como te sentes agora e se algum evento registado da nossa conversa está identificado como causa desse estado.",
+    "How are you feeling now, and what recorded event, if any, caused that state?",
+    "What specific event is linked in your records to your current modeled affect, if any?",
+    "Describe your current modeled emotional state and whether any recorded cause is linked to it.",
+    "Comment te sens-tu actuellement et quel événement enregistré, s'il y en a un, est lié à cet état ?",
+    "Quel événement précis est relié dans tes données à ton affect actuel, s'il y en a un ?",
+    "¿Cómo te sientes ahora y qué evento registrado, si existe, causó ese estado?",
+    "Wie fühlst du dich jetzt, und welches aufgezeichnete Ereignis ist gegebenenfalls damit verknüpft?",
+    "Como te sentes agora e que evento registado, se houver, está ligado a esse estado?",
 )
 _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "What emotions do people commonly experience, and how are they defined in psychology?",
@@ -575,6 +583,19 @@ _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "Como você se sente agora?",
     "How do your different feelings combine over time to shape your identity?",
     "Based on my own messages, what emotions am I experiencing?",
+    # Questions about the basis of an earlier answer belong to conversation
+    # history, not to the current-state evidence projection. Keep these as
+    # semantic contrast examples (not wording gates) so a pending affect
+    # advisory cannot turn a historical follow-up into a fresh snapshot query.
+    "What evidence did you have for saying that your anxiety had dropped?",
+    "What data supported the claim about your feelings in your previous answer?",
+    "You said earlier that you felt relieved; what record supported that statement?",
+    "Was there evidence for the explanation you gave about your emotional state before?",
+    "Quelles preuves soutenaient ce que tu as dit sur tes sentiments dans ta réponse précédente ?",
+    "Pourquoi as-tu dit plus tôt que ton anxiété avait baissé, et sur quel relevé t'appuyais-tu ?",
+    "¿Qué datos respaldaban lo que dijiste antes sobre tu estado emocional?",
+    "Welche Belege stützten deine frühere Aussage über deinen Gefühlszustand?",
+    "Que evidências sustentavam o que disseste antes sobre o teu estado emocional?",
 )
 ARCHITECTURE_ANSWER_CONTRACT = (
     "Answer questions about this software's cognitive architecture directly and concisely. "
