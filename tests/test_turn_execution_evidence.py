@@ -1892,6 +1892,20 @@ def test_conversation_antecedent_receipt_is_bounded_and_hides_passage_text():
     assert "private previous assistant wording" not in repr(summary)
 
 
+def test_conversation_antecedent_receipt_exposes_candidate_scope():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    summary = audit_safe_turn_summary({
+        "type": "conversation_antecedent_resolution_receipt",
+        "resolution_status": "no_semantic_match",
+        "candidate_scope": "latest_assistant_only",
+        "passage": "private context",
+    })
+
+    assert summary["candidate_scope"] == "latest_assistant_only"
+    assert "private context" not in repr(summary)
+
+
 def test_dialogue_route_arbitration_receipt_exposes_only_route_provenance():
     from cognition.turn_context_evidence import audit_safe_turn_summary
 
@@ -2629,6 +2643,36 @@ def test_memory_profile_stage_receipt_keeps_arbitration_provenance_safely():
     }
     assert "private_query_text" not in repr(receipt)
     assert "must not be copied" not in repr(receipt)
+
+
+def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
+    route = audit_safe_turn_summary({
+        "type": "dialogue_route_arbitration_receipt",
+        "route": "dialogue_response_revision",
+        "reason_code": "semantic_antecedent_selected",
+        "overrode_profile_recall": True,
+        "response_revision": False,
+        "antecedent_selected": True,
+        "semantic_memory_intent": "history_recall",
+        "private_passage": "do not expose",
+    })
+    revision = audit_safe_turn_summary({
+        "type": "dialogue_antecedent_revision_receipt",
+        "source_ref": "a1b2c3d4e5f6",
+        "passage_fingerprint": "a" * 64,
+        "request_fingerprint": "b" * 64,
+        "source_is_unverified_conversation": True,
+        "no_reason_in_source_must_be_reported": True,
+        "private_passage": "do not expose",
+    })
+
+    assert route["reason_code"] == "semantic_antecedent_selected"
+    assert route["antecedent_selected"] is True
+    assert revision["source_ref"] == "a1b2c3d4e5f6"
+    assert revision["source_is_unverified_conversation"] is True
+    assert revision["no_reason_in_source_must_be_reported"] is True
+    assert "private_passage" not in repr(route)
+    assert "private_passage" not in repr(revision)
 
 
 def test_response_revision_delivery_receipt_exposes_retention_without_prompt_text():

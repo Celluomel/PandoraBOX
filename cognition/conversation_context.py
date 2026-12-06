@@ -201,6 +201,22 @@ def ensure_resolved_antecedent_in_scope(scope: str, passage: str | None) -> str:
     )
 
 
+def scope_contains_quoted_passage(scope: str, passage: str | None) -> bool:
+    """Verify a passage delivered literally or as a JSON-quoted scope value."""
+    text = str(scope or "")
+    reference = str(passage or "").strip()
+    if not reference:
+        return False
+    return any(
+        encoded in text
+        for encoded in {
+            reference,
+            json.dumps(reference, ensure_ascii=False),
+            json.dumps(reference, ensure_ascii=True),
+        }
+    )
+
+
 def arbitrate_dialogue_response_route(
     memory_intent: Any,
     *,
@@ -532,6 +548,7 @@ def resolve_semantic_assistant_antecedent(
     min_similarity: float = 0.62,
     min_margin: float = 0.025,
     max_candidates: int = 18,
+    latest_assistant_only: bool = False,
 ) -> dict[str, Any]:
     """Find which prior assistant passage an ambiguous turn most resembles.
 
@@ -547,6 +564,9 @@ def resolve_semantic_assistant_antecedent(
         "similarity": None,
         "margin": None,
         "candidate_count": 0,
+        "candidate_scope": (
+            "latest_assistant_only" if latest_assistant_only else "bounded_dialogue"
+        ),
         "embedding_space": "",
         "embedding_work": {},
     }
@@ -558,6 +578,12 @@ def resolve_semantic_assistant_antecedent(
     messages = recent_dialogue_messages(
         history, query, max_chars=9000, max_messages=12, max_message_chars=1400,
     )
+    if latest_assistant_only:
+        latest_assistant = next(
+            (item for item in reversed(messages) if item.get("role") == "assistant"),
+            None,
+        )
+        messages = [latest_assistant] if latest_assistant else []
     candidates: list[dict[str, str]] = []
     for item in messages:
         if item.get("role") != "assistant":

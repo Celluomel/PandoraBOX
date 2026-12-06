@@ -6,6 +6,7 @@ from cognition.conversation_context import (
     RECENT_DIALOGUE_INSTRUCTIONS,
     current_turn_scope_instruction,
     ensure_resolved_antecedent_in_scope,
+    scope_contains_quoted_passage,
     arbitrate_dialogue_response_route,
     response_revision_scope_instruction,
     semantic_antecedent_revision_scope_instruction,
@@ -388,6 +389,78 @@ def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
 
     assert result["status"] == "no_semantic_match"
     assert not result["passage"]
+
+
+def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if normalized == "meaning":
+                    vectors.append([1.0, 0.0])
+                elif "meaning is a broad philosophical idea" in normalized:
+                    vectors.append([0.99, 0.10])
+                else:
+                    vectors.append([0.80, 0.60])
+            return vectors, self.embedding_space_id
+
+    history = [
+        {"role": "user", "content": "What is on your mind?"},
+        {
+            "role": "assistant",
+            "content": "Meaning is a broad philosophical idea that spans many questions.",
+        },
+        {"role": "user", "content": "What is your current focus?"},
+        {"role": "assistant", "content": "My current focus is: I confronted a gap."},
+    ]
+    result = resolve_semantic_assistant_antecedent(
+        "meaning", history, embedder=FakeEmbedder(), latest_assistant_only=True,
+    )
+
+    assert result["status"] == "selected"
+    assert result["candidate_scope"] == "latest_assistant_only"
+    assert result["passage"] == "My current focus is: I confronted a gap."
+
+
+def test_uncertain_latest_only_antecedent_abstains_instead_of_selecting_an_older_match():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if normalized == "meaning":
+                    vectors.append([1.0, 0.0])
+                elif "meaning is a broad philosophical idea" in normalized:
+                    vectors.append([0.99, 0.10])
+                else:
+                    vectors.append([0.1, 0.99])
+            return vectors, self.embedding_space_id
+
+    history = [
+        {"role": "assistant", "content": "Meaning is a broad philosophical idea."},
+        {"role": "assistant", "content": "I confronted a gap."},
+    ]
+    result = resolve_semantic_assistant_antecedent(
+        "meaning", history, embedder=FakeEmbedder(), latest_assistant_only=True,
+    )
+
+    assert result["status"] == "no_semantic_match"
+    assert result["candidate_scope"] == "latest_assistant_only"
+    assert result["passage"] == ""
+
+
+def test_scope_passage_verification_accepts_json_quoted_references():
+    passage = 'The earlier reply said: "I confronted a gap."\nIt did not name the gap.'
+    scope = ensure_resolved_antecedent_in_scope("", passage)
+
+    assert passage not in scope  # Quotes/newlines are escaped by the JSON framing.
+    assert scope_contains_quoted_passage(scope, passage)
+    assert not scope_contains_quoted_passage(scope, "not present")
 
 
 def test_selected_antecedent_is_added_even_when_specialized_scope_omits_it():

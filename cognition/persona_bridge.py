@@ -85,6 +85,7 @@ from cognition.conversation_context import (
     recent_dialogue_messages,
     current_turn_scope_instruction,
     ensure_resolved_antecedent_in_scope,
+    scope_contains_quoted_passage,
     arbitrate_dialogue_response_route,
     response_revision_scope_instruction,
     semantic_antecedent_revision_scope_instruction,
@@ -5650,12 +5651,17 @@ class PersonaBridge:
             )
         ):
             _conversation_antecedent = resolve_semantic_assistant_antecedent(
-                effective_input, _history_for_anchor,
+                effective_input,
+                _history_for_anchor,
+                latest_assistant_only=_scope_semantic_status == "uncertain",
             )
             _antecedent_receipt = {
                 "type": "conversation_antecedent_resolution_receipt",
                 "resolution_status": _conversation_antecedent.get("status"),
                 "candidate_count": _conversation_antecedent.get("candidate_count", 0),
+                "candidate_scope": _conversation_antecedent.get(
+                    "candidate_scope", "bounded_dialogue",
+                ),
                 "similarity": _conversation_antecedent.get("similarity"),
                 "margin": _conversation_antecedent.get("margin"),
                 "source_ref": _conversation_antecedent.get("source_ref", ""),
@@ -10310,8 +10316,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     system_prompt = append_system_scope(system_prompt, _turn_scope_note)
                     _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
                     _scope_prior_reply = _scope_reference_passage
-                    _scope_prior_reply_included = bool(
-                        _scope_prior_reply and _scope_prior_reply in _turn_scope_note
+                    _scope_prior_reply_included = scope_contains_quoted_passage(
+                        _turn_scope_note, _scope_prior_reply,
                     )
                     self._record_turn_stage(
                         "conversation_turn_scope", "applied",

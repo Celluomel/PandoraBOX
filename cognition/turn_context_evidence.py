@@ -429,6 +429,7 @@ def audit_safe_turn_summary(
         reason = str(value.get("reason_code") or "")
         if reason not in {
             "sourced_response_revision_is_more_specific", "no_sourced_response_revision",
+            "semantic_antecedent_selected",
         }:
             reason = "unavailable"
         receipt: dict[str, Any] = {
@@ -438,6 +439,7 @@ def audit_safe_turn_summary(
             "reason_code": reason,
             "overrode_profile_recall": value.get("overrode_profile_recall") is True,
             "response_revision": value.get("response_revision") is True,
+            "antecedent_selected": value.get("antecedent_selected") is True,
         }
         intent = str(value.get("semantic_memory_intent") or "")
         if intent in {"history_recall", "uncertain", "none", "profile_lookup"}:
@@ -446,6 +448,27 @@ def audit_safe_turn_summary(
             source_ref = str(value.get(key) or "")
             if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
                 receipt[key] = source_ref
+        return receipt
+
+    if value.get("type") == "dialogue_antecedent_revision_receipt":
+        receipt: dict[str, Any] = {
+            "type": "dialogue_antecedent_revision_receipt",
+            "quality": "present",
+            "route": "dialogue_response_revision",
+        }
+        source_ref = str(value.get("source_ref") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
+            receipt["source_ref"] = source_ref
+        for key in ("passage_fingerprint", "request_fingerprint"):
+            fingerprint = str(value.get(key) or "")
+            if re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
+                receipt[key] = fingerprint.lower()
+        for key in (
+            "source_is_unverified_conversation",
+            "no_reason_in_source_must_be_reported",
+        ):
+            if isinstance(value.get(key), bool):
+                receipt[key] = value[key]
         return receipt
 
     if value.get("type") == "conversation_antecedent_resolution_receipt":
@@ -465,6 +488,9 @@ def audit_safe_turn_summary(
             count = value.get(key)
             if isinstance(count, int) and not isinstance(count, bool):
                 receipt[key] = max(0, min(count, 18))
+        candidate_scope = str(value.get("candidate_scope") or "")
+        if candidate_scope in {"latest_assistant_only", "bounded_dialogue"}:
+            receipt["candidate_scope"] = candidate_scope
         for key in (
             "cache_hit_inputs", "cache_miss_inputs", "endpoint_requests", "endpoint_inputs",
         ):
