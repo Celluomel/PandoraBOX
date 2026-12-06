@@ -1418,6 +1418,13 @@ def test_historical_affect_scope_contract_separates_prior_claims_from_current_st
     assert "do not infer a cause" in contract
 
 
+def test_historical_affect_source_contract_requires_per_attribution_accounting():
+    contract = _historical_affect_followup_contract()
+    assert "internal_drive_tag_only" in contract
+    assert "no_cause_recorded" in contract
+    assert "Do not claim that every event lacks a recorded label" in contract
+
+
 def test_historical_affect_exchange_prompt_binds_claim_without_treating_it_as_evidence():
     block, receipt = _historical_affect_exchange_prompt({
         "question_text": "How are you feeling now?",

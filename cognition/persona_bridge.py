@@ -1208,7 +1208,12 @@ def _historical_affect_followup_contract() -> str:
         "This turn inherits a post-response affect review tied to a specific earlier turn. "
         "Answer claims about that earlier turn only from the protected source-turn evidence "
         "and review note. Earlier assistant answers and retrieved memories may contain mistakes; "
-        "they are not evidence. If the source evidence does not record a cause, say that no cause "
+        "they are not evidence. When the source contains affect events, report event counts by "
+        "`cause_attribution`; "
+        "distinguish `no_cause_recorded` from `internal_drive_tag_only`, and include the exact "
+        "recorded drive tag for the latter. A drive tag is metadata, not a cause or trigger. Do "
+        "not claim that every event lacks a recorded label when the source is mixed. "
+        "If the source evidence does not record a cause, say that no cause "
         "was recorded and correct any earlier causal explanation. Do not invent a cause from "
         "conversation themes, goals, successful integration, or current affect. Current affect "
         "values are withheld for this historical follow-up. Acknowledge uncertainty directly."
@@ -4908,11 +4913,14 @@ class PersonaBridge:
         audit_token = _set_audit_turn_id(turn_id)
         try:
             from cognition.semantic_response_validation import review_response
+            historical_affect_evidence_review = (
+                str(evidence_scope or "") == "historical_affect_followup"
+            )
             affect_evidence_review = str(evidence_scope or "") in {
                 "affect_self_report", "affect_self_integration", "affect_self_evidence",
             }
             research_evidence_review = str(evidence_scope or "") == "external_research"
-            if affect_evidence_review:
+            if affect_evidence_review or historical_affect_evidence_review:
                 from cognition.self_description import AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
                 candidate_evidence = str(evidence_context or "")
                 # Preserve the complete structured receipt. Slicing JSON can
@@ -4933,6 +4941,16 @@ class PersonaBridge:
                 "response": assistant_text,
                 "context": bounded_evidence,
                 "constraints": (
+                    "This is an asynchronous quality audit after delivery. The linked historical "
+                    "source receipt is the only evidence for claims about the earlier answer. "
+                    "Check event counts and each cause_attribution exactly. A `no_cause_recorded` "
+                    "event has no cause attribution in the record; `internal_drive_tag_only` "
+                    "supports naming only the recorded drive metadata, not a trigger, external "
+                    "cause, user action, or goal outcome. Flag claims that collapse mixed records "
+                    "into a single attribution or omit a requested distinction. The prior answer "
+                    "is a claim, not evidence. Current affect is outside scope. This review is "
+                    "advisory and cannot retract or replace the delivered answer."
+                    if historical_affect_evidence_review else
                     "This is an asynchronous quality audit after delivery. The reference context, "
                 "when present, is the structured affect snapshot supplied to this same turn; "
                 "for a social self-report, distinguish a modeled affect interpretation from a "
@@ -4964,13 +4982,17 @@ class PersonaBridge:
                     "constraints only; factual support must remain insufficient_evidence rather "
                     "than guessed. This result cannot retract or replace the delivered answer."
                 ),
-                "require_evidence_support": affect_evidence_review,
+                "require_evidence_support": (
+                    affect_evidence_review or historical_affect_evidence_review
+                ),
                 "allow_empty_stream_fallback": False,
                 "audit_turn_id": turn_id,
-                "preserve_structured_context": affect_evidence_review,
+                "preserve_structured_context": (
+                    affect_evidence_review or historical_affect_evidence_review
+                ),
                 "max_context_chars": (
                     AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
-                    if affect_evidence_review else 8000
+                    if affect_evidence_review or historical_affect_evidence_review else 8000
                     if research_evidence_review else 4000
                 ),
             }
@@ -5004,6 +5026,8 @@ class PersonaBridge:
             output = {
                 "type": "semantic_response_review_receipt",
                 "scope": (
+                    "post_response_historical_affect_evidence_advisory"
+                    if historical_affect_evidence_review else
                     "post_response_affect_evidence_advisory"
                     if affect_evidence_review else
                     "post_response_research_evidence_advisory"
@@ -5038,6 +5062,12 @@ class PersonaBridge:
                 "Post-response model review; not independent verification and never an answer gate.",
                 output=output,
                 consumes=(
+                    (
+                        "response_finalization", "turn_input",
+                        "historical_affect_source_evidence",
+                        "historical_affect_followup_prompt_delivery",
+                    )
+                    if historical_affect_evidence_review else
                     (
                         "response_finalization", "turn_input",
                         (
@@ -10401,6 +10431,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _affect_self_evidence_query
                     else "affect_self_report"
                 )
+            elif _semantic_review_post_response and _affect_historical_followup_query:
+                # The historical answer consumes a source receipt from the
+                # preceding turn, not this turn's live affect snapshot. Pass
+                # that same bounded receipt to the advisory reviewer so it can
+                # check omissions without confusing metadata with causality.
+                _semantic_validation_context = _historical_affect_source_block
+                _semantic_validation_evidence_scope = "historical_affect_followup"
             elif (
                 _semantic_review_post_response
                 and isinstance(_research_receipt, dict)

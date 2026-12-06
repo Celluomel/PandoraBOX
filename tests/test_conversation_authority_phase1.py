@@ -569,14 +569,54 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
         self.assertEqual(receipt["status"], "flagged_advisory")
         self.assertIs(receipt["output_summary"]["response_replaced"], False)
+
+    def test_historical_affect_review_receives_linked_source_record_without_replacing_answer(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "factual",
+            "evidence_support": "unsupported",
+            "causal_claim_assessment": "unsupported",
+            "contract_compliant": False,
+            "material_issues": ["The answer omitted the recorded drive tags."],
+            "repair": "One event has no cause attribution; three events carry drive tags only.",
+        })
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-historical-affect"
+        answer = "Four events were recorded with mixed attribution."
+        evidence = json.dumps({
+            "source_turn_id": "turn-affect-source",
+            "cause_recording_status": "mixed_recorded_attribution",
+            "events": [
+                {"cause_attribution": "internal_drive_tag_only", "recorded_drive_tag": "coherence"},
+                {"cause_attribution": "no_cause_recorded"},
+            ],
+        }, separators=(",", ":"))
+
+        result = bridge.run_deferred_semantic_validation(
+            "What data supported the claim in your previous answer?", answer, "fred",
+            turn_id="turn-historical-affect", reflection_epoch=2,
+            evidence_context=evidence, evidence_scope="historical_affect_followup",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertEqual(manager.calls, 1)
+        self.assertIn(evidence, manager.last_prompt)
+        self.assertIn("metadata", manager.last_prompt)
+        self.assertIn("not a trigger", manager.last_prompt)
+        self.assertEqual(answer, "Four events were recorded with mixed attribution.")
+        receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
+        self.assertEqual(receipt["status"], "flagged_advisory")
+        summary = receipt["output_summary"]
+        self.assertEqual(summary["scope"], "post_response_historical_affect_evidence_advisory")
+        self.assertTrue(summary["reference_evidence_available"])
+        self.assertEqual(summary["reference_evidence_chars"], len(evidence))
+        self.assertFalse(summary["response_replaced"])
         self.assertEqual(
-            receipt["consumes"],
+            [item["stage"] for item in receipt["consumes"]],
             [
-                {"stage": "response_finalization", "fingerprint": None},
-                {"stage": "turn_input", "fingerprint": None},
-                {"stage": "affect_self_report_context", "fingerprint": None},
-                {"stage": "affect_self_review_evidence", "fingerprint": None},
-                {"stage": "affective_state", "fingerprint": None},
+                "response_finalization", "turn_input",
+                "historical_affect_source_evidence",
+                "historical_affect_followup_prompt_delivery",
             ],
         )
 

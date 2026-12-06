@@ -1350,6 +1350,7 @@ def audit_safe_turn_summary(
     if value.get("type") == "semantic_response_review_receipt":
         scope = str(value.get("scope") or "")
         if scope not in {
+            "post_response_historical_affect_evidence_advisory",
             "post_response_affect_evidence_advisory",
             "post_response_research_evidence_advisory",
             "post_response_relevance_and_constraints_only",
