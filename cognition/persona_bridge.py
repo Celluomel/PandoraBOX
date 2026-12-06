@@ -11758,8 +11758,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             from cognition.life_stage_prompting import build_stage_system_block
 
             # ── Resolve human identity ────────────────────────────────
-            # Load the UserProfile so PandoraBOX knows who she is talking to.
-            # Falls back gracefully if the profile store is unavailable.
+            # Load named profile facts only for a semantically explicit
+            # user-profile lookup. Interlocutor identity is carried separately.
             _user_identity_line = ""
             _profile_context = ""
             _profile_provenance_summary = None
@@ -11832,6 +11832,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 # Never answer a profile read from a stale snapshot when its
                 # immediately preceding write is still pending or unverified.
                 pass
+            elif not _explicit_named_profile_query:
+                # Named-profile facts are evidence for explicit profile
+                # questions, not ambient context for every conversation turn.
+                # A merely uncertain semantic subject must not make Fred's
+                # preferences available as evidence about Lumina's own state.
+                _user_identity_line = (
+                    f"The person you are speaking with goes by **{user_id}**."
+                    if user_id not in ("default", "guest", "") else ""
+                )
             else:
                 try:
                     from managers.user_manager import user_manager
@@ -11853,6 +11862,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             elif _profile_context_unavailable:
                 _profile_status = _profile_context_unavailable
                 _profile_source = "preceding_profile_learning_not_confirmed"
+            elif not _explicit_named_profile_query:
+                _profile_status = "skipped_by_scope"
+                _profile_source = "named_profile_not_requested"
             elif _profile_context:
                 _profile_status = "injected"
                 _profile_source = "named_profile"

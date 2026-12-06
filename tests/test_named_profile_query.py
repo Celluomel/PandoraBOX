@@ -185,6 +185,15 @@ def test_explicit_profile_read_queries_are_routed_but_profile_writes_are_not():
         "Explain how user profiles are built from conversation exchanges.",
         embedder=embedder,
     )
+    # Personal questions about the assistant are not authority to inject the
+    # interlocutor's named profile, even when subject classification is
+    # uncertain. The normal conversation path must remain self-scoped.
+    assert not is_explicit_named_profile_query(
+        "Do you believe in God?", embedder=embedder,
+    )
+    assert not is_explicit_named_profile_query(
+        "What do you like about your own personality?", embedder=embedder,
+    )
 
 
 def test_history_recall_intent_wins_over_profile_subject_in_prior_conversation_question():
