@@ -505,6 +505,45 @@ def append_system_scope(system_prompt: str, scope_instruction: str) -> str:
     return f"{base}\n\n{instruction}" if base else instruction
 
 
+def append_and_fit_final_system_scope(
+    system_prompt: str,
+    scope_instruction: str,
+    user_prompt: str,
+    *,
+    context_tokens: int,
+    output_tokens: int,
+    protected_tail: str = "",
+) -> tuple[str, dict[str, Any]]:
+    """Append final turn scope and budget it together with prior protected context.
+
+    Turn-specific scope is assembled late, after most cognitive context exists.
+    It must be included in the final context-budget pass, otherwise an earlier
+    budget receipt can claim success while the eventual provider input exceeds
+    the reserved window or loses a required protected section.
+    """
+    instruction = str(scope_instruction or "").strip()
+    final_prompt = append_system_scope(system_prompt, instruction)
+    protected = "\n\n".join(
+        part for part in (str(protected_tail or "").strip(), instruction) if part
+    )
+    from cognition.prompt_context_budget import fit_system_prompt_to_context
+
+    fitted_prompt, receipt = fit_system_prompt_to_context(
+        final_prompt,
+        user_prompt,
+        context_tokens=context_tokens,
+        output_tokens=output_tokens,
+        protected_tail=protected,
+    )
+    receipt = dict(receipt)
+    receipt.update(
+        final_scope_present=bool(instruction and instruction in fitted_prompt),
+        final_scope_chars=len(instruction),
+        delivery_channel="system_prompt",
+    )
+    return fitted_prompt, receipt
+
+
 def recent_dialogue_anchor(
     history: Any,
     current_input: str,

@@ -4319,6 +4319,53 @@ def test_prompt_assembly_declares_cognitive_context_as_an_input():
         assert isinstance(turn_id, ast.Name) and turn_id.id == "_audit_turn_id"
 
 
+def test_final_dialogue_scope_budget_is_a_causal_input_to_generation():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    stage_calls = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+    ]
+    final_budget = next(
+        node for node in stage_calls
+        if node.args[0].value == "final_turn_scope_budget"
+    )
+    generation_input = next(
+        node for node in stage_calls
+        if node.args[0].value == "primary_generation_input"
+    )
+    budget_consumes = next(
+        keyword.value for keyword in final_budget.keywords
+        if keyword.arg == "consumes"
+    )
+    generation_consumes = next(
+        keyword.value for keyword in generation_input.keywords
+        if keyword.arg == "consumes"
+    )
+    assert "conversation_turn_scope" in ast.unparse(budget_consumes)
+    assert "final_turn_scope_budget" in ast.unparse(generation_consumes)
+    final_fit = next(
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "append_and_fit_final_system_scope"
+    )
+    assert final_fit.lineno < final_budget.lineno < generation_input.lineno
+
+
 def test_memory_profile_and_affect_context_stages_are_bound_to_prompt_turn():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))

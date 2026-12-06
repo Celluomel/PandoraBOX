@@ -92,7 +92,7 @@ from cognition.conversation_context import (
     should_default_uncertain_turn_to_adjacent_exchange,
     arbitrate_focus_route_with_dialogue,
     arbitrate_abstract_reasoning_with_dialogue,
-    append_system_scope,
+    append_and_fit_final_system_scope,
     latest_prior_user_turn,
 )
 from cognition.profile_flow import (
@@ -10294,6 +10294,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _turn_scope_note,
                     _scope_reference_passage,
                 )
+                _final_scope_budget_receipt = {
+                    "status": "not_needed" if not _turn_scope_note else "pending",
+                    "final_scope_present": not bool(_turn_scope_note),
+                    "protected_tail_preserved": bool(
+                        _prompt_budget_receipt.get("protected_tail_preserved")
+                    ),
+                    "delivery_channel": "system_prompt",
+                }
                 if _turn_scope_note:
                     if (
                         isinstance(_conversation_antecedent, dict)
@@ -10342,7 +10350,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # Appending it to user_input made the receipt say
                     # "applied" while giving the model only user-level text
                     # that could be treated as part of the request.
-                    system_prompt = append_system_scope(system_prompt, _turn_scope_note)
+                    system_prompt, _final_scope_budget_receipt = append_and_fit_final_system_scope(
+                        system_prompt,
+                        _turn_scope_note,
+                        _generation_input,
+                        context_tokens=_prompt_ctx_limit,
+                        output_tokens=_max_tokens,
+                        protected_tail=_protected_prompt_tail,
+                    )
+                    _prompt_budget_receipt = _final_scope_budget_receipt
                     _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
                     _scope_prior_reply = _scope_reference_passage
                     _scope_prior_reply_included = scope_contains_quoted_passage(
@@ -10426,10 +10442,27 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         turn_id=_audit_turn_id,
                     )
                 self._record_turn_stage(
+                    "final_turn_scope_budget",
+                    "not_needed" if not _turn_scope_note else (
+                    "retained" if _final_scope_budget_receipt.get("final_scope_present")
+                    and _final_scope_budget_receipt.get("protected_tail_preserved")
+                    else "not_retained"),
+                    "Re-budgets the complete provider prompt after late dialogue scope assembly.",
+                    output={
+                        "type": "final_turn_scope_budget_receipt",
+                        **_final_scope_budget_receipt,
+                    },
+                    consumes=(
+                        (("conversation_turn_scope",) if _turn_scope_note else ())
+                        + ("prompt_context_budget",)
+                    ),
+                    turn_id=_audit_turn_id,
+                )
+                self._record_turn_stage(
                     "primary_generation_input", "delivered",
                     output={"user_input": _generation_input, "system_prompt": system_prompt},
                     consumes=tuple(
-                        ["generation_request"]
+                        ["generation_request", "final_turn_scope_budget"]
                         + (
                             ["provider_history_context"]
                             if _recent_anchor and record_history and not _factual_self_report

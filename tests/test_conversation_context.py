@@ -2,6 +2,7 @@ from cognition.conversation_context import (
     arbitrate_abstract_reasoning_with_dialogue,
     arbitrate_focus_route_with_dialogue,
     append_system_scope,
+    append_and_fit_final_system_scope,
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
     RECENT_DIALOGUE_INSTRUCTIONS,
     current_turn_scope_instruction,
@@ -592,6 +593,25 @@ def test_turn_scope_is_appended_to_system_prompt_and_empty_scope_is_noop():
         "system\n\nCURRENT TURN SCOPE"
     )
     assert append_system_scope("system", "") == "system"
+
+
+def test_final_dialogue_scope_is_budgeted_and_preserved_after_late_assembly():
+    fitted, receipt = append_and_fit_final_system_scope(
+        "CORE\n" + ("unrelated context " * 300),
+        'RESOLVED TASK: answer about "the prior reply" only.',
+        "meaning",
+        context_tokens=900,
+        output_tokens=128,
+        protected_tail="EXISTING PROTECTED EVIDENCE",
+    )
+
+    assert fitted.endswith(
+        'EXISTING PROTECTED EVIDENCE\n\n'
+        'RESOLVED TASK: answer about "the prior reply" only.'
+    )
+    assert receipt["final_scope_present"] is True
+    assert receipt["protected_tail_preserved"] is True
+    assert receipt["delivery_channel"] == "system_prompt"
 
 
 def test_latest_prior_user_turn_excludes_current_turn_and_assistant_claims():
