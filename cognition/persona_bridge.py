@@ -8301,14 +8301,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 # Named-profile questions must stay closed-world even when
                 # semantic fact ranking is ambiguous or the embedder is
-                # unavailable. The renderer returns a sourced ambiguity
-                # response in those cases; handing candidates to free-form
+                # unavailable. The renderer requests clarification without
+                # exposing unselected facts; handing candidates to free-form
                 # generation allowed unsupported personal claims.
                 _deterministic_response = str(_profile_answer.get("answer") or "")
-                _profile_selected_fact_count = (
-                    0
-                    if _profile_answer.get("status") == "rendered_ambiguous_provenanced_candidates"
-                    else int(_profile_answer.get("fact_count") or 0)
+                _profile_selected_fact_count = int(_profile_answer.get("fact_count") or 0)
+                _profile_candidate_fact_count = int(
+                    _profile_answer.get("candidate_count")
+                    if _profile_answer.get("candidate_count") is not None
+                    else _profile_selected_fact_count
                 )
                 _selected_profile_refs = set(_profile_answer.get("selected_refs") or [])
                 _profile_fact_refs = sorted({
@@ -8329,13 +8330,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 })
                 self._record_turn_stage(
                     "named_profile_facts_snapshot",
-                    "captured" if _profile_fact_refs else "empty",
+                    "captured" if _profile_candidate_fact_count else "empty",
                     "Read only UserManager values with a user-origin provenance receipt; legacy and behavioral-model entries are excluded.",
                     output={
                         "type": "named_profile_fact_selection_receipt",
                         "source": "named_user_manager_profile",
                         "fact_count": _profile_selected_fact_count,
-                        "candidate_fact_count": len(_profile_fact_refs),
+                        "candidate_fact_count": _profile_candidate_fact_count,
                         "categories": _profile_answer.get("categories") or [],
                         "scope": str(_profile_fact_scope.get("scope") or "all"),
                         "scope_status": str(_profile_fact_scope.get("status") or "unavailable"),
@@ -8349,7 +8350,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "match_similarity": _profile_answer.get("top_similarity"),
                         "match_margin": _profile_answer.get("match_margin"),
                         "selected_fact_count": _profile_selected_fact_count,
-                        "source_ref_count": len(_profile_fact_refs),
+                        "source_ref_count": len(_selected_profile_refs),
                         "fact_refs": _profile_fact_refs,
                         "profile_provenance_summary": user_manager.profile_provenance_summary_for(user_id),
                     },
@@ -8366,9 +8367,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             _deterministic_response.encode("utf-8", errors="replace")
                         ).hexdigest(),
                         "fact_count": _profile_selected_fact_count,
-                        "candidate_fact_count": len(_profile_fact_refs),
+                        "candidate_fact_count": _profile_candidate_fact_count,
                         "selected_fact_count": _profile_selected_fact_count,
-                        "source_ref_count": len(_profile_fact_refs),
+                        "source_ref_count": len(_selected_profile_refs),
                         "categories": _profile_answer.get("categories") or [],
                         "profile_fact_scope": _profile_fact_scope,
                         "query_shape": str(

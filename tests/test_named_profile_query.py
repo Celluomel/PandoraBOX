@@ -418,6 +418,10 @@ def test_specific_profile_question_requires_a_semantically_matching_sourced_fact
         def encode_interactive_with_metadata(self, texts):
             return [[1.0, 0.0] for _ in texts], self.embedding_space_id
 
+    class _UnavailableEmbedder:
+        def encode_interactive_with_metadata(self, texts):
+            raise RuntimeError("embedding service unavailable")
+
     facts = [
         {"category": "preference", "value": "concise reports in French", "source_sha256": "a"},
         {"category": "interest", "value": "robotics", "source_sha256": "b"},
@@ -453,28 +457,41 @@ def test_specific_profile_question_requires_a_semantically_matching_sourced_fact
         query_shape="specific_fact", embedder=_ProfileFactMatchEmbedder(),
         response_language="fr",
     )
+    unavailable = render_explicit_profile_facts(
+        facts, "What communication style have I asked you to use?",
+        query_shape="specific_fact", embedder=_UnavailableEmbedder(),
+    )
 
     assert matched["match_status"] == "matched_provenanced_fact"
     assert matched["fact_count"] == 1
     assert matched["selected_refs"] == ["a"]
     assert unmatched["match_status"] == "ambiguous_provenanced_candidates"
-    assert unmatched["status"] == "rendered_ambiguous_provenanced_candidates"
-    assert unmatched["fact_count"] == 2
+    assert unmatched["status"] == "clarification_required"
+    assert unmatched["fact_count"] == 0
+    assert unmatched["candidate_count"] == 2
     assert "favorite fictional planet" not in unmatched["answer"]
-    assert "concise reports in French" in unmatched["answer"]
+    assert "concise reports in French" not in unmatched["answer"]
+    assert unmatched["selected_refs"] == []
     assert uncertain_shape["match_status"] == "matched_provenanced_fact"
     assert uncertain_shape["fact_count"] == 1
     assert uncertain_shape["selected_refs"] == ["a"]
     assert communication_style["match_status"] == "matched_provenanced_fact"
     assert communication_style["selected_refs"] == ["a"]
     assert ambiguous_preferences["match_status"] == "ambiguous_provenanced_candidates"
-    assert ambiguous_preferences["status"] == "rendered_ambiguous_provenanced_candidates"
-    assert "cannot confidently isolate" in ambiguous_preferences["answer"]
-    assert "concise status reports in French" in ambiguous_preferences["answer"]
-    assert "a short answer" in ambiguous_preferences["answer"]
+    assert ambiguous_preferences["status"] == "clarification_required"
+    assert ambiguous_preferences["fact_count"] == 0
+    assert ambiguous_preferences["candidate_count"] == 2
+    assert "narrow down" in ambiguous_preferences["answer"]
+    assert "concise status reports in French" not in ambiguous_preferences["answer"]
+    assert "a short answer" not in ambiguous_preferences["answer"]
     assert "empathetic" not in ambiguous_preferences["answer"]
+    assert ambiguous_preferences["selected_refs"] == []
     assert forced_french["answer"].startswith("Dans le profil utilisateur nommé")
     assert "préférence" in forced_french["answer"]
+    assert unavailable["status"] == "clarification_required"
+    assert unavailable["match_status"].startswith("fact_match_unavailable:")
+    assert unavailable["fact_count"] == 0
+    assert "concise reports in French" not in unavailable["answer"]
 
 
 def test_profile_audit_receipts_expose_route_and_match_without_profile_values():

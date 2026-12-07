@@ -1774,6 +1774,28 @@ def render_explicit_profile_facts(
             "selected_refs": [],
         }
 
+    # Provenance alone does not establish relevance. If semantic matching is
+    # uncertain (or the embedder is unavailable), do not turn every fact in
+    # the requested category into an answer to a targeted question. Keep the
+    # source records intact and ask for a narrower query instead.
+    if ambiguous:
+        answer = (
+            "Je ne peux pas isoler de façon fiable les faits du profil qui répondent à cette question. Peux-tu préciser ce que tu veux retrouver ?"
+            if french else
+            "I can’t reliably isolate which profile facts answer this question. Could you narrow down what you want me to retrieve?"
+        )
+        return {
+            "answer": answer,
+            "fact_count": 0,
+            "candidate_count": len(eligible),
+            "categories": [],
+            "status": "clarification_required",
+            "match_status": match_status,
+            "top_similarity": round(top_similarity, 4) if top_similarity is not None else None,
+            "match_margin": round(match_margin, 4) if match_margin is not None else None,
+            "selected_refs": [],
+        }
+
     labels = {
         "preference": "préférence" if french else "preference",
         "dislike": "aversion" if french else "dislike",
@@ -1787,32 +1809,18 @@ def render_explicit_profile_facts(
         f"{labels[category]}: " + "; ".join(values)
         for category, values in grouped.items()
     ]
-    if ambiguous:
-        answer = (
-            "Je trouve plusieurs faits utilisateur sourcés dans cette catégorie, sans pouvoir en isoler un seul avec confiance : "
-            + ". ".join(details)
-            + "."
-            if french else
-            "I found multiple sourced user facts in this category and cannot confidently isolate a single one: "
-            + ". ".join(details)
-            + "."
-        )
-    else:
-        answer = (
-            "Dans le profil utilisateur nommé, les faits explicitement enregistrés sont : "
-            + ". ".join(details) + "."
-            if french else
-            "The explicitly recorded facts in the named user profile are: "
-            + ". ".join(details) + "."
-        )
+    answer = (
+        "Dans le profil utilisateur nommé, les faits explicitement enregistrés sont : "
+        + ". ".join(details) + "."
+        if french else
+        "The explicitly recorded facts in the named user profile are: "
+        + ". ".join(details) + "."
+    )
     return {
         "answer": answer,
         "fact_count": len(eligible),
         "categories": sorted(grouped),
-        "status": (
-            "rendered_ambiguous_provenanced_candidates" if ambiguous
-            else "rendered_from_provenance_backed_profile"
-        ),
+        "status": "rendered_from_provenance_backed_profile",
         "match_status": match_status,
         "top_similarity": round(top_similarity, 4) if top_similarity is not None else None,
         "match_margin": round(match_margin, 4) if match_margin is not None else None,
