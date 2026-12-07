@@ -650,12 +650,26 @@ def test_global_workspace_snapshot_reports_recent_attempt_without_resolving_sour
     snapshot = workspace.audit_snapshot()
     attempts = snapshot["uncertainty_ledger"]["latest_investigations"]
     rendered = _render_global_workspace_snapshot(snapshot, french=False)
+    snapshot_receipt = audit_safe_turn_summary({
+        "type": "global_workspace_state_snapshot_receipt",
+        "capture_status": "captured",
+        "uncertainty_investigations_included": True,
+        "uncertainty_investigation_source_ids": [item["uncertainty_id"] for item in attempts],
+        "uncertainty_investigation_attempt_ids": [item["attempt_id"] for item in attempts],
+        "uncertainty_investigation_outcomes": [item["outcome"] for item in attempts],
+        "uncertainty_investigation_fingerprint": "a" * 64,
+    })
 
     assert attempts[0]["uncertainty_id"] == source["uncertainty_id"]
     assert attempts[0]["attempt_id"] == "resolution:snapshot-attempt-5"
     assert attempts[0]["resolution_status"] == "candidate_unverified_source_open"
     assert "resolution:snapshot-attempt-5" in rendered
     assert "unverified candidates; sources remain open" in rendered
+    assert snapshot_receipt["uncertainty_investigations_included"] is True
+    assert snapshot_receipt["uncertainty_investigation_source_ids"] == [source["uncertainty_id"]]
+    assert snapshot_receipt["uncertainty_investigation_attempt_ids"] == ["resolution:snapshot-attempt-5"]
+    assert snapshot_receipt["uncertainty_investigation_outcomes"] == ["insufficient"]
+    assert snapshot_receipt["uncertainty_investigation_fingerprint"] == "a" * 64
     assert snapshot["uncertainty_ledger"]["open_count"] == 1
     assert workspace.get_state().uncertainty_sources[0]["status"] == "open"
 

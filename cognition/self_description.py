@@ -966,9 +966,8 @@ def classify_body_observation_intent(
         action_margin = action_positive_score - action_negative_score
         if action_positive_score >= 0.70 and action_margin >= 0.04:
             action_status, action_candidate = "body_action_candidate", True
-        elif (
-            (action_positive_score < 0.60 and action_negative_score >= 0.65)
-            or (action_negative_score >= 0.65 and action_margin <= -0.05)
+        elif (action_positive_score < 0.60 and action_margin <= 0.04) or (
+            action_negative_score >= 0.65 and action_margin <= -0.05
         ):
             action_status, action_candidate = "non_body_action_intent", False
         else:

@@ -1254,6 +1254,22 @@ def audit_safe_turn_summary(
                 r"[^A-Fa-f0-9]", "",
                 str(value.get("uncertainty_source_fingerprint") or ""),
             )[:64],
+            "uncertainty_investigations_included": bool(
+                value.get("uncertainty_investigations_included")
+            ),
+            "uncertainty_investigation_source_ids": _safe_names(
+                value.get("uncertainty_investigation_source_ids"), limit=5,
+            ),
+            "uncertainty_investigation_attempt_ids": _safe_names(
+                value.get("uncertainty_investigation_attempt_ids"), limit=5,
+            ),
+            "uncertainty_investigation_outcomes": _safe_names(
+                value.get("uncertainty_investigation_outcomes"), limit=5,
+            ),
+            "uncertainty_investigation_fingerprint": re.sub(
+                r"[^A-Fa-f0-9]", "",
+                str(value.get("uncertainty_investigation_fingerprint") or ""),
+            )[:64],
             "snapshot_fingerprint": re.sub(
                 r"[^A-Fa-f0-9]", "", str(value.get("snapshot_fingerprint") or "")
             )[:64],

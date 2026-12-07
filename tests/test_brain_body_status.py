@@ -9,6 +9,83 @@ sys.path.insert(0, str(ROOT))
 
 
 class BrainBodyStatusResponseTest(unittest.TestCase):
+    def test_low_action_similarity_does_not_trigger_auxiliary_classifier(self):
+        import numpy as np
+        import cognition.self_description as self_description
+        from cognition.persona_bridge import PersonaBridge
+
+        workspace_question = (
+            "In the Global Workspace, summarize the latest source-scoped investigation "
+            "attempts and say whether their sources remain open."
+        )
+        french_command = "Déplace le robot vers la télévision."
+        borderline_command = "Could you move a little toward that object?"
+
+        class FakeEmbedder:
+            embedding_space_id = "fixture:text-embedding-nomic-embed-text-v1.5"
+
+            def encode_interactive_with_metadata(self, values):
+                def vector(value):
+                    if value in self_description._BODY_OBSERVATION_POSITIVE:
+                        return [1.0, 0.0, 0.0, 0.0, 0.0]
+                    if value in self_description._BODY_OBSERVATION_NEGATIVE:
+                        return [0.0, 1.0, 0.0, 0.0, 0.0]
+                    if value in self_description._BODY_ACTION_POSITIVE:
+                        return [0.0, 0.0, 1.0, 0.0, 0.0]
+                    if value in self_description._BODY_ACTION_NEGATIVE:
+                        return [0.0, 0.0, 0.0, 1.0, 0.0]
+                    if value == workspace_question:
+                        return [0.0, 0.0, 0.50, 0.50, 0.70710678]
+                    if value == french_command:
+                        return [0.0, 0.0, 0.80, 0.78, 0.0]
+                    if value == borderline_command:
+                        return [0.0, 0.0, 0.55, 0.45, 0.70356236]
+                    return [0.0, 1.0, 0.0, 0.0, 0.0]
+
+                rows = [vector(value) for value in values] if isinstance(values, list) else [vector(values)]
+                return np.asarray(rows, dtype=float), self.embedding_space_id
+
+        self_description._BODY_ACTION_CENTROIDS.clear()
+        self_description._BODY_OBSERVATION_CENTROIDS.clear()
+        try:
+            with patch("utils.shared_embedder.get_quality_embedder", return_value=FakeEmbedder()):
+                intent = self_description.classify_body_observation_intent(workspace_question)
+                action = self_description.classify_body_observation_intent(french_command)["action_intent"]
+                borderline = self_description.classify_body_observation_intent(
+                    borderline_command
+                )["action_intent"]
+
+            self.assertEqual(intent["action_intent"]["positive_similarity"], 0.5)
+            self.assertEqual(intent["action_intent"]["negative_similarity"], 0.5)
+            self.assertFalse(intent["action_intent"]["route_to_classifier"])
+            self.assertEqual(intent["action_intent"]["status"], "non_body_action_intent")
+            # A semantically plausible command remains on the guarded path even
+            # when it is not confident enough to be classified as a candidate.
+            self.assertTrue(action["route_to_classifier"])
+            self.assertEqual(borderline["positive_similarity"], 0.55)
+            self.assertEqual(borderline["negative_similarity"], 0.45)
+            self.assertTrue(borderline["route_to_classifier"])
+
+            bridge = PersonaBridge.__new__(PersonaBridge)
+            bridge._pending_body_plans = {}
+            bridge._organism = None
+            bridge._classify_body_chat_turn = lambda *args, **kwargs: self.fail(
+                "a low-positive-similarity workspace question must not spend an auxiliary route call"
+            )
+            routing_evidence = {}
+            result = bridge.handle_body_chat_turn(
+                workspace_question,
+                body_observation_intent=intent,
+                routing_evidence=routing_evidence,
+            )
+
+            self.assertIsNone(result)
+            self.assertFalse(routing_evidence["classifier_invoked"])
+            self.assertEqual(routing_evidence["classifier_trigger"], "semantic_non_action")
+        finally:
+            self_description._BODY_ACTION_CENTROIDS.clear()
+            self_description._BODY_OBSERVATION_CENTROIDS.clear()
+
     def test_social_greetings_are_semantic_non_actions_and_skip_body_classifier(self):
         import numpy as np
         import cognition.self_description as self_description

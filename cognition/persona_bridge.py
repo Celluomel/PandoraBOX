@@ -8508,6 +8508,24 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _snapshot_broadcast = _workspace_snapshot.get("broadcast_buffer") or {}
                     _snapshot_uncertainty = _workspace_snapshot.get("uncertainty_ledger") or {}
                     _snapshot_context_fields = _snapshot_structured.get("context_source_fields") or {}
+                    _snapshot_investigation_rows = [
+                        (
+                            str(item.get("uncertainty_id") or ""),
+                            str(item.get("attempt_id") or ""),
+                            str(item.get("outcome") or "unavailable"),
+                        )
+                        for item in (_snapshot_uncertainty.get("latest_investigations") or [])
+                        if isinstance(item, dict)
+                        and item.get("uncertainty_id") and item.get("attempt_id")
+                    ][:5]
+                    _snapshot_investigation_fingerprint = (
+                        hashlib.sha256(json.dumps(
+                            _snapshot_investigation_rows,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ).encode("utf-8")).hexdigest()
+                        if _snapshot_investigation_rows else ""
+                    )
                     _snapshot_receipt = {
                         "type": "global_workspace_state_snapshot_receipt",
                         "capture_status": "captured",
@@ -8523,6 +8541,21 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "uncertainty_resolved_count": _snapshot_uncertainty.get("resolved_count", 0),
                         "uncertainty_source_fingerprint": _snapshot_uncertainty.get(
                             "source_fingerprint", "",
+                        ),
+                        "uncertainty_investigations_included": bool(
+                            _snapshot_investigation_rows
+                        ),
+                        "uncertainty_investigation_source_ids": [
+                            row[0] for row in _snapshot_investigation_rows
+                        ],
+                        "uncertainty_investigation_attempt_ids": [
+                            row[1] for row in _snapshot_investigation_rows
+                        ],
+                        "uncertainty_investigation_outcomes": [
+                            row[2] for row in _snapshot_investigation_rows
+                        ],
+                        "uncertainty_investigation_fingerprint": (
+                            _snapshot_investigation_fingerprint
                         ),
                         "snapshot_fingerprint": _snapshot_hash,
                     }
