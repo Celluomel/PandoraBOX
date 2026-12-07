@@ -1445,6 +1445,125 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             (False, True, False),
         )
 
+    def test_current_affect_snapshot_and_historical_followup_are_semantically_separated(self):
+        import numpy as np
+        from cognition import self_description as sd
+
+        current_query = (
+            "Vérifie les données actuelles de warmth et satisfaction : valeur, "
+            "baseline, écart, dernier changement documenté et source. Si l’origine "
+            "initiale n’est pas enregistrée, dis-le; ne l’infère pas."
+        )
+        historical_query = (
+            "Tu as dit plus tôt que tu ressentais du soulagement. Quelles données "
+            "soutenaient cette affirmation dans ta réponse précédente ?"
+        )
+
+        class AffectScopeEmbedder:
+            embedding_space_id = (
+                "unit-test:affect-scope:text-embedding-nomic-embed-text-v1.5"
+            )
+
+            def __init__(self, query_kind):
+                self.query_kind = query_kind
+
+            def query_vector(self):
+                if self.query_kind == "current":
+                    return [0.95, 0.0, (1.0 - 0.95**2) ** 0.5]
+                return [(1.0 - 0.74**2) ** 0.5, 0.0, 0.74]
+
+            def encode_interactive_with_metadata(self, texts):
+                vectors = []
+                if isinstance(texts, str) or len(texts) == 1:
+                    return np.asarray([self.query_vector()], dtype="float64"), self.embedding_space_id
+                for value in texts[:-1]:
+                    if value in sd._AFFECT_SELF_EVIDENCE_POSITIVE:
+                        vector = [1.0, 0.0, 0.0]
+                    elif value in sd._AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES:
+                        vector = [0.0, 0.0, 1.0]
+                    else:
+                        vector = [0.0, 1.0, 0.0]
+                    vectors.append(vector)
+                vectors.append(self.query_vector())
+                return np.asarray(vectors, dtype="float64"), self.embedding_space_id
+
+        current = classify_prompt_source_provenance_intent(
+            current_query, embedder=AffectScopeEmbedder("current"),
+        )
+        historical = classify_prompt_source_provenance_intent(
+            historical_query, embedder=AffectScopeEmbedder("historical"),
+        )
+
+        self.assertIn("affect_self_evidence_route", current, repr(current))
+        self.assertIn("affect_historical_followup_route", historical, repr(historical))
+        self.assertTrue(current["affect_self_evidence_route"])
+        self.assertFalse(current["affect_historical_followup_route"])
+        self.assertEqual(
+            current["affect_self_evidence_status"], "affect_self_evidence_intent",
+        )
+        self.assertFalse(historical["affect_self_evidence_route"])
+        self.assertTrue(historical["affect_historical_followup_route"])
+        self.assertEqual(
+            historical["affect_historical_followup_status"],
+            "historical_affect_followup_intent",
+        )
+
+    def test_stronger_affect_snapshot_suppresses_uncertain_focus_progress_renderer(self):
+        import numpy as np
+        from cognition import self_description as sd
+
+        query = (
+            "Vérifie les données actuelles de warmth et satisfaction : valeur, "
+            "baseline, écart, dernier changement documenté et source. Si l’origine "
+            "initiale n’est pas enregistrée, dis-le; ne l’infère pas."
+        )
+
+        class CompetingRouteEmbedder:
+            embedding_space_id = (
+                "unit-test:affect-progress-arbitration:text-embedding-nomic-embed-text-v1.5"
+            )
+
+            def encode_interactive_with_metadata(self, texts):
+                # Both routes use nearest-positive cosine similarity. Reproduce
+                # the live collision: affect .9332, progress .7233, with each
+                # route's negative bank still allowing its independent gate.
+                vectors = np.zeros((len(texts), len(texts) + 1), dtype="float64")
+                for index, value in enumerate(texts[:-1]):
+                    if value in sd._AFFECT_SELF_EVIDENCE_POSITIVE:
+                        score = 0.9332
+                    elif value in sd._AFFECT_SELF_EVIDENCE_NEGATIVE:
+                        score = 0.7863
+                    elif value in sd._CURRENT_FOCUS_PROGRESS_POSITIVE:
+                        score = 0.7233
+                    elif value in sd._CURRENT_FOCUS_PROGRESS_NEGATIVE:
+                        score = 0.6142
+                    else:
+                        score = 0.20
+                    vectors[index, 0] = score
+                    vectors[index, index + 1] = (1.0 - score * score) ** 0.5
+                vectors[-1, 0] = 1.0
+                return vectors, self.embedding_space_id
+
+        result = classify_prompt_source_provenance_intent(
+            query, embedder=CompetingRouteEmbedder(),
+        )
+
+        self.assertTrue(result["affect_self_evidence_route"], repr(result))
+        self.assertFalse(
+            result["current_focus_progress_evidence_route"], repr(result),
+        )
+        self.assertEqual(
+            result["current_focus_progress_evidence_status"],
+            "not_current_focus_progress_evidence_intent",
+        )
+        arbitration = result["semantic_route_arbitration"]
+        self.assertTrue(any(
+            item.get("suppressed_route") == "current_focus_progress_evidence"
+            and item.get("retained_route") == "affect_self_evidence"
+            and item.get("score_basis") == "nearest_positive_prototype_similarity"
+            for item in arbitration
+        ), repr(arbitration))
+
     def test_focus_progress_semantic_counterexamples_reject_affect_evidence_false_positive(self):
         import numpy as np
         from cognition import self_description as sd

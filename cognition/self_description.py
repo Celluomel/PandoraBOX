@@ -577,6 +577,20 @@ _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "¿Cómo te sientes ahora y qué evento registrado, si existe, causó ese estado?",
     "Wie fühlst du dich jetzt, und welches aufgezeichnete Ereignis ist gegebenenfalls damit verknüpft?",
     "Como te sentes agora e que evento registado, se houver, está ligado a esse estado?",
+    # Current-state measurement requests can mention an unknown original cause
+    # while still asking for the live snapshot and its latest update receipt.
+    # Represent that answer intent explicitly so historical examples do not
+    # win solely because the query asks whether an origin was recorded.
+    "Check the current affect data for warmth and satisfaction: their values, baselines, deviations, latest documented changes and sources. Do not infer an unrecorded original cause.",
+    "What are the currently recorded measurements of your affect channels? Give the values, baselines, differences from baseline, latest updates and sources. If no original cause is recorded, say so without inferring one.",
+    "What are your current modeled affect measurements? For each channel give its value, baseline, difference from baseline, latest recorded update and source; distinguish that from an unknown original cause.",
+    "Quels sont les niveaux actuels de tes canaux affectifs, leurs valeurs de référence, leurs écarts, et leur dernière mise à jour documentée avec sa source ? Distingue l'état actuel de son origine initiale.",
+    "Vérifie les données affectives actuelles de chaleur et de satisfaction : valeur, baseline, écart, dernier changement documenté et source. Si l'origine n'est pas enregistrée, indique-le sans l'inférer.",
+    "Consulta los datos afectivos actuales de calidez y satisfacción: valor, referencia, desviación, último cambio documentado y fuente. Si el origen inicial no está registrado, indícalo sin inferirlo.",
+    "Quiero consultar tu estado afectivo actual: valores medidos, baselines, diferencia y último cambio registrado. No atribuyas el estado a una causa que no esté documentada.",
+    "¿Cuáles son las mediciones afectivas que tienes ahora, qué cambios recientes constan en tus datos y de qué evento provienen? Limítate a los registros disponibles.",
+    "Prüfe die aktuellen Affektdaten für Wärme und Zufriedenheit: Wert, Basiswert, Abweichung, letzte dokumentierte Änderung und Quelle. Wenn der ursprüngliche Auslöser nicht aufgezeichnet ist, sage das, ohne ihn zu erschließen.",
+    "Quais são os valores atuais dos canais de calor e satisfação, as respetivas referências, diferenças e última alteração documentada com a sua fonte? Se a causa inicial não estiver registada, não a infiras.",
 )
 _AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES = (
     "What evidence did you have for saying that your anxiety had dropped?",
@@ -595,6 +609,9 @@ _AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES = (
     "Welche Belege stützten deine frühere Aussage über deinen Gefühlszustand?",
     "Welche frühere Messung oder welches aufgezeichnete Ereignis belegt die Veränderung deines Affekts aus deiner vorherigen Antwort?",
     "Que evidências sustentavam o que disseste antes sobre o teu estado emocional?",
+    "Dans ta réponse précédente, tu disais être soulagée. Quels éléments enregistrés soutenaient cette affirmation à ce moment-là ?",
+    "En tu mensaje anterior dijiste que sentías alivio. ¿Qué datos o eventos registrados apoyaban esa afirmación en ese momento?",
+    "Tu as dit dans ta réponse précédente que tu étais soulagée. Quels indices soutenaient cette impression ?",
 )
 _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "What emotions do people commonly experience, and how are they defined in psychology?",
@@ -2060,12 +2077,43 @@ def classify_prompt_source_provenance_intent(
         else:
             affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent_uncertain", False
 
+        # Current affect evidence and current-focus progress are competing
+        # answer surfaces. Both detectors use the maximum cosine similarity
+        # over their positive prototypes, so compare those same-basis scores
+        # before either route can select a deterministic renderer. Without
+        # this arbitration a weak/uncertain progress match can replace a much
+        # stronger affect request after both contexts have been assembled.
+        (
+            affect_evidence_route,
+            focus_progress_route,
+            affect_progress_arbitration,
+        ) = _arbitrate_semantic_route_pair(
+            "affect_self_evidence", affect_evidence_route,
+            affect_evidence_positive_score,
+            "current_focus_progress_evidence", focus_progress_route,
+            focus_progress_positive_score,
+            dominance_margin=0.05,
+            score_basis="nearest_positive_prototype_similarity",
+        )
+        if affect_progress_arbitration:
+            if not affect_evidence_route:
+                affect_evidence_status = "not_affect_self_evidence_intent"
+                affect_evidence_reason_code = "semantic_route_arbitration"
+            if not focus_progress_route:
+                focus_progress_status = "not_current_focus_progress_evidence_intent"
+                focus_progress_reason_code = "semantic_route_arbitration"
+
         provenance_reason_code = "cross_lingual_semantic_centroid_margin"
         workspace_reason_code = "cross_lingual_semantic_prototype_margin"
         current_focus_reason_code = "nearest_semantic_prototype_margin"
         affect_evidence_reason_code = "cross_lingual_semantic_prototype_margin"
         affect_integration_reason_code = "cross_lingual_semantic_centroid_margin"
         social_affect_reason_code = "cross_lingual_semantic_centroid_margin"
+        if affect_progress_arbitration:
+            if not affect_evidence_route:
+                affect_evidence_reason_code = "semantic_route_arbitration"
+            if not focus_progress_route:
+                focus_progress_reason_code = "semantic_route_arbitration"
         (
             current_focus_route,
             _adjacent_intent_routes,
@@ -2083,6 +2131,7 @@ def classify_prompt_source_provenance_intent(
                 ),
             },
         )
+        semantic_route_arbitration.extend(affect_progress_arbitration)
         semantic_route_arbitration.extend(goal_route_arbitration)
         semantic_route_arbitration.extend(historical_focus_progress_arbitration)
         (
