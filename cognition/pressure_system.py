@@ -294,6 +294,7 @@ class PressureSystem:
         *,
         turn_id: str = "",
         cycle_id: Optional[int | str] = None,
+        affect_eligible: bool = True,
     ) -> float:
         """
         Reduce pressure for a drive after a satisfying action.
@@ -331,6 +332,11 @@ class PressureSystem:
                         "source": "pressure_system",
                         "turn_id": str(turn_id or ""),
                         "cycle_id": str(cycle_id) if cycle_id is not None else None,
+                        # Reservoir movement is not automatically an affective
+                        # appraisal. Callers that only record contact pass
+                        # False; a measured outcome can still create its own
+                        # affect event later in the turn.
+                        "affect_eligible": bool(affect_eligible),
                         # These are outcome measures from this reservoir update,
                         # not an inferred emotion or interpretation of prose.
                         "affect_appraisal": {
@@ -383,8 +389,14 @@ class PressureSystem:
         self, *, turn_id: str = "", cycle_id: Optional[int | str] = None
     ) -> None:
         """Record social contact without claiming the answer was successful."""
-        self.satiate("social", 0.35, turn_id=turn_id, cycle_id=cycle_id)
-        self.satiate("expression", 0.30, turn_id=turn_id, cycle_id=cycle_id)
+        self.satiate(
+            "social", 0.35, turn_id=turn_id, cycle_id=cycle_id,
+            affect_eligible=False,
+        )
+        self.satiate(
+            "expression", 0.30, turn_id=turn_id, cycle_id=cycle_id,
+            affect_eligible=False,
+        )
 
     def record_successful_interaction(
         self, *, turn_id: str = "", cycle_id: Optional[int | str] = None

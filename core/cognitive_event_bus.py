@@ -232,6 +232,17 @@ def wire_cognitive_bus(organism: Any, bus: CognitiveEventBus) -> None:
                 }
                 return
 
+        # A reservoir reduction can be real without proving an affective
+        # outcome. In particular, ordinary social contact reduces social and
+        # expression pressure, but must not be re-labelled as satisfaction or
+        # relief before the turn has an independently measured outcome.
+        if event.payload.get("affect_eligible") is False:
+            event.payload["affect_outcome"] = {
+                "status": "skipped_no_independent_affect_outcome",
+                "evidence": "drive_pressure_reduction_only",
+            }
+            return
+
         ai = getattr(organism, "ai_system", None)
         affect = getattr(ai, "emotional_state", None) if ai is not None else None
         apply_event = getattr(affect, "update_from_cognitive_event", None)

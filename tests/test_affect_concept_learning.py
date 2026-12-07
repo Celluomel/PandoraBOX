@@ -14,10 +14,54 @@ from cognition.emotional_state import EmotionalStateManager
 from cognition.phenomenal_binder import PhenomenalBinder
 from cognition.pressure_system import PressureSystem
 from cognition.semantic_extractor import SemanticExtractor
-from core.cognitive_event_bus import CognitiveEventBus, SURPRISE_DETECTED, wire_cognitive_bus
+from core.cognitive_event_bus import (
+    CognitiveEventBus, DRIVE_SATISFIED, SURPRISE_DETECTED, TENSION_RELEASED,
+    wire_cognitive_bus,
+)
 
 
 class AffectConceptLearningTests(unittest.TestCase):
+    def test_interaction_pressure_reduction_does_not_invent_satisfaction_or_relief(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = EmotionalStateManager(str(Path(folder) / "emotion.json"))
+            before = state.get_current_values()
+            bus = CognitiveEventBus()
+            organism = SimpleNamespace(
+                event_bus=bus,
+                ai_system=SimpleNamespace(emotional_state=state),
+                workspace=None,
+            )
+            wire_cognitive_bus(organism, bus)
+            pressure = PressureSystem(organism, str(Path(folder) / "pressure.json"))
+            social_before = pressure.reservoirs["social"].level
+            expression_before = pressure.reservoirs["expression"].level
+
+            pressure.record_interaction(turn_id="ordinary-contact")
+
+            self.assertLess(pressure.reservoirs["social"].level, social_before)
+            self.assertLess(pressure.reservoirs["expression"].level, expression_before)
+            self.assertEqual(state.get_current_values(), before)
+            events = bus.recent(10)
+            self.assertEqual(len(events), 4)
+            self.assertEqual(
+                {event.event_type for event in events},
+                {DRIVE_SATISFIED, TENSION_RELEASED},
+            )
+            for event in events:
+                self.assertFalse(event.payload["affect_eligible"])
+                expected_status = (
+                    "skipped_no_independent_affect_outcome"
+                    if event.event_type == DRIVE_SATISFIED
+                    else "already_counted"
+                )
+                self.assertEqual(event.payload["affect_outcome"]["status"], expected_status)
+            self.assertEqual(state.get_recent_affect_events(), [])
+
+            # An independently modeled satiation keeps its affect response.
+            pressure.reservoirs["epistemic"].level = 0.8
+            pressure.satiate("epistemic", 0.2, turn_id="measured-insight")
+            self.assertGreater(state.get_current_values()["satisfaction"], before["satisfaction"])
+
     def test_pressure_source_emits_distinct_measures_not_duplicated_aliases(self):
         class Bus:
             def __init__(self):
