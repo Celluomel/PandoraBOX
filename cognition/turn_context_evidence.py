@@ -420,6 +420,81 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    if value.get("type") == "interaction_pressure_receipt":
+        status = str(value.get("status") or "unavailable")
+        if status not in {"recorded", "no_pressure_change", "unavailable"}:
+            status = "unavailable"
+        turn_id = str(value.get("turn_id") or "")
+        if current_turn_id and turn_id != current_turn_id:
+            turn_id = ""
+        receipt: dict[str, Any] = {
+            "type": "interaction_pressure_receipt",
+            "quality": "present",
+            "status": status,
+            "affect_eligible": value.get("affect_eligible") is True,
+            "turn_linked": bool(turn_id),
+            "pressure_changes": {},
+            "event_receipts": [],
+        }
+        for drive in ("social", "expression"):
+            raw_change = value.get("pressure_changes", {}).get(drive)
+            if not isinstance(raw_change, Mapping):
+                continue
+            measured = {}
+            for key in ("before", "after", "reduction"):
+                try:
+                    number = float(raw_change.get(key))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(number) and 0.0 <= number <= 1.0:
+                    measured[key] = round(number, 4)
+            if len(measured) == 3:
+                receipt["pressure_changes"][drive] = measured
+        raw_events = value.get("event_receipts")
+        if isinstance(raw_events, list):
+            allowed_event_types = {"drive_satisfied", "tension_released"}
+            allowed_affect_statuses = {
+                "skipped_no_independent_affect_outcome", "already_counted",
+                "applied", "missing_salience", "affect_engine_unavailable",
+                "failed", "unreported",
+            }
+            for raw_event in raw_events[:4]:
+                if not isinstance(raw_event, Mapping):
+                    continue
+                event_type = str(raw_event.get("event_type") or "")
+                event_id = str(raw_event.get("event_id") or "")
+                affect_status = str(raw_event.get("affect_status") or "unreported")
+                if (event_type not in allowed_event_types
+                        or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", event_id)
+                        or affect_status not in allowed_affect_statuses):
+                    continue
+                drive = str(raw_event.get("drive") or "")
+                if drive not in {"social", "expression"}:
+                    continue
+                try:
+                    handlers_called = int(raw_event.get("handlers_called", 0))
+                except (TypeError, ValueError, OverflowError):
+                    handlers_called = 0
+                safe_event = {
+                    "event_type": event_type,
+                    "event_id": event_id,
+                    "drive": drive,
+                    "handlers_called": max(0, min(100, handlers_called)),
+                    "affect_eligible": raw_event.get("affect_eligible") is True,
+                    "affect_status": affect_status,
+                }
+                for key in ("pressure_before", "pressure_after", "pressure_reduction"):
+                    try:
+                        number = float(raw_event.get(key))
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if math.isfinite(number) and 0.0 <= number <= 1.0:
+                        safe_event[key] = round(number, 4)
+                receipt["event_receipts"].append(safe_event)
+        if not receipt["pressure_changes"]:
+            receipt["quality"] = "incomplete"
+        return receipt
+
     if value.get("type") == "dialogue_route_arbitration_receipt":
         route = str(value.get("route") or "")
         if route not in {

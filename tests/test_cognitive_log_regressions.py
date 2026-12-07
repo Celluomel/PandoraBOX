@@ -69,6 +69,43 @@ for _name in list(sys.modules):
 
 
 class CognitiveLogRegressionTests(unittest.TestCase):
+    def test_interaction_pressure_turn_receipt_is_bounded_and_turn_scoped(self):
+        summary = audit_safe_turn_summary({
+            "type": "interaction_pressure_receipt",
+            "status": "recorded",
+            "turn_id": "turn-contact-1",
+            "affect_eligible": False,
+            "pressure_changes": {
+                "social": {"before": 0.8, "after": 0.45, "reduction": 0.35},
+                "expression": {"before": 0.7, "after": 0.4, "reduction": 0.3},
+            },
+            "event_receipts": [{
+                "event_type": "drive_satisfied", "event_id": "evt-contact-1",
+                "drive": "social", "pressure_before": 0.8,
+                "pressure_after": 0.45, "pressure_reduction": 0.35,
+                "handlers_called": 4, "affect_eligible": False,
+                "affect_status": "skipped_no_independent_affect_outcome",
+            }],
+            "private_text": "must not be exposed",
+        }, current_turn_id="turn-contact-1")
+
+        self.assertEqual(summary["status"], "recorded")
+        self.assertTrue(summary["turn_linked"])
+        self.assertFalse(summary["affect_eligible"])
+        self.assertEqual(summary["pressure_changes"]["social"]["reduction"], 0.35)
+        self.assertEqual(summary["event_receipts"][0]["event_id"], "evt-contact-1")
+        self.assertEqual(
+            summary["event_receipts"][0]["affect_status"],
+            "skipped_no_independent_affect_outcome",
+        )
+        self.assertNotIn("private_text", summary)
+
+        mismatched = audit_safe_turn_summary({
+            "type": "interaction_pressure_receipt", "status": "recorded",
+            "turn_id": "other-turn", "pressure_changes": {},
+        }, current_turn_id="turn-contact-1")
+        self.assertFalse(mismatched["turn_linked"])
+
     def test_user_profile_sources_are_kept_epistemically_separate(self):
         self.assertIn("named UserManager profile", USER_PROFILE_PROVENANCE_POLICY)
         self.assertIn("WorldModel behavioral interaction model", USER_PROFILE_PROVENANCE_POLICY)

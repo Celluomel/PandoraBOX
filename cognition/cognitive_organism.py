@@ -2042,6 +2042,12 @@ class CognitiveOrganism:
     ) -> Dict[str, Any]:
         """Post-response processing: evaluate, learn, update state."""
         self._last_interaction_ts = time.time()
+        interaction_pressure_receipt: Dict[str, Any] = {
+            "type": "interaction_pressure_receipt",
+            "status": "unavailable",
+            "turn_id": str(turn_id or ""),
+            "affect_eligible": False,
+        }
 
         # ── WORKSPACE BIAS: is the LLM following the committed focus? ────────
         # This is the ACTUATOR check — the LLM's real output measured against
@@ -2313,7 +2319,9 @@ class CognitiveOrganism:
         try:
             # Contact can satisfy some social/expression pressure. A completed
             # answer alone does not prove that uncertainty was resolved.
-            self.pressure.record_interaction(turn_id=str(turn_id or ""))
+            interaction_pressure_receipt = self.pressure.record_interaction(
+                turn_id=str(turn_id or ""), cycle_id=cycle_id,
+            )
             # Prediction error → epistemic pressure
             if 'prediction_error' in locals() and prediction_error is not None:
                 if hasattr(prediction_error, 'get'):
@@ -2602,6 +2610,7 @@ class CognitiveOrganism:
             "world_self_dynamics_outcome": wsdm_outcome_receipt,
             "pcm_outcome": pcm_outcome_receipt,
             "semantic_topic_learning": semantic_topic_receipt,
+            "interaction_pressure": interaction_pressure_receipt,
             "_semantic_topic_future": semantic_topic_future,
         }
 

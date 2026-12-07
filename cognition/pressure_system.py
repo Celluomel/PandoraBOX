@@ -295,6 +295,7 @@ class PressureSystem:
         turn_id: str = "",
         cycle_id: Optional[int | str] = None,
         affect_eligible: bool = True,
+        event_receipts: Optional[list[Dict[str, Any]]] = None,
     ) -> float:
         """
         Reduce pressure for a drive after a satisfying action.
@@ -351,8 +352,40 @@ class PressureSystem:
                             "drive_pressure_reduction": f"pressure_reservoir.{drive}.level_delta",
                         },
                     }
-                    bus.emit(DRIVE_SATISFIED, payload, source="pressure_system")
-                    bus.emit(TENSION_RELEASED, payload, source="pressure_system")
+                    for event_type in (DRIVE_SATISFIED, TENSION_RELEASED):
+                        emit_with_receipt = getattr(bus, "emit_with_receipt", None)
+                        if callable(emit_with_receipt):
+                            event, handlers_called = emit_with_receipt(
+                                event_type, dict(payload), source="pressure_system",
+                            )
+                            if event_receipts is not None:
+                                event_payload = getattr(event, "payload", {})
+                                affect_outcome = (
+                                    event_payload.get("affect_outcome", {})
+                                    if isinstance(event_payload, dict) else {}
+                                )
+                                def measured_payload_number(name: str) -> Optional[float]:
+                                    try:
+                                        number = float(event_payload.get(name))
+                                    except (TypeError, ValueError, OverflowError):
+                                        return None
+                                    return number if math.isfinite(number) else None
+                                event_receipts.append({
+                                    "event_type": str(getattr(event, "event_type", event_type)),
+                                    "event_id": str(getattr(event, "event_id", "")),
+                                    "drive": str(event_payload.get("drive", "")),
+                                    "pressure_before": measured_payload_number("before"),
+                                    "pressure_after": measured_payload_number("after"),
+                                    "pressure_reduction": measured_payload_number("amount"),
+                                    "handlers_called": max(0, int(handlers_called)),
+                                    "affect_eligible": bool(affect_eligible),
+                                    "affect_status": str(
+                                        affect_outcome.get("status", "unreported")
+                                        if isinstance(affect_outcome, dict) else "unreported"
+                                    ),
+                                })
+                        else:
+                            bus.emit(event_type, dict(payload), source="pressure_system")
             except Exception as e:
                 logger.debug(f"[PressureSystem] recovery event error: {e}")
         return after
@@ -387,22 +420,51 @@ class PressureSystem:
 
     def record_interaction(
         self, *, turn_id: str = "", cycle_id: Optional[int | str] = None
-    ) -> None:
+    ) -> Dict[str, Any]:
         """Record social contact without claiming the answer was successful."""
-        self.satiate(
-            "social", 0.35, turn_id=turn_id, cycle_id=cycle_id,
-            affect_eligible=False,
-        )
-        self.satiate(
-            "expression", 0.30, turn_id=turn_id, cycle_id=cycle_id,
-            affect_eligible=False,
-        )
+        turn_id = str(turn_id or "")
+        event_receipts: list[Dict[str, Any]] = []
+        pressure_changes: Dict[str, Dict[str, float]] = {}
+        for drive, amount in (("social", 0.35), ("expression", 0.30)):
+            reservoir = self.reservoirs.get(drive)
+            before = float(reservoir.level) if reservoir is not None else 0.0
+            after = self.satiate(
+                drive, amount, turn_id=turn_id, cycle_id=cycle_id,
+                affect_eligible=False, event_receipts=event_receipts,
+            )
+            pressure_changes[drive] = {
+                "before": round(before, 4),
+                "after": round(float(after), 4),
+                "reduction": round(max(0.0, before - float(after)), 4),
+            }
+            measured = next((
+                item for item in reversed(event_receipts)
+                if item.get("drive") == drive
+                and all(item.get(key) is not None for key in (
+                    "pressure_before", "pressure_after", "pressure_reduction",
+                ))
+            ), None)
+            if measured is not None:
+                pressure_changes[drive] = {
+                    "before": round(float(measured["pressure_before"]), 4),
+                    "after": round(float(measured["pressure_after"]), 4),
+                    "reduction": round(float(measured["pressure_reduction"]), 4),
+                }
+        changed = any(item["reduction"] > 0 for item in pressure_changes.values())
+        return {
+            "type": "interaction_pressure_receipt",
+            "status": "recorded" if changed else "no_pressure_change",
+            "turn_id": turn_id,
+            "affect_eligible": False,
+            "pressure_changes": pressure_changes,
+            "event_receipts": event_receipts,
+        }
 
     def record_successful_interaction(
         self, *, turn_id: str = "", cycle_id: Optional[int | str] = None
-    ) -> None:
+    ) -> Dict[str, Any]:
         """Backward-compatible alias; success must not be inferred from contact."""
-        self.record_interaction(turn_id=turn_id, cycle_id=cycle_id)
+        return self.record_interaction(turn_id=turn_id, cycle_id=cycle_id)
 
     def record_insight(self) -> None:
         """After resolving a curiosity or learning something meaningful."""

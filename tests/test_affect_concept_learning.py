@@ -36,11 +36,26 @@ class AffectConceptLearningTests(unittest.TestCase):
             social_before = pressure.reservoirs["social"].level
             expression_before = pressure.reservoirs["expression"].level
 
-            pressure.record_interaction(turn_id="ordinary-contact")
+            contact_receipt = pressure.record_interaction(turn_id="ordinary-contact")
 
             self.assertLess(pressure.reservoirs["social"].level, social_before)
             self.assertLess(pressure.reservoirs["expression"].level, expression_before)
             self.assertEqual(state.get_current_values(), before)
+            self.assertEqual(contact_receipt["status"], "recorded")
+            self.assertEqual(contact_receipt["turn_id"], "ordinary-contact")
+            self.assertFalse(contact_receipt["affect_eligible"])
+            self.assertEqual(len(contact_receipt["event_receipts"]), 4)
+            self.assertEqual(
+                contact_receipt["pressure_changes"]["social"]["reduction"],
+                contact_receipt["event_receipts"][0]["pressure_reduction"],
+            )
+            self.assertEqual(
+                [item["affect_status"] for item in contact_receipt["event_receipts"]],
+                [
+                    "skipped_no_independent_affect_outcome", "already_counted",
+                    "skipped_no_independent_affect_outcome", "already_counted",
+                ],
+            )
             events = bus.recent(10)
             self.assertEqual(len(events), 4)
             self.assertEqual(

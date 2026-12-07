@@ -15971,6 +15971,17 @@ Memory honesty — two distinct cases:
                             "WorldModel profile update was not persisted for turn %s",
                             audit_turn_id,
                         )
+                    _interaction_pressure_receipt = (
+                        _post_receipt.get("interaction_pressure", {})
+                        if isinstance(_post_receipt, dict) else {}
+                    )
+                    self._record_turn_stage(
+                        "interaction_pressure_update",
+                        str(_interaction_pressure_receipt.get("status", "unavailable")),
+                        output=_interaction_pressure_receipt,
+                        consumes=("turn_input",),
+                        turn_id=audit_turn_id,
+                    )
                     # The output text alone cannot verify understanding,
                     # connection, or helpfulness. Leave drive satisfaction
                     # unchanged until an independent outcome is available.
