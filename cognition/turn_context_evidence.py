@@ -2574,7 +2574,7 @@ def audit_safe_turn_summary(
             if act_status in {"classified", "uncertain", "unavailable"}:
                 receipt["semantic_turn_kind_status"] = act_status
             if act_kind in {
-                "topic", "retrieval", "social", "instruction", "feedback",
+                "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
                 "decision", "self_report", "uncertain",
             }:
                 receipt["semantic_turn_kind"] = act_kind

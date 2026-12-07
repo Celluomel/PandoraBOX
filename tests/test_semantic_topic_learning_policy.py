@@ -930,6 +930,78 @@ def test_closed_world_report_route_is_forwarded_as_non_topic_learning_act():
     ) == "instruction"
 
 
+def test_adjacent_semantic_follow_up_is_not_reclassified_as_a_new_topic():
+    turn_kind = _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "classified", "kind": "follow_up"},
+        adjacent_context_selected=True,
+    )
+    assert turn_kind == "other"
+
+    llm_fn = Mock(side_effect=AssertionError("adjacent context already resolves this follow-up"))
+    extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=llm_fn)
+    receipt = extractor._extract(
+        "meaning",
+        "The explanation of the immediately previous answer.",
+        None,
+        Mock(),
+        "user_topic",
+        "meaning-follow-up-turn",
+        None,
+        turn_kind,
+    )
+
+    llm_fn.assert_not_called()
+    assert receipt["turn_kind"] == "other"
+    assert receipt["classification_source"] == "upstream_turn_contract"
+    assert receipt["learning_status"] == "skipped_non_topic_turn"
+    assert receipt["concepts_parsed"] == 0
+
+    # A directly classified topic keeps its ordinary learning path even when
+    # the dialogue arbiter also attached prior context.
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+        adjacent_context_selected=True,
+    ) == "topic"
+
+    # A classified follow-up remains non-topic even if arbitration did not
+    # need to select the adjacent-context fallback.
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "classified", "kind": "follow_up"},
+    ) == "other"
+
+
+def test_dialogue_adjacent_selection_is_forwarded_to_post_turn_classifier():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_semantic_turn_kind_for_route"
+    ]
+    keyword = next(
+        (item for call in calls for item in call.keywords
+         if item.arg == "adjacent_context_selected"),
+        None,
+    )
+    assert keyword is not None
+    assert isinstance(keyword.value, ast.Call)
+    assert isinstance(keyword.value.func, ast.Name)
+    assert keyword.value.func.id == "bool"
+    assert isinstance(keyword.value.args[0], ast.Call)
+    assert isinstance(keyword.value.args[0].func, ast.Attribute)
+    assert keyword.value.args[0].func.attr == "get"
+
+
 def test_current_focus_route_skips_reclassifying_non_topic_turn_after_response():
     turn_kind = _semantic_turn_kind_for_route(
         explicit_memory_recall=False,

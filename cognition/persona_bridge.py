@@ -1106,6 +1106,7 @@ def _semantic_turn_kind_for_route(
     explicit_named_profile_query: bool = False,
     response_format_revision: bool = False,
     semantic_turn_kind: dict[str, Any] | None = None,
+    adjacent_context_selected: bool = False,
 ) -> str:
     """Carry the already-resolved turn act into asynchronous semantic learning."""
     if explicit_memory_recall:
@@ -1129,11 +1130,16 @@ def _semantic_turn_kind_for_route(
         return "decision"
     if isinstance(semantic_turn_kind, dict):
         kind = str(semantic_turn_kind.get("kind") or "").strip().casefold()
-        if (
-            semantic_turn_kind.get("status") == "classified"
-            and kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report"}
-        ):
-            return kind
+        if semantic_turn_kind.get("status") == "classified":
+            if kind == "follow_up":
+                return "other"
+            if kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report"}:
+                return kind
+    if adjacent_context_selected:
+        # The dialogue arbiter has already resolved this as a context-dependent
+        # follow-up. Do not let the asynchronous learner reinterpret an
+        # elliptical fragment as a new durable topic and call another LLM.
+        return "other"
     return ""
 
 
@@ -11655,6 +11661,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         explicit_named_profile_query=_explicit_named_profile_query,
                         response_format_revision=_response_format_revision,
                         semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                        adjacent_context_selected=bool(
+                            _dialogue_response_route.get("adjacent_context_selected")
+                        ),
                     ),
                     not bool(peer_name),
                     not bool(peer_name)

@@ -2641,6 +2641,7 @@ def test_memory_profile_stage_receipt_keeps_arbitration_provenance_safely():
         "last_user_question_similarity": 0.7231,
         "other_history_target_similarity": 0.6812,
         "last_user_question_margin": 0.0419,
+        "semantic_turn_kind": {"status": "classified", "kind": "follow_up"},
         "embedding_work": {
             "cache_hit_inputs": 22,
             "cache_miss_inputs": 2,
@@ -2660,6 +2661,8 @@ def test_memory_profile_stage_receipt_keeps_arbitration_provenance_safely():
     assert receipt["last_user_question_similarity"] == 0.7231
     assert receipt["other_history_target_similarity"] == 0.6812
     assert receipt["last_user_question_margin"] == 0.0419
+    assert receipt["semantic_turn_kind_status"] == "classified"
+    assert receipt["semantic_turn_kind"] == "follow_up"
     assert receipt["embedding_work"] == {
         "cache_hit_inputs": 22,
         "cache_miss_inputs": 2,
