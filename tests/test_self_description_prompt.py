@@ -2415,7 +2415,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("satisfaction=0.96", answer)
         self.assertIn("relief=0.56", answer)
         self.assertIn(
-            "No recent affect-changing appraisal or causal link is recorded.", answer,
+            "No appraisal appears in the supplied event window.", answer,
         )
         self.assertNotIn("No usable affect-channel snapshot", answer)
 
@@ -2425,8 +2425,48 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             '"causal_attribution":{"causal_edges":[]}}'
         )
         incomplete_answer = render_detailed_affect_status(incomplete_event, language="en")
-        self.assertIn("No recent affect-changing appraisal or causal link is recorded.", incomplete_answer)
+        self.assertIn("No appraisal appears in the supplied event window.", incomplete_answer)
         self.assertNotIn("unspecified source", incomplete_answer)
+
+    def test_detailed_affect_renderer_reports_baselines_and_update_receipts_without_calling_them_causes(self):
+        import json
+
+        evidence = json.dumps({
+            "channel_values": {
+                "warmth": 0.502,
+                "satisfaction": 0.713,
+                "relief": 0.630,
+            },
+            "channel_baselines": {
+                "warmth": {"baseline": 0.491, "deviation": 0.011},
+                "satisfaction": {"baseline": 0.460, "deviation": 0.253},
+                "relief": {"baseline": 0.292, "deviation": 0.338},
+            },
+            "channel_update_receipts": {
+                "warmth": {"status": "legacy_unattributed"},
+                "satisfaction": {
+                    "status": "recorded", "age_seconds": 649.1,
+                    "event_type": "self_influence", "source": "emotional_memory_residue",
+                },
+                "relief": {
+                    "status": "recorded", "age_seconds": 649.1,
+                    "event_type": "self_influence", "source": "emotional_memory_residue",
+                },
+            },
+            "recorded_events": [],
+            "latest_recorded_event": None,
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+        }, ensure_ascii=False)
+
+        answer = render_detailed_affect_status(evidence, language="en")
+
+        self.assertIn("satisfaction=0.71 (baseline=0.46, deviation=+0.25)", answer)
+        self.assertIn("warmth=0.50 (baseline=0.49, deviation=+0.01)", answer)
+        self.assertIn("satisfaction: self_influence from emotional_memory_residue, 649s ago", answer)
+        self.assertIn("warmth: older update origin unavailable", answer)
+        self.assertIn("No appraisal appears in the supplied event window", answer)
+        self.assertIn("do not establish an external trigger or complete cause", answer)
+        self.assertNotIn("No recent affect-changing appraisal", answer)
 
     def test_affect_change_report_uses_recorded_deltas_and_refuses_unproven_attribution(self):
         from time import time

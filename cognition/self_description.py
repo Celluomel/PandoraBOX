@@ -2626,8 +2626,78 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
     channel_text = ", ".join(
         f"{name}={value:.2f}" for name, value in sorted(channels, key=lambda item: -item[1])
     )
+    baseline_text = ""
+    update_text = ""
     causal_edges = []
     if structured_evidence is not None:
+        raw_baselines = structured_evidence.get("channel_baselines")
+        if isinstance(raw_baselines, dict):
+            baseline_items = []
+            values_by_name = dict(channels)
+            for raw_name, raw_baseline in raw_baselines.items():
+                name = str(raw_name).casefold()
+                if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+                    continue
+                if not isinstance(raw_baseline, dict):
+                    continue
+                try:
+                    baseline = float(raw_baseline.get("baseline"))
+                    deviation = float(raw_baseline.get("deviation"))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not (
+                    math.isfinite(baseline) and 0.0 <= baseline <= 1.0
+                    and math.isfinite(deviation) and -1.0 <= deviation <= 1.0
+                ):
+                    continue
+                current = values_by_name.get(name)
+                if current is None:
+                    continue
+                baseline_items.append(
+                    f"{name}={current:.2f} (baseline={baseline:.2f}, deviation={deviation:+.2f})"
+                )
+            baseline_text = ", ".join(baseline_items)
+
+        raw_updates = structured_evidence.get("channel_update_receipts")
+        if isinstance(raw_updates, dict):
+            update_items = []
+            valid_statuses = {
+                "recorded", "legacy_backfilled", "legacy_unattributed",
+                "baseline_only", "unavailable",
+            }
+            for raw_name, raw_update in raw_updates.items():
+                name = str(raw_name).casefold()
+                if (
+                    name not in {channel_name for channel_name, _value in channels}
+                    or not isinstance(raw_update, dict)
+                ):
+                    continue
+                status = str(raw_update.get("status") or "unavailable")
+                if status not in valid_statuses:
+                    status = "unavailable"
+                if status in {"recorded", "legacy_backfilled"}:
+                    operation = str(raw_update.get("event_type") or "").strip()
+                    producer = str(raw_update.get("source") or "").strip()
+                    provenance = " from ".join(
+                        item[:80] for item in (operation, producer) if item
+                    ) or "producer unspecified"
+                    try:
+                        age = float(raw_update.get("age_seconds"))
+                    except (TypeError, ValueError, OverflowError):
+                        age = float("nan")
+                    if math.isfinite(age):
+                        provenance += f", {max(0.0, age):.0f}s ago"
+                    if status == "legacy_backfilled":
+                        provenance += "; recovered from bounded history"
+                    update_items.append(f"{name}: {provenance}")
+                elif status == "legacy_unattributed":
+                    update_items.append(f"{name}: older update origin unavailable")
+                elif status == "baseline_only":
+                    update_items.append(f"{name}: no channel-changing update recorded")
+                else:
+                    update_items.append(f"{name}: update provenance unavailable")
+            update_text = "; ".join(update_items)
+
         latest = structured_evidence.get("latest_recorded_event")
         if not isinstance(latest, dict):
             events = structured_evidence.get("recorded_events")
@@ -2665,9 +2735,7 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
     if str(language).casefold().startswith("fr"):
         if structured_evidence is not None:
             if no_event:
-                event_report = (
-                    "Aucun événement affectif récent ni lien causal n’est enregistré."
-                )
+                event_report = "Aucune appréciation n’apparaît dans la fenêtre d’événements fournie."
             elif causal_edges:
                 event_report = (
                     f"Dernière appréciation enregistrée : {event_text}. "
@@ -2678,6 +2746,10 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                     f"Dernière appréciation enregistrée : {event_text}. "
                     "Aucun lien causal ni cause précise n’est établi par les données disponibles."
                 )
+            if not causal_edges:
+                event_report += " Aucun déclencheur externe ni cause complète n’est établi par ces reçus."
+            if not update_text:
+                event_report += " L’origine des mises à jour antérieures n’est pas disponible dans ce snapshot."
         else:
             event_report = (
                 "Aucun événement affectif récent n’est enregistré."
@@ -2685,12 +2757,13 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                 else f"Dernière appréciation enregistrée : {event_text}. Elle ne prouve pas la cause de l’ensemble de l’état."
             )
         return (
-            f"Canaux affectifs modélisés (échelle 0–1) : {channel_text}. "
-            f"{event_report}"
+            f"Canaux affectifs modélisés (échelle 0–1) : {baseline_text or channel_text}. "
+            + (f"Dernières mises à jour logicielles par canal : {update_text}. " if update_text else "")
+            + f"{event_report}"
         )
     if structured_evidence is not None:
         if no_event:
-            event_report = "No recent affect-changing appraisal or causal link is recorded."
+            event_report = "No appraisal appears in the supplied event window."
         elif causal_edges:
             event_report = (
                 f"Latest recorded appraisal: {event_text}. "
@@ -2701,6 +2774,10 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                 f"Latest recorded appraisal: {event_text}. "
                 "No causal link or specific cause is established by the available records."
             )
+        if not causal_edges:
+            event_report += " These receipts do not establish an external trigger or complete cause."
+        if not update_text:
+            event_report += " Earlier update origins are unavailable in this snapshot."
     else:
         event_report = (
             "No recent affect-changing appraisal is recorded."
@@ -2708,8 +2785,9 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
             else f"Latest recorded appraisal: {event_text}. It does not establish the cause of the overall state."
         )
     return (
-        f"Modeled affect channels (0–1 scale): {channel_text}. "
-        f"{event_report}"
+        f"Modeled affect channels (0–1 scale): {baseline_text or channel_text}. "
+        + (f"Latest per-channel software updates: {update_text}. " if update_text else "")
+        + f"{event_report}"
     )
 
 
