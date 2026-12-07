@@ -2229,22 +2229,9 @@ class InternalThoughtLoop:
 
         logger.debug(f"[InternalLoop] Slow cycle #{self._slow_cycle_count}")
 
-        # 1. Recompute tensions from current state
-        tensions = None
-        if hasattr(o, "tension_engine") and hasattr(o, "_collect_tension_inputs"):
-            try:
-                inputs = o._collect_tension_inputs(
-                    interaction_recency_seconds=o.seconds_since_interaction()
-                )
-                tensions = o.tension_engine.compute(**inputs)
-                # Scanning for contradictions passively reduces coherence pressure
-                # (even if unresolved, the act of inspection brings relief)
-                if hasattr(o, 'pressure'):
-                    o.pressure.satiate(
-                        "coherence", 0.06, cycle_id=self._slow_cycle_count
-                    )
-            except Exception as e:
-                logger.debug(f"[InternalLoop] Tension compute failed: {e}")
+        # 1. Recompute tensions from current state. Observation is not resolution:
+        # this stage must not satiate coherence or emit a recovery appraisal.
+        tensions = self._compute_current_tensions(o)
 
         # 2. Update goal ecology
         if tensions and hasattr(o, "goal_ecology"):
@@ -4544,10 +4531,10 @@ class InternalThoughtLoop:
         A lightweight self-reflection that doesn't require the LLM.
         Updates identity and surfaces meta-cognitive observations.
 
-        FIXED: Reflection now WRITES a summary to persistent memory.
-        Previously it only logged and sated pressure reservoirs — producing
-        rumination (analysis with no durable change). Now each cycle emits
-        a reflection record so that idle cognition actually creates learning.
+        Reflection records observations to memory when present. Merely producing
+        an observation or writing it to memory does not prove that identity,
+        epistemic, or coherence pressure was resolved, so this method must not
+        emit drive-satiation outcomes.
         """
         o = self._organism
         reflection_fragments: list[str] = []
@@ -4640,20 +4627,20 @@ class InternalThoughtLoop:
                 logger.debug(f"[InternalLoop] Reflection memory write failed (non-fatal): {_me}")
 
         logger.debug("[InternalLoop] Reflection cycle complete")
-        # Reflection satiates identity and epistemic pressure
+
+    def _compute_current_tensions(self, organism):
+        """Return the current tension observation without declaring a resolution."""
+        if not (hasattr(organism, "tension_engine")
+                and hasattr(organism, "_collect_tension_inputs")):
+            return None
         try:
-            if hasattr(o, 'pressure'):
-                o.pressure.satiate(
-                    "identity", 0.15, cycle_id=self._slow_cycle_count
-                )
-                o.pressure.satiate(
-                    "epistemic", 0.10, cycle_id=self._slow_cycle_count
-                )
-                o.pressure.satiate(
-                    "coherence", 0.12, cycle_id=self._slow_cycle_count
-                )
-        except Exception:
-            pass
+            inputs = organism._collect_tension_inputs(
+                interaction_recency_seconds=organism.seconds_since_interaction()
+            )
+            return organism.tension_engine.compute(**inputs)
+        except Exception as exc:
+            logger.debug("[InternalLoop] Tension compute failed: %s", exc)
+            return None
 
     # ── Thought queue ─────────────────────────────────────────────────────────
 

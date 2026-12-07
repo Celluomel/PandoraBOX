@@ -2,6 +2,7 @@ from collections import deque
 import hashlib
 import json
 import threading
+from unittest.mock import Mock
 from types import SimpleNamespace
 
 from core.module_tick_log import ModuleTickLog, summarize_output
@@ -24,6 +25,32 @@ def make_loop():
     loop._cycle_evidence_load_failed = False
     loop._module_tick_wrapped = set()
     return loop
+
+
+def test_tension_observation_does_not_claim_coherence_satiation():
+    loop = make_loop()
+    pressure = SimpleNamespace(satiate=Mock())
+    tension_result = {"unresolved": 1}
+    organism = SimpleNamespace(
+        pressure=pressure,
+        seconds_since_interaction=lambda: 12.0,
+        _collect_tension_inputs=lambda **kwargs: {"recency": kwargs["interaction_recency_seconds"]},
+        tension_engine=SimpleNamespace(compute=lambda **kwargs: tension_result),
+    )
+
+    assert loop._compute_current_tensions(organism) is tension_result
+    pressure.satiate.assert_not_called()
+
+
+def test_reflection_without_measured_resolution_does_not_satiate_drives():
+    loop = make_loop()
+    pressure = SimpleNamespace(satiate=Mock())
+    loop._organism = SimpleNamespace(pressure=pressure)
+    loop._slow_cycle_count = 8
+
+    loop._reflection_cycle()
+
+    pressure.satiate.assert_not_called()
 
 
 def test_cycle_receipt_links_outputs_to_actual_consumer_inputs_without_text():
