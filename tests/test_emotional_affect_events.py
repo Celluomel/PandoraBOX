@@ -490,6 +490,88 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertEqual(recent[0]["event_type"], "time_decay")
             self.assertNotEqual(emotion.value, original_value)
 
+    def test_repeated_decay_samples_do_not_evict_the_appraisal_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            base_ts = 1_000_000.0
+            for emotion in state.emotions.values():
+                emotion.last_updated_ts = base_ts
+
+            with patch.object(_emotional_state_module.time, "time", return_value=base_ts):
+                state.update_from_cognitive_event(
+                    "identity_affirmed", intensity=0.8, source="measured_transition",
+                    turn_id="affect-origin-turn",
+                )
+
+            for sample in range(1, 31):
+                with patch.object(
+                    _emotional_state_module.time, "time",
+                    return_value=base_ts + sample * 120.0,
+                ):
+                    state.get_current_values()
+
+            events = state.get_recent_affect_events(20)
+            appraisal = next(
+                event for event in events
+                if event.get("event_type") == "identity_affirmed"
+            )
+            decay = [event for event in events if event.get("event_type") == "time_decay"]
+            self.assertEqual(appraisal["turn_id"], "affect-origin-turn")
+            self.assertEqual(appraisal["source"], "measured_transition")
+            self.assertEqual(len(decay), 1)
+            self.assertLess(decay[0]["changes"]["satisfaction"], 0.0)
+            latest_for_prompt = state.get_response_modifiers()["latest_affect_event"]
+            self.assertEqual(latest_for_prompt["event_type"], "identity_affirmed")
+            self.assertEqual(latest_for_prompt["source"], "measured_transition")
+
+            restored = EmotionalStateManager(str(Path(folder) / "emotion.json"))
+            restored_events = restored.get_recent_affect_events(20)
+            restored_appraisal = next(
+                event for event in restored_events
+                if event.get("event_type") == "identity_affirmed"
+            )
+            self.assertEqual(restored_appraisal["turn_id"], "affect-origin-turn")
+            self.assertEqual(
+                sum(event.get("event_type") == "time_decay" for event in restored_events), 1
+            )
+
+    def test_loading_a_decay_heavy_ring_compacts_samples_and_keeps_causal_events(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "emotion.json"
+            decay_events = [
+                {
+                    "timestamp": float(index), "event_type": "time_decay",
+                    "source": "elapsed_time", "intensity": 0.0,
+                    "changes": {"satisfaction": -0.001},
+                    "baseline_changes": {}, "cause_context": {},
+                    "turn_id": None, "cycle_id": None, "source_event_id": None,
+                }
+                for index in range(1, 20)
+            ]
+            appraisal = {
+                "timestamp": 20.0, "event_type": "drive_satisfied",
+                "source": "pressure_system", "intensity": 0.7,
+                "changes": {"satisfaction": 0.03},
+                "baseline_changes": {}, "cause_context": {"drive": "understand"},
+                "turn_id": "surviving-appraisal", "cycle_id": "cycle-4",
+                "source_event_id": "event-4",
+            }
+            path.write_text(json.dumps({
+                "schema_version": _emotional_state_module.EMOTIONAL_STATE_SCHEMA_VERSION,
+                "emotions": {}, "history": [], "recent_affect_events": decay_events + [appraisal],
+            }))
+
+            restored = EmotionalStateManager(str(path))
+            events = restored.get_recent_affect_events(20)
+            decays = [event for event in events if event.get("event_type") == "time_decay"]
+            causes = [event for event in events if event.get("event_type") == "drive_satisfied"]
+            self.assertEqual(len(events), 2)
+            self.assertEqual(len(decays), 1)
+            self.assertAlmostEqual(decays[0]["changes"]["satisfaction"], -0.019)
+            self.assertEqual(len(causes), 1)
+            self.assertEqual(causes[0]["turn_id"], "surviving-appraisal")
+            self.assertEqual(causes[0]["cause_context"]["drive"], "understand")
+
     def test_feedback_clipped_at_channel_limits_does_not_claim_an_affect_event(self):
         with tempfile.TemporaryDirectory() as folder:
             state = self.make_state(folder)

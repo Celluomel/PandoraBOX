@@ -450,3 +450,9 @@ Tests locaux du correctif : **118 réussis** sur quatre suites ciblées, compila
 | Demande explicitement large | Tour `510b9ddf-748f-470a-bcc1-c9ad2c2f88c9`: `broad_summary`, scope `all`, 17 faits sélectionnés. | Résumé large préservé; contrôle positif passé |
 
 Ces trois cas ferment uniquement le sous-scénario d’ambiguïté du renderer; ils ne ferment pas la piste globale profil/mémoire ni ne modifient la progression de l’audit.
+
+### Persistance et provenance des canaux affectifs — état avant/après correction
+
+| Scénario | Chemin requis | Preuve live avant correction | Correction/preuve locale | Vérification live restante | État |
+|---|---|---|---|---|---|
+| Warmth/satisfaction persistants, leur source et leur dernière mise à jour | appraisal → reçu par canal → décroissance/régulation → sélection du signal injecté au prompt → auto-description | `warmth=0.5003`, baseline `0.4908`, `legacy_unattributed`; `satisfaction=0.6544`, baseline `0.4595`, dernier changement `affect_regulation`. Le journal disque était saturé de 19 événements `time_decay` sur 20, aucune cause antérieure conservée. | Compacter les micro-décroissances en un reçu cumulatif; préserver la ligne de source et exclure `time_decay`/recalibrage du signal de dernier appraisal fourni au prompt. **56 tests** affect/self profile, dont saturation-ring, rechargement et provenance d’un nouvel appraisal; compilation/diff check propres. | Commit puis redémarrage: vérifier compaction réelle du fichier, invariance des valeurs au redémarrage hors décroissance attendue, dernier appraisal non-decay et persistance d’un nouveau reçu après 30 lectures; contrôler ensuite le vécu d’un état courant et sa source sans extrapolation. L’origine legacy de warmth et l’appraisal évincé de satisfaction ne sont pas récupérables. | Correction locale; preuve live après chargement en attente; piste affective ouverte |

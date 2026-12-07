@@ -1015,8 +1015,13 @@ class EmotionalStateManager:
         # Verbosity hint: high curiosity → wants to explore more
         verbose = vals.get("curiosity", 0.3) > 0.6 or vals.get("enthusiasm", 0.3) > 0.6
         terse   = vals.get("frustration", 0.1) > 0.5 or arousal < 0.2
-        recent = self.get_recent_affect_events(1)
-        latest_event = recent[-1] if recent else None
+        recent = self.get_recent_affect_events(20)
+        latest_event = next((
+            event for event in reversed(recent)
+            if event.get("event_type") not in {
+                "time_decay", "baseline_recalibration",
+            }
+        ), None)
         if latest_event:
             latest_event = {
                 "event_type": latest_event.get("event_type"),
@@ -1230,8 +1235,55 @@ class EmotionalStateManager:
                 if changed_value or changed_baseline:
                     self._set_channel_change_receipt(self.emotions[name], receipt)
         self._recent_affect_events.append(receipt)
-        self._recent_affect_events = self._recent_affect_events[-20:]
+        self._recent_affect_events = self._compact_time_decay_events(
+            self._recent_affect_events
+        )
         return receipt
+
+    @staticmethod
+    def _compact_time_decay_events(events: list) -> list:
+        """Keep one cumulative decay receipt so polling cannot evict appraisals.
+
+        Decay is a maintenance change, not a new appraisal. `last_updated_ts`
+        already records the decay clock; retaining every tiny decay sample in
+        the bounded causal-event ring used to crowd out the events that explain
+        why a channel departed from baseline.
+        """
+        normalized = [dict(event) for event in events if isinstance(event, dict)]
+        decay_events = [
+            event for event in normalized if event.get("event_type") == "time_decay"
+        ]
+        if len(decay_events) > 1:
+            def event_timestamp(event: Dict[str, Any]) -> float:
+                try:
+                    timestamp = float(event.get("timestamp") or 0.0)
+                except (TypeError, ValueError, OverflowError):
+                    return 0.0
+                return timestamp if math.isfinite(timestamp) else 0.0
+
+            cumulative: Dict[str, float] = {}
+            for event in decay_events:
+                for name, raw_delta in (event.get("changes") or {}).items():
+                    try:
+                        delta = float(raw_delta)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if name in EMOTION_HALFLIFE_HOURS and math.isfinite(delta):
+                        cumulative[name] = cumulative.get(name, 0.0) + delta
+            latest = max(
+                decay_events,
+                key=event_timestamp,
+            )
+            merged = dict(latest)
+            merged["changes"] = {
+                name: round(max(-1.0, min(1.0, delta)), 4)
+                for name, delta in cumulative.items()
+            }
+            normalized = [
+                event for event in normalized if event.get("event_type") != "time_decay"
+            ] + [merged]
+            normalized.sort(key=event_timestamp)
+        return normalized[-20:]
 
     @staticmethod
     def _set_channel_change_receipt(emotion: Emotion, receipt: Dict[str, Any]) -> None:
@@ -1392,7 +1444,14 @@ class EmotionalStateManager:
             affect_concepts_migrated = (
                 self._affect_concept_learner.snapshot() != stored_affect_concepts
             )
-            self._recent_affect_events = data.get("recent_affect_events", [])[-20:]
+            saved_affect_events = data.get("recent_affect_events", [])
+            self._recent_affect_events = self._compact_time_decay_events(
+                saved_affect_events if isinstance(saved_affect_events, list) else []
+            )
+            affect_events_compacted = (
+                self._recent_affect_events != saved_affect_events[-20:]
+                if isinstance(saved_affect_events, list) else False
+            )
             if needs_provenance_migration:
                 # Backfill only from retained causal receipts. Never infer an
                 # origin from `last_updated_ts`, since decay also advances it.
@@ -1427,7 +1486,7 @@ class EmotionalStateManager:
             self._mood_arousal      = float(data.get("mood_arousal", self._mood_arousal))
             self._mood_last_updated = float(data.get("mood_last_updated", time.time()))
             if (needs_baseline_migration or needs_provenance_migration
-                    or affect_concepts_migrated):
+                    or affect_concepts_migrated or affect_events_compacted):
                 self._save()
             if needs_baseline_migration or needs_provenance_migration:
                 logger.info(
