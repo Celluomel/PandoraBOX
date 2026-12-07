@@ -159,6 +159,7 @@ class SemanticExtractor:
         profile_claim_candidate_hint: bool = False,
         user_id: str = "",
         cycle_id: Optional[int] = None,
+        affect_interpretation_allowed: bool = True,
     ):
         """Queue a completed turn for semantic extraction.
 
@@ -177,6 +178,7 @@ class SemanticExtractor:
             bool(uncertainty_candidate), 0, completion_future,
             bool(goal_commitment_candidate), bool(profile_claim_candidate_hint),
             str(user_id or "").strip(), cycle_id,
+            bool(affect_interpretation_allowed),
         )
         with self._lock:
             self._queue.put_nowait(item)
@@ -210,6 +212,9 @@ class SemanticExtractor:
                         ),
                         user_id=(str(item[13] or "") if len(item) > 13 else ""),
                         cycle_id=(item[14] if len(item) > 14 else None),
+                        affect_interpretation_allowed=(
+                            bool(item[15]) if len(item) > 15 else True
+                        ),
                     )
                 except Exception as extraction_error:
                     # A malformed/provider-specific turn must resolve its
@@ -244,6 +249,7 @@ class SemanticExtractor:
                             item[12] if len(item) > 12 else False,
                             item[13] if len(item) > 13 else "",
                             item[14] if len(item) > 14 else None,
+                            item[15] if len(item) > 15 else True,
                         ))
                         continue
                     receipt.update({
@@ -296,7 +302,8 @@ class SemanticExtractor:
                  observation_role="user_topic", turn_id="", completion_callback=None,
                  turn_kind_hint="", uncertainty_candidate=False,
                  goal_commitment_candidate=False,
-                 profile_claim_candidate_hint=False, user_id="", cycle_id=None):
+                 profile_claim_candidate_hint=False, user_id="", cycle_id=None,
+                 affect_interpretation_allowed=True):
         receipt = {
             "type": "semantic_extraction_receipt",
             "status": "failed",
@@ -345,13 +352,19 @@ class SemanticExtractor:
             )
             affect_candidates = self._affect_interpretation_candidates()
             extract_affect_semantics = bool(
-                observation_role == "user_topic" and (
+                affect_interpretation_allowed
+                and observation_role == "user_topic"
+                and (
                     (trusted_hint == "self_report" and affect_candidates["uninterpreted"])
                     or (trusted_hint == "feedback" and (
                         affect_candidates["pending"] or affect_candidates["revisable"]
                     ))
                 )
             )
+            if not affect_interpretation_allowed and observation_role == "user_topic":
+                receipt["affect_interpretation_status"] = (
+                    "skipped_upstream_deterministic_projection"
+                )
             if (
                 trusted_hint in preserved_turn_kinds
                 and not extract_user_uncertainty

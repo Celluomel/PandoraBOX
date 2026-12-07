@@ -2038,6 +2038,7 @@ class CognitiveOrganism:
         semantic_uncertainty_hint: bool = False,
         semantic_commitment_hint: bool = False,
         user_id: str = "",
+        affect_interpretation_allowed: bool = True,
     ) -> Dict[str, Any]:
         """Post-response processing: evaluate, learn, update state."""
         self._last_interaction_ts = time.time()
@@ -2207,6 +2208,7 @@ class CognitiveOrganism:
                     bool(semantic_commitment_hint) and bool(human_interaction)
                 ),
                 user_id=(user_id if human_interaction else ""),
+                affect_interpretation_allowed=bool(affect_interpretation_allowed),
             )
             semantic_topic_receipt.update({
                 "status": "queued",

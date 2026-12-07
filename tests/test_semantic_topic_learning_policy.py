@@ -630,6 +630,7 @@ def test_ordinary_topic_turn_still_queues_semantic_learning():
         profile_claim_candidate_hint=False,
         goal_commitment_candidate=False,
         user_id="fred",
+        affect_interpretation_allowed=True,
     )
     assert receipt["semantic_topic_learning"]["status"] == "queued"
     assert receipt["semantic_topic_learning"]["reason"] == "semantic_intent_classification"
@@ -664,6 +665,7 @@ def test_upstream_turn_kind_is_forwarded_without_disabling_topic_learning():
         profile_claim_candidate_hint=False,
         goal_commitment_candidate=False,
         user_id="",
+        affect_interpretation_allowed=True,
     )
     assert receipt["semantic_topic_learning"]["status"] == "queued"
     update_profile.assert_called_once()
@@ -816,6 +818,40 @@ def test_affect_self_report_uses_upstream_act_without_auxiliary_extraction_call(
     assert receipt["concepts_parsed"] == 0
 
 
+def test_deterministic_affect_projection_disables_only_redundant_affect_interpretation():
+    llm_fn = Mock(side_effect=AssertionError("deterministic report needs no affect parse"))
+    extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=llm_fn)
+    extractor._affect_interpretation_candidates = Mock(return_value={
+        "consolidated": {},
+        "uninterpreted": {"learned:test": {"concept_id": "learned:test"}},
+        "pending": {},
+        "revisable": {},
+    })
+
+    future = extractor.extract_async(
+        "How are you feeling right now?",
+        "The deterministic report contains the modeled values and receipts.",
+        workspace=Mock(),
+        observation_role="user_topic",
+        turn_id="deterministic-affect-turn",
+        # The production deterministic affect route is classified as social;
+        # the explicit eligibility signal must still reach extraction.
+        turn_kind_hint="social",
+        affect_interpretation_allowed=False,
+    )
+    receipt = future.result(timeout=3)
+
+    llm_fn.assert_not_called()
+    assert receipt["status"] == "completed"
+    assert receipt["turn_id"] == "deterministic-affect-turn"
+    assert receipt["turn_kind"] == "social"
+    assert receipt["parse_status"] == "not_needed_upstream_classification"
+    assert receipt["affect_interpretation_status"] == (
+        "skipped_upstream_deterministic_projection"
+    )
+    assert receipt["learning_status"] == "skipped_non_topic_turn"
+
+
 def test_affect_self_report_does_not_update_user_semantic_profile():
     organism = _organism_stub()
 
@@ -831,9 +867,13 @@ def test_affect_self_report_does_not_update_user_semantic_profile():
             decision=None,
             turn_id="self-report-profile-turn",
             semantic_turn_kind_hint="self_report",
+            affect_interpretation_allowed=False,
         )
 
     assert organism._semantic_extractor.extract_async.call_args.kwargs["turn_kind_hint"] == "self_report"
+    assert organism._semantic_extractor.extract_async.call_args.kwargs[
+        "affect_interpretation_allowed"
+    ] is False
     assert update_profile.call_args.kwargs["learn_semantic_profile"] is False
 
 

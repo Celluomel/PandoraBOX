@@ -11662,6 +11662,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and not _explicit_named_profile_query,
                     _user_uncertainty_candidate,
                     _user_commitment_candidate,
+                    not bool(_deterministic_affect_report),
                 )
 
             post_tasks.append(("cognitive_post_turn", _run_cognitive_lifecycle_after_memory()))
@@ -15529,6 +15530,7 @@ Memory honesty — two distinct cases:
         profile_learning_allowed: bool = False,
         semantic_uncertainty_hint: bool = False,
         semantic_commitment_hint: bool = False,
+        affect_interpretation_allowed: bool = True,
     ) -> bool:
         """
         Mirrors everything get_response() does AFTER _generate_response().
@@ -15573,6 +15575,7 @@ Memory honesty — two distinct cases:
                         profile_learning_allowed=profile_learning_allowed,
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
+                        affect_interpretation_allowed=affect_interpretation_allowed,
                         user_id=user_id,
                         semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
                             receipt, audit_turn_id,
@@ -15817,6 +15820,7 @@ Memory honesty — two distinct cases:
                         profile_learning_allowed=profile_learning_allowed,
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
+                        affect_interpretation_allowed=affect_interpretation_allowed,
                         user_id=user_id,
                         semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
                             receipt, audit_turn_id,

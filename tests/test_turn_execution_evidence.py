@@ -4919,6 +4919,64 @@ def test_response_finalization_receipt_precedes_post_response_workers():
     assert finalization_calls[0].lineno < worker_calls[0].lineno
 
 
+def test_deterministic_affect_eligibility_flows_into_semantic_extraction():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    stream = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    lifecycle_call = next(
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "to_thread"
+        and any(
+            isinstance(argument, ast.Attribute)
+            and argument.attr == "_run_full_post_turn_lifecycle"
+            for argument in node.args
+        )
+    )
+    assert any(
+        isinstance(argument, ast.UnaryOp)
+        and isinstance(argument.op, ast.Not)
+        and isinstance(argument.operand, ast.Call)
+        and isinstance(argument.operand.func, ast.Name)
+        and argument.operand.func.id == "bool"
+        and argument.operand.args
+        and isinstance(argument.operand.args[0], ast.Name)
+        and argument.operand.args[0].id == "_deterministic_affect_report"
+        for argument in lifecycle_call.args
+    )
+
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    lifecycle = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_run_full_post_turn_lifecycle"
+    )
+    organism_calls = [
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_post_interaction"
+    ]
+    assert len(organism_calls) == 2
+    assert all(
+        any(
+            keyword.arg == "affect_interpretation_allowed"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "affect_interpretation_allowed"
+            for keyword in call.keywords
+        )
+        for call in organism_calls
+    )
+
+
 def test_turn_integrity_labels_deterministic_self_report_path():
     bridge = _bridge()
     bridge._last_turn_trace["stages"].update({
