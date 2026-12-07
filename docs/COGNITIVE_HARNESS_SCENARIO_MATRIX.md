@@ -442,3 +442,11 @@ Tests locaux du correctif : **118 réussis** sur quatre suites ciblées, compila
 | Scénario | Chemin requis | Preuve locale actuelle | Preuve live / reste à faire | État |
 |---|---|---|---|---|
 | Question ciblée sur une préférence alors que Nomic ne distingue pas les faits | profil utilisateur sourcé → classification sémantique de portée et de forme → classement Nomic → réponse liée aux faits sélectionnés → reçu de sortie | Cause: le renderer affichait tous les faits `eligible` malgré `ambiguous=true`; provenance était confondue avec pertinence. Correction locale: `clarification_required` n’expose aucun candidat, sélection/références à zéro, compteur de candidats séparé. Appariement fort et résumé large conservés. **194 tests** ciblés, compilation et diff check passent. | Après chargement, rejouer la requête de style qui incluait auparavant `BLUE` et `AMBER`; vérifier que ces valeurs et tous les autres candidats sont absents, que le reçu porte le même `turn_id`, indique 0 sélection et conserve le compte de candidats. Contrôler une correspondance nette et une demande large. | Correction locale; preuve live en attente |
+
+| Contrôle live après `a0867eb` | Preuve live | Résultat |
+|---|---|---|
+| Requête ciblée ambiguë | PID 2644, tour `5ba0bb98-267e-4299-b32c-f62f08e0e33a`: scope preference, forme specific, 6 candidats, 0 sélection/référence, réponse demandant une précision. | Réponse sans faits candidats; statut `clarification_required`; validé pour ce cas |
+| Requête ciblée clairement appariée | Tour `9faa2227-3c54-4dc1-9ce6-e7977e755b40`: une préférence de langue, 1 fait sélectionné sur 1 candidat. | Projection ciblée préservée; contrôle positif passé |
+| Demande explicitement large | Tour `510b9ddf-748f-470a-bcc1-c9ad2c2f88c9`: `broad_summary`, scope `all`, 17 faits sélectionnés. | Résumé large préservé; contrôle positif passé |
+
+Ces trois cas ferment uniquement le sous-scénario d’ambiguïté du renderer; ils ne ferment pas la piste globale profil/mémoire ni ne modifient la progression de l’audit.
