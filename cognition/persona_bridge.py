@@ -81,6 +81,7 @@ from cognition.conversation_context import (
     previous_assistant_exchange_context,
     previous_assistant_exchange_sources,
     resolve_semantic_assistant_antecedent,
+    resolve_semantic_adjacent_user_question,
     recent_dialogue_anchor,
     recent_dialogue_messages,
     current_turn_scope_instruction,
@@ -1107,6 +1108,7 @@ def _semantic_turn_kind_for_route(
     response_format_revision: bool = False,
     semantic_turn_kind: dict[str, Any] | None = None,
     adjacent_context_selected: bool = False,
+    adjacent_user_question_match: bool = False,
 ) -> str:
     """Carry the already-resolved turn act into asynchronous semantic learning."""
     if explicit_memory_recall:
@@ -1135,6 +1137,15 @@ def _semantic_turn_kind_for_route(
                 return "other"
             if kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report"}:
                 return kind
+        if (
+            semantic_turn_kind.get("status") == "uncertain"
+            and adjacent_user_question_match
+        ):
+            # The turn classifier could not distinguish a topic from a
+            # follow-up, while Nomic links it strongly to the immediately
+            # preceding user question. Keep the durable learner from
+            # promoting this continuation into a new topic.
+            return "other"
     if adjacent_context_selected:
         # The dialogue arbiter has already resolved this as a context-dependent
         # follow-up. Do not let the asynchronous learner reinterpret an
@@ -5691,6 +5702,7 @@ class PersonaBridge:
                     type(_body_sensor_preflight_error).__name__,
                 )
         _conversation_antecedent: dict[str, Any] | None = None
+        _adjacent_user_question_relation: dict[str, Any] | None = None
         _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
         _scope_semantic_status = (
             str(_scope_semantic_kind.get("status") or "").casefold()
@@ -5758,6 +5770,33 @@ class PersonaBridge:
             _memory_profile_intent.get("semantic_turn_kind"),
             has_exchange=bool(_response_revision_exchange),
         )
+        if (
+            not peer_name
+            and _response_revision_exchange
+            and isinstance(_scope_semantic_kind, dict)
+            and _scope_semantic_status == "uncertain"
+        ):
+            _adjacent_user_question_relation = resolve_semantic_adjacent_user_question(
+                effective_input,
+                str(_response_revision_exchange.get("question_text") or ""),
+            )
+            _relation_receipt = {
+                "type": "adjacent_user_question_relation_receipt",
+                "status": _adjacent_user_question_relation.get("status"),
+                "reason_code": _adjacent_user_question_relation.get("reason_code"),
+                "similarity": _adjacent_user_question_relation.get("similarity"),
+                "minimum_similarity": 0.82,
+                "source_ref": _adjacent_user_question_relation.get("source_ref"),
+                "embedding_space": _adjacent_user_question_relation.get("embedding_space"),
+                "embedding_work": _adjacent_user_question_relation.get("embedding_work"),
+            }
+            self._record_turn_stage(
+                "adjacent_user_question_relation",
+                str(_adjacent_user_question_relation.get("status") or "unavailable"),
+                output=_relation_receipt,
+                consumes=("turn_input", "conversation_history"),
+                turn_id=_audit_turn_id,
+            )
         _response_format_revision = bool(
             not peer_name
             and _response_revision_exchange
@@ -11663,6 +11702,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                         adjacent_context_selected=bool(
                             _dialogue_response_route.get("adjacent_context_selected")
+                        ),
+                        adjacent_user_question_match=bool(
+                            _adjacent_user_question_relation
+                            and _adjacent_user_question_relation.get("status") == "selected"
                         ),
                     ),
                     not bool(peer_name),

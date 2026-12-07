@@ -776,6 +776,67 @@ def resolve_semantic_assistant_antecedent(
         return result
 
 
+def resolve_semantic_adjacent_user_question(
+    current_input: str,
+    prior_question: str,
+    *,
+    embedder: Any = None,
+    min_similarity: float = 0.82,
+) -> dict[str, Any]:
+    """Detect whether an uncertain turn semantically continues its prior question.
+
+    The receipt contains only an opaque source reference and numeric evidence;
+    the question text is passed to the embedder but is never returned.
+    """
+    current = " ".join(str(current_input or "").split())
+    prior = " ".join(str(prior_question or "").split())
+    result: dict[str, Any] = {
+        "status": "unavailable",
+        "reason_code": "missing_question_text",
+        "similarity": None,
+        "source_ref": "",
+        "embedding_space": "",
+        "embedding_work": {},
+    }
+    if not current or not prior:
+        return result
+    result["source_ref"] = hashlib.sha256(
+        prior.encode("utf-8", errors="replace")
+    ).hexdigest()[:20]
+    try:
+        if embedder is None:
+            from utils.shared_embedder import get_quality_embedder
+            embedder = get_quality_embedder()
+        encoder = getattr(embedder, "encode_interactive_with_metadata", None)
+        if not callable(encoder):
+            result["reason_code"] = "quality_embedder_unavailable"
+            return result
+        from utils.shared_embedder import observe_interactive_embedding_work
+        with observe_interactive_embedding_work() as work:
+            vectors, embedding_space = encoder([current, prior])
+        result["embedding_work"] = dict(work)
+        import numpy as np
+        matrix = np.asarray(vectors, dtype="float64")
+        if matrix.ndim != 2 or matrix.shape[0] != 2 or not np.isfinite(matrix).all():
+            result["reason_code"] = "embedding_shape_or_values_invalid"
+            return result
+        matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
+        similarity = float(matrix[0] @ matrix[1])
+        if not math.isfinite(similarity):
+            result["reason_code"] = "similarity_invalid"
+            return result
+        result["similarity"] = round(similarity, 4)
+        result["embedding_space"] = str(embedding_space or "")[:160]
+        if similarity >= float(min_similarity):
+            result.update(status="selected", reason_code="semantic_adjacent_user_question_match")
+        else:
+            result.update(status="no_semantic_match", reason_code="below_similarity_threshold")
+        return result
+    except Exception as exc:
+        result["reason_code"] = type(exc).__name__
+        return result
+
+
 def previous_assistant_exchange_context(
     history: Any, current_input: str, *, max_messages: int = 6,
 ) -> dict[str, str] | None:

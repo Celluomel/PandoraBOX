@@ -13,6 +13,7 @@ from cognition.conversation_context import (
     response_revision_scope_instruction,
     semantic_antecedent_revision_scope_instruction,
     resolve_semantic_assistant_antecedent,
+    resolve_semantic_adjacent_user_question,
     contextual_memory_query,
     latest_prior_user_turn,
     previous_assistant_exchange_sources,
@@ -391,6 +392,32 @@ def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
 
     assert result["status"] == "no_semantic_match"
     assert not result["passage"]
+
+
+def test_adjacent_question_relation_uses_semantic_match_and_keeps_text_private():
+    class FakeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            assert len(values) == 2
+            if "meaning" in str(values[0]).casefold():
+                return [[1.0, 0.0], [0.94, 0.34]], "test-cross-lingual-space"
+            return [[1.0, 0.0], [0.39, 0.92]], "test-cross-lingual-space"
+
+    related = resolve_semantic_adjacent_user_question(
+        "Meaning—what's on your mind?", "What's on your mind?",
+        embedder=FakeEmbedder(),
+    )
+    unrelated = resolve_semantic_adjacent_user_question(
+        "Explain photosynthesis briefly.", "What's on your mind?",
+        embedder=FakeEmbedder(),
+    )
+
+    assert related["status"] == "selected"
+    assert related["reason_code"] == "semantic_adjacent_user_question_match"
+    assert related["similarity"] == 0.9404
+    assert "Meaning" not in repr(related)
+    assert "What's on your mind" not in repr(related)
+    assert unrelated["status"] == "no_semantic_match"
+    assert unrelated["reason_code"] == "below_similarity_threshold"
 
 
 def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():

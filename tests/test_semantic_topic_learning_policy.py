@@ -967,6 +967,7 @@ def test_adjacent_semantic_follow_up_is_not_reclassified_as_a_new_topic():
         closed_world_report=False,
         semantic_turn_kind={"status": "classified", "kind": "topic"},
         adjacent_context_selected=True,
+        adjacent_user_question_match=True,
     ) == "topic"
 
     # A classified follow-up remains non-topic even if arbitration did not
@@ -977,6 +978,29 @@ def test_adjacent_semantic_follow_up_is_not_reclassified_as_a_new_topic():
         closed_world_report=False,
         semantic_turn_kind={"status": "classified", "kind": "follow_up"},
     ) == "other"
+
+    uncertain_follow_up = _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        adjacent_user_question_match=True,
+    )
+    assert uncertain_follow_up == "other"
+    uncertain_receipt = extractor._extract(
+        "Meaning—what's on your mind?",
+        "Clarification of the previous answer.",
+        None,
+        Mock(),
+        "user_topic",
+        "uncertain-adjacent-follow-up-turn",
+        None,
+        uncertain_follow_up,
+    )
+    assert uncertain_receipt["turn_kind"] == "other"
+    assert uncertain_receipt["parse_status"] == "not_needed_upstream_classification"
+    assert uncertain_receipt["concepts_parsed"] == 0
+    llm_fn.assert_not_called()
 
 
 def test_dialogue_adjacent_selection_is_forwarded_to_post_turn_classifier():
@@ -1000,6 +1024,16 @@ def test_dialogue_adjacent_selection_is_forwarded_to_post_turn_classifier():
     assert isinstance(keyword.value.args[0], ast.Call)
     assert isinstance(keyword.value.args[0].func, ast.Attribute)
     assert keyword.value.args[0].func.attr == "get"
+
+    relation_keyword = next(
+        (item for call in calls for item in call.keywords
+         if item.arg == "adjacent_user_question_match"),
+        None,
+    )
+    assert relation_keyword is not None
+    assert isinstance(relation_keyword.value, ast.Call)
+    assert isinstance(relation_keyword.value.func, ast.Name)
+    assert relation_keyword.value.func.id == "bool"
 
 
 def test_current_focus_route_skips_reclassifying_non_topic_turn_after_response():

@@ -1921,6 +1921,49 @@ def audit_safe_turn_summary(
             receipt["error_type"] = error_type
         return receipt
 
+    if value.get("type") == "adjacent_user_question_relation_receipt":
+        status = str(value.get("status") or "unavailable")
+        if status not in {"selected", "no_semantic_match", "unavailable"}:
+            status = "unavailable"
+        reason = str(value.get("reason_code") or "")
+        if reason not in {
+            "semantic_adjacent_user_question_match", "below_similarity_threshold",
+            "missing_question_text", "quality_embedder_unavailable",
+            "embedding_shape_or_values_invalid", "similarity_invalid",
+        } and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", reason):
+            reason = "unavailable"
+        receipt: dict[str, Any] = {
+            "type": "adjacent_user_question_relation_receipt",
+            "quality": "present" if status in {"selected", "no_semantic_match"} else "unverified",
+            "status": status,
+            "reason_code": reason,
+        }
+        number = value.get("similarity")
+        if isinstance(number, (int, float)) and not isinstance(number, bool):
+            numeric = float(number)
+            if math.isfinite(numeric):
+                receipt["similarity"] = round(max(-1.0, min(1.0, numeric)), 4)
+        threshold = value.get("minimum_similarity")
+        if isinstance(threshold, (int, float)) and not isinstance(threshold, bool):
+            numeric = float(threshold)
+            if math.isfinite(numeric):
+                receipt["minimum_similarity"] = round(max(-1.0, min(1.0, numeric)), 4)
+        source_ref = str(value.get("source_ref") or "")
+        if re.fullmatch(r"[a-f0-9]{20}", source_ref):
+            receipt["source_ref"] = source_ref
+        if value.get("embedding_space") == "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5":
+            receipt["embedding_space"] = "text-embedding-nomic-embed-text-v1.5"
+        embedding_work = value.get("embedding_work")
+        if isinstance(embedding_work, Mapping):
+            safe_work = {}
+            for key in ("cache_hit_inputs", "cache_miss_inputs", "endpoint_requests", "endpoint_inputs"):
+                count = embedding_work.get(key)
+                if isinstance(count, int) and not isinstance(count, bool):
+                    safe_work[key] = max(0, min(100000, count))
+            if safe_work:
+                receipt["embedding_work"] = safe_work
+        return receipt
+
     routing_fields = (
         "factual_plan_query", "closed_world_report", "architecture_query",
         "cognitive_trace_query", "runtime_execution_query", "explicit_memory_recall",
