@@ -68,7 +68,7 @@ logger = logging.getLogger(__name__)
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
-RESOLVE_EVERY_N         = 15    # slow cycles between resolution attempts
+RESOLVE_EVERY_N         = 5     # slow cycles between resolution attempts
 MIN_ACTIVATION_TO_RESOLVE = 0.45  # question must be active enough
 MIN_AGE_TO_RESOLVE_HOURS  = 6.0   # must have existed for at least this long
 MAX_AGE_DAYS              = 14.0  # questions older than this are archived regardless
@@ -282,15 +282,16 @@ class ResolutionEngine:
         except Exception:
             return False
         now = time.time()
-        candidates = []
+        candidates_by_origin: Dict[bool, List[Tuple[float, int, float, float, Dict[str, Any]]]] = {}
         for record in records or []:
             if not isinstance(record, dict) or record.get("status") != "open":
                 continue
+            turn_bound = bool(str(record.get("turn_id") or "").strip())
             try:
                 age_hours = (now - float(record.get("created_at", now))) / 3600.0
             except (TypeError, ValueError, OverflowError):
                 age_hours = 0.0
-            if age_hours < MIN_AGE_TO_RESOLVE_HOURS:
+            if age_hours < MIN_AGE_TO_RESOLVE_HOURS and not turn_bound:
                 continue
             attempts = record.get("investigation_attempts") or []
             last_cycle = -1
@@ -308,12 +309,31 @@ class ResolutionEngine:
                 salience = float(record.get("salience", 0.0))
             except (TypeError, ValueError, OverflowError):
                 salience = 0.0
-            candidates.append((last_cycle, last_time, -salience, record))
-        if not candidates:
+            try:
+                created_at = float(record.get("created_at", now))
+            except (TypeError, ValueError, OverflowError):
+                created_at = now
+            candidates_by_origin.setdefault(turn_bound, []).append(
+                (last_time, last_cycle, -salience, created_at, record)
+            )
+        if not candidates_by_origin:
             return False
 
-        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
-        source = candidates[0][3]
+        # Fairly alternate sources with an originating interaction turn and
+        # autonomous sources. Without this source-class rotation, a large
+        # reasoner queue can consume every first-pass slot before user-linked
+        # uncertainty is examined. Provenance, not message wording, defines
+        # the two queues.
+        def origin_priority(item: tuple[bool, List[Tuple[float, int, float, float, Dict[str, Any]]]]) -> tuple[float, int]:
+            turn_bound, rows = item
+            group_last_service = max((row[0] for row in rows), default=0.0)
+            return group_last_service, 0 if turn_bound else 1
+
+        _selected_origin, origin_rows = min(
+            candidates_by_origin.items(), key=origin_priority,
+        )
+        origin_rows.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        source = origin_rows[0][4]
         uncertainty_id = str(source.get("uncertainty_id") or "")
         question_text = str(source.get("question") or "").strip()
         if not uncertainty_id or not question_text:

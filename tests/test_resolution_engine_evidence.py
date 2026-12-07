@@ -346,3 +346,88 @@ def test_resolution_scheduler_busy_is_recorded_without_calling_provider(monkeypa
     assert attempt.failure_reason == "scheduler_busy"
     assert attempt.evidence_refs == ["memory:busy-test"]
     assert attempt.execution_cycle_id == 90
+
+
+def test_turn_linked_uncertainty_is_not_blocked_by_six_hour_background_age(monkeypatch, tmp_path):
+    monkeypatch.setattr("cognition.resolution_engine.MIN_AGE_TO_RESOLVE_HOURS", 6.0)
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    user_source = workspace.record_uncertainty(
+        source_type="user_exchange:methodological uncertainty",
+        source_module="semantic_extractor", source_ref="fresh-turn-source",
+        turn_id="fresh-turn", question="What remains uncertain from this exchange?",
+        salience=0.4,
+    )
+    autonomous = workspace.record_uncertainty(
+        source_type="decision_reasoning_limit", source_module="intention_reasoner",
+        source_ref="fresh-autonomous-source", question="What remains uncertain internally?",
+        salience=0.99,
+    )
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._o = SimpleNamespace(workspace=workspace)
+    engine._state = ResolutionState()
+    engine._lock = __import__("threading").RLock()
+    engine._save = lambda: None
+    selected = []
+
+    def gather(question):
+        selected.append(question.source_ref)
+        return []
+
+    engine._gather_evidence = gather
+
+    assert engine._attempt_workspace_uncertainty(6) is True
+    state = workspace.get_state()
+    by_id = {item["uncertainty_id"]: item for item in state.uncertainty_sources}
+    assert selected == ["fresh-turn-source"]
+    assert by_id[user_source["uncertainty_id"]]["investigation_attempts"][-1]["outcome"] == "no_evidence"
+    assert "investigation_attempts" not in by_id[autonomous["uncertainty_id"]]
+
+
+def test_workspace_source_class_fairness_prevents_reasoner_queue_starvation(monkeypatch, tmp_path):
+    monkeypatch.setattr("cognition.resolution_engine.MIN_AGE_TO_RESOLVE_HOURS", 0.0)
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    for index in range(5):
+        workspace.record_uncertainty(
+            source_type="decision_reasoning_limit", source_module="intention_reasoner",
+            source_ref=f"reasoner-{index}",
+            question=f"What reasoning limit {index} remains?", salience=0.9,
+        )
+    workspace.record_uncertainty(
+        source_type="user_exchange:conceptual uncertainty",
+        source_module="semantic_extractor", source_ref="user-source",
+        turn_id="user-turn", question="What did the user leave uncertain?", salience=0.4,
+    )
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._o = SimpleNamespace(workspace=workspace)
+    engine._state = ResolutionState()
+    engine._lock = __import__("threading").RLock()
+    engine._save = lambda: None
+    selected = []
+
+    def gather(question):
+        selected.append(bool(question.turn_id))
+        return []
+
+    engine._gather_evidence = gather
+    assert engine._attempt_workspace_uncertainty(15) is True
+    assert engine._attempt_workspace_uncertainty(30) is True
+
+    assert selected == [True, False]
+
+
+def test_resolution_engine_uses_five_slow_cycle_cadence_and_alternates_lanes(monkeypatch):
+    from cognition import resolution_engine as module
+
+    monkeypatch.setattr(module, "RESOLVE_EVERY_N", 5)
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._o = SimpleNamespace()
+    calls = []
+    engine._attempt_resolution = lambda cycle: calls.append((cycle, "thought_stream")) or False
+    engine._attempt_workspace_uncertainty = lambda cycle: calls.append((cycle, "workspace")) or True
+
+    engine.tick(4)
+    assert calls == []
+    engine.tick(5)
+    assert calls == [(5, "thought_stream"), (5, "workspace")]
+    engine.tick(10)
+    assert calls[-1] == (10, "workspace")
