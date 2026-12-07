@@ -123,7 +123,13 @@ BASELINE_WEIGHTS: Dict[str, Dict[str, float]] = {
 # Floor for baseline values — even the most anxious persona has some floor
 BASELINE_FLOOR = 0.05
 BASELINE_CEIL  = 0.85
-EMOTIONAL_STATE_SCHEMA_VERSION = 2
+EMOTIONAL_STATE_SCHEMA_VERSION = 4
+
+
+def _safe_provenance_token(value: Any, limit: int = 128) -> Optional[str]:
+    """Keep persisted provenance identifiers compact and non-prose."""
+    token = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(value or "").strip())[:limit]
+    return token or None
 
 
 @dataclass
@@ -133,6 +139,13 @@ class Emotion:
     baseline:           float   # resting level (personality-derived)
     halflife_hours:     float
     last_updated_ts:    float   # unix timestamp of last update
+    last_change_ts:      Optional[float] = None
+    last_change_event_type: Optional[str] = None
+    last_change_source:  Optional[str] = None
+    last_change_turn_id: Optional[str] = None
+    last_change_cycle_id: Optional[str] = None
+    last_change_event_id: Optional[str] = None
+    last_change_status:  str = "baseline_only"
 
     def decay(self, now_ts: float) -> None:
         """Decay value toward baseline based on elapsed real time."""
@@ -488,6 +501,35 @@ class EmotionalStateManager:
             count = max(0, min(20, int(limit)))
             return [dict(event) for event in self._recent_affect_events[-count:]] if count else []
 
+    def get_channel_provenance(self) -> Dict[str, Dict[str, Any]]:
+        """Return last-change receipts separately from each channel's decay clock.
+
+        A receipt identifies the software update applied to a channel. It is not
+        proof of the external trigger or a complete explanation of its value.
+        """
+        with self._lock:
+            now = time.time()
+            return {
+                name: {
+                    "value": round(emotion.value, 6),
+                    "baseline": round(emotion.baseline, 6),
+                    "deviation": round(emotion.value - emotion.baseline, 6),
+                    "last_value_or_decay_update_ts": emotion.last_updated_ts,
+                    "last_change_ts": emotion.last_change_ts,
+                    "last_change_age_seconds": (
+                        max(0.0, round(now - emotion.last_change_ts, 1))
+                        if emotion.last_change_ts is not None else None
+                    ),
+                    "last_change_event_type": emotion.last_change_event_type,
+                    "last_change_source": emotion.last_change_source,
+                    "last_change_turn_id": emotion.last_change_turn_id,
+                    "last_change_cycle_id": emotion.last_change_cycle_id,
+                    "last_change_event_id": emotion.last_change_event_id,
+                    "last_change_status": emotion.last_change_status,
+                }
+                for name, emotion in self.emotions.items()
+            }
+
     def record_affect_interpretation(
         self, concept_id: str, *, text: str, language: str,
         evidence_quote: str, episode_ids: list[str], source_turn_id: str,
@@ -561,6 +603,18 @@ class EmotionalStateManager:
                     "baseline": round(float(emo.baseline), 4),
                     "deviation": round(float(values.get(name, emo.value) - emo.baseline), 4),
                     "status": "base_channel",
+                    "update_receipt": {
+                        "status": emo.last_change_status,
+                        "age_seconds": (
+                            max(0.0, round(time.time() - emo.last_change_ts, 1))
+                            if emo.last_change_ts is not None else None
+                        ),
+                        "event_type": emo.last_change_event_type,
+                        "source": emo.last_change_source,
+                        "turn_id": emo.last_change_turn_id,
+                        "cycle_id": emo.last_change_cycle_id,
+                        "event_id": emo.last_change_event_id,
+                    },
                 }
                 for name, emo in self.emotions.items()
             }
@@ -981,6 +1035,7 @@ class EmotionalStateManager:
             "state_description": self.get_state_description(),
             "affective_profile": vals,
             "latest_affect_event": latest_event,
+            "affect_channel_provenance": self.get_channel_provenance(),
         }
 
     def get_snapshot(self) -> EmotionalSnapshot:
@@ -1166,9 +1221,27 @@ class EmotionalStateManager:
                 r"[^a-zA-Z0-9_.:-]", "_", str(source_event_id or "").strip()
             )[:128] or None,
         }
+        # `last_updated_ts` is the decay clock and may move without a new
+        # appraisal. Preserve the latest channel-changing receipt separately.
+        if receipt["event_type"] != "time_decay":
+            for name in set(safe_changes) | set(safe_baseline_changes):
+                changed_value = abs(safe_changes.get(name, 0.0)) >= 0.00005
+                changed_baseline = abs(safe_baseline_changes.get(name, 0.0)) >= 0.00005
+                if changed_value or changed_baseline:
+                    self._set_channel_change_receipt(self.emotions[name], receipt)
         self._recent_affect_events.append(receipt)
         self._recent_affect_events = self._recent_affect_events[-20:]
         return receipt
+
+    @staticmethod
+    def _set_channel_change_receipt(emotion: Emotion, receipt: Dict[str, Any]) -> None:
+        emotion.last_change_ts = float(receipt.get("timestamp") or 0.0) or None
+        emotion.last_change_event_type = _safe_provenance_token(receipt.get("event_type"), 80)
+        emotion.last_change_source = _safe_provenance_token(receipt.get("source"), 80)
+        emotion.last_change_turn_id = _safe_provenance_token(receipt.get("turn_id"), 96)
+        emotion.last_change_cycle_id = _safe_provenance_token(receipt.get("cycle_id"), 96)
+        emotion.last_change_event_id = _safe_provenance_token(receipt.get("source_event_id"), 96)
+        emotion.last_change_status = "recorded"
 
     def _update_volatility(self):
         """Update volatility metric based on recent emotional changes."""
@@ -1207,6 +1280,13 @@ class EmotionalStateManager:
                         "baseline":        emo.baseline,
                         "halflife_hours":  emo.halflife_hours,
                         "last_updated_ts": emo.last_updated_ts,
+                        "last_change_ts": emo.last_change_ts,
+                        "last_change_event_type": emo.last_change_event_type,
+                        "last_change_source": emo.last_change_source,
+                        "last_change_turn_id": emo.last_change_turn_id,
+                        "last_change_cycle_id": emo.last_change_cycle_id,
+                        "last_change_event_id": emo.last_change_event_id,
+                        "last_change_status": emo.last_change_status,
                     }
                     for name, emo in self.emotions.items()
                 },
@@ -1228,13 +1308,18 @@ class EmotionalStateManager:
                 return
             data = json.loads(self._path.read_text())
             schema_version = int(data.get("schema_version", 1))
-            needs_migration = schema_version < EMOTIONAL_STATE_SCHEMA_VERSION
+            needs_baseline_migration = schema_version < 2
+            # Schema 3 existed briefly with two incompatible receipt layouts
+            # (`last_cause_*` and `last_change_*`). Schema 4 is the first
+            # canonical provenance format; migrate either layout explicitly.
+            needs_provenance_migration = schema_version < 4
+            missing_change_names: set[str] = set()
             for name, saved in data.get("emotions", {}).items():
                 if name in self.emotions:
                     emo = self.emotions[name]
                     saved_value = float(saved.get("value", emo.baseline))
                     saved_baseline = float(saved.get("baseline", emo.baseline))
-                    if needs_migration:
+                    if needs_baseline_migration:
                         # Recenter old personality-derived baselines while
                         # preserving the current transient affect deviation.
                         emo.value = max(0.0, min(1.0, emo.baseline + saved_value - saved_baseline))
@@ -1242,6 +1327,65 @@ class EmotionalStateManager:
                         emo.value = saved_value
                         emo.baseline = saved_baseline
                     emo.last_updated_ts = float(saved.get("last_updated_ts", time.time()))
+                    legacy_receipt = {}
+                    if schema_version == 3 and any(
+                        key.startswith("last_cause_") for key in saved
+                    ):
+                        legacy_receipt = {
+                            "last_change_ts": saved.get(
+                                "last_cause_ts", saved.get("last_cause_timestamp")
+                            ),
+                            "last_change_event_type": saved.get(
+                                "last_cause_event_type", saved.get("last_cause_type")
+                            ),
+                            "last_change_source": saved.get("last_cause_source"),
+                            "last_change_turn_id": saved.get("last_cause_turn_id"),
+                            "last_change_cycle_id": saved.get("last_cause_cycle_id"),
+                            "last_change_event_id": saved.get(
+                                "last_cause_event_id", saved.get("last_cause_source_event_id")
+                            ),
+                            "last_change_status": saved.get("last_cause_status"),
+                        }
+                    receipt_source = legacy_receipt or saved
+                    if "last_change_status" in receipt_source:
+                        status = str(receipt_source.get("last_change_status") or "")
+                        emo.last_change_status = (
+                            status if status in {
+                                "recorded", "legacy_backfilled", "baseline_only",
+                                "legacy_unattributed",
+                            }
+                            else "baseline_only"
+                        )
+                        try:
+                            emo.last_change_ts = (
+                                float(receipt_source["last_change_ts"])
+                                if receipt_source.get("last_change_ts") is not None else None
+                            )
+                        except (TypeError, ValueError, OverflowError):
+                            emo.last_change_ts = None
+                        for field_name in (
+                            "last_change_event_type", "last_change_source",
+                            "last_change_turn_id", "last_change_cycle_id",
+                            "last_change_event_id",
+                        ):
+                            raw = receipt_source.get(field_name)
+                            setattr(emo, field_name, _safe_provenance_token(raw, 96))
+                        if (
+                            emo.last_change_status == "baseline_only"
+                            and abs(emo.value - emo.baseline) >= 0.00005
+                        ):
+                            # A baseline-only marker cannot explain a persisted
+                            # deviation. Preserve the value and state honestly.
+                            emo.last_change_status = "legacy_unattributed"
+                            missing_change_names.add(name)
+                        elif (
+                            emo.last_change_status == "recorded"
+                            and emo.last_change_ts is None
+                        ):
+                            emo.last_change_status = "legacy_unattributed"
+                            missing_change_names.add(name)
+                    else:
+                        missing_change_names.add(name)
             self._history = data.get("history", [])
             stored_affect_concepts = data.get("learned_affect_concepts", {})
             self._affect_concept_learner = AffectConceptLearner(stored_affect_concepts)
@@ -1249,13 +1393,43 @@ class EmotionalStateManager:
                 self._affect_concept_learner.snapshot() != stored_affect_concepts
             )
             self._recent_affect_events = data.get("recent_affect_events", [])[-20:]
+            if needs_provenance_migration:
+                # Backfill only from retained causal receipts. Never infer an
+                # origin from `last_updated_ts`, since decay also advances it.
+                for event in self._recent_affect_events:
+                    if not isinstance(event, dict) or event.get("event_type") == "time_decay":
+                        continue
+                    changed = set((event.get("changes") or {})) | set(
+                        (event.get("baseline_changes") or {})
+                    )
+                    for name in changed & missing_change_names:
+                        emotion = self.emotions.get(name)
+                        if emotion is None:
+                            continue
+                        try:
+                            value_delta = float((event.get("changes") or {}).get(name, 0.0))
+                            baseline_delta = float((event.get("baseline_changes") or {}).get(name, 0.0))
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if abs(value_delta) >= 0.00005 or abs(baseline_delta) >= 0.00005:
+                            self._set_channel_change_receipt(emotion, event)
+                            emotion.last_change_status = "legacy_backfilled"
+                for name in missing_change_names:
+                    emotion = self.emotions[name]
+                    if emotion.last_change_status != "legacy_backfilled":
+                        emotion.last_change_status = (
+                            "legacy_unattributed"
+                            if abs(emotion.value - emotion.baseline) >= 0.00005
+                            else "baseline_only"
+                        )
             self._volatility = float(data.get("volatility", 0.0))
             self._mood_valence      = float(data.get("mood_valence", self._mood_valence))
             self._mood_arousal      = float(data.get("mood_arousal", self._mood_arousal))
             self._mood_last_updated = float(data.get("mood_last_updated", time.time()))
-            if needs_migration or affect_concepts_migrated:
+            if (needs_baseline_migration or needs_provenance_migration
+                    or affect_concepts_migrated):
                 self._save()
-            if needs_migration:
+            if needs_baseline_migration or needs_provenance_migration:
                 logger.info(
                     "Emotional state migrated from schema %s to %s with deviations preserved",
                     schema_version, EMOTIONAL_STATE_SCHEMA_VERSION,

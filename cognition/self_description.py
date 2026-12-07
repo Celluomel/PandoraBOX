@@ -2829,6 +2829,7 @@ def affect_self_report_value_receipt(
     profile_by_name = {str(name).casefold(): value for name, value in values.items()}
     channel_values: dict[str, float] = {}
     baseline_values: dict[str, dict[str, float]] = {}
+    channel_update_receipts: dict[str, dict[str, Any]] = {}
     for raw_name in set(profile_by_name) | {str(name).casefold() for name in snapshot_channels}:
         name = str(raw_name).casefold()
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
@@ -2837,13 +2838,38 @@ def affect_self_report_value_receipt(
             item for key, item in snapshot_channels.items()
             if str(key).casefold() == name and isinstance(item, dict)
         ), {})
+        raw_value = channel.get("value")
+        if raw_value is None:
+            raw_value = profile_by_name.get(name)
         try:
-            value = float(channel.get("value", profile_by_name[name]))
+            value = float(raw_value)
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
         if not math.isfinite(value):
             continue
         channel_values[name] = round(max(0.0, min(1.0, value)), 3)
+        raw_update = channel.get("update_receipt")
+        if isinstance(raw_update, dict):
+            update_status = str(raw_update.get("status") or "")
+            if update_status not in {
+                "recorded", "legacy_backfilled", "legacy_unattributed", "baseline_only",
+            }:
+                update_status = "unavailable"
+            update_receipt: dict[str, Any] = {"status": update_status}
+            try:
+                update_age = float(raw_update.get("age_seconds"))
+            except (TypeError, ValueError, OverflowError):
+                update_age = float("nan")
+            if math.isfinite(update_age):
+                update_receipt["age_seconds"] = round(max(0.0, update_age), 1)
+            for key, limit in (
+                ("event_type", 80), ("source", 80), ("turn_id", 96),
+                ("cycle_id", 96), ("event_id", 96),
+            ):
+                raw = raw_update.get(key)
+                if isinstance(raw, str) and raw:
+                    update_receipt[key] = raw[:limit]
+            channel_update_receipts[name] = update_receipt
         try:
             baseline = float(channel["baseline"])
             deviation = float(channel["deviation"])
@@ -2903,6 +2929,7 @@ def affect_self_report_value_receipt(
     return {
         "channel_values": dict(sorted(channel_values.items())[:64]),
         "channel_baselines": dict(sorted(baseline_values.items())[:64]),
+        "channel_update_receipts": dict(sorted(channel_update_receipts.items())[:64]),
         "instant_affect": _bounded_pair(""),
         "slow_mood": _bounded_pair("mood"),
         "recorded_events": safe_events,
@@ -2943,6 +2970,11 @@ def affect_self_report_review_evidence(
             "changes": "applied channel deltas only",
             "turn_link": "software association, not user causation",
             "cause_context": "a trigger only when explicitly recorded; otherwise unknown",
+            "channel_update_receipts": (
+                "latest retained software update per channel, not an external trigger or full explanation; "
+                "legacy_backfilled means recovered from the bounded old receipt window; "
+                "legacy_unattributed means no origin receipt survived; baseline_only means no channel-changing receipt"
+            ),
         },
         "causal_attribution": {
             "status": "not_established",
@@ -3068,6 +3100,12 @@ def affect_self_report_prompt_context(
     semantics["causal_status"] = (
         "no cause is established unless causal_attribution contains a recorded edge"
     )
+    semantics["channel_update_receipt_policy"] = (
+        "report the recorded channel-changing operation and its producer as update provenance only. "
+        "Do not call it the real-world cause or claim it explains the whole current value. "
+        "For legacy_backfilled, say this is only the latest receipt recoverable from a bounded journal. "
+        "For legacy_unattributed, state that the original update is no longer recorded; do not infer its age."
+    )
     semantics["interpretation_policy"] = (
         "describe concurrent modeled signals only; do not turn the profile into a "
         "before/after story, event narrative, motive, or interpersonal relationship"
@@ -3128,6 +3166,12 @@ def affect_self_report_prompt_context(
         + "\nCAUSE REPORT RULE: if causal_attribution.status is not_established or causal_edges is empty, "
         "answer that no cause is established by the records; do not infer a cause from an operation label, "
         "producer, drive tag, channel delta, or temporal proximity.\n"
+        "CHANNEL UPDATE PROVENANCE: `channel_update_receipts` identifies the latest retained software update "
+        "for each channel, not the external event that triggered it and not a complete explanation for the "
+        "channel's current value. `legacy_backfilled` is recovered only from the bounded old receipt window; "
+        "`legacy_unattributed` means no origin receipt survived, so its original age/source is unknown. "
+        "When asked why a channel remains elevated, report this limitation and the recorded update metadata, "
+        "without presenting the update producer as a real-world cause.\n"
         "INTERPRETATION RULE: describe how current signals coexist; do not invent a preceding event, "
         "a change sequence, a reason for the state, or a connection with another person. A software "
         "operation is evidence of a model update, not a lived or external episode.\n"
@@ -3221,6 +3265,7 @@ def affect_self_report_context(
 ) -> str:
     """Format the live affect snapshot with source and similarly named-drive limits."""
     values = profile if isinstance(profile, dict) else {}
+    profile_by_name = {str(name).casefold(): value for name, value in values.items()}
     snapshot = self_model_snapshot if isinstance(self_model_snapshot, dict) else {}
     snapshot_channels = snapshot.get("channels")
     snapshot_channels = snapshot_channels if isinstance(snapshot_channels, dict) else {}
@@ -3244,8 +3289,11 @@ def affect_self_report_context(
             continue
         channel = snapshot_channels.get(name)
         channel = channel if isinstance(channel, dict) else {}
+        raw_value = channel.get("value")
+        if raw_value is None:
+            raw_value = profile_by_name.get(name)
         try:
-            value = float(channel.get("value", values[name]))
+            value = float(raw_value)
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
         if value != value or value in (float("inf"), float("-inf")):
@@ -3263,6 +3311,36 @@ def affect_self_report_context(
             )
     channel_text = ", ".join(rows) if rows else "unavailable"
     channel_baseline_text = "; ".join(baseline_rows) if baseline_rows else "unavailable"
+    update_rows = []
+    for raw_name, channel in sorted(snapshot_channels.items(), key=lambda item: str(item[0]).casefold()):
+        if not isinstance(channel, dict):
+            continue
+        name = str(raw_name).casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+            continue
+        update = channel.get("update_receipt")
+        if not isinstance(update, dict):
+            continue
+        status = str(update.get("status") or "unavailable")
+        if status not in {
+            "recorded", "legacy_backfilled", "legacy_unattributed", "baseline_only",
+        }:
+            status = "unavailable"
+        row = f"{name}: {status}"
+        if status in {"recorded", "legacy_backfilled"}:
+            event_type = str(update.get("event_type") or "")[:80]
+            source = str(update.get("source") or "")[:80]
+            details = ", ".join(value for value in (event_type, source) if value)
+            try:
+                age = float(update.get("age_seconds"))
+            except (TypeError, ValueError, OverflowError):
+                age = float("nan")
+            if math.isfinite(age):
+                details = f"{details + ', ' if details else ''}{max(0.0, age):.0f}s ago"
+            if details:
+                row += f" ({details})"
+        update_rows.append(row)
+    channel_update_text = "; ".join(update_rows) if update_rows else "unavailable"
     instant_text = (
         f"valence={float(snapshot['valence']):+.3f}, arousal={float(snapshot['arousal']):.3f}"
         if all(
@@ -3544,6 +3622,7 @@ def affect_self_report_context(
         f"{causal_status_text}"
         f"Affect channels: {channel_text}\n"
         f"Channel baselines and deviations: {channel_baseline_text}\n"
+        f"Latest per-channel update receipts (producer/operation are update provenance, not external cause): {channel_update_text}\n"
         f"{describe_affect_configuration(snapshot) if snapshot_channels else ''}\n"
         "LEARNED RECURRING APPRAISAL PATTERNS (distinct from live affect):\n"
         f"{learned_text}\n"

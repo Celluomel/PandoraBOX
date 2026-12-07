@@ -1643,6 +1643,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "modeled state",
             {"event_type": "tension_released", "source": "internal_loop"},
             [], integration_mode=True,
+            self_model_snapshot={
+                "channels": {
+                    "satisfaction": {
+                        "value": 0.74, "baseline": 0.46, "deviation": 0.28,
+                        "update_receipt": {
+                            "status": "legacy_backfilled", "age_seconds": 3600,
+                            "event_type": "drive_satisfied", "source": "pressure_system",
+                            "cycle_id": "cycle-12",
+                        },
+                    },
+                },
+            },
         )
         self.assertIn("not merely its top one or two channels", context)
         self.assertIn("baseline deviations", context)
@@ -1653,6 +1665,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertNotIn("State description: modeled state", context)
         self.assertIn("baseline deviation is the current value relative to that channel's baseline", context)
         self.assertIn("it is not a temporal change", context)
+        self.assertIn("satisfaction: legacy_backfilled", context)
+        self.assertIn("drive_satisfied, pressure_system, 3600s ago", context)
+        self.assertIn("not external cause", context)
 
     def test_social_affect_self_report_grounds_narrative_in_modeled_dimensions(self):
         context = affect_self_report_context(
@@ -1668,12 +1683,24 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("positive valence or arousal alone does not establish a particular feeling", context)
 
     def test_affect_self_report_receipt_matches_prompt_channel_values(self):
-        from cognition.self_description import affect_self_report_value_receipt
+        from cognition.self_description import (
+            affect_self_report_prompt_context,
+            affect_self_report_value_receipt,
+        )
 
         profile = {"curiosity": 0.8, "relief": 0.6, "surprise": 0.5}
         snapshot = {
             "channels": {
                 "curiosity": {"value": 0.81, "baseline": 0.30, "deviation": 0.51},
+                "satisfaction": {
+                    "value": 0.74, "baseline": 0.46, "deviation": 0.28,
+                    "update_receipt": {
+                        "status": "recorded", "age_seconds": 32.5,
+                        "event_type": "drive_satisfied", "source": "pressure_system",
+                        "turn_id": "turn-20", "cycle_id": "cycle-21",
+                        "event_id": "affect-event-21",
+                    },
+                },
                 "relief": {"value": 0.58, "baseline": 0.20, "deviation": 0.38},
                 "surprise": {"value": 0.49, "baseline": 0.20, "deviation": 0.29},
             },
@@ -1698,8 +1725,23 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
 
         self.assertIn("curiosity=0.810", context)
+        self.assertIn("satisfaction: recorded", context)
+        self.assertIn("drive_satisfied, pressure_system, 32s ago", context)
+        self.assertEqual(receipt["channel_update_receipts"]["satisfaction"], {
+            "status": "recorded", "age_seconds": 32.5,
+            "event_type": "drive_satisfied", "source": "pressure_system",
+            "turn_id": "turn-20", "cycle_id": "cycle-21",
+            "event_id": "affect-event-21",
+        })
+        typed_context = affect_self_report_prompt_context(
+            profile, snapshot,
+            current_turn_id="turn-current",
+        )
+        self.assertIn('"channel_update_receipts":{"satisfaction":{', typed_context)
+        self.assertIn('"event_type":"drive_satisfied"', typed_context)
         self.assertEqual(receipt["channel_values"], {
-            "curiosity": 0.81, "relief": 0.58, "surprise": 0.49,
+            "curiosity": 0.81, "relief": 0.58,
+            "satisfaction": 0.74, "surprise": 0.49,
         })
         self.assertEqual(receipt["instant_affect"], {"valence": 0.18, "arousal": 0.64})
         self.assertEqual(receipt["slow_mood"], {"valence": 0.11, "arousal": 0.39})

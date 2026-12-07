@@ -1465,6 +1465,38 @@ def audit_safe_turn_summary(
                         if pair:
                             safe_values[name] = pair
             receipt[receipt_key] = dict(sorted(safe_values.items()))
+        raw_updates = value.get("channel_update_receipts")
+        safe_updates: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_updates, Mapping):
+            allowed_update_statuses = {
+                "recorded", "legacy_backfilled", "legacy_unattributed",
+                "baseline_only", "unavailable",
+            }
+            for raw_name, raw_update in list(raw_updates.items())[:64]:
+                name = str(raw_name).casefold()
+                if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+                    continue
+                if not isinstance(raw_update, Mapping):
+                    continue
+                status = str(raw_update.get("status") or "unavailable")
+                update: dict[str, Any] = {
+                    "status": status if status in allowed_update_statuses else "unavailable",
+                }
+                try:
+                    age = float(raw_update.get("age_seconds"))
+                except (TypeError, ValueError, OverflowError):
+                    age = float("nan")
+                if math.isfinite(age):
+                    update["age_seconds"] = round(max(0.0, min(1e12, age)), 1)
+                for field_name in (
+                    "event_type", "source", "turn_id", "cycle_id", "event_id",
+                ):
+                    token = str(raw_update.get(field_name) or "")
+                    if re.fullmatch(r"[a-zA-Z0-9_.:-]{1,96}", token):
+                        update[field_name] = token
+                safe_updates[name] = update
+        if isinstance(raw_updates, Mapping):
+            receipt["channel_update_receipts"] = dict(sorted(safe_updates.items()))
         evidence_scopes = {
             "temporal_evidence": {"single_current_snapshot"},
             "causal_evidence": {"no_event_journal_or_causal_edges_in_projection"},

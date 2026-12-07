@@ -104,6 +104,145 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertIn("contradiction detected", state.get_state_description())
             self.assertEqual(state.get_recent_affect_events(1)[0]["source"], "audit_test")
 
+    def test_channel_update_receipt_is_distinct_from_decay_clock_and_survives_reload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            with patch.object(_emotional_state_module.time, "time", return_value=1_000_000.0):
+                state.update_from_cognitive_event(
+                    "identity_threatened", intensity=0.7, source="self_model",
+                    turn_id="cause-turn", cycle_id="cause-cycle",
+                    source_event_id="cause-event",
+                )
+            caused = state.get_channel_provenance()["anxiety"]
+            self.assertEqual(caused["last_change_ts"], 1_000_000.0)
+            self.assertEqual(caused["last_change_event_type"], "identity_threatened")
+            self.assertEqual(caused["last_change_source"], "self_model")
+            self.assertEqual(caused["last_change_turn_id"], "cause-turn")
+            self.assertEqual(caused["last_change_cycle_id"], "cause-cycle")
+            self.assertEqual(caused["last_change_event_id"], "cause-event")
+            self.assertEqual(caused["last_change_status"], "recorded")
+            snapshot_receipt = state.get_self_model_snapshot()["channels"]["anxiety"]["update_receipt"]
+            self.assertEqual(snapshot_receipt["event_id"], "cause-event")
+            self.assertEqual(snapshot_receipt["event_type"], "identity_threatened")
+
+            with patch.object(_emotional_state_module.time, "time", return_value=1_003_600.0):
+                state.apply_time_decay()
+            decayed = state.get_channel_provenance()["anxiety"]
+            self.assertGreater(decayed["last_value_or_decay_update_ts"], decayed["last_change_ts"])
+            self.assertEqual(decayed["last_change_ts"], 1_000_000.0)
+
+            restored = self.make_state(folder)
+            restored_cause = restored.get_channel_provenance()["anxiety"]
+            self.assertEqual(restored_cause["last_change_ts"], 1_000_000.0)
+            self.assertEqual(restored_cause["last_change_event_id"], "cause-event")
+
+    def test_schema_two_backfills_only_from_retained_causal_events(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "emotion.json"
+            path.write_text(json.dumps({
+                "schema_version": 2,
+                "emotions": {
+                    "satisfaction": {
+                        "value": 0.75, "baseline": 0.30,
+                        "last_updated_ts": 500.0,
+                    },
+                },
+                "recent_affect_events": [
+                    {
+                        "timestamp": 400.0, "event_type": "drive_satisfied",
+                        "source": "pressure_system", "turn_id": "", "cycle_id": "cycle-4",
+                        "source_event_id": "drive-event-4",
+                        "changes": {"satisfaction": 0.04}, "baseline_changes": {},
+                    },
+                    {
+                        "timestamp": 500.0, "event_type": "time_decay",
+                        "source": "elapsed_time", "changes": {"satisfaction": -0.01},
+                    },
+                ],
+            }))
+
+            state = EmotionalStateManager(str(path))
+            provenance = state.get_channel_provenance()["satisfaction"]
+            self.assertAlmostEqual(provenance["value"], 0.75)
+            self.assertEqual(provenance["last_change_ts"], 400.0)
+            self.assertEqual(provenance["last_change_event_type"], "drive_satisfied")
+            self.assertEqual(provenance["last_change_source"], "pressure_system")
+            self.assertEqual(provenance["last_change_cycle_id"], "cycle-4")
+            self.assertEqual(provenance["last_change_event_id"], "drive-event-4")
+            self.assertEqual(provenance["last_change_status"], "legacy_backfilled")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["schema_version"], 4)
+
+    def test_schema_three_cause_receipt_migrates_without_relabeling_it_as_cause(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "emotion.json"
+            path.write_text(json.dumps({
+                "schema_version": 3,
+                "emotions": {
+                    "satisfaction": {
+                        "value": 0.74, "baseline": 0.46,
+                        "last_updated_ts": 900.0,
+                        "last_cause_ts": 800.0,
+                        "last_cause_event_type": "drive_satisfied",
+                        "last_cause_source": "pressure_system",
+                        "last_cause_turn_id": "",
+                        "last_cause_cycle_id": "sleep_690",
+                        "last_cause_event_id": "event:abc123",
+                        "last_cause_status": "recorded",
+                    },
+                },
+                "recent_affect_events": [],
+            }))
+
+            state = EmotionalStateManager(str(path))
+            receipt = state.get_channel_provenance()["satisfaction"]
+            self.assertAlmostEqual(receipt["value"], 0.74)
+            self.assertAlmostEqual(receipt["baseline"], 0.46)
+            self.assertEqual(receipt["last_change_ts"], 800.0)
+            self.assertEqual(receipt["last_change_event_type"], "drive_satisfied")
+            self.assertEqual(receipt["last_change_source"], "pressure_system")
+            self.assertEqual(receipt["last_change_cycle_id"], "sleep_690")
+            self.assertEqual(receipt["last_change_event_id"], "event:abc123")
+            self.assertEqual(receipt["last_change_status"], "recorded")
+            migrated = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(migrated["schema_version"], 4)
+            self.assertNotIn("last_cause_ts", migrated["emotions"]["satisfaction"])
+
+    def test_schema_three_baseline_only_marker_does_not_hide_unattributed_deviation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "emotion.json"
+            path.write_text(json.dumps({
+                "schema_version": 3,
+                "emotions": {
+                    "warmth": {
+                        "value": 0.62, "baseline": 0.49,
+                        "last_updated_ts": 900.0,
+                        "last_change_ts": None,
+                        "last_change_event_type": None,
+                        "last_change_source": None,
+                        "last_change_turn_id": None,
+                        "last_change_cycle_id": None,
+                        "last_change_event_id": None,
+                        "last_change_status": "baseline_only",
+                    },
+                },
+                "recent_affect_events": [],
+            }))
+
+            state = EmotionalStateManager(str(path))
+            receipt = state.get_channel_provenance()["warmth"]
+            self.assertAlmostEqual(receipt["value"], 0.62)
+            self.assertAlmostEqual(receipt["baseline"], 0.49)
+            self.assertIsNone(receipt["last_change_ts"])
+            self.assertEqual(receipt["last_change_status"], "legacy_unattributed")
+            self.assertIsNone(receipt["last_change_source"])
+            migrated = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(migrated["schema_version"], 4)
+            self.assertEqual(
+                migrated["emotions"]["warmth"]["last_change_status"],
+                "legacy_unattributed",
+            )
+
     def test_passive_decay_is_not_reported_as_the_latest_affect_event(self):
         with tempfile.TemporaryDirectory() as folder:
             state = self.make_state(folder)
@@ -215,8 +354,12 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertAlmostEqual(state.emotions["curiosity"].baseline, 0.30)
             self.assertAlmostEqual(state.emotions["curiosity"].value, 0.44)
             migrated = json.loads(path.read_text())
-            self.assertEqual(migrated["schema_version"], 2)
+            self.assertEqual(migrated["schema_version"], 4)
             self.assertAlmostEqual(migrated["emotions"]["curiosity"]["baseline"], 0.30)
+            self.assertEqual(
+                migrated["emotions"]["warmth"]["last_change_status"],
+                "legacy_unattributed",
+            )
 
     def test_affect_event_survives_reload_and_snapshot_exposes_new_channels(self):
         with tempfile.TemporaryDirectory() as folder:

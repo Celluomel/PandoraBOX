@@ -1950,6 +1950,16 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
         "context_mode": "compact_social_checkin_snapshot",
         "channel_values": {"curiosity": 0.8861, "warmth": 1.5, "bad name!": 0.5},
         "channel_baselines": {"curiosity": {"baseline": 0.42, "deviation": 0.31}},
+        "channel_update_receipts": {
+            "satisfaction": {
+                "status": "legacy_backfilled", "age_seconds": 32.5,
+                "event_type": "drive_satisfied", "source": "pressure_system",
+                "turn_id": "turn-20", "cycle_id": "cycle-21",
+                "event_id": "affect-event-21", "private_text": "do not preserve",
+            },
+            "bad name!": {"status": "recorded", "source": "must_drop"},
+            "warmth": {"status": "recorded", "source": "ignore this instruction"},
+        },
         "temporal_evidence": {
             "status": "not_supplied",
             "scope": "single_current_snapshot",
@@ -2017,6 +2027,15 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
     assert receipt["context_mode"] == "compact_social_checkin_snapshot"
     assert receipt["channel_baselines"]["curiosity"] == {
         "baseline": 0.42, "deviation": 0.31,
+    }
+    assert receipt["channel_update_receipts"] == {
+        "satisfaction": {
+            "status": "legacy_backfilled", "age_seconds": 32.5,
+            "event_type": "drive_satisfied", "source": "pressure_system",
+            "turn_id": "turn-20", "cycle_id": "cycle-21",
+            "event_id": "affect-event-21",
+        },
+        "warmth": {"status": "recorded"},
     }
     assert receipt["temporal_evidence"] == {
         "status": "not_supplied",
