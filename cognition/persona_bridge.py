@@ -3142,12 +3142,35 @@ class PersonaBridge:
                     "error_type": type(profile_error).__name__,
                 }
                 safe_receipt["human_profile_learning"] = profile_receipt
+        extraction_consumes = ["turn_input"]
+        turn_trace = None
+        if (
+            getattr(self, "_turn_trace_lock", None) is not None
+            and isinstance(getattr(self, "_last_turn_trace", None), dict)
+        ):
+            turn_trace = self.get_turn_trace(turn_id)
+        recorded_stages = (
+            turn_trace.get("stages", {})
+            if isinstance(turn_trace, dict) else {}
+        )
+        # The asynchronous learner receives its act hint from the upstream
+        # semantic classifier and, for an uncertain adjacent continuation,
+        # from the Nomic relation check. Link both decision receipts to the
+        # extraction so the audit can prove why this turn was or was not
+        # admitted as a durable topic.
+        for upstream_name in (
+            "memory_profile_intent",
+            "adjacent_user_question_relation",
+        ):
+            upstream = recorded_stages.get(upstream_name)
+            if isinstance(upstream, dict) and upstream.get("output_fingerprint"):
+                extraction_consumes.append(upstream_name)
         self._record_turn_stage(
             "semantic_topic_extraction",
             str(safe_receipt.get("status", "unreported")),
             str(safe_receipt.get("error_type", "")),
             output=safe_receipt,
-            consumes=("turn_input",),
+            consumes=tuple(extraction_consumes),
             turn_id=turn_id,
         )
         topic_profile_receipt: dict[str, Any] | None = None

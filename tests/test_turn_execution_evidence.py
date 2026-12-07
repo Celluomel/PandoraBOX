@@ -2707,6 +2707,55 @@ def test_adjacent_user_question_relation_receipt_is_numeric_and_redacted():
     assert "What did I ask" not in repr(receipt)
 
 
+def test_semantic_extraction_receipt_consumes_upstream_act_and_adjacent_relation():
+    import hashlib
+
+    bridge = _bridge()
+    turn_id = "turn-evidence-ambiguous-follow-up"
+    bridge._last_turn_trace["turn_id"] = turn_id
+    message = "Meaning: what is on your mind?"
+    bridge._record_turn_stage(
+        "turn_input", "received", output=message, turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "memory_profile_intent", "classified",
+        output={"semantic_turn_kind": {"status": "uncertain"}},
+        turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "adjacent_user_question_relation", "selected",
+        output={
+            "type": "adjacent_user_question_relation_receipt",
+            "status": "selected", "similarity": 0.9457,
+        },
+        turn_id=turn_id,
+    )
+    receipt = {
+        "turn_id": turn_id,
+        "source_message_sha256": hashlib.sha256(message.encode("utf-8")).hexdigest(),
+        "status": "completed",
+        "turn_kind": "other",
+        "learning_status": "skipped_non_topic_turn",
+    }
+
+    bridge._record_semantic_topic_extraction(
+        receipt, turn_id, source_message=message,
+    )
+
+    stages = bridge.get_turn_trace(turn_id)["stages"]
+    extraction = stages["semantic_topic_extraction"]
+    consumed = {item["stage"]: item["fingerprint"] for item in extraction["consumes"]}
+    assert set(consumed) == {
+        "turn_input", "memory_profile_intent", "adjacent_user_question_relation",
+    }
+    assert consumed["memory_profile_intent"] == stages[
+        "memory_profile_intent"
+    ]["output_fingerprint"]
+    assert consumed["adjacent_user_question_relation"] == stages[
+        "adjacent_user_question_relation"
+    ]["output_fingerprint"]
+
+
 def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
     route = audit_safe_turn_summary({
         "type": "dialogue_route_arbitration_receipt",
