@@ -976,9 +976,48 @@ class GlobalWorkspace:
             if isinstance(fields, dict) and fields
         } if isinstance(context_by_source, dict) else {}
         uncertainty_by_source = {}
+        latest_investigations = []
+        def _attempt_time(value: Any) -> float:
+            try:
+                timestamp = float(value or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                return 0.0
+            return timestamp if math.isfinite(timestamp) else 0.0
         for item in open_records:
             key = f"{item.get('source_module') or 'unknown'}:{item.get('source_type') or 'unknown'}"
             uncertainty_by_source[key] = uncertainty_by_source.get(key, 0) + 1
+            attempts = item.get("investigation_attempts") or []
+            if not isinstance(attempts, list) or not attempts:
+                continue
+            valid_attempts = [entry for entry in attempts if isinstance(entry, dict)]
+            if not valid_attempts:
+                continue
+            attempt = max(
+                enumerate(valid_attempts),
+                key=lambda indexed: (
+                    _attempt_time(indexed[1].get("timestamp")), indexed[0],
+                ),
+            )[1]
+            supporting_refs = attempt.get("supporting_evidence_refs") or []
+            latest_investigations.append({
+                "uncertainty_id": str(item.get("uncertainty_id") or "")[:96],
+                "source_type": str(item.get("source_type") or "")[:64],
+                "source_module": str(item.get("source_module") or "")[:96],
+                "question": str(item.get("question") or "")[:180],
+                "attempt_id": str(attempt.get("attempt_id") or "")[:96],
+                "timestamp": attempt.get("timestamp"),
+                "outcome": str(attempt.get("outcome") or "unavailable")[:32],
+                "conclusion": str(attempt.get("conclusion") or "")[:240],
+                "supporting_evidence_refs": [
+                    str(ref)[:96] for ref in supporting_refs[:4]
+                ] if isinstance(supporting_refs, list) else [],
+                "failure_reason": str(attempt.get("failure_reason") or "")[:80],
+                "resolution_status": "candidate_unverified_source_open",
+            })
+        latest_investigations.sort(
+            key=lambda entry: (_attempt_time(entry.get("timestamp")), entry["attempt_id"]),
+            reverse=True,
+        )
         return {
             "captured_at": captured_at,
             "structured_state": {
@@ -1014,6 +1053,7 @@ class GlobalWorkspace:
                 "resolved_count": len(resolved_records),
                 "source_fingerprint": fingerprint_uncertainty_sources(open_records),
                 "open_by_source": uncertainty_by_source,
+                "latest_investigations": latest_investigations[:5],
                 "records": [
                     {
                         "uncertainty_id": str(item.get("uncertainty_id") or "")[:96],

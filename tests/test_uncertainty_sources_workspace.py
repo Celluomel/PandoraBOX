@@ -582,6 +582,84 @@ def test_workspace_prompt_explicitly_reports_zero_open_uncertainty_sources():
     assert receipt["uncertainty_source_fingerprint"] == ""
 
 
+def test_workspace_prompt_reinjects_source_scoped_investigation_for_later_turns(tmp_path):
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    source = workspace.record_uncertainty(
+        source_type="user_exchange:clarification",
+        source_module="semantic_extractor",
+        source_ref="turn-question-9",
+        turn_id="turn-question-9",
+        cycle_id=44,
+        question="Which observation supports the current estimate?",
+        evidence="The answer needs a source-addressed observation.",
+        salience=0.9,
+    )
+    attempt = workspace.record_uncertainty_investigation(
+        source["uncertainty_id"], {
+            "attempt_id": "resolution:turn-9-attempt-1",
+            "outcome": "candidate_resolution",
+            "confidence": 0.82,
+            "evidence_refs": ["memory:observation-12"],
+            "supporting_evidence_refs": ["memory:observation-12"],
+            "conclusion": "The estimate is supported by the observation recorded for this turn.",
+            "slow_cycle": 47,
+        },
+    )
+    assert attempt["recorded"] is True
+
+    state = workspace.get_state()
+    prompt = _global_workspace_uncertainty_fragment(state)
+    prompt_receipt = _workspace_prompt_uncertainty_receipt(
+        SimpleNamespace(workspace=workspace), prompt,
+    )
+    safe_receipt = audit_safe_turn_summary({
+        "type": "global_workspace_prompt_receipt", **prompt_receipt,
+    })
+
+    assert len(prompt) <= 936
+    assert source["uncertainty_id"] in prompt
+    assert "resolution:turn-9-attempt-1" in prompt
+    assert "candidate_resolution" in prompt
+    assert "candidate only, source remains open" in prompt
+    assert "memory:observation-12" in prompt
+    assert state.uncertainty_sources[0]["status"] == "open"
+    assert prompt_receipt["uncertainty_investigations_included"] is True
+    assert prompt_receipt["uncertainty_investigation_source_ids"] == [source["uncertainty_id"]]
+    assert prompt_receipt["uncertainty_investigation_attempt_ids"] == ["resolution:turn-9-attempt-1"]
+    assert len(prompt_receipt["uncertainty_investigation_fingerprint"]) == 64
+    assert safe_receipt["uncertainty_investigation_attempt_ids"] == ["resolution:turn-9-attempt-1"]
+    assert safe_receipt["uncertainty_investigation_fingerprint"] == prompt_receipt["uncertainty_investigation_fingerprint"]
+
+
+def test_global_workspace_snapshot_reports_recent_attempt_without_resolving_source(tmp_path):
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    source = workspace.record_uncertainty(
+        source_type="user_exchange:doubt", source_module="semantic_extractor",
+        source_ref="turn-snapshot-5", turn_id="turn-snapshot-5",
+        question="Which source remains unverified?", salience=0.8,
+    )
+    workspace.record_uncertainty_investigation(source["uncertainty_id"], {
+        "attempt_id": "resolution:snapshot-attempt-5",
+        "outcome": "insufficient",
+        "confidence": 0.2,
+        "evidence_refs": ["memory:candidate-5"],
+        "conclusion": "The candidate does not yet settle the question.",
+        "slow_cycle": 52,
+    })
+
+    snapshot = workspace.audit_snapshot()
+    attempts = snapshot["uncertainty_ledger"]["latest_investigations"]
+    rendered = _render_global_workspace_snapshot(snapshot, french=False)
+
+    assert attempts[0]["uncertainty_id"] == source["uncertainty_id"]
+    assert attempts[0]["attempt_id"] == "resolution:snapshot-attempt-5"
+    assert attempts[0]["resolution_status"] == "candidate_unverified_source_open"
+    assert "resolution:snapshot-attempt-5" in rendered
+    assert "unverified candidates; sources remain open" in rendered
+    assert snapshot["uncertainty_ledger"]["open_count"] == 1
+    assert workspace.get_state().uncertainty_sources[0]["status"] == "open"
+
+
 def test_large_workspace_uncertainty_receipt_hashes_full_snapshot_with_bounded_refs():
     workspace = GlobalWorkspace()
     for index in range(1181):

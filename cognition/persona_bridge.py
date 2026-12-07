@@ -1003,6 +1003,15 @@ def _render_global_workspace_snapshot(snapshot: dict[str, Any], *, french: bool)
             )
         if uncertainty.get("records_truncated"):
             lines.append("La liste d’exemples est tronquée; les compteurs portent sur le registre complet.")
+        if uncertainty.get("latest_investigations"):
+            lines.append("Tentatives d’investigation récentes (candidates non vérifiées; sources toujours ouvertes) :")
+            lines.extend(
+                f"- {item.get('source_module') or 'source inconnue'} [{item.get('uncertainty_id') or 'sans ID'}] "
+                f"question={item.get('question') or 'absente'}; tentative={item.get('attempt_id') or 'sans ID'}; "
+                f"résultat={item.get('outcome') or 'indisponible'}; candidat={item.get('conclusion') or 'aucun'}; "
+                f"preuves citées={', '.join(item.get('supporting_evidence_refs') or []) or 'aucune'}"
+                for item in uncertainty["latest_investigations"] if isinstance(item, dict)
+            )
         lines.append(
             "Le focus est une sélection attentionnelle; il ne résout pas les autres entrées. "
             "Ce snapshot décrit les trois surfaces du Workspace, pas les contextes séparément injectés dans le prompt ni leur usage par d’autres modules."
@@ -1029,6 +1038,15 @@ def _render_global_workspace_snapshot(snapshot: dict[str, Any], *, french: bool)
             )
         if uncertainty.get("records_truncated"):
             lines.append("Examples are truncated; the counts cover the full ledger.")
+        if uncertainty.get("latest_investigations"):
+            lines.append("Recent investigation attempts (unverified candidates; sources remain open):")
+            lines.extend(
+                f"- {item.get('source_module') or 'unknown source'} [{item.get('uncertainty_id') or 'no ID'}] "
+                f"question={item.get('question') or 'missing'}; attempt={item.get('attempt_id') or 'no ID'}; "
+                f"outcome={item.get('outcome') or 'unavailable'}; candidate={item.get('conclusion') or 'none'}; "
+                f"cited evidence={', '.join(item.get('supporting_evidence_refs') or []) or 'none'}"
+                for item in uncertainty["latest_investigations"] if isinstance(item, dict)
+            )
         lines.append(
             "Focus is attentional selection; it does not resolve other entries. "
             "This snapshot describes the three Workspace surfaces, not separate prompt contexts or whether other modules consumed them."
@@ -1866,6 +1884,31 @@ def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> d
     if uncertainty_synthesis_included and records:
         from cognition.global_workspace import fingerprint_uncertainty_sources
         uncertainty_fingerprint = fingerprint_uncertainty_sources(records)
+    investigation_rows = []
+    if uncertainty_synthesis_included:
+        for item in records:
+            source_id = str(item.get("uncertainty_id") or "")
+            attempts = item.get("investigation_attempts") or []
+            if not source_id or not isinstance(attempts, list):
+                continue
+            for attempt in attempts:
+                if not isinstance(attempt, dict):
+                    continue
+                attempt_id = str(attempt.get("attempt_id") or "")
+                outcome = str(attempt.get("outcome") or "unavailable")
+                if (
+                    attempt_id
+                    and f"source={source_id};" in prompt_text
+                    and f"attempt={attempt_id};" in prompt_text
+                ):
+                    investigation_rows.append((source_id, attempt_id, outcome))
+    investigation_rows = sorted(set(investigation_rows))
+    investigation_fingerprint = (
+        hashlib.sha256(json.dumps(
+            investigation_rows, ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+        if investigation_rows else ""
+    )
     bounded_refs = refs[:64] if uncertainty_synthesis_included else []
     bounded_turn_ids = sorted({
         str(item.get("turn_id") or "")[:96] for item in records if item.get("turn_id")
@@ -1876,6 +1919,11 @@ def _workspace_prompt_uncertainty_receipt(organism: Any, prompt_block: str) -> d
         "uncertainty_source_refs": bounded_refs,
         "uncertainty_source_refs_truncated": uncertainty_synthesis_included and len(refs) > 64,
         "uncertainty_source_fingerprint": uncertainty_fingerprint,
+        "uncertainty_investigations_included": bool(investigation_rows),
+        "uncertainty_investigation_source_ids": [row[0] for row in investigation_rows[:8]],
+        "uncertainty_investigation_attempt_ids": [row[1] for row in investigation_rows[:8]],
+        "uncertainty_investigation_outcomes": [row[2] for row in investigation_rows[:8]],
+        "uncertainty_investigation_fingerprint": investigation_fingerprint,
         "uncertainty_source_turn_ids": bounded_turn_ids,
         "uncertainty_source_types": sorted({
             str(item.get("source_type") or "unspecified")[:64] for item in records
@@ -2585,6 +2633,11 @@ class PersonaBridge:
             "uncertainty_source_refs", "uncertainty_source_refs_truncated",
             "uncertainty_source_fingerprint", "uncertainty_source_turn_ids",
             "uncertainty_source_types",
+            "uncertainty_investigations_included",
+            "uncertainty_investigation_source_ids",
+            "uncertainty_investigation_attempt_ids",
+            "uncertainty_investigation_outcomes",
+            "uncertainty_investigation_fingerprint",
             "state_focus_source", "state_focus_updated_at", "state_focus_age_seconds",
             "interval_ms", "operations_ms", "uninstrumented_ms",
         }

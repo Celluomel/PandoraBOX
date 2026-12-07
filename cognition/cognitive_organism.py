@@ -210,49 +210,132 @@ def _global_workspace_uncertainty_fragment(workspace_state: Any) -> str:
     except Exception:
         max_chars = 936
     if len(detailed_fragment) <= max_chars:
-        return detailed_fragment
+        base_fragment = detailed_fragment
+    else:
+        base_fragment = ""
 
-    compact_origins: list[str] = []
-    for (source, module), questions in grouped_sources.items():
-        record_count = sum(max(1, len(refs)) for refs in questions.values())
-        question_values = list(questions)
-        question_prefix = _common_workspace_text_prefix(question_values)
-        if len(question_values) > 1 and len(question_prefix) >= 16:
-            question_values = [question[len(question_prefix):] for question in question_values]
-            question_text = (
-                f"shared prefix {json.dumps(question_prefix, ensure_ascii=False)}; "
-                + " / ".join(json.dumps(question, ensure_ascii=False) for question in question_values)
+    if not base_fragment:
+        compact_origins: list[str] = []
+        for (source, module), questions in grouped_sources.items():
+            record_count = sum(max(1, len(refs)) for refs in questions.values())
+            question_values = list(questions)
+            question_prefix = _common_workspace_text_prefix(question_values)
+            if len(question_values) > 1 and len(question_prefix) >= 16:
+                question_values = [question[len(question_prefix):] for question in question_values]
+                question_text = (
+                    f"shared prefix {json.dumps(question_prefix, ensure_ascii=False)}; "
+                    + " / ".join(json.dumps(question, ensure_ascii=False) for question in question_values)
+                )
+            else:
+                question_text = " / ".join(
+                    json.dumps(question, ensure_ascii=False) for question in question_values
+                )
+            compact_origins.append(
+                f"- {source}/{module}×{record_count}; questions: {question_text}"
             )
-        else:
-            question_text = " / ".join(
-                json.dumps(question, ensure_ascii=False) for question in question_values
-            )
-        compact_origins.append(
-            f"- {source}/{module}×{record_count}; questions: {question_text}"
+        compact_fragment = (
+            f"[Open Workspace uncertainty: {len(open_sources)} independent records, "
+            f"{question_group_count} questions, {len(grouped_sources)} origins; "
+            "all remain open. Exact refs remain in the canonical ledger and turn receipt.]\n"
+            "Origins: " + " | ".join(compact_origins)
         )
-    compact_fragment = (
-        f"[Open Workspace uncertainty: {len(open_sources)} independent records, "
-        f"{question_group_count} questions, {len(grouped_sources)} origins; "
-        "all remain open. Exact refs remain in the canonical ledger and turn receipt.]\n"
-        "Origins: " + " | ".join(compact_origins)
-    )
-    if len(compact_fragment) <= max_chars:
-        return compact_fragment
+        if len(compact_fragment) <= max_chars:
+            base_fragment = compact_fragment
 
-    # When even distinct question text cannot fit, preserve every origin and
-    # record count in the prompt. Questions and exact refs remain recoverable
-    # from the canonical ledger; no record is resolved or discarded.
-    origin_counts = _compact_workspace_origin_counts(grouped_sources)
-    compact_summary = (
-        f"[Open uncertainty {len(open_sources)} records/{question_group_count} questions/"
-        f"{len(grouped_sources)} origins; all open; question text and refs in canonical ledger.]\n"
-        "Origins: " + origin_counts
+    if not base_fragment:
+        # When even distinct question text cannot fit, preserve every origin and
+        # record count in the prompt. Questions and exact refs remain recoverable
+        # from the canonical ledger; no record is resolved or discarded.
+        origin_counts = _compact_workspace_origin_counts(grouped_sources)
+        base_fragment = (
+            f"[Open uncertainty {len(open_sources)} records/{question_group_count} questions/"
+            f"{len(grouped_sources)} origins; all open; question text and refs in canonical ledger.]\n"
+            "Origins: " + origin_counts
+        )
+
+    # Investigation results are durable, source-scoped records. Project the
+    # newest distinct-source receipts into the same bounded context so later
+    # cognition can consume them. They remain explicitly unverified candidates;
+    # the originating uncertainty is never closed by this projection.
+    investigation_fragment = _workspace_uncertainty_investigation_fragment(
+        open_sources, max_chars=max(0, max_chars - len(base_fragment) - 1),
     )
-    # Keep the shared source map within the category cap even when source names
-    # repeat a module or namespace. If unusually many distinct origins remain,
-    # do not silently slice the list: the existing ledger remains authoritative
-    # and the full inventory stays available through its factual read path.
-    return compact_summary
+    if investigation_fragment:
+        return base_fragment + "\n" + investigation_fragment
+
+    # If the detailed source summary consumed the budget, trade question detail
+    # for the source-count map to leave room for a recent investigation receipt.
+    compact_counts = (
+        f"[Open uncertainty {len(open_sources)} records/{question_group_count} questions/"
+        f"{len(grouped_sources)} origins; all open; exact lineage stays in the ledger.]\n"
+        "Origins: " + _compact_workspace_origin_counts(grouped_sources)
+    )
+    investigation_fragment = _workspace_uncertainty_investigation_fragment(
+        open_sources, max_chars=max(0, max_chars - len(compact_counts) - 1),
+    )
+    if investigation_fragment:
+        return compact_counts + "\n" + investigation_fragment
+    return base_fragment
+
+
+def _workspace_uncertainty_investigation_fragment(
+    open_sources: list[dict[str, Any]], *, max_chars: int,
+) -> str:
+    """Render recent per-source investigation receipts without implying resolution."""
+    if max_chars < 110:
+        return ""
+    latest_by_source: dict[str, tuple[float, int, dict[str, Any], dict[str, Any]]] = {}
+    for source in open_sources:
+        source_id = str(source.get("uncertainty_id") or "").strip()
+        if not source_id:
+            continue
+        attempts = source.get("investigation_attempts") or []
+        if not isinstance(attempts, list):
+            continue
+        for attempt_index, attempt in enumerate(attempts):
+            if not isinstance(attempt, dict) or not str(attempt.get("attempt_id") or "").strip():
+                continue
+            try:
+                timestamp = float(attempt.get("timestamp") or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                timestamp = 0.0
+            previous = latest_by_source.get(source_id)
+            if previous is None or (timestamp, attempt_index) > (previous[0], previous[1]):
+                latest_by_source[source_id] = (timestamp, attempt_index, source, attempt)
+    if not latest_by_source:
+        return ""
+
+    ranked = sorted(
+        latest_by_source.values(),
+        key=lambda item: (-item[0], -item[1], str(item[2].get("uncertainty_id") or "")),
+    )
+    header = "[Latest Workspace investigations; candidate only, source remains open]"
+    lines: list[str] = []
+    for _, _, source, attempt in ranked[:2]:
+        source_id = str(source.get("uncertainty_id") or "")[:44]
+        attempt_id = str(attempt.get("attempt_id") or "")[:44]
+        outcome = str(attempt.get("outcome") or "unavailable")[:28]
+        question = " ".join(str(source.get("question") or "").split())[:64]
+        conclusion = " ".join(str(attempt.get("conclusion") or "").split())[:72]
+        refs = attempt.get("supporting_evidence_refs") or []
+        if not isinstance(refs, list):
+            refs = []
+        refs_text = ",".join(str(ref)[:32] for ref in refs[:2] if ref) or "none"
+        failure = str(attempt.get("failure_reason") or "")[:32]
+        parts = [f"- source={source_id}; attempt={attempt_id}; outcome={outcome}"]
+        if question:
+            parts.append(f"question={json.dumps(question, ensure_ascii=False)}")
+        if conclusion:
+            parts.append(f"candidate={json.dumps(conclusion, ensure_ascii=False)}")
+        if outcome == "analysis_unavailable" and failure:
+            parts.append(f"reason={failure}")
+        parts.append(f"support_refs={refs_text}")
+        line = "; ".join(parts)
+        candidate = "\n".join([header, *lines, line])
+        if len(candidate) > max_chars:
+            continue
+        lines.append(line)
+    return "\n".join([header, *lines]) if lines else ""
 
 
 def _compress_workspace_source_refs(refs: list[str]) -> str:

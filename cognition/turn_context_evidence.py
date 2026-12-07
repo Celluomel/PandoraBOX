@@ -1151,6 +1151,20 @@ def audit_safe_turn_summary(
                 source_type = re.sub(r"[^A-Za-z0-9_.:-]", "", str(raw_type or ""))[:64]
                 if source_type:
                     source_types.append(source_type)
+        investigation_source_ids = []
+        investigation_attempt_ids = []
+        investigation_outcomes = []
+        for field_name, target in (
+            ("uncertainty_investigation_source_ids", investigation_source_ids),
+            ("uncertainty_investigation_attempt_ids", investigation_attempt_ids),
+            ("uncertainty_investigation_outcomes", investigation_outcomes),
+        ):
+            raw_items = value.get(field_name)
+            if isinstance(raw_items, (list, tuple)):
+                for raw_item in raw_items[:8]:
+                    clean = re.sub(r"[^A-Za-z0-9_.:-]", "", str(raw_item or ""))[:96]
+                    if clean:
+                        target.append(clean)
         context_names = []
         raw_context_names = value.get("context_source_names")
         if isinstance(raw_context_names, (list, tuple)):
@@ -1192,6 +1206,15 @@ def audit_safe_turn_summary(
             ),
             "uncertainty_source_fingerprint": re.sub(
                 r"[^A-Fa-f0-9]", "", str(value.get("uncertainty_source_fingerprint") or "")
+            )[:64],
+            "uncertainty_investigations_included": bool(
+                value.get("uncertainty_investigations_included")
+            ),
+            "uncertainty_investigation_source_ids": investigation_source_ids,
+            "uncertainty_investigation_attempt_ids": investigation_attempt_ids,
+            "uncertainty_investigation_outcomes": investigation_outcomes,
+            "uncertainty_investigation_fingerprint": re.sub(
+                r"[^A-Fa-f0-9]", "", str(value.get("uncertainty_investigation_fingerprint") or "")
             )[:64],
             "uncertainty_source_refs": refs,
             "uncertainty_source_turn_ids": turns,
