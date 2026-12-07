@@ -58,6 +58,7 @@ import json
 import logging
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -97,15 +98,24 @@ def _validated_resolution_outcome(
 @dataclass
 class ResolutionAttempt:
     """A logged resolution attempt."""
+    attempt_id:     str   = ""
     timestamp:      float = field(default_factory=time.time)
     question_text:  str   = ""
     concept:        str   = ""
+    uncertainty_id: str   = ""
+    uncertainty_source_type: str = ""
+    uncertainty_source_module: str = ""
+    uncertainty_source_ref: str = ""
+    uncertainty_turn_id: str = ""
+    uncertainty_source_cycle_id: Any = None
+    execution_cycle_id: int = 0
     evidence_count: int   = 0
     evidence_refs: List[str] = field(default_factory=list)
     supporting_evidence_refs: List[str] = field(default_factory=list)
     conclusion:     str   = ""
     confidence:     float = 0.0
-    outcome:        str   = ""    # "resolved" | "tentative" | "insufficient" | "unresolvable"
+    outcome:        str   = ""    # resolution status; candidate never implies source closure
+    failure_reason: str   = ""
     slow_cycle:     int   = 0
 
 
@@ -150,7 +160,7 @@ class ResolutionEngine:
     # ── Public API ────────────────────────────────────────────────────────────
 
     def tick(self, slow_cycle: int) -> None:
-        """Try to resolve the most eligible open question. Non-fatal."""
+        """Investigate one ThoughtStream question or Workspace source."""
         if slow_cycle % RESOLVE_EVERY_N != 0 or slow_cycle == 0:
             return
         # v50: gate check — resolution requires an LLM synthesis call;
@@ -164,19 +174,25 @@ class ResolutionEngine:
         except Exception:
             pass
         try:
-            self._attempt_resolution(slow_cycle)
+            workspace_first = (slow_cycle // RESOLVE_EVERY_N) % 2 == 0
+            if workspace_first and self._attempt_workspace_uncertainty(slow_cycle):
+                return
+            if self._attempt_resolution(slow_cycle):
+                return
+            if not workspace_first:
+                self._attempt_workspace_uncertainty(slow_cycle)
         except Exception as e:
             logger.debug(f"[ResolutionEngine] tick error (non-fatal): {e}")
 
     # ── Candidate selection ───────────────────────────────────────────────────
 
-    def _attempt_resolution(self, slow_cycle: int) -> None:
+    def _attempt_resolution(self, slow_cycle: int) -> bool:
         """Select the best candidate question and attempt resolution."""
         ts  = getattr(self._o, "thought_stream", None)
         oqs = getattr(ts, "_open_questions", []) if ts else []
 
         if not oqs:
-            return
+            return False
 
         now = time.time()
         candidates = []
@@ -192,7 +208,7 @@ class ResolutionEngine:
                 candidates.append((last_check, score, oq))
 
         if not candidates:
-            return
+            return False
 
         # Add policy alignment score — questions aligned with active values
         # score higher, biasing resolution toward value-consistent exploration.
@@ -229,12 +245,12 @@ class ResolutionEngine:
                 if callable(save_questions):
                     save_questions()
                 self._save()
-            return
+            return True
 
         # Attempt LLM resolution
         attempt = self._resolve_with_llm(best, evidence, slow_cycle)
         if attempt is None:
-            return
+            return True
 
         # Apply outcome
         self._apply_outcome(attempt, best, ts)
@@ -244,6 +260,133 @@ class ResolutionEngine:
             if len(self._state.resolution_log) > MAX_RESOLUTION_LOG:
                 self._state.resolution_log = self._state.resolution_log[-MAX_RESOLUTION_LOG:]
         self._save()
+        return True
+
+    def _attempt_workspace_uncertainty(self, slow_cycle: int) -> bool:
+        """Investigate one exact GlobalWorkspace source and keep it open.
+
+        Workspace records have independent origins. This path records an
+        investigation on one ``uncertainty_id``; even a model conclusion is
+        only a candidate and cannot close that source or its peers.
+        """
+        from types import SimpleNamespace
+
+        workspace = getattr(self._o, "workspace", None)
+        get_state = getattr(workspace, "get_state", None)
+        record_attempt = getattr(workspace, "record_uncertainty_investigation", None)
+        if not callable(get_state) or not callable(record_attempt):
+            return False
+        try:
+            state = get_state()
+            records = getattr(state, "uncertainty_sources", [])
+        except Exception:
+            return False
+        now = time.time()
+        candidates = []
+        for record in records or []:
+            if not isinstance(record, dict) or record.get("status") != "open":
+                continue
+            try:
+                age_hours = (now - float(record.get("created_at", now))) / 3600.0
+            except (TypeError, ValueError, OverflowError):
+                age_hours = 0.0
+            if age_hours < MIN_AGE_TO_RESOLVE_HOURS:
+                continue
+            attempts = record.get("investigation_attempts") or []
+            last_cycle = -1
+            last_time = 0.0
+            if attempts and isinstance(attempts[-1], dict):
+                try:
+                    last_cycle = int(attempts[-1].get("slow_cycle", -1))
+                except (TypeError, ValueError, OverflowError):
+                    last_cycle = -1
+                try:
+                    last_time = float(attempts[-1].get("timestamp", 0.0))
+                except (TypeError, ValueError, OverflowError):
+                    last_time = 0.0
+            try:
+                salience = float(record.get("salience", 0.0))
+            except (TypeError, ValueError, OverflowError):
+                salience = 0.0
+            candidates.append((last_cycle, last_time, -salience, record))
+        if not candidates:
+            return False
+
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        source = candidates[0][3]
+        uncertainty_id = str(source.get("uncertainty_id") or "")
+        question_text = str(source.get("question") or "").strip()
+        if not uncertainty_id or not question_text:
+            return False
+        investigation = SimpleNamespace(
+            text=question_text,
+            linked_concept=question_text,
+            source_module=str(source.get("source_module") or ""),
+            source_type=str(source.get("source_type") or ""),
+            source_ref=str(source.get("source_ref") or ""),
+            turn_id=str(source.get("turn_id") or ""),
+            source_cycle_id=source.get("cycle_id"),
+        )
+        evidence = self._gather_evidence(investigation)
+        attempt_id = f"resolution:{uuid.uuid4().hex}"
+        if not evidence:
+            attempt = ResolutionAttempt(
+                attempt_id=attempt_id,
+                question_text=question_text,
+                concept=question_text[:120],
+                uncertainty_id=uncertainty_id,
+                uncertainty_source_type=investigation.source_type,
+                uncertainty_source_module=investigation.source_module,
+                uncertainty_source_ref=investigation.source_ref,
+                uncertainty_turn_id=investigation.turn_id,
+                uncertainty_source_cycle_id=investigation.source_cycle_id,
+                execution_cycle_id=slow_cycle,
+                outcome="no_evidence",
+                slow_cycle=slow_cycle,
+            )
+        else:
+            attempt = self._resolve_with_llm(investigation, evidence, slow_cycle)
+            if attempt is None:
+                attempt = ResolutionAttempt(
+                    attempt_id=attempt_id,
+                    question_text=question_text,
+                    concept=question_text[:120],
+                    uncertainty_id=uncertainty_id,
+                    uncertainty_source_type=investigation.source_type,
+                    uncertainty_source_module=investigation.source_module,
+                    uncertainty_source_ref=investigation.source_ref,
+                    uncertainty_turn_id=investigation.turn_id,
+                    uncertainty_source_cycle_id=investigation.source_cycle_id,
+                    execution_cycle_id=slow_cycle,
+                    evidence_count=len(evidence),
+                    evidence_refs=[str(item.get("reference") or "") for item in evidence],
+                    outcome="analysis_unavailable",
+                    failure_reason="resolver_returned_no_attempt",
+                    slow_cycle=slow_cycle,
+                )
+            else:
+                attempt.attempt_id = attempt_id
+                attempt.uncertainty_id = uncertainty_id
+                attempt.uncertainty_source_type = investigation.source_type
+                attempt.uncertainty_source_module = investigation.source_module
+                attempt.uncertainty_source_ref = investigation.source_ref
+                attempt.uncertainty_turn_id = investigation.turn_id
+                attempt.uncertainty_source_cycle_id = investigation.source_cycle_id
+                attempt.execution_cycle_id = slow_cycle
+                if attempt.outcome == "resolved":
+                    attempt.outcome = "candidate_resolution"
+
+        receipt = record_attempt(uncertainty_id, asdict(attempt))
+        if receipt.get("recorded"):
+            with self._lock:
+                self._state.resolution_log.append(asdict(attempt))
+                self._state.resolution_log = self._state.resolution_log[-MAX_RESOLUTION_LOG:]
+            self._save()
+        logger.info(
+            "[ResolutionEngine] Workspace uncertainty investigation %s for %s: %s",
+            receipt.get("status"), uncertainty_id, attempt.outcome,
+        )
+        return True
 
     # ── Evidence gathering ────────────────────────────────────────────────────
 
@@ -360,7 +503,7 @@ class ResolutionEngine:
             caller      = "resolution_engine",
         ) as acquired:
             if not acquired:
-                return None
+                return self._unavailable_attempt(oq, evidence, slow_cycle, "scheduler_busy")
             try:
                 result = self._ai.get_response(
                     messages   = [{"role": "user", "content": prompt}],
@@ -369,7 +512,12 @@ class ResolutionEngine:
                 ) or ""
             except Exception as e:
                 logger.debug(f"[ResolutionEngine] LLM failed: {e}")
-                return None
+                return self._unavailable_attempt(
+                    oq, evidence, slow_cycle, f"llm_error:{type(e).__name__}"
+                )
+
+        if not str(result or "").strip():
+            return self._unavailable_attempt(oq, evidence, slow_cycle, "empty_response")
 
         try:
             import re, json as _json
@@ -385,6 +533,7 @@ class ResolutionEngine:
             )
 
             return ResolutionAttempt(
+                attempt_id=f"resolution:{uuid.uuid4().hex}",
                 question_text  = oq.text,
                 concept        = oq.linked_concept,
                 evidence_count = len(evidence),
@@ -394,10 +543,31 @@ class ResolutionEngine:
                 confidence     = round(confidence, 3),
                 outcome        = outcome,
                 slow_cycle     = slow_cycle,
+                execution_cycle_id = slow_cycle,
             )
         except Exception as e:
             logger.debug(f"[ResolutionEngine] parse failed: {e}")
-            return None
+            return self._unavailable_attempt(
+                oq, evidence, slow_cycle, f"invalid_response:{type(e).__name__}"
+            )
+
+    @staticmethod
+    def _unavailable_attempt(
+        oq: Any, evidence: List[Dict[str, Any]], slow_cycle: int, reason: str,
+    ) -> ResolutionAttempt:
+        """Return an auditable non-result instead of dropping the attempt."""
+        return ResolutionAttempt(
+            attempt_id=f"resolution:{uuid.uuid4().hex}",
+            question_text=str(getattr(oq, "text", "") or ""),
+            concept=str(getattr(oq, "linked_concept", "") or ""),
+            evidence_count=len(evidence),
+            evidence_refs=[str(item.get("reference") or "") for item in evidence
+                           if item.get("reference")],
+            outcome="analysis_unavailable",
+            failure_reason=str(reason or "unknown")[:80],
+            slow_cycle=slow_cycle,
+            execution_cycle_id=slow_cycle,
+        )
 
     # ── Apply outcome ─────────────────────────────────────────────────────────
 

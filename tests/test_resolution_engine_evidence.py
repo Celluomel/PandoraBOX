@@ -4,9 +4,11 @@ import time
 
 from cognition.resolution_engine import (
     ResolutionEngine,
+    ResolutionAttempt,
     ResolutionState,
     _validated_resolution_outcome,
 )
+from cognition.global_workspace import GlobalWorkspace
 from cognition.thought_stream import ThoughtStream, _OpenQuestion
 
 
@@ -143,3 +145,204 @@ def test_legacy_unattributed_evidence_reopens_question_on_load(tmp_path):
     assert stream._open_questions[0].uncertainty == 1.0
     assert stream._open_questions[0].evidence_count == 0
     assert stream._open_questions[0].evidence_refs == []
+
+
+def test_workspace_investigation_is_source_scoped_persistent_and_non_closing(tmp_path):
+    ledger_path = tmp_path / "uncertainties.json"
+    workspace = GlobalWorkspace(uncertainty_path=ledger_path)
+    source = workspace.record_uncertainty(
+        source_type="user_stated_doubt", source_module="semantic_extractor",
+        source_ref="source-turn-a", turn_id="source-turn-a",
+        question="Did the retrieval preserve the requested source?", salience=0.8,
+    )
+    peer = workspace.record_uncertainty(
+        source_type="prediction_error", source_module="predictive_mind",
+        source_ref="prediction-b", cycle_id=17,
+        question="Will the next result remain stable?", salience=0.6,
+    )
+
+    receipt = workspace.record_uncertainty_investigation(
+        source["uncertainty_id"], {
+            "attempt_id": "resolution:test-a",
+            "outcome": "candidate_resolution",
+            "confidence": 0.82,
+            "evidence_refs": ["memory:71"],
+            "supporting_evidence_refs": ["memory:71"],
+            "conclusion": "The retrieved record matches the stored source id.",
+            "slow_cycle": 30,
+        },
+    )
+
+    assert receipt["recorded"] is True
+    assert receipt["source_status"] == "open"
+    restored = GlobalWorkspace(uncertainty_path=ledger_path).get_state()
+    by_id = {item["uncertainty_id"]: item for item in restored.uncertainty_sources}
+    assert by_id[source["uncertainty_id"]]["status"] == "open"
+    assert by_id[source["uncertainty_id"]]["investigation_attempts"][0]["evidence_refs"] == ["memory:71"]
+    assert by_id[peer["uncertainty_id"]]["status"] == "open"
+    assert "investigation_attempts" not in by_id[peer["uncertainty_id"]]
+
+
+def test_workspace_investigation_rejects_mismatched_source_lineage(tmp_path):
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    source = workspace.record_uncertainty(
+        source_type="user_stated_doubt", source_module="semantic_extractor",
+        source_ref="source-turn-lineage", turn_id="source-turn-lineage",
+        cycle_id=8, question="Was this source actually consumed?",
+    )
+
+    receipt = workspace.record_uncertainty_investigation(
+        source["uncertainty_id"], {
+            "attempt_id": "resolution:wrong-lineage",
+            "uncertainty_source_type": "prediction_error",
+            "uncertainty_source_module": "predictive_mind",
+            "uncertainty_source_ref": "wrong-source",
+            "uncertainty_turn_id": "wrong-turn",
+            "uncertainty_source_cycle_id": 9,
+            "outcome": "insufficient",
+            "confidence": 0.2,
+        },
+    )
+
+    assert receipt["status"] == "rejected_source_lineage_mismatch"
+    record = workspace.get_state().uncertainty_sources[0]
+    assert record["uncertainty_id"] == source["uncertainty_id"]
+    assert "investigation_attempts" not in record
+
+
+def test_resolution_engine_investigates_workspace_source_without_closing_sibling(monkeypatch, tmp_path):
+    monkeypatch.setattr("cognition.resolution_engine.MIN_AGE_TO_RESOLVE_HOURS", 0.0)
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    source = workspace.record_uncertainty(
+        source_type="user_stated_doubt", source_module="semantic_extractor",
+        source_ref="source-turn-c", turn_id="source-turn-c",
+        question="Which memory record answers the user's concern?", salience=0.9,
+    )
+    sibling = workspace.record_uncertainty(
+        source_type="prediction_error", source_module="predictive_mind",
+        source_ref="prediction-d", cycle_id=20,
+        question="Does another prediction remain uncertain?", salience=0.7,
+    )
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._o = SimpleNamespace(workspace=workspace)
+    engine._state = ResolutionState()
+    engine._lock = __import__("threading").RLock()
+    engine._save = lambda: None
+    engine._gather_evidence = lambda _question: [{
+        "source": "memory:faiss", "reference": "memory:89",
+        "content": "A stored record with the requested provenance.", "relevance": 0.9,
+    }]
+    engine._resolve_with_llm = lambda _question, _evidence, cycle: ResolutionAttempt(
+        question_text=source["uncertainty_id"],
+        confidence=0.8,
+        outcome="resolved",
+        evidence_refs=["memory:89"],
+        supporting_evidence_refs=["memory:89"],
+        slow_cycle=cycle,
+        conclusion="Candidate answer with a retrieved reference.",
+    )
+
+    engine.tick(30)
+    state = workspace.get_state()
+    by_id = {item["uncertainty_id"]: item for item in state.uncertainty_sources}
+    assert by_id[source["uncertainty_id"]]["status"] == "open"
+    saved_attempt = by_id[source["uncertainty_id"]]["investigation_attempts"][-1]
+    assert saved_attempt["outcome"] == "candidate_resolution"
+    assert saved_attempt["slow_cycle"] == 30
+    assert saved_attempt["supporting_evidence_refs"] == ["memory:89"]
+    assert by_id[sibling["uncertainty_id"]]["status"] == "open"
+    assert "investigation_attempts" not in by_id[sibling["uncertainty_id"]]
+
+
+def test_workspace_source_without_retrieved_evidence_stays_open(monkeypatch, tmp_path):
+    monkeypatch.setattr("cognition.resolution_engine.MIN_AGE_TO_RESOLVE_HOURS", 0.0)
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    source = workspace.record_uncertainty(
+        source_type="user_stated_doubt", source_module="semantic_extractor",
+        source_ref="source-turn-e", turn_id="source-turn-e",
+        question="What remains unverified?", salience=0.75,
+    )
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._o = SimpleNamespace(workspace=workspace)
+    engine._state = ResolutionState()
+    engine._lock = __import__("threading").RLock()
+    engine._save = lambda: None
+    engine._gather_evidence = lambda _question: []
+    engine._resolve_with_llm = lambda *_args: (_ for _ in ()).throw(
+        AssertionError("LLM must not run without retrieved evidence")
+    )
+
+    assert engine._attempt_workspace_uncertainty(60) is True
+    restored = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json").get_state()
+    record = next(item for item in restored.uncertainty_sources
+                  if item["uncertainty_id"] == source["uncertainty_id"])
+    assert record["status"] == "open"
+    assert record["investigation_attempts"][-1]["outcome"] == "no_evidence"
+    assert record["investigation_attempts"][-1]["evidence_refs"] == []
+
+
+def test_workspace_analysis_unavailable_is_reason_coded_and_source_scoped(monkeypatch, tmp_path):
+    monkeypatch.setattr("cognition.resolution_engine.MIN_AGE_TO_RESOLVE_HOURS", 0.0)
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    source = workspace.record_uncertainty(
+        source_type="user_stated_doubt", source_module="semantic_extractor",
+        source_ref="source-turn-f", turn_id="source-turn-f", cycle_id=12,
+        question="Was the selected memory actually used?", salience=0.82,
+    )
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._o = SimpleNamespace(workspace=workspace)
+    engine._state = ResolutionState()
+    engine._lock = __import__("threading").RLock()
+    engine._save = lambda: None
+    engine._gather_evidence = lambda _question: [{
+        "source": "memory:faiss", "reference": "memory:144",
+        "content": "A candidate record.", "relevance": 0.8,
+    }]
+    engine._resolve_with_llm = lambda *_args: None
+
+    assert engine._attempt_workspace_uncertainty(75) is True
+    restored = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json").get_state()
+    record = next(item for item in restored.uncertainty_sources
+                  if item["uncertainty_id"] == source["uncertainty_id"])
+    attempt = record["investigation_attempts"][-1]
+    assert record["status"] == "open"
+    assert attempt["outcome"] == "analysis_unavailable"
+    assert attempt["failure_reason"] == "resolver_returned_no_attempt"
+    assert attempt["source_module"] == "semantic_extractor"
+    assert attempt["source_ref"] == "source-turn-f"
+    assert attempt["source_turn_id"] == "source-turn-f"
+    assert attempt["source_cycle_id"] == 12
+    assert attempt["execution_cycle_id"] == 75
+
+
+def test_resolution_scheduler_busy_is_recorded_without_calling_provider(monkeypatch):
+    class BusySlot:
+        def __enter__(self):
+            return False
+
+        def __exit__(self, *_args):
+            return False
+
+    class BusyScheduler:
+        def sync_slot(self, **kwargs):
+            assert kwargs["caller"] == "resolution_engine"
+            return BusySlot()
+
+    class MustNotCallAI:
+        def get_response(self, **_kwargs):
+            raise AssertionError("provider must not run when scheduler denies the slot")
+
+    monkeypatch.setattr("core.llm_scheduler.llm_scheduler", BusyScheduler())
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._ai = MustNotCallAI()
+
+    attempt = engine._resolve_with_llm(
+        SimpleNamespace(text="What remains uncertain?", linked_concept="uncertainty"),
+        [{"reference": "memory:busy-test", "source": "memory", "content": "candidate"}],
+        90,
+    )
+
+    assert attempt.outcome == "analysis_unavailable"
+    assert attempt.failure_reason == "scheduler_busy"
+    assert attempt.evidence_refs == ["memory:busy-test"]
+    assert attempt.execution_cycle_id == 90

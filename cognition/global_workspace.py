@@ -69,6 +69,7 @@ Integration model (unchanged API)
 import hashlib
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -540,6 +541,145 @@ class GlobalWorkspace:
             return {"status": "resolved", "resolved": True,
                     "uncertainty_id": uncertainty_id,
                     "persistence_status": persistence_status}
+
+    def record_uncertainty_investigation(
+        self, uncertainty_id: str, attempt: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Persist one source-scoped investigation receipt without closing it.
+
+        A model's conclusion is only a candidate. The original source remains
+        open until a separately verified resolution explicitly closes that ID.
+        Evidence citations must refer to candidates actually supplied to the
+        investigation, and each source retains its own attempt history.
+        """
+        uncertainty_id = str(uncertainty_id or "").strip()[:96]
+        attempt = attempt if isinstance(attempt, dict) else {}
+        attempt_id = str(attempt.get("attempt_id") or "").strip()[:96]
+        if not uncertainty_id or not attempt_id:
+            return {"status": "rejected_missing_identity", "recorded": False}
+
+        allowed_outcomes = {
+            "no_evidence", "insufficient", "tentative", "candidate_resolution",
+            "analysis_unavailable",
+        }
+        outcome = str(attempt.get("outcome") or "").strip()
+        if outcome not in allowed_outcomes:
+            return {"status": "rejected_invalid_outcome", "recorded": False,
+                    "uncertainty_id": uncertainty_id}
+
+        def refs(value: Any) -> List[str]:
+            if not isinstance(value, (list, tuple)):
+                return []
+            clean = []
+            for item in value:
+                ref = str(item or "").strip()[:180]
+                if ref and ref not in clean:
+                    clean.append(ref)
+                if len(clean) >= 8:
+                    break
+            return clean
+
+        evidence_refs = refs(attempt.get("evidence_refs"))
+        supporting_refs = refs(attempt.get("supporting_evidence_refs"))
+        if any(ref not in evidence_refs for ref in supporting_refs):
+            return {"status": "rejected_unavailable_evidence_ref", "recorded": False,
+                    "uncertainty_id": uncertainty_id, "attempt_id": attempt_id}
+        try:
+            confidence = float(attempt.get("confidence", 0.0))
+        except (TypeError, ValueError, OverflowError):
+            confidence = 0.0
+        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+            return {"status": "rejected_invalid_confidence", "recorded": False,
+                    "uncertainty_id": uncertainty_id, "attempt_id": attempt_id}
+        if outcome == "candidate_resolution" and (
+            confidence < 0.65 or not supporting_refs
+            or not str(attempt.get("conclusion") or "").strip()
+        ):
+            return {"status": "rejected_unsubstantiated_candidate", "recorded": False,
+                    "uncertainty_id": uncertainty_id, "attempt_id": attempt_id}
+        if outcome == "tentative" and (
+            confidence < 0.40 or not supporting_refs
+        ):
+            return {"status": "rejected_unsubstantiated_tentative", "recorded": False,
+                    "uncertainty_id": uncertainty_id, "attempt_id": attempt_id}
+        try:
+            slow_cycle = max(0, int(attempt.get("slow_cycle", 0) or 0))
+        except (TypeError, ValueError, OverflowError):
+            slow_cycle = 0
+        try:
+            execution_cycle_id = max(0, int(attempt.get("execution_cycle_id", slow_cycle) or 0))
+        except (TypeError, ValueError, OverflowError):
+            execution_cycle_id = slow_cycle
+
+        receipt = {
+            "attempt_id": attempt_id,
+            "timestamp": round(time.time(), 3),
+            "source_type": str(attempt.get("uncertainty_source_type") or "")[:80] or None,
+            "source_module": str(attempt.get("uncertainty_source_module") or "")[:120] or None,
+            "source_ref": str(attempt.get("uncertainty_source_ref") or "")[:180] or None,
+            "source_turn_id": str(attempt.get("uncertainty_turn_id") or "")[:96] or None,
+            "source_cycle_id": attempt.get("uncertainty_source_cycle_id"),
+            "execution_cycle_id": execution_cycle_id,
+            "slow_cycle": slow_cycle,
+            "outcome": outcome,
+            "confidence": round(confidence, 4),
+            "evidence_refs": evidence_refs,
+            "supporting_evidence_refs": supporting_refs,
+            "conclusion": str(attempt.get("conclusion") or "").strip()[:500],
+            "failure_reason": str(attempt.get("failure_reason") or "")[:80] or None,
+        }
+        with self._state_lock:
+            record = next((item for item in self._state.uncertainty_sources
+                           if item.get("uncertainty_id") == uncertainty_id), None)
+            if record is None:
+                return {"status": "not_found", "recorded": False,
+                        "uncertainty_id": uncertainty_id, "attempt_id": attempt_id}
+            if record.get("status") != "open":
+                return {"status": "source_not_open", "recorded": False,
+                        "uncertainty_id": uncertainty_id, "attempt_id": attempt_id}
+            lineage = {
+                "source_type": ("uncertainty_source_type", "source_type"),
+                "source_module": ("uncertainty_source_module", "source_module"),
+                "source_ref": ("uncertainty_source_ref", "source_ref"),
+                "source_turn_id": ("uncertainty_turn_id", "turn_id"),
+            }
+            for receipt_key, (attempt_key, record_key) in lineage.items():
+                supplied = str(attempt.get(attempt_key) or "").strip()
+                expected = str(record.get(record_key) or "").strip()
+                if supplied and supplied != expected:
+                    return {"status": "rejected_source_lineage_mismatch", "recorded": False,
+                            "uncertainty_id": uncertainty_id, "attempt_id": attempt_id,
+                            "field": receipt_key}
+                receipt[receipt_key] = expected or None
+            supplied_source_cycle = attempt.get("uncertainty_source_cycle_id")
+            expected_source_cycle = record.get("cycle_id")
+            if (supplied_source_cycle is not None
+                    and supplied_source_cycle != expected_source_cycle):
+                return {"status": "rejected_source_lineage_mismatch", "recorded": False,
+                        "uncertainty_id": uncertainty_id, "attempt_id": attempt_id,
+                        "field": "source_cycle_id"}
+            receipt["source_cycle_id"] = expected_source_cycle
+            prior = copy.deepcopy(record.get("investigation_attempts") or [])
+            if any(item.get("attempt_id") == attempt_id for item in prior
+                   if isinstance(item, dict)):
+                return {"status": "already_recorded", "recorded": True,
+                        "uncertainty_id": uncertainty_id, "attempt_id": attempt_id}
+            record["investigation_attempts"] = (prior + [receipt])[-20:]
+            persistence_status = self._persist_uncertainty_sources_locked()
+            if persistence_status != "persisted":
+                record["investigation_attempts"] = prior
+                return {"status": persistence_status, "recorded": False,
+                        "uncertainty_id": uncertainty_id, "attempt_id": attempt_id}
+            self._state.updated_by.append({
+                "source": "resolution_engine",
+                "fields": [f"uncertainty_sources.{uncertainty_id}.investigation_attempts"],
+                "timestamp": receipt["timestamp"],
+            })
+            self._state.updated_by = self._state.updated_by[-50:]
+            self._state.last_updated = receipt["timestamp"]
+            return {"status": "recorded", "recorded": True,
+                    "uncertainty_id": uncertainty_id, "attempt_id": attempt_id,
+                    "source_status": "open", "persistence_status": persistence_status}
 
     def set_hypotheses(self, source: str, hypotheses: List[Dict]) -> None:
         """
