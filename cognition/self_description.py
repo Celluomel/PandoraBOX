@@ -3656,12 +3656,14 @@ def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None)
         "language in one or two natural sentences. Use channel names and values as open-ended evidence: "
         "you may describe "
         "coexisting dimensions when the values support them, but do not claim more than the "
-        "snapshot shows. Do not ask the user a question instead of answering. Do not infer a cause, "
-        "recent experience, change over time, or event from the current values. This block contains "
-        "one current snapshot only; it does not contain a time series or an event journal. Treat its "
-        "temporal_evidence and causal_evidence fields as explicit scope limits: do not claim that a "
-        "channel recently rose or fell, that tension eased, or that an event caused the current state. "
-        "If asked about a change or cause, say only that this snapshot does not establish it. "
+        "snapshot shows. Do not ask the user a question instead of answering. This block contains one "
+        "current snapshot and the latest retained per-channel software-update receipts, not a time series "
+        "or a full event journal. A receipt can identify the recorded producer/operation, age, and linked "
+        "IDs for an applied channel update; it does not establish the external trigger or the complete cause "
+        "of the current state. Use channel baselines and deviations to describe current levels, not as trends. "
+        "If a channel has no recorded update receipt, say its older origin is unavailable. Do not claim that "
+        "tension eased or that a user event caused the current state without an explicit causal link. "
+        "Treat temporal_evidence and causal_evidence as scope limits. "
         "If the channel set is empty, say the "
         "modeled state is unavailable rather than inventing one.\n"
         "Current snapshot (0–1 for channels): "
@@ -3676,6 +3678,8 @@ def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = No
     snapshot_channels = snapshot.get("channels")
     snapshot_channels = snapshot_channels if isinstance(snapshot_channels, dict) else {}
     channel_values: dict[str, float] = {}
+    channel_baselines: dict[str, dict[str, float]] = {}
+    channel_update_receipts: dict[str, dict[str, Any]] = {}
     for raw_name in sorted(set(values) | set(snapshot_channels), key=lambda item: str(item).casefold()):
         name = str(raw_name).casefold()
         if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
@@ -3690,17 +3694,66 @@ def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = No
         except (TypeError, ValueError, OverflowError):
             continue
         if math.isfinite(value):
-            channel_values[name] = round(max(0.0, min(1.0, value)), 3)
+            value = max(0.0, min(1.0, value))
+            channel_values[name] = round(value, 3)
+
+        try:
+            baseline = float(record["baseline"])
+            deviation = float(record.get("deviation", value - baseline))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            baseline = deviation = float("nan")
+        if math.isfinite(baseline) and math.isfinite(deviation):
+            channel_baselines[name] = {
+                "baseline": round(max(0.0, min(1.0, baseline)), 3),
+                "deviation": round(max(-1.0, min(1.0, deviation)), 3),
+            }
+
+        raw_update = record.get("update_receipt")
+        if isinstance(raw_update, dict):
+            status = str(raw_update.get("status") or "")
+            if status not in {
+                "recorded", "legacy_backfilled", "legacy_unattributed", "baseline_only",
+            }:
+                status = "unavailable"
+            update: dict[str, Any] = {"status": status}
+            try:
+                age = float(raw_update.get("age_seconds"))
+            except (TypeError, ValueError, OverflowError):
+                age = float("nan")
+            if math.isfinite(age):
+                update["age_seconds"] = round(max(0.0, age), 1)
+            for key, limit in (
+                ("event_type", 80), ("source", 80), ("turn_id", 96),
+                ("cycle_id", 96), ("event_id", 96),
+            ):
+                raw_token = raw_update.get(key)
+                if isinstance(raw_token, str) and raw_token.strip():
+                    token = re.sub(r"[^A-Za-z0-9_.:-]", "_", raw_token.strip())[:limit]
+                    if token:
+                        update[key] = token
+            channel_update_receipts[name] = update
 
     projection: dict[str, Any] = {
         "channel_values": channel_values,
+        "channel_baselines": channel_baselines,
+        "channel_update_receipts": channel_update_receipts,
         "temporal_evidence": {
-            "status": "not_supplied",
-            "scope": "single_current_snapshot",
+            "status": (
+                "latest_per_channel_change_receipts"
+                if any(receipt.get("age_seconds") is not None
+                       for receipt in channel_update_receipts.values())
+                else "not_supplied"
+            ),
+            "scope": "latest_change_receipt_per_channel; no_full_time_series",
         },
         "causal_evidence": {
-            "status": "not_supplied",
-            "scope": "no_event_journal_or_causal_edges_in_projection",
+            "status": (
+                "software_update_provenance_only"
+                if any(receipt.get("status") in {"recorded", "legacy_backfilled"}
+                       for receipt in channel_update_receipts.values())
+                else "external_cause_not_established"
+            ),
+            "scope": "producer_and_operation_do_not_establish_external_trigger_or_complete_cause",
         },
     }
     for key in ("valence", "arousal", "mood_valence", "mood_arousal"):
@@ -3718,9 +3771,10 @@ def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None)
         "source": "EmotionalStateManager.affective_profile",
         "context_mode": "compact_social_checkin_snapshot",
         "channel_values": projection.get("channel_values", {}),
+        "channel_baselines": projection.get("channel_baselines", {}),
+        "channel_update_receipts": projection.get("channel_update_receipts", {}),
         "temporal_evidence": projection["temporal_evidence"],
         "causal_evidence": projection["causal_evidence"],
-        "channel_baselines": {},
         "instant_affect": (
             {"valence": projection["valence"], "arousal": projection["arousal"]}
             if "valence" in projection and "arousal" in projection else None
@@ -3761,6 +3815,8 @@ def affect_social_checkin_prompt_retained(prompt: Any, receipt: Any) -> bool:
         return False
     projection: dict[str, Any] = {
         "channel_values": channel_values,
+        "channel_baselines": receipt.get("channel_baselines", {}),
+        "channel_update_receipts": receipt.get("channel_update_receipts", {}),
         "temporal_evidence": receipt.get("temporal_evidence"),
         "causal_evidence": receipt.get("causal_evidence"),
     }
@@ -3793,10 +3849,12 @@ def affect_social_checkin_answer_contract() -> str:
         "The primary conversation model interprets the user's current intent; a semantic route "
         "or phrase-pattern match is not a prerequisite for answering a present-state question. "
         "When the user asks how you are or about your current modeled state, answer directly from "
-        "the live affect channels and any event evidence explicitly supplied in this prompt. "
+        "the live affect channels, baselines, and any per-channel software-update receipts explicitly supplied in this prompt. "
+        "A producer/operation receipt is not evidence of an external trigger or a complete cause. "
+        "Keep the answer scoped to this affect evidence; do not blend in unrelated workspace goals, uncertainty counts, profile facts, or other module state. "
         "Do not assume an event history or trend is available when it is not included. "
         "Use only those supplied values and evidence. "
-        "A compact social check-in contains only one current snapshot, not longitudinal or event evidence. "
+        "A compact social check-in contains one current snapshot and latest per-channel change receipts, not a full longitudinal history or event journal. "
         "If a claimed trend or cause is not explicitly present in supplied evidence, do not narrate it. "
         "Describe the modeled dimensions that are actually present, in the configured response "
         "language. Use one or two short sentences. Do not turn the values into an event story, "

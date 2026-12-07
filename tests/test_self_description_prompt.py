@@ -1528,10 +1528,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("Use it only if the user asks about Lumina's current state or affect", context)
         self.assertIn("ignore this section and answer the user's actual topic", context)
         self.assertIn("answer directly in the user's language", context)
-        self.assertIn("Do not infer a cause", context)
-        self.assertIn("one current snapshot only", context)
-        self.assertIn('"temporal_evidence":{"scope":"single_current_snapshot","status":"not_supplied"}', context)
-        self.assertIn('"causal_evidence":{"scope":"no_event_journal_or_causal_edges_in_projection","status":"not_supplied"}', context)
+        self.assertIn("does not establish the external trigger", context)
+        self.assertIn("one current snapshot and the latest retained per-channel software-update receipts", context)
+        self.assertIn('"temporal_evidence":{"scope":"latest_change_receipt_per_channel; no_full_time_series","status":"not_supplied"}', context)
+        self.assertIn('"causal_evidence":{"scope":"producer_and_operation_do_not_establish_external_trigger_or_complete_cause","status":"external_cause_not_established"}', context)
         self.assertNotIn("historical", context.casefold())
         self.assertFalse(affect_advisory_route_is_relevant(
             affect_status_query=True, affect_self_report_query=True,
@@ -1551,8 +1551,19 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "mood_valence": 0.12,
             "mood_arousal": 0.34,
             "channels": {
-                "curiosity": {"value": 0.84},
-                "relief": {"value": 0.60},
+                "curiosity": {
+                    "value": 0.84, "baseline": 0.42, "deviation": 0.42,
+                    "update_receipt": {
+                        "status": "recorded", "age_seconds": 32.5,
+                        "event_type": "drive_satisfied", "source": "pressure_system",
+                        "turn_id": "turn-20", "cycle_id": "cycle-21",
+                        "event_id": "affect-event-21",
+                    },
+                },
+                "relief": {
+                    "value": 0.60, "baseline": 0.25, "deviation": 0.35,
+                    "update_receipt": {"status": "legacy_unattributed"},
+                },
                 "newly_learned_dimension": {"value": 0.47},
                 "invalid name!": {"value": 0.99},
             },
@@ -1569,16 +1580,31 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         })
         self.assertEqual(projection["valence"], 0.31)
         self.assertEqual(projection["mood_arousal"], 0.34)
+        self.assertEqual(projection["channel_baselines"], {
+            "curiosity": {"baseline": 0.42, "deviation": 0.42},
+            "relief": {"baseline": 0.25, "deviation": 0.35},
+        })
+        self.assertEqual(projection["channel_update_receipts"], {
+            "curiosity": {
+                "status": "recorded", "age_seconds": 32.5,
+                "event_type": "drive_satisfied", "source": "pressure_system",
+                "turn_id": "turn-20", "cycle_id": "cycle-21",
+                "event_id": "affect-event-21",
+            },
+            "relief": {"status": "legacy_unattributed"},
+        })
         self.assertEqual(projection["temporal_evidence"], {
-            "status": "not_supplied",
-            "scope": "single_current_snapshot",
+            "status": "latest_per_channel_change_receipts",
+            "scope": "latest_change_receipt_per_channel; no_full_time_series",
         })
         self.assertEqual(projection["causal_evidence"], {
-            "status": "not_supplied",
-            "scope": "no_event_journal_or_causal_edges_in_projection",
+            "status": "software_update_provenance_only",
+            "scope": "producer_and_operation_do_not_establish_external_trigger_or_complete_cause",
         })
         self.assertEqual(receipt["context_mode"], "compact_social_checkin_snapshot")
         self.assertEqual(receipt["channel_values"], projection["channel_values"])
+        self.assertEqual(receipt["channel_baselines"], projection["channel_baselines"])
+        self.assertEqual(receipt["channel_update_receipts"], projection["channel_update_receipts"])
         self.assertEqual(receipt["temporal_evidence"], projection["temporal_evidence"])
         self.assertEqual(receipt["causal_evidence"], projection["causal_evidence"])
         self.assertEqual(receipt["instant_affect"], {"valence": 0.31, "arousal": 0.56})
@@ -1588,7 +1614,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
 
     def test_compact_checkin_delivery_receipt_requires_same_snapshot_values(self):
         profile = {"curiosity": 0.81, "relief": 0.62}
-        snapshot = {"valence": 0.31, "arousal": 0.56}
+        snapshot = {
+            "valence": 0.31, "arousal": 0.56,
+            "channels": {
+                "curiosity": {
+                    "value": 0.81, "baseline": 0.42, "deviation": 0.39,
+                    "update_receipt": {
+                        "status": "recorded", "age_seconds": 12.0,
+                        "event_type": "drive_satisfied", "source": "pressure_system",
+                    },
+                },
+            },
+        }
         context = affect_social_checkin_context(profile, snapshot)
         receipt = affect_social_checkin_receipt(profile, snapshot)
 
@@ -1600,7 +1637,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             context.replace("━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━", ""), receipt,
         ))
         self.assertFalse(affect_social_checkin_prompt_retained(
-            context.replace('"status":"not_supplied"', '"status":"available"', 1), receipt,
+            context.replace('"baseline":0.42', '"baseline":0.40', 1), receipt,
+        ))
+        self.assertFalse(affect_social_checkin_prompt_retained(
+            context.replace('"source":"pressure_system"', '"source":"other_module"', 1), receipt,
         ))
 
     def test_compact_checkin_receipt_is_found_for_both_prompt_routes(self):
@@ -1628,12 +1668,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("CURRENT AFFECTIVE STATE RESPONSE GUIDANCE", contract)
         self.assertIn("semantic route or phrase-pattern match is not a prerequisite", contract)
         self.assertIn("primary conversation model interprets the user's current intent", contract)
-        self.assertIn("live affect channels and any event evidence explicitly supplied", contract)
+        self.assertIn("live affect channels, baselines, and any per-channel software-update receipts", contract)
+        self.assertIn("do not blend in unrelated workspace goals, uncertainty counts, profile facts", contract)
         self.assertIn("configured response language", contract)
         self.assertIn("Do not turn the values into an event story", contract)
         self.assertIn("Do not say that things are going well", contract)
         self.assertIn("Do not ask the user a return question", contract)
-        self.assertIn("only one current snapshot", contract)
+        self.assertIn("one current snapshot and latest per-channel change receipts", contract)
         self.assertIn("If a claimed trend or cause is not explicitly present", contract)
         self.assertIn("Do not repeat a sentence or paragraph", contract)
 
