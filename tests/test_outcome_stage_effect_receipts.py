@@ -289,6 +289,7 @@ def test_semantic_extraction_summary_exposes_persistence_without_concept_text():
     summary = audit_safe_turn_summary({
         "type": "semantic_extraction_receipt",
         "turn_kind": "topic",
+        "affect_interpretation_status": "skipped_upstream_deterministic_projection",
         "goal_signal": "continuing_commitment",
         "goal_signal_evidence_valid": True,
         "learning_status": "accepted_topic_turn",
@@ -321,6 +322,9 @@ def test_semantic_extraction_summary_exposes_persistence_without_concept_text():
     assert summary["goal_signal"] == "continuing_commitment"
     assert summary["goal_signal_evidence_valid"] is True
     assert summary["learning_status"] == "accepted_topic_turn"
+    assert summary["affect_interpretation_status"] == (
+        "skipped_upstream_deterministic_projection"
+    )
     assert summary["persistence_status"] == "confirmed"
     assert summary["concepts_persisted"] == 2
     assert summary["dominant_topic_selected"] is True
