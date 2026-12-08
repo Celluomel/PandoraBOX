@@ -573,6 +573,11 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
 }
 _SEMANTIC_TURN_KIND_MIN_SIMILARITY = 0.62
 _SEMANTIC_TURN_KIND_MIN_MARGIN = 0.03
+# Topic-vs-follow-up is a common near-tie for complete, self-contained
+# questions. Keep the semantic top class when it has a modest but positive
+# lead; otherwise a generic act ambiguity can incorrectly authorize retrieval
+# of a thematically similar old answer.
+_SEMANTIC_TOPIC_KIND_MIN_MARGIN = 0.02
 # Retrieval is corroborated by the independent history/general centroids below;
 # a slightly narrower speech-act margin preserves the broad reminder query
 # without weakening instruction, decision, social, or topic thresholds.
@@ -594,6 +599,8 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
     min_margin = (
         _SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN
         if top_kind in {"retrieval", "selection"}
+        else _SEMANTIC_TOPIC_KIND_MIN_MARGIN
+        if top_kind == "topic"
         else _SEMANTIC_TURN_KIND_MIN_MARGIN
     )
     classified = bool(

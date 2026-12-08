@@ -1189,7 +1189,11 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
         ambiguous = _semantic_turn_kind_route(
-            {"topic": 0.64, "instruction": 0.62},
+            {"topic": 0.64, "instruction": 0.6201},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
+        topic_near_boundary = _semantic_turn_kind_route(
+            {"topic": 0.6261, "follow_up": 0.6025, "social": 0.55},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
         retrieval_near_boundary = _semantic_turn_kind_route(
@@ -1219,7 +1223,10 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
 
         self.assertEqual(topic["status"], "classified")
         self.assertEqual(topic["kind"], "topic")
-        self.assertEqual(topic["minimum_margin"], 0.03)
+        self.assertEqual(topic["minimum_margin"], 0.02)
+        self.assertEqual(topic_near_boundary["status"], "classified")
+        self.assertEqual(topic_near_boundary["kind"], "topic")
+        self.assertEqual(topic_near_boundary["margin"], 0.0236)
         self.assertIn("not a probability", topic["score_semantics"])
         self.assertEqual(ambiguous["status"], "uncertain")
         self.assertEqual(ambiguous["kind"], "uncertain")

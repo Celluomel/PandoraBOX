@@ -614,6 +614,13 @@ def audit_safe_turn_summary(
             "quality": "present",
             "resolution_status": status,
         }
+        reason_code = str(value.get("reason_code") or "")
+        if reason_code in {
+            "not_evaluated", "below_similarity_threshold",
+            "candidate_margin_too_small", "source_question_relation_below_threshold",
+            "semantic_assistant_antecedent_selected",
+        }:
+            receipt["reason_code"] = reason_code
         for key in ("candidate_count",):
             count = value.get(key)
             if isinstance(count, int) and not isinstance(count, bool):
@@ -627,7 +634,9 @@ def audit_safe_turn_summary(
             count = value.get(key)
             if isinstance(count, int) and not isinstance(count, bool):
                 receipt[key] = max(0, min(count, 100000))
-        for key in ("similarity", "margin"):
+        for key in (
+            "similarity", "margin", "source_question_similarity",
+        ):
             try:
                 number = float(value.get(key))
             except (TypeError, ValueError, OverflowError):
@@ -637,6 +646,9 @@ def audit_safe_turn_summary(
         source_ref = str(value.get("source_ref") or "")
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
             receipt["source_ref"] = source_ref
+        source_question_ref = str(value.get("source_question_ref") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_question_ref):
+            receipt["source_question_ref"] = source_question_ref
         fingerprint = str(value.get("passage_fingerprint") or "")
         if re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
             receipt["passage_fingerprint"] = fingerprint.lower()
