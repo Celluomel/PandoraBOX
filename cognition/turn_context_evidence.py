@@ -2887,7 +2887,7 @@ def audit_safe_turn_summary(
             "workspace_status": str(value.get("workspace_status") or "unknown")[:24],
         }
         turn_kind = str(value.get("turn_kind") or "")[:24]
-        if turn_kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "other", "unclassified"}:
+        if turn_kind in {"topic", "retrieval", "social", "instruction", "feedback", "follow_up", "decision", "other", "unclassified"}:
             receipt["turn_kind"] = turn_kind
         goal_signal = str(value.get("goal_signal") or "")[:32]
         if goal_signal in {"continuing_commitment", "topic_only", "none"}:
@@ -2945,6 +2945,21 @@ def audit_safe_turn_summary(
             if uncertainty_id and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", uncertainty_id):
                 source_receipt["uncertainty_id"] = uncertainty_id
             receipt["uncertainty_source_receipt"] = source_receipt
+        affect_receipt = value.get("affect_interpretation_receipt")
+        if isinstance(affect_receipt, Mapping):
+            affect_status = str(affect_receipt.get("status") or "")
+            safe_affect = {}
+            if affect_status in {
+                "recorded", "no_grounded_update", "not_requested",
+                "skipped_non_user_source", "failed",
+            }:
+                safe_affect["status"] = affect_status
+            for key in ("proposals_recorded", "feedback_recorded"):
+                count = affect_receipt.get(key)
+                if isinstance(count, int) and not isinstance(count, bool):
+                    safe_affect[key] = max(0, min(1000, count))
+            if safe_affect:
+                receipt["affect_interpretation_receipt"] = safe_affect
         curiosity_status = str(value.get("curiosity_status") or "")[:32]
         if curiosity_status in {
             "stimulated", "unavailable", "failed", "skipped_peer_source",

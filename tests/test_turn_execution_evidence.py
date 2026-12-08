@@ -2805,6 +2805,27 @@ def test_semantic_extraction_receipt_consumes_upstream_act_and_adjacent_relation
     ]["output_fingerprint"]
 
 
+def test_semantic_extraction_audit_summary_preserves_follow_up_and_redacted_affect_effect():
+    summary = audit_safe_turn_summary({
+        "type": "semantic_extraction_receipt",
+        "turn_kind": "follow_up",
+        "affect_interpretation_receipt": {
+            "status": "recorded",
+            "proposals_recorded": 0,
+            "feedback_recorded": 1,
+            "evidence_quote": "private affect correction",
+        },
+    })
+
+    assert summary["turn_kind"] == "follow_up"
+    assert summary["affect_interpretation_receipt"] == {
+        "status": "recorded",
+        "proposals_recorded": 0,
+        "feedback_recorded": 1,
+    }
+    assert "private affect correction" not in repr(summary)
+
+
 def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
     route = audit_safe_turn_summary({
         "type": "dialogue_route_arbitration_receipt",
