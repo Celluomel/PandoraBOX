@@ -12,6 +12,7 @@ from cognition.conversation_context import (
     should_default_uncertain_turn_to_adjacent_exchange,
     response_revision_scope_instruction,
     semantic_antecedent_revision_scope_instruction,
+    dialogue_source_quote_repair_instruction,
     resolve_semantic_assistant_antecedent,
     resolve_semantic_adjacent_user_question,
     contextual_memory_query,
@@ -608,6 +609,9 @@ def test_semantic_antecedent_revision_scope_requires_source_bounded_explanation(
     assert "user-supplied allegation" in alleged_quote_scope
     assert "Do not accept or answer a factual premise" in alleged_quote_scope
     assert "unknown from the conversation" in alleged_quote_scope
+    repair = dialogue_source_quote_repair_instruction(unsupported_user_quote_count=1)
+    assert "checked against the selected passage" in repair
+    assert "Do not retain or infer that value as a fact" in repair
     assert semantic_antecedent_revision_scope_instruction("new request", "") == ""
 
 

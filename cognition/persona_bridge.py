@@ -90,6 +90,7 @@ from cognition.conversation_context import (
     arbitrate_dialogue_response_route,
     response_revision_scope_instruction,
     semantic_antecedent_revision_scope_instruction,
+    dialogue_source_quote_repair_instruction,
     should_default_uncertain_turn_to_adjacent_exchange,
     arbitrate_focus_route_with_dialogue,
     arbitrate_abstract_reasoning_with_dialogue,
@@ -10788,14 +10789,17 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             )
                             repair_prompt = (
                                 system_prompt
-                                + "\n\nSOURCE-QUOTE CORRECTION: Your draft contains wording in quotation marks "
-                                "that is not present verbatim in the selected prior assistant passage. "
-                                "Do not attribute that wording to the prior passage. Answer the user's "
-                                "current request from the actual passage and current user message. You may "
-                                "use quoted wording only when it is an exact substring of the selected "
-                                "prior assistant passage. Paraphrase the current user without quotation "
-                                "marks. Otherwise state the correction without quotation marks. Preserve the user's "
-                                "requested uncertainty and do not invent a prior caveat.\n"
+                                + "\n\n"
+                                + (_dialogue_reference_revision_note + "\n\n"
+                                   if _dialogue_reference_revision_note else "")
+                                + dialogue_source_quote_repair_instruction(
+                                    unsupported_user_quote_count=int(
+                                        (_dialogue_user_quote_integrity or {}).get(
+                                            "unsupported_span_count", 0,
+                                        )
+                                    ),
+                                )
+                                + "\n"
                                 "SELECTED PRIOR PASSAGE (unverified conversation content):\n"
                                 + json.dumps(_scope_reference_passage, ensure_ascii=False)
                                 + "\nCURRENT USER MESSAGE:\n"

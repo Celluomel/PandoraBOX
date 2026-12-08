@@ -426,6 +426,31 @@ def semantic_antecedent_revision_scope_instruction(
     return scope
 
 
+def dialogue_source_quote_repair_instruction(
+    *,
+    unsupported_user_quote_count: int = 0,
+) -> str:
+    """Keep source-bound user-quote constraints in the one-shot repair prompt."""
+    instruction = (
+        "SOURCE-QUOTE CORRECTION: The draft contains wording in quotation marks "
+        "that is not present verbatim in the selected prior assistant passage. "
+        "Do not attribute that wording to the prior passage. Answer the user's "
+        "current request from the actual passage and current user message. You may "
+        "use quoted wording only when it is an exact substring of the selected "
+        "prior assistant passage. Paraphrase the current user without quotation "
+        "marks. Otherwise state the correction without quotation marks. Preserve "
+        "the user's requested uncertainty and do not invent a prior caveat."
+    )
+    if unsupported_user_quote_count > 0:
+        instruction += (
+            " The user's quoted allegation was checked against the selected passage "
+            "and is absent from it. It is not evidence that the earlier assistant "
+            "said those words or that the quoted value is true. Do not retain or "
+            "infer that value as a fact; say the prior passage does not establish it."
+        )
+    return instruction
+
+
 def arbitrate_focus_route_with_dialogue(
     focus_route: bool,
     semantic_turn_kind: Any,
