@@ -637,6 +637,8 @@ class AffectConceptLearningTests(unittest.TestCase):
             )
             self.assertIn("a provisional sense of release", context)
             self.assertIn('"status":"hypothesis"', context)
+            self.assertIn("One event is one observation", context)
+            self.assertIn("cannot establish a correlation", context)
 
             feedback = reloaded.apply_event_affect_interpretation_feedback(
                 event_id, action="endorse",
