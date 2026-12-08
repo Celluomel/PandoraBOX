@@ -150,6 +150,14 @@ def current_turn_scope_instruction(
             + referent
         )
 
+    if status == "classified" and kind == "selection" and has_recent_dialogue:
+        return (
+            "The current user turn is a semantic selection from an earlier assistant-offered "
+            "set of options. Find the most recent still-open option set in the supplied "
+            "role-tagged history, select from those actual options, and continue the task. "
+            "Do not ask the user to repeat the options or invent a new set. If the history "
+            "contains no recoverable option set, say so plainly."
+        )
     if status == "classified" and kind == "follow_up" and has_recent_dialogue:
         return (
             "CURRENT TURN SCOPE: The current message is semantically classified as a "
@@ -677,11 +685,11 @@ def recent_dialogue_anchor(
     history: Any,
     current_input: str,
     *,
-    max_chars: int = 4200,
-    max_messages: int = 6,
-    max_message_chars: int = 1200,
+    max_chars: int = 9000,
+    max_messages: int = 12,
+    max_message_chars: int = 1400,
 ) -> tuple[str, int]:
-    """Select the latest three exchanges, prioritizing the nearest context.
+    """Select up to six recent exchanges, prioritizing the nearest context.
 
     This is intentionally loss-preserving only within explicit size bounds: it
     retains message order and roles, does not infer keywords or rewrite user

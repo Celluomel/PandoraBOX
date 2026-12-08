@@ -380,6 +380,60 @@ def test_semantic_antecedent_resolver_selects_relevant_older_assistant_passage()
     assert result["similarity"] > 0.8
 
 
+def test_semantic_antecedent_resolves_relevant_passage_beyond_two_exchanges():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if "what did you say about the silver feather" in normalized:
+                    vectors.append([1.0, 0.0])
+                elif "silver feather" in normalized and "sealed box" in normalized:
+                    vectors.append([0.96, 0.28])
+                else:
+                    vectors.append([0.05, 0.99])
+            return vectors, self.embedding_space_id
+
+    history = [
+        {"role": "user", "content": "I put a silver feather in a sealed blue box."},
+        {"role": "assistant", "content": "I understand: the silver feather is in the sealed box."},
+        {"role": "user", "content": "What is the weather like in Paris?"},
+        {"role": "assistant", "content": "I cannot verify live weather in this test."},
+        {"role": "user", "content": "Explain photosynthesis briefly."},
+        {"role": "assistant", "content": "Plants convert light into chemical energy."},
+        {"role": "user", "content": "What did you say about the silver feather?"},
+    ]
+
+    result = resolve_semantic_assistant_antecedent(
+        "What did you say about the silver feather?", history,
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert result["candidate_scope"] == "bounded_dialogue"
+    assert "silver feather" in result["passage"]
+
+
+def test_provider_continuity_context_keeps_six_short_exchanges():
+    history = []
+    for index in range(6):
+        history.extend([
+            {"role": "user", "content": f"Question {index}?"},
+            {"role": "assistant", "content": f"Answer {index}."},
+        ])
+
+    messages = recent_dialogue_messages(
+        history, "A new follow-up", max_chars=9000,
+        max_messages=12, max_message_chars=1400,
+    )
+
+    assert len(messages) == 12
+    assert messages[0]["content"] == "Question 0?"
+    assert messages[-1]["content"] == "Answer 5."
+
+
 def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):
@@ -506,6 +560,20 @@ def test_selected_antecedent_is_added_even_when_specialized_scope_omits_it():
     assert passage in scope
     assert "conversation reference only; not verified evidence" in scope
     assert ensure_resolved_antecedent_in_scope(scope, passage) == scope
+
+
+def test_semantic_selection_scope_uses_open_option_set_from_history():
+    instruction = current_turn_scope_instruction(
+        {"status": "classified", "kind": "selection"},
+        has_recent_dialogue=True,
+    )
+
+    assert "still-open option set" in instruction
+    assert "Do not ask the user to repeat the options" in instruction
+    assert current_turn_scope_instruction(
+        {"status": "classified", "kind": "selection"},
+        has_recent_dialogue=False,
+    ) == ""
 
 
 def test_sourced_dialogue_revision_wins_over_competing_profile_recall():

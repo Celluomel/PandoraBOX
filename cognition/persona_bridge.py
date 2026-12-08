@@ -1136,6 +1136,11 @@ def _semantic_turn_kind_for_route(
     if isinstance(semantic_turn_kind, dict):
         kind = str(semantic_turn_kind.get("kind") or "").strip().casefold()
         if semantic_turn_kind.get("status") == "classified":
+            if kind == "selection":
+                # A selection continues an existing dialogue thread. Preserve
+                # that act for post-turn learning so it is not reconsidered as
+                # a new topic or sent through another intent model call.
+                return "follow_up"
             if kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report", "follow_up"}:
                 return kind
         if (
@@ -5774,14 +5779,13 @@ class PersonaBridge:
                 _scope_semantic_status == "uncertain"
                 or (
                     _scope_semantic_status == "classified"
-                    and _scope_semantic_name == "follow_up"
+                    and _scope_semantic_name in {"follow_up", "selection"}
                 )
             )
         ):
             _conversation_antecedent = resolve_semantic_assistant_antecedent(
                 effective_input,
                 _history_for_anchor,
-                latest_assistant_only=_scope_semantic_status == "uncertain",
             )
             _antecedent_receipt = {
                 "type": "conversation_antecedent_resolution_receipt",
@@ -10404,6 +10408,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # the explicit provenance contract remains in system_prompt.
                     _bounded_history = recent_dialogue_messages(
                         _history_for_anchor, effective_input,
+                        max_chars=9000, max_messages=12, max_message_chars=1400,
                     )
                     _stream_kwargs["history_override"] = _bounded_history
                     self._record_turn_stage(
@@ -10471,7 +10476,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         or _scope_semantic_status == "uncertain"
                         or (
                             _scope_semantic_status == "classified"
-                            and _scope_semantic_name == "follow_up"
+                            and _scope_semantic_name in {"follow_up", "selection"}
                         )
                     )
                 ):
@@ -10623,7 +10628,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             _semantic_turn_kind.get("status") == "uncertain"
                             or (
                                 _semantic_turn_kind.get("status") == "classified"
-                                and _semantic_turn_kind.get("kind") == "follow_up"
+                                and _semantic_turn_kind.get("kind") in {"follow_up", "selection"}
                             )
                         )
                         and _recent_anchor

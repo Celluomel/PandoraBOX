@@ -1204,6 +1204,10 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             {"follow_up": 0.78, "topic": 0.67, "social": 0.55},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
+        selection = _semantic_turn_kind_route(
+            {"selection": 0.78, "topic": 0.67, "social": 0.55},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
 
         self.assertEqual(topic["status"], "classified")
         self.assertEqual(topic["kind"], "topic")
@@ -1217,6 +1221,8 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(retrieval_too_close["status"], "uncertain")
         self.assertEqual(follow_up["status"], "classified")
         self.assertEqual(follow_up["kind"], "follow_up")
+        self.assertEqual(selection["status"], "classified")
+        self.assertEqual(selection["kind"], "selection")
 
     def test_last_question_target_needs_retrieval_as_the_leading_semantic_act(self):
         self.assertTrue(_last_question_recall_act_agrees(

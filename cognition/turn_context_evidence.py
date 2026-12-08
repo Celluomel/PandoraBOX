@@ -979,7 +979,7 @@ def audit_safe_turn_summary(
         semantic_turn_kind = str(value.get("semantic_turn_kind") or "uncertain")
         if semantic_turn_kind not in {
             "topic", "decision", "follow_up", "feedback", "social", "instruction",
-            "retrieval", "self_report", "uncertain",
+            "retrieval", "self_report", "selection", "uncertain",
         }:
             semantic_turn_kind = "uncertain"
         source_requirement_corroborated = bool(
@@ -2809,7 +2809,7 @@ def audit_safe_turn_summary(
                 receipt["semantic_turn_kind_status"] = act_status
             if act_kind in {
                 "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
-                "decision", "self_report", "uncertain",
+                "decision", "self_report", "selection", "uncertain",
             }:
                 receipt["semantic_turn_kind"] = act_kind
             for source_key, target_key in (
@@ -2914,7 +2914,7 @@ def audit_safe_turn_summary(
             "workspace_status": str(value.get("workspace_status") or "unknown")[:24],
         }
         turn_kind = str(value.get("turn_kind") or "")[:24]
-        if turn_kind in {"topic", "retrieval", "social", "instruction", "feedback", "follow_up", "decision", "other", "unclassified"}:
+        if turn_kind in {"topic", "retrieval", "social", "instruction", "feedback", "follow_up", "selection", "decision", "other", "unclassified"}:
             receipt["turn_kind"] = turn_kind
         goal_signal = str(value.get("goal_signal") or "")[:32]
         if goal_signal in {"continuing_commitment", "topic_only", "none"}:

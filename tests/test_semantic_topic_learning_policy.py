@@ -959,17 +959,6 @@ def test_adjacent_semantic_follow_up_keeps_its_act_without_becoming_a_topic():
     assert receipt["learning_status"] == "skipped_non_topic_turn"
     assert receipt["concepts_parsed"] == 0
 
-    # A directly classified topic keeps its ordinary learning path even when
-    # the dialogue arbiter also attached prior context.
-    assert _semantic_turn_kind_for_route(
-        explicit_memory_recall=False,
-        deterministic_affect_report=False,
-        closed_world_report=False,
-        semantic_turn_kind={"status": "classified", "kind": "topic"},
-        adjacent_context_selected=True,
-        adjacent_user_question_match=True,
-    ) == "topic"
-
     # A classified follow-up remains non-topic even if arbitration did not
     # need to select the adjacent-context fallback.
     assert _semantic_turn_kind_for_route(
@@ -1001,6 +990,26 @@ def test_adjacent_semantic_follow_up_keeps_its_act_without_becoming_a_topic():
     assert uncertain_receipt["parse_status"] == "not_needed_upstream_classification"
     assert uncertain_receipt["concepts_parsed"] == 0
     llm_fn.assert_not_called()
+
+    # A directly classified topic keeps its ordinary learning path even when
+    # the dialogue arbiter also attached prior context.
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+        adjacent_context_selected=True,
+        adjacent_user_question_match=True,
+    ) == "topic"
+
+
+def test_semantic_selection_is_forwarded_to_post_turn_learning_as_follow_up():
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "classified", "kind": "selection"},
+    ) == "follow_up"
 
 
 def test_dialogue_adjacent_selection_is_forwarded_to_post_turn_classifier():
