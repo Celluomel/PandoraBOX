@@ -88,9 +88,8 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         unsupported = quoted_text_source_integrity(
             'The prior answer said "the need was fully satisfied".', source,
         )
-        current_user_quote = quoted_text_source_integrity(
-            'You asked «meaning».', source,
-            additional_sources=("meaning what's on your mind",),
+        single_quote = quoted_text_source_integrity(
+            "The previous reply said 'the need was fully satisfied'.", source,
         )
         no_quote = quoted_text_source_integrity("This is a paraphrase.", source)
 
@@ -103,7 +102,7 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             "unsupported_span_count": 1,
         })
         self.assertEqual(no_quote["status"], "no_quoted_spans")
-        self.assertEqual(current_user_quote["status"], "passed")
+        self.assertEqual(single_quote["status"], "unsupported_quote")
         self.assertNotIn("fully satisfied", repr(unsupported))
 
     def test_provider_contention_is_recorded_as_deferred_advisory(self):

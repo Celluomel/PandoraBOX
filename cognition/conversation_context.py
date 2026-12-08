@@ -220,8 +220,6 @@ def scope_contains_quoted_passage(scope: str, passage: str | None) -> bool:
 def quoted_text_source_integrity(
     response: str,
     source: str,
-    *,
-    additional_sources: tuple[str, ...] = (),
 ) -> dict[str, int | str]:
     """Check verbatim double-quoted spans against the exact cited passage.
 
@@ -230,7 +228,18 @@ def quoted_text_source_integrity(
     """
     text = str(response or "")
     reference = str(source or "")
-    spans = re.findall(r'"([^"\r\n]{4,})"|“([^”\r\n]{4,})”|«([^»\r\n]{4,})»', text)
+    spans = re.findall(
+        r'"([^"\r\n]{4,})"'
+        r'|“([^”\r\n]{4,})”'
+        r'|«([^»\r\n]{4,})»'
+        r'|‘([^’\r\n]{4,})’'
+        r'|‹([^›\r\n]{4,})›'
+        r'|„([^“\r\n]{4,})“'
+        r'|「([^」\r\n]{4,})」'
+        r'|『([^』\r\n]{4,})』'
+        r"|'([^'\r\n]{4,})'",
+        text,
+    )
     quotes = [next((part for part in group if part), "") for group in spans]
     if not quotes:
         return {"status": "no_quoted_spans", "quoted_span_count": 0, "unsupported_span_count": 0}
@@ -241,13 +250,9 @@ def quoted_text_source_integrity(
         value = re.sub(r"[*_~]", "", str(value or ""))
         return " ".join(value.casefold().split())
 
-    normalized_references = [normalize(reference)]
-    normalized_references.extend(
-        normalize(item) for item in additional_sources if str(item or "").strip()
-    )
+    normalized_reference = normalize(reference)
     unsupported = sum(
-        1 for quote in quotes
-        if not any(normalize(quote) in item for item in normalized_references)
+        1 for quote in quotes if normalize(quote) not in normalized_reference
     )
     return {
         "status": "passed" if unsupported == 0 else "unsupported_quote",

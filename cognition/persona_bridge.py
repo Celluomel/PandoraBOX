@@ -10744,7 +10744,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _quote_integrity = quoted_text_source_integrity(
                             _visible_candidate,
                             _scope_reference_passage,
-                            additional_sources=(effective_input,),
                         )
                         if _quote_integrity["status"] == "unsupported_quote":
                             self._record_turn_stage(
@@ -10762,9 +10761,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 "that is not present verbatim in the selected prior assistant passage. "
                                 "Do not attribute that wording to the prior passage. Answer the user's "
                                 "current request from the actual passage and current user message. You may "
-                                "quote the prior passage only when the words are its exact substring; if "
-                                "quoting the current user, preserve that attribution. Otherwise state the "
-                                "correction without quotation marks. Preserve the user's "
+                                "use quoted wording only when it is an exact substring of the selected "
+                                "prior assistant passage. Paraphrase the current user without quotation "
+                                "marks. Otherwise state the correction without quotation marks. Preserve the user's "
                                 "requested uncertainty and do not invent a prior caveat.\n"
                                 "SELECTED PRIOR PASSAGE (unverified conversation content):\n"
                                 + json.dumps(_scope_reference_passage, ensure_ascii=False)
@@ -10795,7 +10794,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             repaired_integrity = quoted_text_source_integrity(
                                 repaired_candidate,
                                 _scope_reference_passage,
-                                additional_sources=(effective_input,),
                             )
                             _dialogue_quote_repair_status = (
                                 "repaired" if repaired_candidate.strip()
