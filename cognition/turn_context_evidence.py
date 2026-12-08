@@ -1152,16 +1152,12 @@ def audit_safe_turn_summary(
         }
 
     if value.get("type") == "affect_self_report_prompt_delivery_receipt":
-        causal_status = str(value.get("causal_status") or "unavailable")
-        if causal_status not in {"not_established", "established", "unavailable"}:
-            causal_status = "unavailable"
         return {
             "type": "affect_self_report_prompt_delivery_receipt",
             "quality": "present",
             "marker_retained": bool(value.get("marker_retained")),
             "full_affect_block_retained": bool(value.get("full_affect_block_retained")),
             "causal_contract_retained": bool(value.get("causal_contract_retained")),
-            "causal_status": causal_status,
             "protected_tail_requested": bool(value.get("protected_tail_requested")),
             "protected_tail_preserved": bool(value.get("protected_tail_preserved")),
         }
@@ -1572,9 +1568,97 @@ def audit_safe_turn_summary(
                 safe_updates[name] = update
         if isinstance(raw_updates, Mapping):
             receipt["channel_update_receipts"] = dict(sorted(safe_updates.items()))
+        # The prompt-retention verifier compares this redacted receipt against
+        # the exact compact projection sent to the model. Preserve the small,
+        # typed event-appraisal projection; dropping it made a correctly
+        # retained prompt look incomplete whenever the snapshot had evidence.
+        raw_appraisals = value.get("event_appraisals")
+        safe_appraisals = []
+        if isinstance(raw_appraisals, (list, tuple)):
+            for raw_event in raw_appraisals[:3]:
+                if not isinstance(raw_event, Mapping):
+                    continue
+                event_ref = str(raw_event.get("event_ref") or "")
+                event_type = str(raw_event.get("event_type") or "")
+                link_status = str(raw_event.get("link_status") or "")
+                if (
+                    not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", event_ref)
+                    or not re.fullmatch(r"[a-z][a-z0-9_.-]{0,47}", event_type)
+                    or link_status != "same_event_applied_channel_delta"
+                ):
+                    continue
+                appraisal: dict[str, float] = {}
+                raw_appraisal = raw_event.get("appraisal")
+                if isinstance(raw_appraisal, Mapping):
+                    for raw_name, raw_number in list(raw_appraisal.items())[:12]:
+                        name = str(raw_name)
+                        try:
+                            number = float(raw_number)
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,40}", name) and math.isfinite(number) and -1.0 <= number <= 1.0:
+                            appraisal[name] = round(number, 4)
+                refs: dict[str, str] = {}
+                raw_refs = raw_event.get("measurement_refs")
+                if isinstance(raw_refs, Mapping):
+                    for raw_name, raw_ref in list(raw_refs.items())[:12]:
+                        name, ref = str(raw_name), str(raw_ref)
+                        if (
+                            re.fullmatch(r"[A-Za-z0-9_.:-]{1,40}", name)
+                            and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", ref)
+                        ):
+                            refs[name] = ref
+                if (
+                    len(appraisal) < 2 or set(appraisal) != set(refs)
+                    or len(set(refs.values())) < 2
+                ):
+                    continue
+                deltas: dict[str, float] = {}
+                raw_deltas = raw_event.get("channel_deltas")
+                if isinstance(raw_deltas, Mapping):
+                    for raw_name, raw_delta in list(raw_deltas.items())[:64]:
+                        name = str(raw_name).casefold()
+                        try:
+                            number = float(raw_delta)
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if name in safe_values and math.isfinite(number):
+                            deltas[name] = round(max(-1.0, min(1.0, number)), 4)
+                if not any(delta != 0.0 for delta in deltas.values()):
+                    continue
+                safe_event: dict[str, Any] = {
+                    "event_ref": event_ref,
+                    "event_type": event_type,
+                    "turn_id": None,
+                    "cycle_id": None,
+                    "age_seconds": None,
+                    "appraisal": appraisal,
+                    "measurement_refs": refs,
+                    "channel_deltas": deltas,
+                    "link_status": link_status,
+                }
+                for field_name in ("turn_id", "cycle_id"):
+                    token = str(raw_event.get(field_name) or "")
+                    if re.fullmatch(r"[A-Za-z0-9_-]{1,96}", token):
+                        safe_event[field_name] = token
+                try:
+                    age = float(raw_event.get("age_seconds"))
+                except (TypeError, ValueError, OverflowError):
+                    age = float("nan")
+                if math.isfinite(age):
+                    safe_event["age_seconds"] = round(max(0.0, min(1e12, age)), 1)
+                safe_appraisals.append(safe_event)
+        if isinstance(raw_appraisals, (list, tuple)):
+            receipt["event_appraisals"] = safe_appraisals
         evidence_scopes = {
-            "temporal_evidence": {"single_current_snapshot"},
-            "causal_evidence": {"no_event_journal_or_causal_edges_in_projection"},
+            "temporal_evidence": {
+                "latest_change_receipt_per_channel; no_full_time_series",
+                "single_current_snapshot",
+            },
+            "causal_evidence": {
+                "producer_and_operation_do_not_establish_external_trigger_or_complete_cause",
+                "no_event_journal_or_causal_edges_in_projection",
+            },
         }
         for key, allowed_scopes in evidence_scopes.items():
             raw_evidence = value.get(key)
@@ -1582,7 +1666,12 @@ def audit_safe_turn_summary(
                 continue
             status = str(raw_evidence.get("status") or "")
             scope = str(raw_evidence.get("scope") or "")
-            if status == "not_supplied" and scope in allowed_scopes:
+            allowed_statuses = (
+                {"latest_per_channel_change_receipts", "not_supplied"}
+                if key == "temporal_evidence" else
+                {"software_update_provenance_only", "external_cause_not_established", "not_supplied"}
+            )
+            if status in allowed_statuses and scope in allowed_scopes:
                 receipt[key] = {"status": status, "scope": scope}
         for source_key in ("instant_affect", "slow_mood"):
             raw_pair = value.get(source_key)

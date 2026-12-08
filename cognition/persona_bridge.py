@@ -7735,6 +7735,20 @@ class PersonaBridge:
                 consumes=("conversation_history",),
                 turn_id=_audit_turn_id,
             )
+        if _affect_self_evidence_query and _affect_report_mode == "grounded":
+            from cognition.self_description import affect_event_interpretation_eligible
+            _evidence_block = system_prompt.rsplit(
+                "━━ AFFECT SELF-REPORT EVIDENCE ━━", 1
+            )[-1]
+            if not affect_event_interpretation_eligible(_evidence_block):
+                # With no measured appraisal, the model has repeatedly turned
+                # software event labels into named feelings. Render the
+                # measured channels and the missing-evidence boundary directly;
+                # use primary synthesis only when a complete event appraisal
+                # actually exists.
+                _affect_report_mode = "detailed"
+                _structured_affect_status = True
+
         _deterministic_affect_report = False
         _affect_direct_response = ""
         if _affect_self_report_query and _affect_report_mode != "grounded":
@@ -10191,12 +10205,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 _protected_affect_causal_contract
                                 and _protected_affect_causal_contract in system_prompt
                                 and _prompt_budget_receipt.get("protected_tail_preserved") is True
-                            ),
-                            "causal_status": (
-                                "not_established" if _protected_affect_causal_contract
-                                and "status=not_established" in _protected_affect_causal_contract
-                                else "established" if _protected_affect_causal_contract
-                                else "unavailable"
                             ),
                             "protected_tail_requested": bool(_protected_prompt_tail),
                             "protected_tail_preserved": bool(
@@ -14392,6 +14400,10 @@ Memory honesty — two distinct cases:
                     ).hexdigest(),
                 }
                 if _affect_self_integration_query or _affect_self_evidence_query:
+                    from cognition.self_description import affect_event_interpretation_eligible
+                    _event_appraisal_eligible = affect_event_interpretation_eligible(
+                        _affect_prompt_context
+                    )
                     _affect_context_output.update({
                             **affect_self_report_value_receipt(
                                 _affect_profile,
@@ -14403,6 +14415,11 @@ Memory honesty — two distinct cases:
                             ),
                             "channel_count": len(_affect_profile) if isinstance(_affect_profile, dict) else 0,
                             "recent_event_count": len(_recent_affect_events),
+                            "event_linked_interpretation_status": (
+                                "eligible_measured_event_appraisal_present"
+                                if _event_appraisal_eligible
+                                else "unavailable_no_complete_event_appraisal"
+                            ),
                             "historical_self_affect_trace_count": len(_historical_self_affect_traces),
                             "baseline_values_present": bool(
                                 isinstance(_affect_self_model_snapshot.get("channels"), dict)
@@ -15980,6 +15997,14 @@ Memory honesty — two distinct cases:
                         "interaction_pressure_update",
                         str(_interaction_pressure_receipt.get("status", "unavailable")),
                         output=_interaction_pressure_receipt,
+                        consumes=("turn_input",),
+                        turn_id=audit_turn_id,
+                    )
+                    _prediction_outcome = _post_receipt.get("predictive_outcome", {})
+                    self._record_turn_stage(
+                        "predictive_outcome_evaluation",
+                        str(_prediction_outcome.get("status", "unavailable")),
+                        output=_prediction_outcome,
                         consumes=("turn_input",),
                         turn_id=audit_turn_id,
                     )

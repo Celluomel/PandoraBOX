@@ -102,6 +102,45 @@ def test_predictive_mind_does_not_compare_user_intent_with_response_register():
     assert stability["confirmation_bias"] == 0.5
 
 
+def test_predictive_surprise_event_requires_validated_same_domain_evidence():
+    from types import SimpleNamespace
+    from cognition.cognitive_organism import _validated_prediction_event_data
+
+    unvalidated = SimpleNamespace(
+        evidence_status="unvalidated", evidence_ref="", outcome_scope="",
+        error_level=0.9, actual_intent="unexpected",
+    )
+    assert _validated_prediction_event_data(unvalidated) is None
+
+    missing_reference = SimpleNamespace(
+        evidence_status="validated", evidence_ref="", outcome_scope="same_domain",
+        error_level=0.9, actual_intent="unexpected",
+    )
+    assert _validated_prediction_event_data(missing_reference) is None
+
+    validated = SimpleNamespace(
+        evidence_status="validated", evidence_ref="rating:turn-7",
+        outcome_scope="response_helpfulness", error_level=1.4,
+        actual_intent="unexpected",
+        appraisal={"unexpectedness": 0.8, "confidence": 0.6},
+        appraisal_measurement_refs={
+            "unexpectedness": "rating.delta", "confidence": "rating.confidence",
+        },
+    )
+    payload = _validated_prediction_event_data(validated)
+    assert payload == {
+        "error_level": 1.0,
+        "evidence_status": "validated",
+        "evidence_ref": "rating:turn-7",
+        "outcome_scope": "response_helpfulness",
+        "domain": "unexpected",
+        "affect_appraisal": {"unexpectedness": 0.8, "confidence": 0.6},
+        "affect_appraisal_measurement_refs": {
+            "unexpectedness": "rating.delta", "confidence": "rating.confidence",
+        },
+    }
+
+
 def test_missing_prediction_outcome_does_not_trigger_self_revision_recovery():
     from types import SimpleNamespace
     from cognition.self_revision_engine import SelfRevisionEngine

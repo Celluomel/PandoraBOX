@@ -478,6 +478,8 @@ class EmotionalStateManager:
                 event_name, source or "cognitive_event", scale, changes,
                 cause_context, timestamp=now, turn_id=turn_id,
                 cycle_id=cycle_id, source_event_id=source_event_id,
+                appraisal=appraisal,
+                appraisal_measurement_refs=appraisal_measurement_refs,
             )
             self._save()
             result: Dict[str, Any] = {"status": "applied", **receipt}
@@ -1168,6 +1170,8 @@ class EmotionalStateManager:
         turn_id: str = "",
         cycle_id: str = "",
         source_event_id: str = "",
+        appraisal: Optional[Dict[str, Any]] = None,
+        appraisal_measurement_refs: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Append a bounded, non-free-text receipt for an affect mutation."""
         safe_changes = {}
@@ -1226,6 +1230,22 @@ class EmotionalStateManager:
                 r"[^a-zA-Z0-9_.:-]", "_", str(source_event_id or "").strip()
             )[:128] or None,
         }
+        # Keep each measured appraisal with the exact event receipt that
+        # applied its affect delta. The recurrence learner is not a substitute
+        # for interpreting a single, still-unconsolidated episode.
+        vector = AffectConceptLearner._validate_vector(appraisal)
+        refs_raw = appraisal_measurement_refs if isinstance(appraisal_measurement_refs, dict) else {}
+        refs = {
+            re.sub(r"[^a-zA-Z0-9_.:-]", "_", str(name).strip())[:40]:
+            re.sub(r"[^a-zA-Z0-9_.:-]", "_", str(ref).strip())[:96]
+            for name, ref in list(refs_raw.items())[:12]
+            if str(name).strip() and str(ref).strip()
+        }
+        refs = {name: ref for name, ref in refs.items() if name and ref}
+        if (len(vector) >= 2 and set(vector) == set(refs)
+                and len(set(refs.values())) >= 2):
+            receipt["appraisal"] = vector
+            receipt["appraisal_measurement_refs"] = refs
         # `last_updated_ts` is the decay clock and may move without a new
         # appraisal. Preserve the latest channel-changing receipt separately.
         if receipt["event_type"] != "time_decay":

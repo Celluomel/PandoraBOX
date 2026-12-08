@@ -378,6 +378,12 @@ class AffectConceptLearningTests(unittest.TestCase):
             self.assertEqual(
                 restored.get_self_model_snapshot()["learned_channels"][concept_id]["episodes"], 3
             )
+            restored_event = next(
+                event for event in reversed(restored.get_self_model_snapshot()["recent_events"])
+                if event["source_event_id"] == "event-3"
+            )
+            self.assertEqual(restored_event["appraisal"], appraisal)
+            self.assertEqual(restored_event["appraisal_measurement_refs"], measurements)
 
     def test_appraisal_without_episode_context_does_not_create_a_learned_channel(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -410,7 +416,23 @@ class AffectConceptLearningTests(unittest.TestCase):
                 }, source="predictive_mind")
                 outcomes.append(bus.recent(1)[0].payload["affect_outcome"])
             self.assertEqual(outcomes[-1]["learned_affect"]["status"], "channel_learned")
-            self.assertEqual(len(manager.get_self_model_snapshot()["learned_channels"]), 1)
+            snapshot = manager.get_self_model_snapshot()
+            self.assertEqual(len(snapshot["learned_channels"]), 1)
+            event_receipt = next(
+                event for event in reversed(snapshot["recent_events"])
+                if event["event_type"] == SURPRISE_DETECTED
+            )
+            self.assertEqual(event_receipt["source_event_id"], outcomes[-1]["source_event_id"])
+            self.assertEqual(event_receipt["appraisal"], {
+                "unexpectedness": 0.8, "prediction_confidence": 0.7,
+            })
+            self.assertEqual(event_receipt["appraisal_measurement_refs"], {
+                "unexpectedness": "prediction_outcome.error_level",
+                "prediction_confidence": "prediction.confidence",
+            })
+            self.assertEqual(
+                event_receipt["changes"], outcomes[-1]["changes"],
+            )
 
     def test_prompt_receives_numeric_patterns_without_unvalidated_labels(self):
         context = format_learned_affect_context({

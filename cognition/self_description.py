@@ -2571,17 +2571,21 @@ def affect_report_mode(
         return "detailed"
     if semantic_routing_resolved:
         if semantic_evidence_query:
-            return "detailed"
+            # A semantic evidence route supplies the closed-world snapshot to
+            # the primary model. Let it answer the user's actual question
+            # (measurements vs. event-linked interpretation) under the typed
+            # evidence contract instead of forcing every request into a
+            # telemetry dump. Debug introspection above remains deterministic.
+            return "grounded"
         if social_status_query:
             return "grounded"
         return "none"
-    if is_structured_affect_status_query(user_input):
-        return "detailed"
     if semantic_evidence_query:
-        # A question routed to recorded affect evidence has a closed-world
-        # answer surface. Project the live snapshot and causal-edge status
-        # directly; the generative social path remains available for ordinary
-        # check-ins and richer self-integration questions.
+        # The evidence snapshot is closed-world, but the answer shape should
+        # follow the user's intent. The primary model can synthesize it under
+        # the evidence contract; exact values remain available when requested.
+        return "grounded"
+    if is_structured_affect_status_query(user_input):
         return "detailed"
     # Social status questions need a natural-language synthesis grounded in
     # the complete affect snapshot. A fixed valence/arousal greeting hides the
@@ -2625,6 +2629,28 @@ def render_affect_self_report(evidence: str, *, language: str = "en") -> str:
     if str(language).casefold().startswith("fr"):
         return "Je suis là, merci de demander. Je n’ai pas de projection affective exploitable à résumer."
     return "I’m here, thanks for asking. I don’t have a usable affect projection to summarize."
+
+
+def affect_event_interpretation_eligible(evidence: str) -> bool:
+    """Whether the typed prompt snapshot contains a complete measured event appraisal."""
+    payload = str(evidence or "")
+    marker = "AFFECT DATA (typed snapshot):"
+    if marker not in payload:
+        return False
+    payload = re.split(
+        r"\n(?:CAUSE REPORT RULE|INTERPRETATION RULE):",
+        payload.split(marker, 1)[1], maxsplit=1,
+    )[0]
+    try:
+        parsed = json.loads(payload.strip())
+    except (TypeError, ValueError):
+        return False
+    return (
+        isinstance(parsed, dict)
+        and parsed.get("event_linked_interpretation_status")
+        == "eligible_measured_event_appraisal_present"
+        and bool(parsed.get("eligible_event_refs"))
+    )
 
 
 def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str:
@@ -2671,6 +2697,89 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
         if str(language).casefold().startswith("fr"):
             return "Aucun relevé de canal affectif exploitable n’est disponible actuellement."
         return "No usable affect-channel snapshot is available right now."
+
+    if (
+        isinstance(structured_evidence, dict)
+        and structured_evidence.get("event_linked_interpretation_status")
+        == "unavailable_no_complete_event_appraisal"
+    ):
+        raw_baselines = structured_evidence.get("channel_baselines")
+        values_by_name = dict(channels)
+        deviations = []
+        if isinstance(raw_baselines, dict):
+            for raw_name, raw_baseline in raw_baselines.items():
+                name = str(raw_name).casefold()
+                if not isinstance(raw_baseline, dict) or name not in values_by_name:
+                    continue
+                try:
+                    baseline = float(raw_baseline.get("baseline"))
+                    deviation = float(raw_baseline.get("deviation"))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(baseline) and math.isfinite(deviation) and abs(deviation) >= 0.02:
+                    deviations.append((name, values_by_name[name], baseline, deviation))
+        deviations.sort(key=lambda item: (-abs(item[3]), item[0]))
+        current_text = "; ".join(
+            f"{name} {value:.3f} (baseline {baseline:.3f}; {deviation:+.3f})"
+            for name, value, baseline, deviation in deviations[:3]
+        )
+        if not current_text:
+            if isinstance(raw_baselines, dict) and raw_baselines:
+                current_text = "the current channels are near their baselines"
+            else:
+                current_text = ", ".join(
+                    f"{name}={value:.2f}"
+                    for name, value in sorted(channels, key=lambda item: -item[1])[:6]
+                )
+        event = next((
+            item for item in structured_evidence.get("recorded_events", [])
+            if isinstance(item, dict)
+            and item.get("event_affect_link") == "same_event_applied_channel_delta"
+            and item.get("event_ref")
+        ), None)
+        event_text = "No complete measured event appraisal is recorded."
+        if isinstance(event, dict):
+            operation = str(event.get("operation_label") or "recorded event")[:64]
+            producer = str(event.get("producer") or "unknown producer")[:64]
+            age_text = ""
+            try:
+                age = float(event.get("age_seconds"))
+            except (TypeError, ValueError, OverflowError):
+                age = float("nan")
+            if math.isfinite(age) and age >= 0:
+                age_text = f" about {age / 60.0:.0f} minutes ago"
+            delta_items = []
+            raw_deltas = event.get("channel_deltas")
+            if isinstance(raw_deltas, dict):
+                for name, raw_delta in list(raw_deltas.items())[:3]:
+                    try:
+                        delta = float(raw_delta)
+                    except (TypeError, ValueError, OverflowError):
+                        continue
+                    if re.fullmatch(r"[a-z][a-z0-9_]{0,47}", str(name).casefold()) and math.isfinite(delta):
+                        delta_items.append(f"{str(name).casefold()} {delta:+.3f}")
+            delta_text = f"; recorded channel deltas: {', '.join(delta_items)}" if delta_items else ""
+            drive = str(event.get("drive_tag") or "")
+            drive_text = f" (internal drive {drive})" if re.fullmatch(r"[a-z0-9_]{1,32}", drive) else ""
+            if str(language).casefold().startswith("fr"):
+                event_text = (
+                    f"La dernière mise à jour liée est {operation} par {producer}{age_text}"
+                    f"{drive_text}{delta_text}; elle ne contient pas d’appraisal mesurée complète."
+                )
+            else:
+                event_text = (
+                    f"The latest linked update is {operation} from {producer}{age_text}"
+                    f"{drive_text}{delta_text}; it has no complete measured appraisal."
+                )
+        if str(language).casefold().startswith("fr"):
+            return (
+                f"Les canaux affectifs modélisés les plus éloignés de leur baseline sont : {current_text}. "
+                f"{event_text} Je ne peux donc pas rattacher un sentiment précis ni sa cause à cet événement."
+            )
+        return (
+            f"The modeled affect channels furthest from their baselines are: {current_text}. "
+            f"{event_text} I cannot tie a specific sentiment or its cause to that event."
+        )
 
     channel_text = ", ".join(
         f"{name}={value:.2f}" for name, value in sorted(channels, key=lambda item: -item[1])
@@ -3156,7 +3265,8 @@ def affect_self_report_review_evidence(
                 continue
             stable_keys = (
                 "event_type", "source", "turn_id", "changes", "cause_context",
-                "current_turn_link", "cause_attribution",
+                "source_event_id", "cycle_id", "appraisal", "appraisal_measurement_refs",
+                "affect_update_link", "current_turn_link", "cause_attribution",
             )
             same_receipt = all(
                 candidate.get(key) == latest_event.get(key) for key in stable_keys
@@ -3234,8 +3344,20 @@ def affect_self_report_prompt_context(
         "For legacy_unattributed, state that the original update is no longer recorded; do not infer its age."
     )
     semantics["interpretation_policy"] = (
-        "describe concurrent modeled signals only; do not turn the profile into a "
-        "before/after story, event narrative, motive, or interpersonal relationship"
+        "A sourced event receipt may ground a concise, qualified first-person affect interpretation only "
+        "when the same receipt contains a source_event_id, an appraisal with measurement references, "
+        "and a recorded channel delta. State the event-to-modeled-update link as recorded and mark "
+        "the felt meaning as interpretation. Do not infer the event's external trigger, motive, "
+        "interpersonal meaning, a continuous feeling between samples, or an unsupported before/after story. "
+        "Without that complete link, describe concurrent modeled signals only."
+    )
+    semantics["event_appraisal"] = (
+        "bounded numeric appraisal dimensions from an event receipt with independent measurement references; "
+        "evidence for interpretation, not preassigned emotion labels"
+    )
+    semantics["event_affect_link"] = (
+        "same_event_applied_channel_delta links a cognitive event receipt to the affect update performed "
+        "for that event; it does not establish what caused the cognitive event"
     )
     semantics["learned_pattern_policy"] = (
         "when the question asks about a recurring learned pattern, use only learned_patterns "
@@ -3263,9 +3385,16 @@ def affect_self_report_prompt_context(
         return {
             "operation_label": str(event.get("event_type") or "")[:80],
             "producer": str(event.get("source") or "")[:80],
+            "event_ref": str(event.get("source_event_id") or "")[:128] or None,
+            "cycle_id": str(event.get("cycle_id") or "")[:96] or None,
             "age_seconds": event.get("age_seconds"),
             "channel_deltas": dict(event.get("changes", {}))
             if isinstance(event.get("changes"), dict) else {},
+            "event_affect_link": str(event.get("affect_update_link") or "unknown"),
+            "appraisal": dict(event.get("appraisal", {}))
+            if isinstance(event.get("appraisal"), dict) else {},
+            "appraisal_measurement_refs": dict(event.get("appraisal_measurement_refs", {}))
+            if isinstance(event.get("appraisal_measurement_refs"), dict) else {},
             "drive_tag": drive_tag or None,
             "turn_association": str(event.get("current_turn_link") or "unknown"),
             "causal_status": "not_established",
@@ -3283,6 +3412,38 @@ def affect_self_report_prompt_context(
             if item is not None:
                 normalized.append(item)
         evidence[key] = normalized
+    # Expose an explicit, data-derived eligibility state. A source event linked
+    # to channel deltas is not enough to interpret a named feeling: the same
+    # event must also carry a measured appraisal and matching references.
+    modeled_events = evidence.get("recorded_events", [])
+    eligible_event_refs = []
+    if isinstance(modeled_events, list):
+        for event in modeled_events:
+            if not isinstance(event, dict):
+                continue
+            appraisal = event.get("appraisal")
+            measurement_refs = event.get("appraisal_measurement_refs")
+            deltas = event.get("channel_deltas")
+            if not (
+                event.get("event_ref")
+                and event.get("event_affect_link") == "same_event_applied_channel_delta"
+                and isinstance(appraisal, dict) and len(appraisal) >= 2
+                and isinstance(measurement_refs, dict)
+                and set(appraisal) == set(measurement_refs)
+                and len(set(measurement_refs.values())) >= 2
+                and isinstance(deltas, dict) and deltas
+                and all(
+                    isinstance(value, (int, float)) and math.isfinite(float(value))
+                    for value in appraisal.values()
+                )
+            ):
+                continue
+            eligible_event_refs.append(str(event["event_ref"])[:128])
+    evidence["event_linked_interpretation_status"] = (
+        "eligible_measured_event_appraisal_present"
+        if eligible_event_refs else "unavailable_no_complete_event_appraisal"
+    )
+    evidence["eligible_event_refs"] = eligible_event_refs[:3]
     latest = evidence.get("latest_recorded_event")
     if isinstance(latest, dict):
         evidence["latest_recorded_event"] = _model_event(latest)
@@ -3299,9 +3460,15 @@ def affect_self_report_prompt_context(
         "`legacy_unattributed` means no origin receipt survived, so its original age/source is unknown. "
         "When asked why a channel remains elevated, report this limitation and the recorded update metadata, "
         "without presenting the update producer as a real-world cause.\n"
-        "INTERPRETATION RULE: describe how current signals coexist; do not invent a preceding event, "
-        "a change sequence, a reason for the state, or a connection with another person. A software "
-        "operation is evidence of a model update, not a lived or external episode.\n"
+        "INTERPRETATION RULE: do not invent a preceding event, a change sequence, a reason for the state, "
+        "or a connection with another person. When one event receipt includes a source event reference, "
+        "a measured appraisal with its measurement references, and `event_affect_link=same_event_applied_channel_delta`, "
+        "you may explain that recorded event's appraisal and linked modeled channel changes as a cautious "
+        "interpretation in natural language. Keep the event-to-update link distinct from the unknown origin "
+        "or trigger of the event. The top-level `event_linked_interpretation_status` is computed from those "
+        "fields: unless it is `eligible_measured_event_appraisal_present`, do not attribute any named feeling "
+        "to a logged event or describe it as a positive/negative outcome. State that no complete event-linked "
+        "appraisal is recorded, then discuss only current measured dimensions.\n"
         "Use the user's language. Separate measurements from interpretation. A baseline offset is not change over time. "
         "Event labels, deltas, and drive tags do not explain the overall profile. `causal_edges=[]` means no cause "
         "is established; do not infer one. Keep any labeled interpretation non-causal and tied to measured channels. "
@@ -3783,11 +3950,18 @@ def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None)
         "language in one or two natural sentences. Use channel names and values as open-ended evidence: "
         "you may describe "
         "coexisting dimensions when the values support them, but do not claim more than the "
-        "snapshot shows. Do not ask the user a question instead of answering. This block contains one "
-        "current snapshot and the latest retained per-channel software-update receipts, not a time series "
-        "or a full event journal. A receipt can identify the recorded producer/operation, age, and linked "
-        "IDs for an applied channel update; it does not establish the external trigger or the complete cause "
-        "of the current state. Use channel baselines and deviations to describe current levels, not as trends. "
+        "snapshot shows. Do not ask the user a question instead of answering. This block contains one current "
+        "snapshot, latest per-channel update receipts, and at most three event-appraisal links when an event, "
+        "measured appraisal, distinct measurement references, and applied channel deltas share one event ID. "
+        "Such a link supports a cautious interpretation of that modeled event and affect update; it does not "
+        "establish the event's external trigger or explain the whole current profile. Bare operation labels "
+        "and unlinked changes do not support event-linked sentiment. Use channel baselines and deviations to "
+        "describe current levels, not as trends. Treat values near their own baseline as steady, not elevated. "
+        "Only describe a channel as meaningfully above or below baseline when its absolute deviation is at least 0.02; smaller deviations are effectively at baseline. "
+        "Any summary quality word must be traceable to a supplied channel or event appraisal; do not add a general state label unsupported by those dimensions. "
+        "Do not infer a feeling of connection, closeness, or another person's role from care/warmth values alone. "
+        "When no complete event-appraisal link is supplied, say no specific event-linked appraisal is recorded; "
+        "you may still describe the overall modeled state in modest, natural language, but do not invent why it is present. "
         "If a channel has no recorded update receipt, say its older origin is unavailable. Do not claim that "
         "tension eased or that a user event caused the current state without an explicit causal link. "
         "Treat temporal_evidence and causal_evidence as scope limits. "
@@ -3860,10 +4034,34 @@ def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = No
                         update[key] = token
             channel_update_receipts[name] = update
 
+    safe_events = sanitize_affect_event_receipts(
+        snapshot.get("recent_events", []), known_channels=set(channel_values),
+    )
+    event_appraisals = [
+        {
+            "event_ref": event["source_event_id"],
+            "event_type": event["event_type"],
+            "turn_id": event.get("turn_id"),
+            "cycle_id": event.get("cycle_id"),
+            "age_seconds": event.get("age_seconds"),
+            "appraisal": event["appraisal"],
+            "measurement_refs": event["appraisal_measurement_refs"],
+            "channel_deltas": event["changes"],
+            "link_status": event["affect_update_link"],
+        }
+        for event in safe_events
+        if event.get("source_event_id")
+        and event.get("affect_update_link") == "same_event_applied_channel_delta"
+        and isinstance(event.get("appraisal"), dict)
+        and isinstance(event.get("appraisal_measurement_refs"), dict)
+        and event.get("appraisal") and event.get("changes")
+    ][-3:]
+
     projection: dict[str, Any] = {
         "channel_values": channel_values,
         "channel_baselines": channel_baselines,
         "channel_update_receipts": channel_update_receipts,
+        "event_appraisals": event_appraisals,
         "temporal_evidence": {
             "status": (
                 "latest_per_channel_change_receipts"
@@ -3900,6 +4098,7 @@ def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None)
         "channel_values": projection.get("channel_values", {}),
         "channel_baselines": projection.get("channel_baselines", {}),
         "channel_update_receipts": projection.get("channel_update_receipts", {}),
+        "event_appraisals": projection.get("event_appraisals", []),
         "temporal_evidence": projection["temporal_evidence"],
         "causal_evidence": projection["causal_evidence"],
         "instant_affect": (
@@ -3944,6 +4143,7 @@ def affect_social_checkin_prompt_retained(prompt: Any, receipt: Any) -> bool:
         "channel_values": channel_values,
         "channel_baselines": receipt.get("channel_baselines", {}),
         "channel_update_receipts": receipt.get("channel_update_receipts", {}),
+        "event_appraisals": receipt.get("event_appraisals", []),
         "temporal_evidence": receipt.get("temporal_evidence"),
         "causal_evidence": receipt.get("causal_evidence"),
     }
@@ -3976,15 +4176,23 @@ def affect_social_checkin_answer_contract() -> str:
         "The primary conversation model interprets the user's current intent; a semantic route "
         "or phrase-pattern match is not a prerequisite for answering a present-state question. "
         "When the user asks how you are or about your current modeled state, answer directly from "
-        "the live affect channels, baselines, and any per-channel software-update receipts explicitly supplied in this prompt. "
+        "the live affect channels, baselines, per-channel update receipts, and any event_appraisals explicitly supplied in this prompt. "
         "A producer/operation receipt is not evidence of an external trigger or a complete cause. "
         "Keep the answer scoped to this affect evidence; do not blend in unrelated workspace goals, uncertainty counts, profile facts, or other module state. "
         "Do not assume an event history or trend is available when it is not included. "
         "Use only those supplied values and evidence. "
-        "A compact social check-in contains one current snapshot and latest per-channel change receipts, not a full longitudinal history or event journal. "
-        "If a claimed trend or cause is not explicitly present in supplied evidence, do not narrate it. "
+        "If one event_appraisal has link_status=same_event_applied_channel_delta and contains numeric appraisal dimensions, "
+        "measurement references, and channel_deltas, you may describe a concise first-person affect interpretation tied to that event. "
+        "Keep the recorded event-to-update link distinct from the event's unknown external origin; do not merely recite telemetry. "
+        "Use open-ended natural language grounded in the co-occurring dimensions and their deviations from baseline, not a fixed emotion-word list or an assumed human feeling. "
+        "Treat a channel near its own baseline as steady, not high or intense; compare no channel to another channel's raw scale. "
+        "A channel deviation with absolute value below 0.02 is effectively at baseline; do not describe it as a rise, dip, or meaningful change. "
+        "Every summary quality word must be supportable from a supplied channel or event appraisal; do not add a general state label absent from the evidence. "
+        "Do not infer connection, closeness, or another person's role from care/warmth values alone. "
+        "If no complete event_appraisal is supplied, state that no specific event-linked appraisal is recorded; do not invent an event-linked sentiment or trend. "
         "Describe the modeled dimensions that are actually present, in the configured response "
-        "language. Use one or two short sentences. Do not turn the values into an event story, "
+        "language. Match the requested level of detail: copy exact supplied values when asked, "
+        "otherwise use one or two short sentences. Do not turn the values into an event story, "
         "explanation, motive, or claim that an outcome occurred. Do not say that things are "
         "going well unless a separate recorded outcome supports that claim. Do not ask the user "
         "a return question or redirect the check-in back to them. If the snapshot has no usable "
@@ -4091,13 +4299,47 @@ def sanitize_affect_event_receipts(
                 continue
             if math.isfinite(delta):
                 baseline_changes[name] = max(-1.0, min(1.0, delta))
+        # Affective appraisals are numeric measurements, unlike free-form
+        # event payload text. Preserve them only with matching, distinct
+        # measurement references so a single episode remains interpretable.
+        raw_appraisal = row.get("appraisal") if isinstance(row.get("appraisal"), dict) else {}
+        appraisal = {}
+        for raw_name, raw_value in list(raw_appraisal.items())[:12]:
+            name = re.sub(r"[^a-zA-Z0-9_.:-]", "_", str(raw_name).strip())[:40]
+            try:
+                value = float(raw_value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if name and math.isfinite(value) and -1.0 <= value <= 1.0:
+                appraisal[name] = round(value, 4)
+        raw_refs = row.get("appraisal_measurement_refs")
+        raw_refs = raw_refs if isinstance(raw_refs, dict) else {}
+        appraisal_refs = {
+            re.sub(r"[^a-zA-Z0-9_.:-]", "_", str(name).strip())[:40]:
+            re.sub(r"[^a-zA-Z0-9_.:-]", "_", str(ref).strip())[:96]
+            for name, ref in list(raw_refs.items())[:12]
+            if str(name).strip() and str(ref).strip()
+        }
+        appraisal_refs = {name: ref for name, ref in appraisal_refs.items() if name and ref}
+        if (len(appraisal) < 2 or set(appraisal) != set(appraisal_refs)
+                or len(set(appraisal_refs.values())) < 2):
+            appraisal, appraisal_refs = {}, {}
         event_turn = re.sub(
             r"[^A-Za-z0-9_-]", "_", str(row.get("turn_id") or "").strip()
         )[:96] or None
+        event_cycle = re.sub(
+            r"[^A-Za-z0-9_-]", "_", str(row.get("cycle_id") or "").strip()
+        )[:96] or None
+        source_event_id = re.sub(
+            r"[^A-Za-z0-9_.:-]", "_", str(row.get("source_event_id") or "").strip()
+        )[:128] or None
+        has_channel_delta = any(delta != 0.0 for delta in changes.values())
         event_receipt = {
             "event_type": event_type,
             "source": source,
             "turn_id": event_turn,
+            "cycle_id": event_cycle,
+            "source_event_id": source_event_id,
             "age_seconds": round(age_seconds, 1) if age_seconds is not None else None,
             "changes": changes,
             # The event record identifies channel deltas applied during the
@@ -4117,7 +4359,16 @@ def sanitize_affect_event_receipts(
             } if isinstance(row.get("cause_context"), dict)
             and re.fullmatch(r"[a-z0-9_]{1,32}", str(row.get("cause_context", {}).get("drive") or "").casefold())
             else {},
+            "affect_update_link": (
+                "same_event_applied_channel_delta"
+                if source_event_id and has_channel_delta else
+                "event_recorded_without_channel_delta" if source_event_id else
+                "source_event_id_missing"
+            ),
         }
+        if appraisal:
+            event_receipt["appraisal"] = appraisal
+            event_receipt["appraisal_measurement_refs"] = appraisal_refs
         if current_turn_id is not None:
             event_receipt["current_turn_link"] = (
                 "no_turn_id_recorded" if not event_turn else

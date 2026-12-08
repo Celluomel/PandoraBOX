@@ -628,6 +628,44 @@ def _add_owner_scoped_memory_intrusion_context(
         budget.add("memory_active", "owner_scoped_memory_intrusion", "\n".join(lines))
 
 
+def _validated_prediction_event_data(result: Any) -> Optional[Dict[str, Any]]:
+    """Return a surprise-event payload only for a measured same-domain outcome.
+
+    PredictiveMind currently abstains when no independent outcome label exists.
+    Keep that abstention explicit: an input/response mismatch or a non-null
+    heuristic result is not sufficient evidence for surprise or affect.
+    """
+    if result is None:
+        return None
+    if str(getattr(result, "evidence_status", "unvalidated")).casefold() != "validated":
+        return None
+    evidence_ref = str(getattr(result, "evidence_ref", "") or "").strip()
+    outcome_scope = str(getattr(result, "outcome_scope", "") or "").strip()
+    if not evidence_ref or not outcome_scope:
+        return None
+    try:
+        error_level = float(getattr(result, "error_level"))
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        return None
+    if not math.isfinite(error_level):
+        return None
+    payload: Dict[str, Any] = {
+        "error_level": max(0.0, min(1.0, error_level)),
+        "evidence_status": "validated",
+        "evidence_ref": evidence_ref[:160],
+        "outcome_scope": outcome_scope[:96],
+    }
+    actual_intent = str(getattr(result, "actual_intent", "") or "").strip()
+    if actual_intent:
+        payload["domain"] = actual_intent[:80]
+    appraisal = getattr(result, "appraisal", None)
+    measurement_refs = getattr(result, "appraisal_measurement_refs", None)
+    if isinstance(appraisal, dict) and isinstance(measurement_refs, dict):
+        payload["affect_appraisal"] = dict(appraisal)
+        payload["affect_appraisal_measurement_refs"] = dict(measurement_refs)
+    return payload
+
+
 class CognitiveOrganism:
     """
     Integrates all new cognitive subsystems around an existing LuminaCore instance.
@@ -2076,6 +2114,11 @@ class CognitiveOrganism:
             "status": "unavailable",
             "turn_id": str(turn_id or "") or None,
         }
+        prediction_outcome_receipt: Dict[str, Any] = {
+            "status": "pending",
+            "turn_id": str(turn_id or "") or None,
+            "surprise_event_emitted": False,
+        }
         try:
             loop  = getattr(self, '_loop', None)
             wsdm  = getattr(loop, '_world_self_dynamics', None) if loop else None
@@ -2287,7 +2330,24 @@ class CognitiveOrganism:
                 'user_text':       user_input,
                 'current_emotion': self._read_emotion_state(),
             })
-            if result:
+            event_data = _validated_prediction_event_data(result)
+            if event_data is None:
+                prediction_outcome_receipt.update({
+                    "status": (
+                        "unmeasured_no_independent_outcome" if result is None
+                        else "rejected_missing_validated_evidence"
+                    ),
+                    "result_evidence_status": str(
+                        getattr(result, "evidence_status", "unavailable")
+                    )[:48] if result is not None else "unavailable",
+                })
+            else:
+                prediction_outcome_receipt.update({
+                    "status": "validated_outcome",
+                    "evidence_ref": event_data["evidence_ref"],
+                    "outcome_scope": event_data["outcome_scope"],
+                    "error_level": event_data["error_level"],
+                })
                 sig = self.predictive_mind.workspace_signal(result)
                 if sig:
                     self.workspace.broadcast(
@@ -2295,25 +2355,28 @@ class CognitiveOrganism:
                         content=sig['content'],
                         priority=sig['priority'],
                     )
-                # Emit on every interaction — bus handlers check magnitude themselves
-                if result.error_level > 0.0:
+                # Only a measured, same-domain outcome can become a surprise
+                # event or affect appraisal. Heuristic mismatches stay unscored.
+                if event_data["error_level"] > 0.0:
                     prediction_error = result
-                    self.event_bus.emit(SURPRISE_DETECTED, {
-                        "domain":      result.actual_intent,
-                        "error_level": result.error_level,
+                    event_data.update({
                         "turn_id":     str(turn_id or ""),
                         "cycle_id":    cycle_data.get("cycle_id") if isinstance(cycle_data, dict) else None,
-                        "affect_appraisal": {
-                            "unexpectedness": min(1.0, max(0.0, result.error_level)),
-                            "prediction_confidence": min(1.0, max(0.0, result.prediction.confidence)),
-                        },
-                        "affect_appraisal_measurement_refs": {
-                            "unexpectedness": "prediction_outcome.error_level",
-                            "prediction_confidence": "prediction.confidence",
-                        },
-                    }, source="predictive_mind")
-        except Exception:
-            pass
+                    })
+                    event, handlers_called = self.event_bus.emit_with_receipt(
+                        SURPRISE_DETECTED, event_data, source="predictive_mind",
+                    )
+                    prediction_outcome_receipt.update({
+                        "surprise_event_emitted": True,
+                        "source_event_id": event.event_id,
+                        "handlers_called": int(handlers_called),
+                        "affect_outcome": event.payload.get("affect_outcome"),
+                    })
+        except Exception as exc:
+            prediction_outcome_receipt.update({
+                "status": "evaluation_failed",
+                "error_type": type(exc).__name__,
+            })
 
         # ── PressureSystem: interaction event, not assumed insight ─────────
         try:
@@ -2324,9 +2387,12 @@ class CognitiveOrganism:
             )
             # Prediction error → epistemic pressure
             if 'prediction_error' in locals() and prediction_error is not None:
-                if hasattr(prediction_error, 'get'):
-                    err_lvl = float(prediction_error.get('error_level', 0))
-                    self.pressure.record_prediction_error(err_lvl)
+                err_lvl = (
+                    prediction_error.get('error_level', 0.0)
+                    if isinstance(prediction_error, dict)
+                    else getattr(prediction_error, 'error_level', 0.0)
+                )
+                self.pressure.record_prediction_error(float(err_lvl))
         except Exception:
             pass
 
@@ -2608,6 +2674,7 @@ class CognitiveOrganism:
         return {
             "world_model_profile_update": world_profile_update,
             "world_self_dynamics_outcome": wsdm_outcome_receipt,
+            "predictive_outcome": prediction_outcome_receipt,
             "pcm_outcome": pcm_outcome_receipt,
             "semantic_topic_learning": semantic_topic_receipt,
             "interaction_pressure": interaction_pressure_receipt,

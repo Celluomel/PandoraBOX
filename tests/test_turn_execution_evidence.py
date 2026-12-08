@@ -256,6 +256,55 @@ def test_progress_interpretation_route_receipt_keeps_semantic_scores_without_que
     assert "must not be copied" not in repr(receipt)
 
 
+def test_affect_prompt_retention_audit_preserves_safe_event_projection():
+    from cognition.self_description import (
+        affect_social_checkin_context,
+        affect_social_checkin_prompt_retained,
+        affect_social_checkin_receipt,
+        affect_social_checkin_receipt_from_stages,
+    )
+
+    profile = {"curiosity": 0.72, "warmth": 0.51}
+    snapshot = {
+        "valence": 0.12,
+        "arousal": 0.41,
+        "mood_valence": 0.60,
+        "mood_arousal": 0.67,
+        "channels": {
+            "curiosity": {
+                "value": 0.72, "baseline": 0.50, "deviation": 0.22,
+                "update_receipt": {"status": "recorded", "event_type": "surprise_detected"},
+            },
+            "warmth": {"value": 0.51, "baseline": 0.50, "deviation": 0.01},
+        },
+        "recent_events": [{
+            "timestamp": 1_800_000_000.0,
+            "event_type": "surprise_detected",
+            "source": "predictive_mind",
+            "turn_id": "turn-affect-audit",
+            "cycle_id": "cycle-affect-audit",
+            "source_event_id": "event:affect-audit",
+            "changes": {"curiosity": 0.04},
+            "appraisal": {"unexpectedness": 0.8, "confidence": 0.6},
+            "appraisal_measurement_refs": {
+                "unexpectedness": "outcome.error", "confidence": "outcome.confidence",
+            },
+            "private_text": "must not reach prompt audit summary",
+        }],
+    }
+    prompt = affect_social_checkin_context(profile, snapshot)
+    raw_receipt = affect_social_checkin_receipt(profile, snapshot)
+    safe_receipt = audit_safe_turn_summary(raw_receipt)
+    stages = {"affect_checkin_context": {"output_summary": safe_receipt}}
+    projected_receipt = affect_social_checkin_receipt_from_stages(stages)
+
+    assert projected_receipt["event_appraisals"] == raw_receipt["event_appraisals"]
+    assert projected_receipt["temporal_evidence"] == raw_receipt["temporal_evidence"]
+    assert projected_receipt["causal_evidence"] == raw_receipt["causal_evidence"]
+    assert affect_social_checkin_prompt_retained(prompt, projected_receipt)
+    assert "private_text" not in repr(safe_receipt)
+
+
 def test_planner_answer_receipt_preserves_progress_interpretation_kind():
     receipt = audit_safe_turn_summary({
         "type": "planner_factual_answer_receipt",
@@ -2857,14 +2906,13 @@ def test_affect_prompt_delivery_receipt_proves_causal_contract_retention():
         "marker_retained": True,
         "full_affect_block_retained": True,
         "causal_contract_retained": True,
-        "causal_status": "not_established",
         "protected_tail_requested": True,
         "protected_tail_preserved": True,
         "private_prompt": "must not be copied",
     })
 
     assert receipt["causal_contract_retained"] is True
-    assert receipt["causal_status"] == "not_established"
+    assert "causal_status" not in receipt
     assert receipt["protected_tail_preserved"] is True
     assert "private_prompt" not in repr(receipt)
 

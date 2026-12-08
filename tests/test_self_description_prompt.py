@@ -983,7 +983,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 semantic_evidence_query=current_affect_with_cause["affect_self_evidence_route"],
                 semantic_routing_resolved=True,
             ),
-            "detailed",
+            "grounded",
         )
         self.assertGreaterEqual(
             affect_self_evidence_borderline["affect_self_evidence_margin"], 0.03,
@@ -1125,7 +1125,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 social_status_query=True,
                 semantic_evidence_query=True,
             ),
-            "detailed",
+            "grounded",
         )
         self.assertEqual(
             sd.affect_report_mode(
@@ -1362,11 +1362,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(affect_report_mode(
             "Describe your affective signals and their sources.",
             semantic_evidence_query=True,
-        ), "detailed")
+        ), "grounded")
         self.assertEqual(affect_report_mode(
             "What emotions are active in you now?",
             semantic_evidence_query=True,
-        ), "detailed")
+        ), "grounded")
         self.assertEqual(affect_report_mode(
             "Describe your current affective state and explain how several feelings combine into your self."
         ), "none")
@@ -1398,7 +1398,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(affect_report_mode(
             "What is the current affect evidence?",
             semantic_routing_resolved=True, semantic_evidence_query=True,
-        ), "detailed")
+        ), "grounded")
         self.assertEqual(affect_report_mode(
             "A socially phrased check-in in an unrepresented language",
             semantic_routing_resolved=True, social_status_query=True,
@@ -1647,8 +1647,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("Use it only if the user asks about Lumina's current state or affect", context)
         self.assertIn("ignore this section and answer the user's actual topic", context)
         self.assertIn("answer directly in the user's language", context)
-        self.assertIn("does not establish the external trigger", context)
-        self.assertIn("one current snapshot and the latest retained per-channel software-update receipts", context)
+        self.assertIn("does not establish the event's external trigger", context)
+        self.assertIn("at most three event-appraisal links", context)
+        self.assertIn("Bare operation labels and unlinked changes do not support event-linked sentiment", context)
         self.assertIn('"temporal_evidence":{"scope":"latest_change_receipt_per_channel; no_full_time_series","status":"not_supplied"}', context)
         self.assertIn('"causal_evidence":{"scope":"producer_and_operation_do_not_establish_external_trigger_or_complete_cause","status":"external_cause_not_established"}', context)
         self.assertNotIn("historical", context.casefold())
@@ -1686,6 +1687,20 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 "newly_learned_dimension": {"value": 0.47},
                 "invalid name!": {"value": 0.99},
             },
+            "recent_events": [{
+                "timestamp": 1_800_000_000.0,
+                "event_type": "surprise_detected",
+                "source": "predictive_mind",
+                "turn_id": "turn-22",
+                "cycle_id": "cycle-23",
+                "source_event_id": "event:22",
+                "changes": {"curiosity": 0.04, "relief": 0.02},
+                "appraisal": {"unexpectedness": 0.8, "prediction_confidence": 0.7},
+                "appraisal_measurement_refs": {
+                    "unexpectedness": "prediction_outcome.error_level",
+                    "prediction_confidence": "prediction.confidence",
+                },
+            }],
             "private_text": "must not leak",
         }
 
@@ -1712,6 +1727,20 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             },
             "relief": {"status": "legacy_unattributed"},
         })
+        self.assertEqual(projection["event_appraisals"], [{
+            "event_ref": "event:22",
+            "event_type": "surprise_detected",
+            "turn_id": "turn-22",
+            "cycle_id": "cycle-23",
+            "age_seconds": 0.0,
+            "appraisal": {"unexpectedness": 0.8, "prediction_confidence": 0.7},
+            "measurement_refs": {
+                "unexpectedness": "prediction_outcome.error_level",
+                "prediction_confidence": "prediction.confidence",
+            },
+            "channel_deltas": {"curiosity": 0.04, "relief": 0.02},
+            "link_status": "same_event_applied_channel_delta",
+        }])
         self.assertEqual(projection["temporal_evidence"], {
             "status": "latest_per_channel_change_receipts",
             "scope": "latest_change_receipt_per_channel; no_full_time_series",
@@ -1724,6 +1753,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(receipt["channel_values"], projection["channel_values"])
         self.assertEqual(receipt["channel_baselines"], projection["channel_baselines"])
         self.assertEqual(receipt["channel_update_receipts"], projection["channel_update_receipts"])
+        self.assertEqual(receipt["event_appraisals"], projection["event_appraisals"])
         self.assertEqual(receipt["temporal_evidence"], projection["temporal_evidence"])
         self.assertEqual(receipt["causal_evidence"], projection["causal_evidence"])
         self.assertEqual(receipt["instant_affect"], {"valence": 0.31, "arousal": 0.56})
@@ -1787,14 +1817,19 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("CURRENT AFFECTIVE STATE RESPONSE GUIDANCE", contract)
         self.assertIn("semantic route or phrase-pattern match is not a prerequisite", contract)
         self.assertIn("primary conversation model interprets the user's current intent", contract)
-        self.assertIn("live affect channels, baselines, and any per-channel software-update receipts", contract)
+        self.assertIn("live affect channels, baselines, per-channel update receipts", contract)
         self.assertIn("do not blend in unrelated workspace goals, uncertainty counts, profile facts", contract)
         self.assertIn("configured response language", contract)
-        self.assertIn("Do not turn the values into an event story", contract)
+        self.assertIn("do not merely recite telemetry", contract)
+        self.assertIn("not a fixed emotion-word list", contract)
+        self.assertIn("Treat a channel near its own baseline as steady, not high or intense", contract)
+        self.assertIn("absolute value below 0.02 is effectively at baseline", contract)
+        self.assertIn("Every summary quality word must be supportable", contract)
+        self.assertIn("Do not infer connection, closeness", contract)
+        self.assertIn("no specific event-linked appraisal is recorded", contract)
         self.assertIn("Do not say that things are going well", contract)
         self.assertIn("Do not ask the user a return question", contract)
-        self.assertIn("one current snapshot and latest per-channel change receipts", contract)
-        self.assertIn("If a claimed trend or cause is not explicitly present", contract)
+        self.assertIn("If no complete event_appraisal is supplied", contract)
         self.assertIn("Do not repeat a sentence or paragraph", contract)
 
     def test_affect_self_integration_context_requests_grounded_multidimensional_synthesis(self):
@@ -1919,6 +1954,70 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(receipt["recorded_events"][0]["effect_channels"], ["curiosity", "surprise"])
         self.assertEqual(receipt["latest_recorded_event"]["event_type"], "memory_intrusion")
         self.assertNotIn("private", repr(receipt))
+
+    def test_event_linked_interpretation_requires_complete_measured_appraisal(self):
+        import json
+        import time
+        from cognition.self_description import (
+            affect_event_interpretation_eligible,
+            affect_self_report_prompt_context,
+            render_detailed_affect_status,
+        )
+
+        event = {
+            "timestamp": time.time(),
+            "event_type": "drive_satisfied",
+            "source": "pressure_system",
+            "cycle_id": "cycle-vitality-1",
+            "source_event_id": "event:vitality-1",
+            "cause_context": {"drive": "vitality"},
+            "changes": {"satisfaction": 0.01, "relief": 0.01},
+        }
+        context = affect_self_report_prompt_context(
+            {"satisfaction": 0.5, "relief": 0.4},
+            {"channels": {
+                "satisfaction": {"value": 0.5, "baseline": 0.46, "deviation": 0.04},
+                "relief": {"value": 0.4, "baseline": 0.3, "deviation": 0.1},
+            }},
+            recent_events=[event],
+        )
+        data = json.loads(context.split("AFFECT DATA (typed snapshot):\n", 1)[1].split("\nCAUSE REPORT RULE:", 1)[0])
+        self.assertEqual(
+            data["event_linked_interpretation_status"],
+            "unavailable_no_complete_event_appraisal",
+        )
+        self.assertEqual(data["eligible_event_refs"], [])
+        self.assertFalse(affect_event_interpretation_eligible(context))
+        response = render_detailed_affect_status(context, language="en")
+        self.assertIn("satisfaction 0.500", response)
+        self.assertIn("no complete measured appraisal", response)
+        self.assertIn("cannot tie a specific sentiment", response)
+
+        event.update({
+            "appraisal": {"pressure_before": 0.4, "pressure_reduction": 0.1},
+            "appraisal_measurement_refs": {
+                "pressure_before": "pressure_reservoir.vitality.level_before",
+                "pressure_reduction": "pressure_reservoir.vitality.level_delta",
+            },
+        })
+        eligible_context = affect_self_report_prompt_context(
+            {"satisfaction": 0.5, "relief": 0.4},
+            {"channels": {
+                "satisfaction": {"value": 0.5, "baseline": 0.46, "deviation": 0.04},
+                "relief": {"value": 0.4, "baseline": 0.3, "deviation": 0.1},
+            }},
+            recent_events=[event],
+        )
+        eligible_data = json.loads(
+            eligible_context.split("AFFECT DATA (typed snapshot):\n", 1)[1]
+            .split("\nCAUSE REPORT RULE:", 1)[0]
+        )
+        self.assertEqual(
+            eligible_data["event_linked_interpretation_status"],
+            "eligible_measured_event_appraisal_present",
+        )
+        self.assertEqual(eligible_data["eligible_event_refs"], ["event:vitality-1"])
+        self.assertTrue(affect_event_interpretation_eligible(eligible_context))
 
     def test_affect_review_evidence_is_compact_complete_and_never_truncated(self):
         import json
@@ -2534,7 +2633,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("satisfaction=0.96", answer)
         self.assertIn("relief=0.56", answer)
         self.assertIn(
-            "No appraisal appears in the supplied event window.", answer,
+            "No complete measured event appraisal is recorded.", answer,
         )
         self.assertNotIn("No usable affect-channel snapshot", answer)
 
@@ -2616,6 +2715,32 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(safe_receipts[0]["source"], "pressure_system")
         self.assertEqual(safe_receipts[0]["changes"], {"satisfaction": 0.08})
         self.assertEqual(safe_receipts[0]["baseline_changes"], {"warmth": -0.01})
+        linked_receipt = sanitize_affect_event_receipts([{
+            "timestamp": time() - 3,
+            "event_type": "surprise_detected",
+            "source": "predictive_mind",
+            "turn_id": "turn-affect-7",
+            "cycle_id": "cycle-affect-7",
+            "source_event_id": "event:affect-7",
+            "changes": {"surprise": 0.12, "curiosity": 0.04},
+            "appraisal": {"unexpectedness": 0.8, "prediction_confidence": 0.7},
+            "appraisal_measurement_refs": {
+                "unexpectedness": "prediction_outcome.error_level",
+                "prediction_confidence": "prediction.confidence",
+            },
+            "private_text": "must not pass through",
+        }])[0]
+        self.assertEqual(linked_receipt["affect_update_link"], "same_event_applied_channel_delta")
+        self.assertEqual(linked_receipt["appraisal"]["unexpectedness"], 0.8)
+        self.assertNotIn("private_text", linked_receipt)
+        from cognition.self_description import affect_self_report_prompt_context
+        prompt = affect_self_report_prompt_context(
+            {"surprise": 0.6, "curiosity": 0.7}, recent_events=[linked_receipt],
+        )
+        self.assertIn('"event_ref":"event:affect-7"', prompt)
+        self.assertIn("same_event_applied_channel_delta", prompt)
+        self.assertIn("prediction_outcome.error_level", prompt)
+        self.assertIn("cautious interpretation", prompt)
         missing = render_affect_change_analysis("Affect channels: unavailable", language="fr")
         self.assertIn("aucun événement affectif récent", missing)
 
