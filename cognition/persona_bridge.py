@@ -97,6 +97,7 @@ from cognition.conversation_context import (
     append_and_fit_final_system_scope,
     latest_prior_user_turn,
     quoted_text_source_integrity,
+    redact_unsupported_quoted_text,
 )
 from cognition.profile_flow import (
     classify_memory_profile_intents,
@@ -10496,6 +10497,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 _dialogue_reference_revision_note = ""
                 _dialogue_user_quote_integrity = None
+                _dialogue_request_for_generation = effective_input
                 if (
                     _dialogue_response_route.get("route") == "dialogue_response_revision"
                     and _scope_reference_passage
@@ -10503,12 +10505,33 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _dialogue_user_quote_integrity = quoted_text_source_integrity(
                         effective_input, _scope_reference_passage,
                     )
+                    _dialogue_user_quote_redaction = redact_unsupported_quoted_text(
+                        effective_input, _scope_reference_passage,
+                    )
+                    _dialogue_request_for_generation = str(
+                        _dialogue_user_quote_redaction.get("text") or effective_input
+                    )
+                    if (
+                        int(_dialogue_user_quote_redaction.get("redacted_span_count") or 0) > 0
+                        and _generation_input.startswith(effective_input)
+                    ):
+                        _generation_input = (
+                            _dialogue_request_for_generation
+                            + _generation_input[len(effective_input):]
+                        )
+                        # The provider sees only the source-bounded inference
+                        # view; preserve the user's exact turn in chat history.
+                        _stream_kwargs["history_override"] = list(conversation_history or [])
+                        _stream_kwargs["history_user_input"] = effective_input
                     self._record_turn_stage(
                         "dialogue_user_quote_validation",
                         str(_dialogue_user_quote_integrity.get("status") or "unavailable"),
                         output={
                             "type": "dialogue_user_quote_integrity_receipt",
                             **_dialogue_user_quote_integrity,
+                            "redacted_span_count": int(
+                                _dialogue_user_quote_redaction.get("redacted_span_count") or 0
+                            ),
                         },
                         consumes=(
                             "turn_input", "dialogue_route_arbitration",
@@ -10520,7 +10543,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                     _dialogue_reference_revision_note = (
                         semantic_antecedent_revision_scope_instruction(
-                            effective_input,
+                            _dialogue_request_for_generation,
                             _scope_reference_passage,
                             unsupported_user_quote_count=int(
                                 _dialogue_user_quote_integrity.get(
@@ -10803,7 +10826,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 "SELECTED PRIOR PASSAGE (unverified conversation content):\n"
                                 + json.dumps(_scope_reference_passage, ensure_ascii=False)
                                 + "\nCURRENT USER MESSAGE:\n"
-                                + json.dumps(effective_input, ensure_ascii=False)
+                                + json.dumps(_dialogue_request_for_generation, ensure_ascii=False)
                                 + "\nDRAFT TO CORRECT:\n"
                                 + json.dumps(_visible_candidate, ensure_ascii=False)
                             )

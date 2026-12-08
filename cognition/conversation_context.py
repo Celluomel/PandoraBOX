@@ -228,19 +228,8 @@ def quoted_text_source_integrity(
     """
     text = str(response or "")
     reference = str(source or "")
-    spans = re.findall(
-        r'"([^"\r\n]{4,})"'
-        r'|“([^”\r\n]{4,})”'
-        r'|«([^»\r\n]{4,})»'
-        r'|‘([^’\r\n]{4,})’'
-        r'|‹([^›\r\n]{4,})›'
-        r'|„([^“\r\n]{4,})“'
-        r'|「([^」\r\n]{4,})」'
-        r'|『([^』\r\n]{4,})』'
-        r"|(?<!\w)'([^'\r\n]{4,})'(?!\w)",
-        text,
-    )
-    quotes = [next((part for part in group if part), "") for group in spans]
+    spans = _quoted_text_matches(text)
+    quotes = [next((part for part in match.groups() if part), "") for match in spans]
     if not quotes:
         return {"status": "no_quoted_spans", "quoted_span_count": 0, "unsupported_span_count": 0}
     if not reference.strip():
@@ -258,6 +247,63 @@ def quoted_text_source_integrity(
         "status": "passed" if unsupported == 0 else "unsupported_quote",
         "quoted_span_count": len(quotes),
         "unsupported_span_count": unsupported,
+    }
+
+
+def _quoted_text_matches(text: str) -> list[re.Match[str]]:
+    pattern = re.compile(
+        r'"([^"\r\n]{4,})"'
+        r'|“([^”\r\n]{4,})”'
+        r'|«([^»\r\n]{4,})»'
+        r'|‘([^’\r\n]{4,})’'
+        r'|‹([^›\r\n]{4,})›'
+        r'|„([^“\r\n]{4,})“'
+        r'|「([^」\r\n]{4,})」'
+        r'|『([^』\r\n]{4,})』'
+        r"|(?<!\w)'([^'\r\n]{4,})'(?!\w)"
+    )
+    return list(pattern.finditer(str(text or "")))
+
+
+def redact_unsupported_quoted_text(
+    text: str,
+    source: str,
+    *,
+    replacement: str = "[quoted wording not present in the selected prior reply]",
+) -> dict[str, str | int]:
+    """Remove only quoted spans absent from the selected source before inference.
+
+    The caller keeps the original turn in canonical conversation history. The
+    returned text is a per-inference evidence view, not a rewrite of the user's
+    stored message.
+    """
+    original = str(text or "")
+    reference = " ".join(str(source or "").casefold().split())
+    matches = _quoted_text_matches(original)
+    if not matches or not reference:
+        return {"text": original, "quoted_span_count": len(matches), "redacted_span_count": 0}
+
+    def normalize(value: str) -> str:
+        value = re.sub(r"[*_~]", "", str(value or ""))
+        return " ".join(value.casefold().split())
+
+    output: list[str] = []
+    cursor = 0
+    redacted = 0
+    for match in matches:
+        quote = next((part for part in match.groups() if part), "")
+        output.append(original[cursor:match.start()])
+        if normalize(quote) in reference:
+            output.append(match.group(0))
+        else:
+            output.append(str(replacement))
+            redacted += 1
+        cursor = match.end()
+    output.append(original[cursor:])
+    return {
+        "text": "".join(output),
+        "quoted_span_count": len(matches),
+        "redacted_span_count": redacted,
     }
 
 

@@ -560,6 +560,7 @@ def audit_safe_turn_summary(
             receipt["status"] = status
         for key in (
             "quoted_span_count", "unsupported_span_count",
+            "redacted_span_count",
             "initial_unsupported_span_count", "repair_quoted_span_count",
             "repair_unsupported_span_count",
         ):

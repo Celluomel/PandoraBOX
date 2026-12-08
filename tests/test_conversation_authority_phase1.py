@@ -6,7 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from cognition.persona_bridge import PersonaBridge
-from cognition.conversation_context import quoted_text_source_integrity
+from cognition.conversation_context import (
+    quoted_text_source_integrity,
+    redact_unsupported_quoted_text,
+)
 from cognition.self_description import (
     affect_advisory_context,
     affect_advisory_route_is_relevant,
@@ -129,6 +132,19 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             "status": "passed", "quoted_span_count": 1,
             "unsupported_span_count": 0,
         })
+        redacted = redact_unsupported_quoted_text(
+            "Earlier you said, 'I weighed the key at 42 grams.' What was its weight?",
+            source,
+        )
+        self.assertEqual(redacted["redacted_span_count"], 1)
+        self.assertNotIn("42 grams", redacted["text"])
+        self.assertIn("What was its weight?", redacted["text"])
+        preserved = redact_unsupported_quoted_text(
+            "Earlier you said, 'The key was placed beside the notebook.' Can you clarify?",
+            source,
+        )
+        self.assertEqual(preserved["redacted_span_count"], 0)
+        self.assertIn("'The key was placed beside the notebook.'", preserved["text"])
 
     def test_provider_contention_is_recorded_as_deferred_advisory(self):
         manager = _DeferredReviewManager()
