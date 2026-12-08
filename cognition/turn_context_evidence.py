@@ -542,6 +542,31 @@ def audit_safe_turn_summary(
                 receipt[key] = source_ref
         return receipt
 
+    if value.get("type") in {
+        "dialogue_source_quote_integrity_receipt",
+        "dialogue_source_quote_repair_receipt",
+    }:
+        receipt: dict[str, Any] = {
+            "type": str(value.get("type")),
+            "quality": "present",
+        }
+        status = str(value.get("status") or "")
+        allowed_status = {
+            "passed", "no_quoted_spans", "source_unavailable",
+            "unsupported_quote", "repaired", "repair_failed",
+        }
+        if status in allowed_status:
+            receipt["status"] = status
+        for key in (
+            "quoted_span_count", "unsupported_span_count",
+            "initial_unsupported_span_count", "repair_quoted_span_count",
+            "repair_unsupported_span_count",
+        ):
+            count = value.get(key)
+            if isinstance(count, int) and not isinstance(count, bool):
+                receipt[key] = max(0, min(count, 1000))
+        return receipt
+
     if value.get("type") == "dialogue_reference_revision_receipt":
         receipt: dict[str, Any] = {
             "type": "dialogue_reference_revision_receipt",

@@ -95,6 +95,7 @@ from cognition.conversation_context import (
     arbitrate_abstract_reasoning_with_dialogue,
     append_and_fit_final_system_scope,
     latest_prior_user_turn,
+    quoted_text_source_integrity,
 )
 from cognition.profile_flow import (
     classify_memory_profile_intents,
@@ -10332,6 +10333,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _validate_before_display = bool(
                     _quantitative_analysis is not None
                     or _architecture_query
+                    or _dialogue_response_route.get("route") == "dialogue_response_revision"
                     or (
                         _goal_means_analysis is not None
                         and _goal_means_analysis.unique_feasible_option() is not None
@@ -10734,11 +10736,132 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         token for token in _provider_tokens if isinstance(token, str)
                     )
                     _visible_candidate = self._strip_think(_candidate)
+                    _dialogue_quote_repair_status = "not_applicable"
+                    if (
+                        _dialogue_response_route.get("route") == "dialogue_response_revision"
+                        and _scope_reference_passage
+                    ):
+                        _quote_integrity = quoted_text_source_integrity(
+                            _visible_candidate,
+                            _scope_reference_passage,
+                            additional_sources=(effective_input,),
+                        )
+                        if _quote_integrity["status"] == "unsupported_quote":
+                            self._record_turn_stage(
+                                "dialogue_source_quote_validation", "unsupported_quote",
+                                output={
+                                    "type": "dialogue_source_quote_integrity_receipt",
+                                    **_quote_integrity,
+                                },
+                                consumes=("primary_generation_input", "conversation_turn_scope"),
+                                turn_id=_audit_turn_id,
+                            )
+                            repair_prompt = (
+                                system_prompt
+                                + "\n\nSOURCE-QUOTE CORRECTION: Your draft contains wording in quotation marks "
+                                "that is not present verbatim in the selected prior assistant passage. "
+                                "Do not attribute that wording to the prior passage. Answer the user's "
+                                "current request from the actual passage and current user message. You may "
+                                "quote the prior passage only when the words are its exact substring; if "
+                                "quoting the current user, preserve that attribution. Otherwise state the "
+                                "correction without quotation marks. Preserve the user's "
+                                "requested uncertainty and do not invent a prior caveat.\n"
+                                "SELECTED PRIOR PASSAGE (unverified conversation content):\n"
+                                + json.dumps(_scope_reference_passage, ensure_ascii=False)
+                                + "\nCURRENT USER MESSAGE:\n"
+                                + json.dumps(effective_input, ensure_ascii=False)
+                                + "\nDRAFT TO CORRECT:\n"
+                                + json.dumps(_visible_candidate, ensure_ascii=False)
+                            )
+                            repair_stream_kwargs = dict(_stream_kwargs)
+                            repair_stream_kwargs.update({
+                                "record_history": False,
+                                "history_override": list(_history_for_anchor or []),
+                                "history_user_input": effective_input,
+                                "max_tokens": min(int(_max_tokens), 512),
+                                "temperature": 0.0,
+                            })
+                            try:
+                                repaired_provider_tokens = list(self._llm_stream_fn(
+                                    _generation_input, repair_prompt, **repair_stream_kwargs,
+                                ))
+                            except Exception:
+                                repaired_provider_tokens = []
+                            repaired_tokens = [
+                                token for token in repaired_provider_tokens
+                                if isinstance(token, str)
+                            ]
+                            repaired_candidate = self._strip_think("".join(repaired_tokens))
+                            repaired_integrity = quoted_text_source_integrity(
+                                repaired_candidate,
+                                _scope_reference_passage,
+                                additional_sources=(effective_input,),
+                            )
+                            _dialogue_quote_repair_status = (
+                                "repaired" if repaired_candidate.strip()
+                                and repaired_integrity["status"] in {"passed", "no_quoted_spans"}
+                                else "repair_failed"
+                            )
+                            self._record_turn_stage(
+                                "dialogue_source_quote_repair",
+                                _dialogue_quote_repair_status,
+                                output={
+                                    "type": "dialogue_source_quote_repair_receipt",
+                                    "initial_unsupported_span_count": _quote_integrity[
+                                        "unsupported_span_count"
+                                    ],
+                                    "repair_quoted_span_count": repaired_integrity[
+                                        "quoted_span_count"
+                                    ],
+                                    "repair_unsupported_span_count": repaired_integrity[
+                                        "unsupported_span_count"
+                                    ],
+                                },
+                                consumes=(
+                                    "dialogue_source_quote_validation",
+                                    "conversation_turn_scope", "turn_input",
+                                ),
+                                turn_id=_audit_turn_id,
+                            )
+                            if _dialogue_quote_repair_status == "repaired":
+                                _provider_tokens = repaired_provider_tokens
+                                _visible_candidate = repaired_candidate
+                                _quote_integrity = repaired_integrity
+                            else:
+                                _visible_candidate = (
+                                    "I should not attribute a quotation to the previous reply "
+                                    "unless it appears there verbatim. My prior draft failed that "
+                                    "check, so I am withdrawing that attribution."
+                                )
+                                _provider_tokens = [_visible_candidate] + [
+                                    token for token in _provider_tokens
+                                    if isinstance(token, dict)
+                                    and token.get("type") == "finish"
+                                ]
+                                _quote_integrity = {
+                                    "status": "safe_abstention",
+                                    "quoted_span_count": 0,
+                                    "unsupported_span_count": 0,
+                                }
+                        else:
+                            self._record_turn_stage(
+                                "dialogue_source_quote_validation", "passed",
+                                output={
+                                    "type": "dialogue_source_quote_integrity_receipt",
+                                    **_quote_integrity,
+                                },
+                                consumes=("primary_generation_input", "conversation_turn_scope"),
+                                turn_id=_audit_turn_id,
+                            )
                     self._record_turn_stage(
                         "generation_candidate",
                         "completed" if _visible_candidate else "empty",
                         output=_visible_candidate,
-                        consumes=("primary_generation_input",),
+                        consumes=(
+                            ("dialogue_source_quote_repair",)
+                            if _dialogue_quote_repair_status in {"repaired", "repair_failed"}
+                            else ("primary_generation_input",)
+                        ),
                         turn_id=_audit_turn_id,
                     )
                     if _cognitive_trace_query:

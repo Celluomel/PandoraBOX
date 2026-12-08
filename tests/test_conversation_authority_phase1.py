@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from cognition.persona_bridge import PersonaBridge
+from cognition.conversation_context import quoted_text_source_integrity
 from cognition.self_description import (
     affect_advisory_context,
     affect_advisory_route_is_relevant,
@@ -79,6 +80,32 @@ def _bridge_for_review(manager):
 
 
 class ConversationAuthorityPhase1Tests(unittest.TestCase):
+    def test_dialogue_quote_integrity_is_language_independent_and_returns_counts_only(self):
+        source = "La mesure indique une baisse, mais ne prouve pas une satisfaction."
+        supported = quoted_text_source_integrity(
+            'La réponse précédente disait «ne prouve pas une satisfaction».', source,
+        )
+        unsupported = quoted_text_source_integrity(
+            'The prior answer said "the need was fully satisfied".', source,
+        )
+        current_user_quote = quoted_text_source_integrity(
+            'You asked «meaning».', source,
+            additional_sources=("meaning what's on your mind",),
+        )
+        no_quote = quoted_text_source_integrity("This is a paraphrase.", source)
+
+        self.assertEqual(supported, {
+            "status": "passed", "quoted_span_count": 1,
+            "unsupported_span_count": 0,
+        })
+        self.assertEqual(unsupported, {
+            "status": "unsupported_quote", "quoted_span_count": 1,
+            "unsupported_span_count": 1,
+        })
+        self.assertEqual(no_quote["status"], "no_quoted_spans")
+        self.assertEqual(current_user_quote["status"], "passed")
+        self.assertNotIn("fully satisfied", repr(unsupported))
+
     def test_provider_contention_is_recorded_as_deferred_advisory(self):
         manager = _DeferredReviewManager()
         bridge = _bridge_for_review(manager)
