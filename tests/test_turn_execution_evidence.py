@@ -2900,6 +2900,22 @@ def test_dialogue_quote_validation_receipts_expose_only_bounded_counts():
     }
     assert "private sentence" not in repr(receipt)
 
+    user_receipt = audit_safe_turn_summary({
+        "type": "dialogue_user_quote_integrity_receipt",
+        "status": "unsupported_quote",
+        "quoted_span_count": 1,
+        "unsupported_span_count": 1,
+        "quoted_text": "private allegation",
+    })
+    assert user_receipt == {
+        "type": "dialogue_user_quote_integrity_receipt",
+        "quality": "present",
+        "status": "unsupported_quote",
+        "quoted_span_count": 1,
+        "unsupported_span_count": 1,
+    }
+    assert "private allegation" not in repr(user_receipt)
+
 
 def test_response_revision_delivery_receipt_exposes_retention_without_prompt_text():
     receipt = audit_safe_turn_summary({

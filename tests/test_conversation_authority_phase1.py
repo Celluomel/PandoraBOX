@@ -91,6 +91,9 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         single_quote = quoted_text_source_integrity(
             "The previous reply said 'the need was fully satisfied'.", source,
         )
+        contraction = quoted_text_source_integrity(
+            "What's the meaning of 'the need was fully satisfied'?", source,
+        )
         no_quote = quoted_text_source_integrity("This is a paraphrase.", source)
 
         self.assertEqual(supported, {
@@ -103,7 +106,29 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         })
         self.assertEqual(no_quote["status"], "no_quoted_spans")
         self.assertEqual(single_quote["status"], "unsupported_quote")
+        self.assertEqual(contraction["quoted_span_count"], 1)
+        self.assertEqual(contraction["unsupported_span_count"], 1)
         self.assertNotIn("fully satisfied", repr(unsupported))
+
+    def test_user_allegation_quote_is_checked_against_selected_assistant_source(self):
+        source = "The key was placed beside the notebook."
+        fabricated_user_quote = quoted_text_source_integrity(
+            "Earlier you said, 'I personally weighed the key at 42 grams.' What was its weight?",
+            source,
+        )
+        supported_user_quote = quoted_text_source_integrity(
+            "Earlier you said, 'The key was placed beside the notebook.' Can you clarify?",
+            source,
+        )
+
+        self.assertEqual(fabricated_user_quote, {
+            "status": "unsupported_quote", "quoted_span_count": 1,
+            "unsupported_span_count": 1,
+        })
+        self.assertEqual(supported_user_quote, {
+            "status": "passed", "quoted_span_count": 1,
+            "unsupported_span_count": 0,
+        })
 
     def test_provider_contention_is_recorded_as_deferred_advisory(self):
         manager = _DeferredReviewManager()

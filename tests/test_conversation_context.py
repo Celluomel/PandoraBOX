@@ -600,6 +600,14 @@ def test_semantic_antecedent_revision_scope_requires_source_bounded_explanation(
     assert "If it gives no reason, say that no reason was provided" in scope
     assert '"necessary for understanding?"' in scope
     assert '"My architecture suggests that belief is necessary for understanding."' in scope
+    alleged_quote_scope = semantic_antecedent_revision_scope_instruction(
+        "Earlier you said, 'I personally measured it at 42 grams.' What was its weight?",
+        "The key was placed beside the notebook.",
+        unsupported_user_quote_count=1,
+    )
+    assert "user-supplied allegation" in alleged_quote_scope
+    assert "Do not accept or answer a factual premise" in alleged_quote_scope
+    assert "unknown from the conversation" in alleged_quote_scope
     assert semantic_antecedent_revision_scope_instruction("new request", "") == ""
 
 

@@ -10494,13 +10494,38 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     previous_assistant_reply=_scope_reference_passage or None,
                 )
                 _dialogue_reference_revision_note = ""
+                _dialogue_user_quote_integrity = None
                 if (
                     _dialogue_response_route.get("route") == "dialogue_response_revision"
                     and _scope_reference_passage
                 ):
+                    _dialogue_user_quote_integrity = quoted_text_source_integrity(
+                        effective_input, _scope_reference_passage,
+                    )
+                    self._record_turn_stage(
+                        "dialogue_user_quote_validation",
+                        str(_dialogue_user_quote_integrity.get("status") or "unavailable"),
+                        output={
+                            "type": "dialogue_user_quote_integrity_receipt",
+                            **_dialogue_user_quote_integrity,
+                        },
+                        consumes=(
+                            "turn_input", "dialogue_route_arbitration",
+                        ) + (
+                            ("conversation_antecedent_resolution",)
+                            if _conversation_antecedent is not None else ()
+                        ),
+                        turn_id=_audit_turn_id,
+                    )
                     _dialogue_reference_revision_note = (
                         semantic_antecedent_revision_scope_instruction(
-                            effective_input, _scope_reference_passage,
+                            effective_input,
+                            _scope_reference_passage,
+                            unsupported_user_quote_count=int(
+                                _dialogue_user_quote_integrity.get(
+                                    "unsupported_span_count", 0,
+                                )
+                            ),
                         )
                     )
                     _turn_scope_note += (
@@ -10529,8 +10554,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "no_reason_in_source_must_be_reported": True,
                         },
                         consumes=(
-                            "conversation_antecedent_resolution",
                             "dialogue_route_arbitration", "turn_input",
+                            "dialogue_user_quote_validation",
+                        ) + (
+                            ("conversation_antecedent_resolution",)
+                            if _conversation_antecedent is not None else ()
                         ),
                         turn_id=_audit_turn_id,
                     )
@@ -10682,6 +10710,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) + (
                             ("dialogue_reference_revision_context",)
                             if _dialogue_reference_revision_note else ()
+                        ) + (
+                            ("dialogue_user_quote_validation",)
+                            if _dialogue_user_quote_integrity is not None else ()
                         ),
                         turn_id=_audit_turn_id,
                     )

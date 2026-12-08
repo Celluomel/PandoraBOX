@@ -544,6 +544,7 @@ def audit_safe_turn_summary(
 
     if value.get("type") in {
         "dialogue_source_quote_integrity_receipt",
+        "dialogue_user_quote_integrity_receipt",
         "dialogue_source_quote_repair_receipt",
     }:
         receipt: dict[str, Any] = {
