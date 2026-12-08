@@ -416,22 +416,55 @@ def test_semantic_antecedent_resolves_relevant_passage_beyond_two_exchanges():
     assert "silver feather" in result["passage"]
 
 
-def test_provider_continuity_context_keeps_six_short_exchanges():
+def test_provider_continuity_context_keeps_ten_short_exchanges():
     history = []
-    for index in range(6):
+    for index in range(10):
         history.extend([
             {"role": "user", "content": f"Question {index}?"},
             {"role": "assistant", "content": f"Answer {index}."},
         ])
 
     messages = recent_dialogue_messages(
-        history, "A new follow-up", max_chars=9000,
-        max_messages=12, max_message_chars=1400,
+        history, "A new follow-up", max_message_chars=1400,
     )
 
-    assert len(messages) == 12
+    assert len(messages) == 20
     assert messages[0]["content"] == "Question 0?"
-    assert messages[-1]["content"] == "Answer 5."
+    assert messages[-1]["content"] == "Answer 9."
+
+
+def test_semantic_antecedent_resolves_after_eight_interleaved_exchanges():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if "silver feather" in normalized:
+                    vectors.append([1.0, 0.0])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    history = [
+        {"role": "user", "content": "I hid the silver feather in a blue box."},
+        {"role": "assistant", "content": "The silver feather is in the blue box."},
+    ]
+    for index in range(8):
+        history.extend([
+            {"role": "user", "content": f"Independent question {index}?"},
+            {"role": "assistant", "content": f"Independent answer {index}."},
+        ])
+
+    result = resolve_semantic_assistant_antecedent(
+        "Where did I put the silver feather?", history,
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert "blue box" in result["passage"]
+    assert result["candidate_count"] >= 9
 
 
 def test_semantic_antecedent_resolver_does_not_force_a_weak_match():

@@ -9,6 +9,14 @@ import re
 from typing import Any
 
 
+# Keep the whole live dialogue window (10 exchanges) available to the
+# conversation resolver. SessionManager archives older turns separately; the
+# resolver must not silently narrow active continuity to only 1–2 exchanges.
+DIALOGUE_CONTEXT_MAX_MESSAGES = 20
+DIALOGUE_CONTEXT_MAX_CHARS = 12_000
+DIALOGUE_ANTECEDENT_MAX_CANDIDATES = 64
+
+
 RECENT_DIALOGUE_INSTRUCTIONS = (
     "When the latest user message is a fragment, correction, pronoun, or continuation, "
     "resolve it against these messages and the role-tagged conversation history before answering. "
@@ -713,11 +721,11 @@ def recent_dialogue_anchor(
     history: Any,
     current_input: str,
     *,
-    max_chars: int = 9000,
-    max_messages: int = 12,
+    max_chars: int = DIALOGUE_CONTEXT_MAX_CHARS,
+    max_messages: int = DIALOGUE_CONTEXT_MAX_MESSAGES,
     max_message_chars: int = 1400,
 ) -> tuple[str, int]:
-    """Select up to six recent exchanges, prioritizing the nearest context.
+    """Select bounded recent dialogue, prioritizing the nearest context.
 
     This is intentionally loss-preserving only within explicit size bounds: it
     retains message order and roles, does not infer keywords or rewrite user
@@ -749,8 +757,8 @@ def recent_dialogue_messages(
     history: Any,
     current_input: str,
     *,
-    max_chars: int = 4200,
-    max_messages: int = 6,
+    max_chars: int = DIALOGUE_CONTEXT_MAX_CHARS,
+    max_messages: int = DIALOGUE_CONTEXT_MAX_MESSAGES,
     max_message_chars: int = 1200,
 ) -> list[dict[str, str]]:
     """Return bounded, role-tagged turns for provider chat-history APIs.
@@ -820,7 +828,7 @@ def resolve_semantic_assistant_antecedent(
     embedder: Any = None,
     min_similarity: float = 0.62,
     min_margin: float = 0.025,
-    max_candidates: int = 18,
+    max_candidates: int = DIALOGUE_ANTECEDENT_MAX_CANDIDATES,
     latest_assistant_only: bool = False,
     require_source_question_relation: bool = False,
     preserve_source_message: bool = False,
@@ -855,7 +863,8 @@ def resolve_semantic_assistant_antecedent(
         return result
 
     messages = recent_dialogue_messages(
-        history, query, max_chars=9000, max_messages=12, max_message_chars=1400,
+        history, query, max_chars=DIALOGUE_CONTEXT_MAX_CHARS,
+        max_messages=DIALOGUE_CONTEXT_MAX_MESSAGES, max_message_chars=1800,
     )
     if latest_assistant_only:
         latest_assistant = next(
@@ -1101,7 +1110,7 @@ def latest_prior_user_turn(
         history,
         current_input,
         max_chars=max(0, int(max_chars) + 128),
-        max_messages=12,
+        max_messages=DIALOGUE_CONTEXT_MAX_MESSAGES,
         max_message_chars=max(1, int(max_chars)),
     )
     for item in reversed(messages):
