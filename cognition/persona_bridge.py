@@ -1141,6 +1141,8 @@ def _semantic_turn_kind_for_route(
                 # that act for post-turn learning so it is not reconsidered as
                 # a new topic or sent through another intent model call.
                 return "follow_up"
+            if kind == "independent_topic":
+                return "topic"
             if kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report", "follow_up"}:
                 return kind
         if (

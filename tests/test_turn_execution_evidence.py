@@ -2846,6 +2846,22 @@ def test_semantic_turn_receipt_preserves_selection_act():
     assert summary["semantic_turn_kind"] == "selection"
 
 
+def test_semantic_turn_receipt_preserves_independent_topic_act():
+    summary = audit_safe_turn_summary({
+        "type": "memory_profile_intent_receipt",
+        "semantic_turn_kind": {
+            "status": "classified",
+            "kind": "independent_topic",
+            "source": "cross_lingual_semantic_centroid",
+            "top_similarity": 0.81,
+            "margin": 0.12,
+        },
+    })
+
+    assert summary["semantic_turn_kind_status"] == "classified"
+    assert summary["semantic_turn_kind"] == "independent_topic"
+
+
 def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
     route = audit_safe_turn_summary({
         "type": "dialogue_route_arbitration_receipt",

@@ -576,6 +576,16 @@ def test_semantic_selection_scope_uses_open_option_set_from_history():
     ) == ""
 
 
+def test_independent_topic_scope_overrides_semantic_similarity_to_old_thread():
+    instruction = current_turn_scope_instruction(
+        {"status": "classified", "kind": "independent_topic"},
+        has_recent_dialogue=True,
+    )
+
+    assert "explicitly establishes an independent topic" in instruction
+    assert "Do not select or continue an older thread" in instruction
+
+
 def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
     route = arbitrate_dialogue_response_route(
         "history_recall", response_revision=True, has_exchange=True,

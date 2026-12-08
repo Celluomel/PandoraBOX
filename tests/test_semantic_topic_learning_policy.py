@@ -1012,6 +1012,15 @@ def test_semantic_selection_is_forwarded_to_post_turn_learning_as_follow_up():
     ) == "follow_up"
 
 
+def test_semantic_independent_topic_is_forwarded_as_a_fresh_topic():
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={"status": "classified", "kind": "independent_topic"},
+    ) == "topic"
+
+
 def test_dialogue_adjacent_selection_is_forwarded_to_post_turn_classifier():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))

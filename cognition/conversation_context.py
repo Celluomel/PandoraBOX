@@ -158,6 +158,13 @@ def current_turn_scope_instruction(
             "Do not ask the user to repeat the options or invent a new set. If the history "
             "contains no recoverable option set, say so plainly."
         )
+    if status == "classified" and kind == "independent_topic" and has_recent_dialogue:
+        return (
+            "The current user explicitly establishes an independent topic. Answer this request "
+            "on its own terms; prior conversation remains available only if the current request "
+            "explicitly asks to reuse a fact from it. Do not select or continue an older thread "
+            "because its wording or broad subject is similar."
+        )
     if status == "classified" and kind == "follow_up" and has_recent_dialogue:
         return (
             "CURRENT TURN SCOPE: The current message is semantically classified as a "

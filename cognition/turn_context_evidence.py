@@ -980,7 +980,7 @@ def audit_safe_turn_summary(
         semantic_turn_kind = str(value.get("semantic_turn_kind") or "uncertain")
         if semantic_turn_kind not in {
             "topic", "decision", "follow_up", "feedback", "social", "instruction",
-            "retrieval", "self_report", "selection", "uncertain",
+            "retrieval", "self_report", "selection", "independent_topic", "uncertain",
         }:
             semantic_turn_kind = "uncertain"
         source_requirement_corroborated = bool(
@@ -2810,7 +2810,7 @@ def audit_safe_turn_summary(
                 receipt["semantic_turn_kind_status"] = act_status
             if act_kind in {
                 "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
-                "decision", "self_report", "selection", "uncertain",
+                "decision", "self_report", "selection", "independent_topic", "uncertain",
             }:
                 receipt["semantic_turn_kind"] = act_kind
             for source_key, target_key in (

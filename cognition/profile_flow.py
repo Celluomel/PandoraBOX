@@ -468,6 +468,18 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Elige una de las opciones que acabas de proponer.",
         "Escoge la opción que consideres mejor.",
     ),
+    "independent_topic": (
+        "Let's start a new, independent topic; do not continue the earlier discussion.",
+        "This is a separate question unrelated to what we were discussing before.",
+        "Change the subject and answer this as a fresh request.",
+        "Nouvelle question sans rapport avec le sujet précédent; réponds à celle-ci seule.",
+        "Changeons de sujet : cette demande est indépendante de notre échange précédent.",
+        "Passons à un autre sujet, sans reprendre la conversation d'avant.",
+        "Das ist eine neue, unabhängige Frage und kein Anschluss an unser vorheriges Thema.",
+        "Wechseln wir das Thema; beantworte diese Anfrage unabhängig vom vorherigen Gespräch.",
+        "Esta es una pregunta nueva e independiente, no una continuación de lo anterior.",
+        "Cambiemos de tema; responde a esta petición como una conversación nueva.",
+    ),
     "instruction": (
         "Please repeat exactly these three tokens.",
         "For this test, acknowledge that you understand the issue in one sentence without describing your internal state.",
