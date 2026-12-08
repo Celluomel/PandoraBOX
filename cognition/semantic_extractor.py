@@ -107,7 +107,8 @@ class _SemanticParseResult:
 
     def __init__(self, values, profile_claims=None, uncertainty_signal=None,
                  extraction_status="completed", error_type="",
-                 affect_interpretations=None, affect_interpretation_feedback=None):
+                 affect_interpretations=None, affect_interpretation_feedback=None,
+                 affect_feedback_parse_status="not_evaluated"):
         self._values = tuple(values)
         self.profile_claims = list(profile_claims or [])
         self.uncertainty_signal = dict(uncertainty_signal or {})
@@ -115,6 +116,7 @@ class _SemanticParseResult:
         self.error_type = str(error_type or "")
         self.affect_interpretations = list(affect_interpretations or [])
         self.affect_interpretation_feedback = dict(affect_interpretation_feedback or {})
+        self.affect_feedback_parse_status = str(affect_feedback_parse_status or "not_evaluated")
 
     def __iter__(self):
         return iter(self._values)
@@ -340,6 +342,7 @@ class SemanticExtractor:
             uncertainty_signal = {}
             affect_interpretations = []
             affect_interpretation_feedback = {}
+            affect_feedback_parse_status = "not_evaluated"
             parse_status = "not_needed_upstream_classification"
             preserved_turn_kinds = {"retrieval", "social", "self_report", "instruction", "feedback", "follow_up", "other"}
             extract_user_uncertainty = bool(
@@ -405,6 +408,10 @@ class SemanticExtractor:
                     )
                     affect_interpretation_feedback = dict(
                         getattr(parsed, "affect_interpretation_feedback", {}) or {}
+                    )
+                    affect_feedback_parse_status = str(
+                        getattr(parsed, "affect_feedback_parse_status", "not_evaluated")
+                        or "not_evaluated"
                     )
                 finally:
                     current_turn_id.reset(turn_context_token)
@@ -516,6 +523,7 @@ class SemanticExtractor:
                 affect_interpretations, affect_interpretation_feedback,
                 user_input=user_input, response=response, turn_id=turn_id,
                 observation_role=observation_role,
+                feedback_parse_status=affect_feedback_parse_status,
             )
             receipt["concepts_parsed"] = len(concepts)
             receipt["dominant_topic_selected"] = bool(topic and topic in concepts)
@@ -716,6 +724,7 @@ class SemanticExtractor:
             error_type=getattr(parsed, "error_type", ""),
             affect_interpretations=getattr(parsed, "affect_interpretations", []),
             affect_interpretation_feedback=getattr(parsed, "affect_interpretation_feedback", {}),
+            affect_feedback_parse_status=getattr(parsed, "affect_feedback_parse_status", "not_evaluated"),
         )
 
     def _affect_interpretation_candidates(self) -> dict[str, dict[str, Any]]:
@@ -823,13 +832,19 @@ class SemanticExtractor:
             error_type=parsed.error_type,
             affect_interpretations=parsed.affect_interpretations,
             affect_interpretation_feedback=parsed.affect_interpretation_feedback,
+            affect_feedback_parse_status=parsed.affect_feedback_parse_status,
         )
 
     def _apply_affect_semantics(self, proposals, feedback, *, user_input: str,
                                 response: str, turn_id: str,
-                                observation_role: str = "user_topic"):
+                                observation_role: str = "user_topic",
+                                feedback_parse_status: str = "not_evaluated"):
         """Apply only provider output with exact text and episode provenance."""
-        receipt = {"status": "not_requested", "proposals_recorded": 0, "feedback_recorded": 0}
+        receipt = {
+            "status": "not_requested", "proposals_recorded": 0,
+            "feedback_recorded": 0,
+            "feedback_parse_status": str(feedback_parse_status or "not_evaluated"),
+        }
         if observation_role != "user_topic":
             receipt["status"] = "skipped_non_user_source"
             return receipt
@@ -840,6 +855,10 @@ class SemanticExtractor:
             record_event = getattr(affect, "record_event_affect_interpretation", None)
             apply_event_feedback = getattr(affect, "apply_event_affect_interpretation_feedback", None)
             candidates = self._affect_interpretation_candidates()
+            receipt["pending_event_candidate_count"] = min(
+                1000, len(candidates.get("event_pending", {}))
+                + len(candidates.get("event_revisable", {})),
+            )
             if callable(record) or callable(record_event):
                 for item in proposals[:2]:
                     event_id = str(item.get("event_id") or "")[:128]
@@ -1071,8 +1090,13 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
                             "evidence_quote": quote, "episode_ids": selected_ids,
                         })
             affect_feedback = {}
+            affect_feedback_parse_status = (
+                "payload_missing" if has_affect_semantics
+                else "no_pending_candidate"
+            )
             raw_feedback = data.get("affect_interpretation_feedback")
             if has_affect_semantics and isinstance(raw_feedback, dict):
+                affect_feedback_parse_status = "missing_target"
                 event_id = str(raw_feedback.get("event_id") or "")[:128]
                 if event_id:
                     candidate = (
@@ -1085,13 +1109,20 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
                     normalized_input = " ".join(str(user_input or "").casefold().split())
                     normalized_quote = " ".join(quote.casefold().split())
                     revised_text = " ".join(str(raw_feedback.get("text") or "").split())[:180]
-                    if (candidate and action in {"endorse", "revise", "reject"} and quote
-                            and normalized_quote in normalized_input
-                            and (action != "revise" or bool(revised_text))):
+                    if not candidate:
+                        affect_feedback_parse_status = "candidate_id_unmatched"
+                    elif action not in {"endorse", "revise", "reject"}:
+                        affect_feedback_parse_status = "invalid_action"
+                    elif not quote or normalized_quote not in normalized_input:
+                        affect_feedback_parse_status = "evidence_not_grounded"
+                    elif action == "revise" and not revised_text:
+                        affect_feedback_parse_status = "revision_text_missing"
+                    else:
                         affect_feedback = {
                             "event_id": event_id, "action": action,
                             "text": revised_text, "evidence_quote": quote,
                         }
+                        affect_feedback_parse_status = "accepted_candidate"
                     raw_feedback = None
             if has_affect_semantics and isinstance(raw_feedback, dict):
                 concept_id = str(raw_feedback.get("concept_id") or "")[:48]
@@ -1112,6 +1143,9 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
                         "concept_id": concept_id, "action": action,
                         "text": revised_text, "evidence_quote": quote,
                     }
+                    affect_feedback_parse_status = "accepted_candidate"
+                elif not affect_feedback_parse_status.startswith("candidate_id_"):
+                    affect_feedback_parse_status = "candidate_payload_rejected"
             topic_value = data.get("dominant_topic", "")
             topic = self._normalize_concept(topic_value)
             model_turn_kind = str(data.get("turn_kind") or "").strip().casefold()
@@ -1157,6 +1191,7 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
                 uncertainty_signal=uncertainty_signal,
                 affect_interpretations=affect_interpretations,
                 affect_interpretation_feedback=affect_feedback,
+                affect_feedback_parse_status=affect_feedback_parse_status,
             )
 
         except Exception as e:

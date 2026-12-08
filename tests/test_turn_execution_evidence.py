@@ -2811,6 +2811,8 @@ def test_semantic_extraction_audit_summary_preserves_follow_up_and_redacted_affe
         "turn_kind": "follow_up",
         "affect_interpretation_receipt": {
             "status": "recorded",
+            "feedback_parse_status": "accepted_candidate",
+            "pending_event_candidate_count": 1,
             "proposals_recorded": 0,
             "feedback_recorded": 1,
             "evidence_quote": "private affect correction",
@@ -2820,6 +2822,8 @@ def test_semantic_extraction_audit_summary_preserves_follow_up_and_redacted_affe
     assert summary["turn_kind"] == "follow_up"
     assert summary["affect_interpretation_receipt"] == {
         "status": "recorded",
+        "feedback_parse_status": "accepted_candidate",
+        "pending_event_candidate_count": 1,
         "proposals_recorded": 0,
         "feedback_recorded": 1,
     }

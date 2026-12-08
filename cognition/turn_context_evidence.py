@@ -2954,6 +2954,21 @@ def audit_safe_turn_summary(
                 "skipped_non_user_source", "failed",
             }:
                 safe_affect["status"] = affect_status
+            feedback_parse_status = str(
+                affect_receipt.get("feedback_parse_status") or ""
+            )
+            if feedback_parse_status in {
+                "not_evaluated", "no_pending_candidate", "payload_missing",
+                "missing_target", "candidate_id_unmatched", "invalid_action",
+                "evidence_not_grounded", "revision_text_missing",
+                "accepted_candidate", "candidate_payload_rejected",
+            }:
+                safe_affect["feedback_parse_status"] = feedback_parse_status
+            candidate_count = affect_receipt.get("pending_event_candidate_count")
+            if isinstance(candidate_count, int) and not isinstance(candidate_count, bool):
+                safe_affect["pending_event_candidate_count"] = max(
+                    0, min(1000, candidate_count)
+                )
             for key in ("proposals_recorded", "feedback_recorded"):
                 count = affect_receipt.get(key)
                 if isinstance(count, int) and not isinstance(count, bool):

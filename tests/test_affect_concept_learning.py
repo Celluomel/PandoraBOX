@@ -702,8 +702,26 @@ class AffectConceptLearningTests(unittest.TestCase):
             self.assertEqual(event["interpretations"][-1]["status"], "hypothesis")
             self.assertEqual(event["interpretations"][-1]["source_turn_id"], "event-self-report-turn")
 
-            feedback_text = "I agree that the provisional release interpretation fits this event."
+            correction_text = (
+                "That event interpretation is still too strong: the measured channel changes do not establish need fulfillment."
+            )
             provider_payload["affect_interpretations"] = []
+            provider_payload.pop("affect_interpretation_feedback", None)
+            extractor._llm = lambda prompt: (prompts.append(prompt) or json.dumps(provider_payload))
+            unparsed_feedback = extractor._extract(
+                correction_text, "I will keep the interpretation provisional.",
+                None, None, observation_role="user_topic", turn_id="event-feedback-missing-turn",
+                turn_kind_hint="follow_up",
+            )
+            feedback_parse = unparsed_feedback["affect_interpretation_receipt"]
+            self.assertEqual(feedback_parse["status"], "no_grounded_update")
+            self.assertEqual(feedback_parse["feedback_parse_status"], "payload_missing")
+            self.assertGreaterEqual(feedback_parse["pending_event_candidate_count"], 1)
+            current = manager.get_self_model_snapshot(event_limit=8)["recent_events"]
+            event = next(item for item in current if item.get("source_event_id") == event_id)
+            self.assertEqual(event["interpretations"][-1]["status"], "hypothesis")
+
+            feedback_text = "I agree that the provisional release interpretation fits this event."
             provider_payload["affect_interpretation_feedback"] = {
                 "event_id": event_id, "action": "endorse",
                 "evidence_quote": feedback_text,
@@ -714,8 +732,12 @@ class AffectConceptLearningTests(unittest.TestCase):
                 None, None, observation_role="user_topic", turn_id="event-feedback-turn",
                 turn_kind_hint="follow_up",
             )
-            self.assertEqual(len(prompts), 2)
+            self.assertEqual(len(prompts), 3)
             self.assertEqual(feedback["affect_interpretation_receipt"]["feedback_recorded"], 1)
+            self.assertEqual(
+                feedback["affect_interpretation_receipt"]["feedback_parse_status"],
+                "accepted_candidate",
+            )
             self.assertEqual(feedback["turn_kind"], "follow_up")
             self.assertEqual(feedback["learning_status"], "skipped_non_topic_turn")
             self.assertEqual(feedback["concepts_persisted"], 0)
