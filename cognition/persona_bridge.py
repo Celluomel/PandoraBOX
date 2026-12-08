@@ -5789,10 +5789,18 @@ class PersonaBridge:
             _conversation_antecedent = resolve_semantic_assistant_antecedent(
                 effective_input,
                 _history_for_anchor,
+                require_source_question_relation=(
+                    _scope_semantic_status == "uncertain"
+                ),
+                preserve_source_message=(
+                    _scope_semantic_status == "classified"
+                    and _scope_semantic_name == "selection"
+                ),
             )
             _antecedent_receipt = {
                 "type": "conversation_antecedent_resolution_receipt",
                 "resolution_status": _conversation_antecedent.get("status"),
+                "reason_code": _conversation_antecedent.get("reason_code", ""),
                 "candidate_count": _conversation_antecedent.get("candidate_count", 0),
                 "candidate_scope": _conversation_antecedent.get(
                     "candidate_scope", "bounded_dialogue",
@@ -5800,6 +5808,12 @@ class PersonaBridge:
                 "similarity": _conversation_antecedent.get("similarity"),
                 "margin": _conversation_antecedent.get("margin"),
                 "source_ref": _conversation_antecedent.get("source_ref", ""),
+                "source_question_ref": _conversation_antecedent.get(
+                    "source_question_ref", "",
+                ),
+                "source_question_similarity": _conversation_antecedent.get(
+                    "source_question_similarity",
+                ),
                 "passage_fingerprint": _conversation_antecedent.get(
                     "passage_fingerprint", "",
                 ),

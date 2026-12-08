@@ -449,6 +449,87 @@ def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
     assert not result["passage"]
 
 
+def test_uncertain_semantic_match_must_also_relate_to_its_source_user_question():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if "what is the chemical symbol for silver" in normalized:
+                    vectors.append([1.0, 0.0])
+                elif "gold has the chemical symbol au" in normalized:
+                    # The answer is semantically close by topic, but the
+                    # exchange itself was about gold, not the current query.
+                    vectors.append([0.99, 0.10])
+                elif "what is the chemical symbol for gold" in normalized:
+                    vectors.append([0.10, 0.99])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    history = [
+        {"role": "user", "content": "Give me three astronomy topics to discuss."},
+        {"role": "assistant", "content": "A: stars. B: planets. C: galaxies."},
+        {"role": "user", "content": "What is the chemical symbol for gold?"},
+        {"role": "assistant", "content": "Gold has the chemical symbol Au."},
+    ]
+    result = resolve_semantic_assistant_antecedent(
+        "What is the chemical symbol for silver?",
+        history,
+        embedder=FakeEmbedder(),
+        require_source_question_relation=True,
+    )
+
+    assert result["status"] == "no_semantic_match"
+    assert result["reason_code"] == "source_question_relation_below_threshold"
+    assert result["similarity"] is not None and result["similarity"] > 0.9
+    assert result["source_question_similarity"] is not None
+    assert result["source_question_similarity"] < 0.82
+    assert result["passage"] == ""
+
+
+def test_selection_resolver_returns_full_offered_option_set_not_one_sentence():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if normalized == "choose option b":
+                    vectors.append([1.0, 0.0])
+                elif "exoplanet atmospheres" in normalized:
+                    vectors.append([0.97, 0.24])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    option_set = (
+        "Here are three subjects in astronomy.\n"
+        "A. Exoplanet Atmospheres\n"
+        "B. Galactic Evolution\n"
+        "C. Dark Matter Halos"
+    )
+    history = [
+        {"role": "user", "content": "Suggest three astronomy topics."},
+        {"role": "assistant", "content": option_set},
+        {"role": "user", "content": "What is photosynthesis?"},
+        {"role": "assistant", "content": "Plants convert light into chemical energy."},
+    ]
+    result = resolve_semantic_assistant_antecedent(
+        "Choose option B",
+        history,
+        embedder=FakeEmbedder(),
+        preserve_source_message=True,
+    )
+
+    assert result["status"] == "selected"
+    assert result["passage"] == option_set
+    assert "B. Galactic Evolution" in result["passage"]
+
+
 def test_adjacent_question_relation_uses_semantic_match_and_keeps_text_private():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):

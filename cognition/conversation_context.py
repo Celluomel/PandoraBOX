@@ -822,6 +822,9 @@ def resolve_semantic_assistant_antecedent(
     min_margin: float = 0.025,
     max_candidates: int = 18,
     latest_assistant_only: bool = False,
+    require_source_question_relation: bool = False,
+    preserve_source_message: bool = False,
+    min_source_question_similarity: float = 0.82,
 ) -> dict[str, Any]:
     """Find which prior assistant passage an ambiguous turn most resembles.
 
@@ -831,9 +834,12 @@ def resolve_semantic_assistant_antecedent(
     """
     result: dict[str, Any] = {
         "status": "unavailable",
+        "reason_code": "not_evaluated",
         "source_ref": "",
         "passage_fingerprint": "",
         "passage": "",
+        "source_question_ref": "",
+        "source_question_similarity": None,
         "similarity": None,
         "margin": None,
         "candidate_count": 0,
@@ -858,24 +864,37 @@ def resolve_semantic_assistant_antecedent(
         )
         messages = [latest_assistant] if latest_assistant else []
     candidates: list[dict[str, str]] = []
+    source_questions: dict[str, str] = {}
+    latest_user_question = ""
     for item in messages:
+        if item.get("role") == "user":
+            latest_user_question = str(item.get("content") or "").strip()
+            continue
         if item.get("role") != "assistant":
             continue
         content = str(item.get("content") or "").strip()
         if not content:
             continue
         source_ref = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[:20]
-        passages = [
-            re.sub(r"^[\s#>*-]+", "", piece).strip()
-            for piece in re.split(r"(?<=[.!?…])\s+|\n+", content)
-        ]
-        passages = [piece[:900] for piece in passages if len(piece.strip()) >= 12]
-        if not passages:
-            passages = [content[:900]]
-        # Prefer passages near the end of each answer while preserving the
-        # message order used for tie-breaking below.
-        for passage in passages[-6:]:
-            candidates.append({"source_ref": source_ref, "passage": passage})
+        if latest_user_question:
+            source_questions[source_ref] = latest_user_question[:1400]
+        if preserve_source_message:
+            # A selection refers to the offered set as one discourse object.
+            # Sentence ranking can otherwise return only an introductory line
+            # and lose the actual alternatives the user is choosing between.
+            candidates.append({"source_ref": source_ref, "passage": content[:1400]})
+        else:
+            passages = [
+                re.sub(r"^[\s#>*-]+", "", piece).strip()
+                for piece in re.split(r"(?<=[.!?…])\s+|\n+", content)
+            ]
+            passages = [piece[:900] for piece in passages if len(piece.strip()) >= 12]
+            if not passages:
+                passages = [content[:900]]
+            # Prefer passages near the end of each answer while preserving the
+            # message order used for tie-breaking below.
+            for passage in passages[-6:]:
+                candidates.append({"source_ref": source_ref, "passage": passage})
     if not candidates:
         result["status"] = "no_assistant_candidates"
         return result
@@ -890,17 +909,30 @@ def resolve_semantic_assistant_antecedent(
         if not callable(encoder):
             raise RuntimeError("interactive quality embedding unavailable")
         from utils.shared_embedder import observe_interactive_embedding_work
+        source_refs = list(dict.fromkeys(
+            item["source_ref"] for item in candidates
+            if item["source_ref"] in source_questions
+        ))
         with observe_interactive_embedding_work() as work:
-            vectors, embedding_space = encoder([query, *(item["passage"] for item in candidates)])
+            vectors, embedding_space = encoder([
+                query,
+                *(item["passage"] for item in candidates),
+                *(source_questions[ref] for ref in source_refs),
+            ])
         result["embedding_work"] = dict(work)
         import numpy as np
         matrix = np.asarray(vectors, dtype="float64")
-        if matrix.ndim != 2 or matrix.shape[0] != len(candidates) + 1:
+        if matrix.ndim != 2 or matrix.shape[0] != len(candidates) + len(source_refs) + 1:
             raise ValueError("antecedent embedding batch has an invalid shape")
         if not np.isfinite(matrix).all():
             raise ValueError("antecedent embedding batch contains non-finite values")
         matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
         scores = matrix[1:] @ matrix[0]
+        question_offset = 1 + len(candidates)
+        source_question_scores = {
+            ref: float(matrix[question_offset + index] @ matrix[0])
+            for index, ref in enumerate(source_refs)
+        }
         # Combine sentence-level scores by source answer so a long answer does
         # not win merely because it supplied more candidate sentences.
         by_source: dict[str, tuple[float, str]] = {}
@@ -922,12 +954,38 @@ def resolve_semantic_assistant_antecedent(
         )
         if best_score < float(min_similarity):
             result["status"] = "no_semantic_match"
+            result["reason_code"] = "below_similarity_threshold"
             return result
         if len(ranked) > 1 and margin < float(min_margin):
             result["status"] = "ambiguous"
+            result["reason_code"] = "candidate_margin_too_small"
             return result
+        question_similarity = source_question_scores.get(best_ref)
+        result["source_question_similarity"] = (
+            round(question_similarity, 4) if question_similarity is not None else None
+        )
+        if require_source_question_relation and (
+            question_similarity is None
+            or question_similarity < float(min_source_question_similarity)
+        ):
+            result.update(
+                status="no_semantic_match",
+                reason_code="source_question_relation_below_threshold",
+            )
+            return result
+        source_question = source_questions.get(best_ref, "")
+        if source_question:
+            result["source_question_ref"] = hashlib.sha256(
+                source_question.encode("utf-8", errors="replace")
+            ).hexdigest()[:20]
+        if preserve_source_message:
+            best_passage = next(
+                (item["passage"] for item in candidates if item["source_ref"] == best_ref),
+                best_passage,
+            )
         result.update(
             status="selected",
+            reason_code="semantic_assistant_antecedent_selected",
             source_ref=best_ref,
             passage_fingerprint=hashlib.sha256(
                 best_passage.encode("utf-8", errors="replace")
