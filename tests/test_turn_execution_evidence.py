@@ -2872,12 +2872,12 @@ def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
     adjacent_route = audit_safe_turn_summary({
         "type": "dialogue_route_arbitration_receipt",
         "route": "dialogue_response_revision",
-        "reason_code": "ambiguous_turn_defaults_to_adjacent_exchange",
+        "reason_code": "no_sourced_response_revision",
         "overrode_profile_recall": False,
         "response_revision": False,
         "antecedent_selected": False,
-        "adjacent_context_selected": True,
-        "adjacent_context_reason_code": "strong_topic_follow_up_ambiguity_defaults_to_adjacency",
+        "adjacent_context_selected": False,
+        "adjacent_context_reason_code": "act_ambiguity_is_not_relation_evidence",
         "topic_similarity": 0.7149,
         "follow_up_similarity": 0.7138,
         "topic_follow_up_margin": 0.0011,
@@ -2889,10 +2889,10 @@ def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
     assert revision["reference_selection"] == "semantic_antecedent"
     assert revision["source_is_unverified_conversation"] is True
     assert revision["no_reason_in_source_must_be_reported"] is True
-    assert adjacent_route["reason_code"] == "ambiguous_turn_defaults_to_adjacent_exchange"
-    assert adjacent_route["adjacent_context_selected"] is True
+    assert adjacent_route["reason_code"] == "no_sourced_response_revision"
+    assert adjacent_route["adjacent_context_selected"] is False
     assert adjacent_route["adjacent_context_reason_code"] == (
-        "strong_topic_follow_up_ambiguity_defaults_to_adjacency"
+        "act_ambiguity_is_not_relation_evidence"
     )
     assert adjacent_route["topic_follow_up_margin"] == 0.0011
     assert "private_passage" not in repr(route)

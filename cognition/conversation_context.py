@@ -359,11 +359,13 @@ def should_default_uncertain_turn_to_adjacent_exchange(
     minimum_similarity: float = 0.65,
     maximum_topic_follow_up_margin: float = 0.03,
 ) -> dict[str, Any]:
-    """Resolve strong-but-ambiguous topic/follow-up evidence toward adjacency.
+    """Keep act-classification ambiguity separate from dialogue relatedness.
 
-    Nomic cosine values are uncalibrated similarities, not probabilities. This
-    only applies when both competing semantic prototypes are strongly similar
-    and nearly tied; otherwise the ordinary route stays in control.
+    Similarity to the generic ``topic`` and ``follow_up`` act prototypes says
+    what kind of speech act a message might be; it does not identify which
+    earlier exchange the message refers to. The dedicated semantic antecedent
+    resolvers provide that relation evidence. Retain the scores in the receipt
+    for diagnosis, but never select adjacency from a near-tie alone.
     """
     result: dict[str, Any] = {
         "selected": False,
@@ -400,16 +402,10 @@ def should_default_uncertain_turn_to_adjacent_exchange(
         follow_up_similarity=round(follow_up, 4),
         topic_follow_up_margin=round(margin, 4),
     )
-    if min(topic, follow_up) < float(minimum_similarity):
-        result["reason_code"] = "semantic_support_below_context_threshold"
-        return result
-    if margin > float(maximum_topic_follow_up_margin):
-        result["reason_code"] = "topic_follow_up_margin_not_ambiguous"
-        return result
-    result.update(
-        selected=True,
-        reason_code="strong_topic_follow_up_ambiguity_defaults_to_adjacency",
-    )
+    # These compatibility arguments remain accepted for older callers, but
+    # neither threshold can prove a semantic link to the previous exchange.
+    _ = minimum_similarity, maximum_topic_follow_up_margin
+    result["reason_code"] = "act_ambiguity_is_not_relation_evidence"
     return result
 
 

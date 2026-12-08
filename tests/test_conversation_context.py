@@ -622,7 +622,7 @@ def test_selected_semantic_antecedent_preempts_competing_profile_recall():
     assert no_exchange["explicit_memory_recall"] is True
 
 
-def test_strong_ambiguous_topic_follow_up_defaults_to_adjacent_exchange():
+def test_ambiguous_act_scores_do_not_forge_an_adjacent_context_link():
     result = should_default_uncertain_turn_to_adjacent_exchange(
         {
             "status": "uncertain",
@@ -637,11 +637,11 @@ def test_strong_ambiguous_topic_follow_up_defaults_to_adjacent_exchange():
         adjacent_context_selected=result["selected"],
     )
 
-    assert result["selected"] is True
-    assert result["reason_code"] == "strong_topic_follow_up_ambiguity_defaults_to_adjacency"
-    assert route["route"] == "dialogue_response_revision"
-    assert route["explicit_memory_recall"] is False
-    assert route["adjacent_context_selected"] is True
+    assert result["selected"] is False
+    assert result["reason_code"] == "act_ambiguity_is_not_relation_evidence"
+    assert route["route"] == "profile_history_recall"
+    assert route["explicit_memory_recall"] is True
+    assert route["adjacent_context_selected"] is False
 
 
 def test_low_support_or_clear_topic_does_not_override_normal_route():

@@ -522,6 +522,7 @@ def audit_safe_turn_summary(
             "adjacent_exchange_not_selected", "no_preceding_exchange",
             "semantic_turn_kind_unavailable", "semantic_turn_kind_not_uncertain",
             "semantic_scores_unavailable", "semantic_scores_invalid",
+            "act_ambiguity_is_not_relation_evidence",
             "semantic_support_below_context_threshold",
             "topic_follow_up_margin_not_ambiguous",
             "strong_topic_follow_up_ambiguity_defaults_to_adjacency",
