@@ -1133,9 +1133,7 @@ def _semantic_turn_kind_for_route(
     if isinstance(semantic_turn_kind, dict):
         kind = str(semantic_turn_kind.get("kind") or "").strip().casefold()
         if semantic_turn_kind.get("status") == "classified":
-            if kind == "follow_up":
-                return "other"
-            if kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report"}:
+            if kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report", "follow_up"}:
                 return kind
         if (
             semantic_turn_kind.get("status") == "uncertain"

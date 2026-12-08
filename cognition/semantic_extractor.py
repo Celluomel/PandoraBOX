@@ -91,12 +91,12 @@ _EXTRACTION_PROMPT = """Analyze only the user's message. Return one minified JSO
 Upstream semantic act: {turn_kind_hint}
 Message: {user_input}
 
-Schema: {{"turn_kind":"topic|retrieval|social|instruction|feedback|decision|other","goal_signal":"continuing_commitment|topic_only|none","goal_signal_evidence":"exact quote or empty","uncertainty_signal":{{"present":false,"issue":"","evidence":"exact quote or empty","kind":"user_exchange","salience":0.0}},"concepts":[{{"name":"","evidence":"exact quote"}}],"relations":[{{"from":"","to":"","type":"leads_to|related_to|part_of|causes|contradicts|enables","evidence":"exact quote"}}],"profile_claims":[{{"category":"preference|dislike|interest|characteristic","value":"","evidence":"exact first-person quote","assertion":"explicit_first_person","durability":"durable"}}],"dominant_topic":"one concept name or empty","cognitive_load":0.3}}
+Schema: {{"turn_kind":"topic|retrieval|social|instruction|feedback|follow_up|decision|other","goal_signal":"continuing_commitment|topic_only|none","goal_signal_evidence":"exact quote or empty","uncertainty_signal":{{"present":false,"issue":"","evidence":"exact quote or empty","kind":"user_exchange","salience":0.0}},"concepts":[{{"name":"","evidence":"exact quote"}}],"relations":[{{"from":"","to":"","type":"leads_to|related_to|part_of|causes|contradicts|enables","evidence":"exact quote"}}],"profile_claims":[{{"category":"preference|dislike|interest|characteristic","value":"","evidence":"exact first-person quote","assertion":"explicit_first_person","durability":"durable"}}],"dominant_topic":"one concept name or empty","cognitive_load":0.3}}
 
 Rules: when the upstream semantic act is a recognized label, copy it exactly to turn_kind; do not reclassify it. Otherwise classify the user's primary act, not the assistant response. A request to explain, investigate, or discuss a subject is topic; an operational command that changes what the assistant/system should do is instruction. A request to recall prior conversation is retrieval; choosing among actions is decision. A continuing commitment must be explicit and its evidence an exact contiguous quote. Mark uncertainty only when the user asks to resolve an unknown, doubt, or conflict, with exact evidence; an ordinary question alone is not uncertainty. Include only source-grounded concepts, relations, and explicit durable first-person profile claims. Limit output to 4 concepts, 2 relations, and 2 profile claims. Do not infer relations from co-occurrence. dominant_topic must be one of concepts. No extra keys."""
 
 _RELATION_TYPES = {"leads_to", "related_to", "part_of", "causes", "contradicts", "enables"}
-_TURN_KINDS = {"topic", "retrieval", "social", "self_report", "instruction", "feedback", "decision", "other"}
+_TURN_KINDS = {"topic", "retrieval", "social", "self_report", "instruction", "feedback", "follow_up", "decision", "other"}
 _GOAL_SIGNALS = {"continuing_commitment", "topic_only", "none"}
 _MAX_DEFERRED_RETRIES = 30
 _DEFERRED_RETRY_DELAY_SECONDS = 1.0
@@ -341,7 +341,7 @@ class SemanticExtractor:
             affect_interpretations = []
             affect_interpretation_feedback = {}
             parse_status = "not_needed_upstream_classification"
-            preserved_turn_kinds = {"retrieval", "social", "self_report", "instruction", "feedback", "other"}
+            preserved_turn_kinds = {"retrieval", "social", "self_report", "instruction", "feedback", "follow_up", "other"}
             extract_user_uncertainty = bool(
                 uncertainty_candidate and observation_role == "user_topic"
             )
@@ -359,7 +359,7 @@ class SemanticExtractor:
                         affect_candidates["uninterpreted"]
                         or affect_candidates["event_uninterpreted"]
                     ))
-                    or (trusted_hint == "feedback" and (
+                    or (trusted_hint in {"feedback", "follow_up"} and (
                         affect_candidates["pending"] or affect_candidates["revisable"]
                         or affect_candidates["event_pending"]
                         or affect_candidates["event_revisable"]
@@ -943,7 +943,7 @@ class SemanticExtractor:
                     affect_candidates["uninterpreted"]
                     or affect_candidates["event_uninterpreted"]
                 ))
-                or (trusted_turn_kind == "feedback" and (
+                or (trusted_turn_kind in {"feedback", "follow_up"} and (
                     affect_candidates["pending"] or affect_candidates["revisable"]
                     or affect_candidates["event_pending"]
                     or affect_candidates["event_revisable"]
@@ -964,14 +964,14 @@ class SemanticExtractor:
                     else {}
                 )
                 pending = ({**affect_candidates["revisable"], **affect_candidates["pending"]}
-                           if trusted_turn_kind == "feedback" else {})
+                           if trusted_turn_kind in {"feedback", "follow_up"} else {})
                 event_interpretation_candidates = (
                     affect_candidates["event_uninterpreted"]
                     if trusted_turn_kind == "self_report" else
                     {
                         **affect_candidates["event_revisable"],
                         **affect_candidates["event_pending"],
-                    } if trusted_turn_kind == "feedback" else {}
+                    } if trusted_turn_kind in {"feedback", "follow_up"} else {}
                 )
                 affect_context = {
                     "consolidated_channels": [
@@ -1078,7 +1078,7 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
                     candidate = (
                         affect_candidates["event_pending"].get(event_id)
                         or (affect_candidates["event_revisable"].get(event_id)
-                            if trusted_turn_kind == "feedback" else None)
+                            if trusted_turn_kind in {"feedback", "follow_up"} else None)
                     )
                     action = str(raw_feedback.get("action") or "").casefold()
                     quote = " ".join(str(raw_feedback.get("evidence_quote") or "").split())[:240]
@@ -1100,7 +1100,7 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
                 candidate = (
                     affect_candidates["pending"].get(concept_id)
                     or (affect_candidates["revisable"].get(concept_id)
-                        if trusted_turn_kind == "feedback" else None)
+                        if trusted_turn_kind in {"feedback", "follow_up"} else None)
                 )
                 action = str(raw_feedback.get("action") or "").casefold()
                 quote = " ".join(str(raw_feedback.get("evidence_quote") or "").split())[:240]

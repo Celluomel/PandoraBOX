@@ -712,10 +712,13 @@ class AffectConceptLearningTests(unittest.TestCase):
             feedback = extractor._extract(
                 feedback_text, "I will keep that event-specific interpretation provisional only if you prefer.",
                 None, None, observation_role="user_topic", turn_id="event-feedback-turn",
-                turn_kind_hint="feedback",
+                turn_kind_hint="follow_up",
             )
             self.assertEqual(len(prompts), 2)
             self.assertEqual(feedback["affect_interpretation_receipt"]["feedback_recorded"], 1)
+            self.assertEqual(feedback["turn_kind"], "follow_up")
+            self.assertEqual(feedback["learning_status"], "skipped_non_topic_turn")
+            self.assertEqual(feedback["concepts_persisted"], 0)
             current = manager.get_self_model_snapshot(event_limit=8)["recent_events"]
             event = next(item for item in current if item.get("source_event_id") == event_id)
             self.assertEqual(event["interpretations"][-1]["status"], "accepted")

@@ -930,7 +930,7 @@ def test_closed_world_report_route_is_forwarded_as_non_topic_learning_act():
     ) == "instruction"
 
 
-def test_adjacent_semantic_follow_up_is_not_reclassified_as_a_new_topic():
+def test_adjacent_semantic_follow_up_keeps_its_act_without_becoming_a_topic():
     turn_kind = _semantic_turn_kind_for_route(
         explicit_memory_recall=False,
         deterministic_affect_report=False,
@@ -938,7 +938,7 @@ def test_adjacent_semantic_follow_up_is_not_reclassified_as_a_new_topic():
         semantic_turn_kind={"status": "classified", "kind": "follow_up"},
         adjacent_context_selected=True,
     )
-    assert turn_kind == "other"
+    assert turn_kind == "follow_up"
 
     llm_fn = Mock(side_effect=AssertionError("adjacent context already resolves this follow-up"))
     extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=llm_fn)
@@ -954,7 +954,7 @@ def test_adjacent_semantic_follow_up_is_not_reclassified_as_a_new_topic():
     )
 
     llm_fn.assert_not_called()
-    assert receipt["turn_kind"] == "other"
+    assert receipt["turn_kind"] == "follow_up"
     assert receipt["classification_source"] == "upstream_turn_contract"
     assert receipt["learning_status"] == "skipped_non_topic_turn"
     assert receipt["concepts_parsed"] == 0
@@ -977,7 +977,7 @@ def test_adjacent_semantic_follow_up_is_not_reclassified_as_a_new_topic():
         deterministic_affect_report=False,
         closed_world_report=False,
         semantic_turn_kind={"status": "classified", "kind": "follow_up"},
-    ) == "other"
+    ) == "follow_up"
 
     uncertain_follow_up = _semantic_turn_kind_for_route(
         explicit_memory_recall=False,
