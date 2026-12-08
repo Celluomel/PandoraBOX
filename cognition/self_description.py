@@ -3355,6 +3355,10 @@ def affect_self_report_prompt_context(
         "bounded numeric appraisal dimensions from an event receipt with independent measurement references; "
         "evidence for interpretation, not preassigned emotion labels"
     )
+    semantics["event_interpretation"] = (
+        "an event-specific interpretation remains a hypothesis until explicitly accepted; "
+        "report its status and do not generalize it to other events"
+    )
     semantics["event_affect_link"] = (
         "same_event_applied_channel_delta links a cognitive event receipt to the affect update performed "
         "for that event; it does not establish what caused the cognitive event"
@@ -3395,6 +3399,18 @@ def affect_self_report_prompt_context(
             if isinstance(event.get("appraisal"), dict) else {},
             "appraisal_measurement_refs": dict(event.get("appraisal_measurement_refs", {}))
             if isinstance(event.get("appraisal_measurement_refs"), dict) else {},
+            "interpretation": (
+                {
+                    "text": str(event["interpretations"][-1].get("text") or "")[:180],
+                    "status": str(event["interpretations"][-1].get("status") or "")[:24],
+                    "source_turn_id": str(event["interpretations"][-1].get("source_turn_id") or "")[:96],
+                    "evidence_quote": str(event["interpretations"][-1].get("evidence_quote") or "")[:240],
+                }
+                if isinstance(event.get("interpretations"), list)
+                and event["interpretations"]
+                and isinstance(event["interpretations"][-1], dict)
+                else None
+            ),
             "drive_tag": drive_tag or None,
             "turn_association": str(event.get("current_turn_link") or "unknown"),
             "causal_status": "not_established",
@@ -3464,7 +3480,8 @@ def affect_self_report_prompt_context(
         "or a connection with another person. When one event receipt includes a source event reference, "
         "a measured appraisal with its measurement references, and `event_affect_link=same_event_applied_channel_delta`, "
         "you may explain that recorded event's appraisal and linked modeled channel changes as a cautious "
-        "interpretation in natural language. Keep the event-to-update link distinct from the unknown origin "
+        "interpretation in natural language. If an event-specific interpretation is supplied, preserve whether "
+        "it is a hypothesis or accepted; do not present a hypothesis as settled. Keep the event-to-update link distinct from the unknown origin "
         "or trigger of the event. The top-level `event_linked_interpretation_status` is computed from those "
         "fields: unless it is `eligible_measured_event_appraisal_present`, do not attribute any named feeling "
         "to a logged event or describe it as a positive/negative outcome. State that no complete event-linked "
@@ -4369,6 +4386,70 @@ def sanitize_affect_event_receipts(
         if appraisal:
             event_receipt["appraisal"] = appraisal
             event_receipt["appraisal_measurement_refs"] = appraisal_refs
+            raw_interpretations = row.get("interpretations")
+            if isinstance(raw_interpretations, (list, tuple)):
+                interpretations = []
+                for item in raw_interpretations[-4:]:
+                    if not isinstance(item, dict):
+                        continue
+                    text = " ".join(str(item.get("text") or "").split())[:180]
+                    quote = " ".join(str(item.get("evidence_quote") or "").split())[:240]
+                    status = str(item.get("status") or "").casefold()
+                    item_event_id = re.sub(
+                        r"[^A-Za-z0-9_.:-]", "_",
+                        str(item.get("source_event_id") or "").strip(),
+                    )[:128]
+                    item_turn_id = re.sub(
+                        r"[^A-Za-z0-9_-]", "_",
+                        str(item.get("source_turn_id") or "").strip(),
+                    )[:96]
+                    if (not text or not quote or status not in {
+                        "hypothesis", "accepted", "rejected", "superseded",
+                    } or not source_event_id or item_event_id != source_event_id
+                            or not item_turn_id):
+                        continue
+                    record = {
+                        "text": text,
+                        "language": re.sub(
+                            r"[^A-Za-z0-9_-]", "_", str(item.get("language") or "und")
+                        )[:16],
+                        "status": status,
+                        "source_event_id": item_event_id,
+                        "source_turn_id": item_turn_id,
+                        "evidence_quote": quote,
+                    }
+                    feedback_items = item.get("feedback")
+                    if isinstance(feedback_items, (list, tuple)):
+                        feedback = []
+                        for entry in feedback_items[-4:]:
+                            if not isinstance(entry, dict):
+                                continue
+                            action = str(entry.get("action") or "").casefold()
+                            feedback_turn_id = re.sub(
+                                r"[^A-Za-z0-9_-]", "_",
+                                str(entry.get("source_turn_id") or "").strip(),
+                            )[:96]
+                            feedback_quote = " ".join(
+                                str(entry.get("evidence_quote") or "").split()
+                            )[:240]
+                            if action in {"endorse", "revise", "reject"} and feedback_turn_id and feedback_quote:
+                                feedback.append({
+                                    "action": action,
+                                    "source_turn_id": feedback_turn_id,
+                                    "evidence_quote": feedback_quote,
+                                })
+                        if feedback:
+                            record["feedback"] = feedback
+                    review = item.get("review")
+                    if isinstance(review, dict):
+                        record["review"] = {
+                            key: str(review.get(key) or "")[:240]
+                            for key in ("status", "evidence_support", "causal_claim_assessment")
+                            if review.get(key) is not None
+                        }
+                    interpretations.append(record)
+                if interpretations:
+                    event_receipt["interpretations"] = interpretations
         if current_turn_id is not None:
             event_receipt["current_turn_link"] = (
                 "no_turn_id_recorded" if not event_turn else

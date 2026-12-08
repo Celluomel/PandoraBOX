@@ -5333,7 +5333,10 @@ class PersonaBridge:
                     )
                     snapshot_fn = getattr(affect_state, "get_self_model_snapshot", None)
                     review_fn = getattr(affect_state, "record_affect_interpretation_review", None)
-                    snapshot = snapshot_fn(event_limit=0) if callable(snapshot_fn) else {}
+                    event_review_fn = getattr(
+                        affect_state, "record_event_affect_interpretation_review", None,
+                    )
+                    snapshot = snapshot_fn(event_limit=8) if callable(snapshot_fn) else {}
                     channels = snapshot.get("learned_channels", {}) if isinstance(snapshot, dict) else {}
                     if callable(review_fn) and isinstance(channels, dict):
                         candidate_ids = list(dict.fromkeys(
@@ -5356,6 +5359,26 @@ class PersonaBridge:
                             )
                             for concept_id in candidate_ids
                         ]
+                        recent_events = snapshot.get("recent_events", []) if isinstance(snapshot, dict) else []
+                        if callable(event_review_fn) and isinstance(recent_events, list):
+                            for event in recent_events:
+                                if not isinstance(event, dict):
+                                    continue
+                                event_id = str(event.get("source_event_id") or "")
+                                history = event.get("interpretations", [])
+                                if (event_id and isinstance(history, list) and any(
+                                    isinstance(item, dict)
+                                    and item.get("source_turn_id") == str(turn_id)
+                                    for item in history
+                                )):
+                                    review_receipts.append(event_review_fn(
+                                        event_id, source_turn_id=turn_id,
+                                        status=advisory_status,
+                                        evidence_support=str(review.get("evidence_support") or ""),
+                                        causal_claim_assessment=str(
+                                            review.get("causal_claim_assessment") or ""
+                                        ),
+                                    ))
                         updated = sum(int(item.get("updated", 0)) for item in review_receipts)
                         affect_interpretation_review = {
                             "status": "advisory_attached" if updated else "no_matching_hypothesis",

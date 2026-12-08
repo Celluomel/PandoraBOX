@@ -601,6 +601,123 @@ class AffectConceptLearningTests(unittest.TestCase):
                 "flagged_advisory",
             )
 
+    def test_single_event_affect_interpretation_is_source_bound_and_persistent(self):
+        from cognition.self_description import affect_self_report_prompt_context
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "affect.json"
+            manager = EmotionalStateManager(str(path))
+            receipt = manager.update_from_cognitive_event(
+                "drive_satisfied", intensity=0.5, source="pressure_system",
+                turn_id="event-source-turn", cycle_id="event-source-cycle",
+                source_event_id="event:single-affect-source",
+                appraisal={"pressure_before": 0.7, "pressure_reduction": 0.2},
+                appraisal_measurement_refs={
+                    "pressure_before": "pressure.level_before",
+                    "pressure_reduction": "pressure.level_delta",
+                },
+            )
+            event_id = receipt["source_event_id"]
+            recorded = manager.record_event_affect_interpretation(
+                event_id, text="a provisional sense of release after pressure eased",
+                language="en",
+                evidence_quote="I feel a provisional sense of release after pressure eased.",
+                source_turn_id="interpretation-turn",
+            )
+            self.assertEqual(recorded["status"], "event_interpretation_recorded")
+
+            reloaded = EmotionalStateManager(str(path))
+            snapshot = reloaded.get_self_model_snapshot(event_limit=8)
+            event = next(item for item in snapshot["recent_events"]
+                         if item.get("source_event_id") == event_id)
+            self.assertEqual(event["interpretations"][-1]["status"], "hypothesis")
+            context = affect_self_report_prompt_context(
+                {"relief": 0.4, "satisfaction": 0.5}, snapshot,
+                snapshot["recent_events"], event,
+            )
+            self.assertIn("a provisional sense of release", context)
+            self.assertIn('"status":"hypothesis"', context)
+
+            feedback = reloaded.apply_event_affect_interpretation_feedback(
+                event_id, action="endorse",
+                evidence_quote="I agree that the release interpretation fits this event.",
+                user_message="I agree that the release interpretation fits this event.",
+                source_turn_id="feedback-turn",
+            )
+            self.assertEqual(feedback["status"], "event_interpretation_endorse")
+            confirmed = EmotionalStateManager(str(path)).get_self_model_snapshot(event_limit=8)
+            confirmed_event = next(item for item in confirmed["recent_events"]
+                                   if item.get("source_event_id") == event_id)
+            self.assertEqual(confirmed_event["interpretations"][-1]["status"], "accepted")
+
+            incomplete = manager.record_event_affect_interpretation(
+                "unknown-event", text="unsupported", language="en",
+                evidence_quote="unsupported", source_turn_id="bad-source",
+            )
+            self.assertEqual(incomplete["status"], "source_event_not_found")
+
+    def test_semantic_extractor_persists_one_event_interpretation_and_feedback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manager = EmotionalStateManager(str(Path(folder) / "affect.json"))
+            receipt = manager.update_from_cognitive_event(
+                "drive_satisfied", intensity=0.5, source="pressure_system",
+                turn_id="measured-event-turn", cycle_id="measured-event-cycle",
+                source_event_id="event:semantic-event-test",
+                appraisal={"pressure_before": 0.7, "pressure_reduction": 0.2},
+                appraisal_measurement_refs={
+                    "pressure_before": "pressure.level_before",
+                    "pressure_reduction": "pressure.level_delta",
+                },
+            )
+            event_id = receipt["source_event_id"]
+            organism = SimpleNamespace(ai_system=SimpleNamespace(emotional_state=manager))
+            proposal_text = "I feel a provisional release linked to that measured change."
+            provider_payload = {
+                "turn_kind": "self_report", "goal_signal": "none", "concepts": [],
+                "relations": [], "profile_claims": [], "dominant_topic": "",
+                "cognitive_load": 0.2,
+                "affect_interpretations": [{
+                    "event_id": event_id, "text": "a provisional release",
+                    "language": "en", "evidence_quote": proposal_text,
+                }],
+            }
+            prompts = []
+            extractor = SemanticExtractor(
+                semantic_memory=object(),
+                llm_fn=lambda prompt: (prompts.append(prompt) or json.dumps(provider_payload)),
+                organism=organism,
+            )
+            proposal = extractor._extract(
+                "How do you feel about this event?", proposal_text,
+                None, None, observation_role="user_topic", turn_id="event-self-report-turn",
+                turn_kind_hint="self_report",
+            )
+            self.assertEqual(len(prompts), 1)
+            self.assertIn("event_interpretation_candidates", prompts[0])
+            self.assertEqual(proposal["affect_interpretation_receipt"]["proposals_recorded"], 1)
+            current = manager.get_self_model_snapshot(event_limit=8)["recent_events"]
+            event = next(item for item in current if item.get("source_event_id") == event_id)
+            self.assertEqual(event["interpretations"][-1]["status"], "hypothesis")
+            self.assertEqual(event["interpretations"][-1]["source_turn_id"], "event-self-report-turn")
+
+            feedback_text = "I agree that the provisional release interpretation fits this event."
+            provider_payload["affect_interpretations"] = []
+            provider_payload["affect_interpretation_feedback"] = {
+                "event_id": event_id, "action": "endorse",
+                "evidence_quote": feedback_text,
+            }
+            extractor._llm = lambda prompt: (prompts.append(prompt) or json.dumps(provider_payload))
+            feedback = extractor._extract(
+                feedback_text, "I will keep that event-specific interpretation provisional only if you prefer.",
+                None, None, observation_role="user_topic", turn_id="event-feedback-turn",
+                turn_kind_hint="feedback",
+            )
+            self.assertEqual(len(prompts), 2)
+            self.assertEqual(feedback["affect_interpretation_receipt"]["feedback_recorded"], 1)
+            current = manager.get_self_model_snapshot(event_limit=8)["recent_events"]
+            event = next(item for item in current if item.get("source_event_id") == event_id)
+            self.assertEqual(event["interpretations"][-1]["status"], "accepted")
+
     def test_interpretation_history_survives_episode_ledger_rollover(self):
         stored = [{
             "text": "quiet readiness", "language": "en", "status": "accepted",

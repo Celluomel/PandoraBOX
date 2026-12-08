@@ -355,9 +355,14 @@ class SemanticExtractor:
                 affect_interpretation_allowed
                 and observation_role == "user_topic"
                 and (
-                    (trusted_hint == "self_report" and affect_candidates["uninterpreted"])
+                    (trusted_hint == "self_report" and (
+                        affect_candidates["uninterpreted"]
+                        or affect_candidates["event_uninterpreted"]
+                    ))
                     or (trusted_hint == "feedback" and (
                         affect_candidates["pending"] or affect_candidates["revisable"]
+                        or affect_candidates["event_pending"]
+                        or affect_candidates["event_revisable"]
                     ))
                 )
             )
@@ -714,15 +719,18 @@ class SemanticExtractor:
         )
 
     def _affect_interpretation_candidates(self) -> dict[str, dict[str, Any]]:
-        """Read learned motifs eligible for semantic naming or user correction."""
+        """Read sourced event and recurring-pattern interpretations eligible for review."""
         try:
             affect = getattr(getattr(self._organism, "ai_system", None), "emotional_state", None)
             snapshot_fn = getattr(affect, "get_self_model_snapshot", None)
-            snapshot = snapshot_fn(event_limit=0) if callable(snapshot_fn) else {}
+            snapshot = snapshot_fn(event_limit=8) if callable(snapshot_fn) else {}
             channels = snapshot.get("learned_channels", {}) if isinstance(snapshot, dict) else {}
-            result = {"consolidated": {}, "uninterpreted": {}, "pending": {}, "revisable": {}}
+            result = {
+                "consolidated": {}, "uninterpreted": {}, "pending": {}, "revisable": {},
+                "event_uninterpreted": {}, "event_pending": {}, "event_revisable": {},
+            }
             if not isinstance(channels, dict):
-                return result
+                channels = {}
             for concept_id, channel in channels.items():
                 if not isinstance(channel, dict) or channel.get("status") != "consolidated":
                     continue
@@ -752,9 +760,55 @@ class SemanticExtractor:
                     result["revisable"][candidate["concept_id"]] = candidate
                 else:
                     result["uninterpreted"][candidate["concept_id"]] = candidate
+            events = snapshot.get("recent_events", []) if isinstance(snapshot, dict) else []
+            for event in events if isinstance(events, list) else []:
+                if not isinstance(event, dict):
+                    continue
+                event_id = str(event.get("source_event_id") or "")[:128]
+                appraisal = event.get("appraisal")
+                refs = event.get("appraisal_measurement_refs")
+                deltas = event.get("changes")
+                if not (
+                    event_id and isinstance(appraisal, dict) and len(appraisal) >= 2
+                    and isinstance(refs, dict) and set(appraisal) == set(refs)
+                    and len(set(str(value) for value in refs.values())) >= 2
+                    and isinstance(deltas, dict) and deltas
+                    and all(
+                        isinstance(value, (int, float)) and math.isfinite(float(value))
+                        for value in appraisal.values()
+                    )
+                ):
+                    continue
+                history = event.get("interpretations", [])
+                interpretation = (
+                    dict(history[-1])
+                    if isinstance(history, list) and history and isinstance(history[-1], dict)
+                    else {}
+                )
+                candidate = {
+                    "event_id": event_id,
+                    "event_type": str(event.get("event_type") or "")[:80],
+                    "source": str(event.get("source") or "")[:80],
+                    "turn_id": str(event.get("turn_id") or "")[:96],
+                    "cycle_id": str(event.get("cycle_id") or "")[:96],
+                    "appraisal": dict(appraisal),
+                    "measurement_refs": dict(refs),
+                    "channel_deltas": dict(deltas),
+                    "interpretation": interpretation,
+                }
+                status = str(interpretation.get("status") or "")
+                if status == "hypothesis":
+                    result["event_pending"][event_id] = candidate
+                elif status == "accepted":
+                    result["event_revisable"][event_id] = candidate
+                else:
+                    result["event_uninterpreted"][event_id] = candidate
             return result
         except Exception:
-            return {"consolidated": {}, "uninterpreted": {}, "pending": {}, "revisable": {}}
+            return {
+                "consolidated": {}, "uninterpreted": {}, "pending": {}, "revisable": {},
+                "event_uninterpreted": {}, "event_pending": {}, "event_revisable": {},
+            }
 
     @staticmethod
     def _replace_parse_turn_kind(parsed, turn_kind: str):
@@ -783,9 +837,28 @@ class SemanticExtractor:
             affect = getattr(getattr(self._organism, "ai_system", None), "emotional_state", None)
             record = getattr(affect, "record_affect_interpretation", None)
             apply_feedback = getattr(affect, "apply_affect_interpretation_feedback", None)
+            record_event = getattr(affect, "record_event_affect_interpretation", None)
+            apply_event_feedback = getattr(affect, "apply_event_affect_interpretation_feedback", None)
             candidates = self._affect_interpretation_candidates()
-            if callable(record):
+            if callable(record) or callable(record_event):
                 for item in proposals[:2]:
+                    event_id = str(item.get("event_id") or "")[:128]
+                    if event_id:
+                        candidate = candidates["event_uninterpreted"].get(event_id)
+                        quote = " ".join(str(item.get("evidence_quote") or "").split())
+                        response_source = " ".join(str(response or "").casefold().split())
+                        if (candidate and callable(record_event) and quote
+                                and " ".join(quote.casefold().split()) in response_source):
+                            result = record_event(
+                                event_id, text=item.get("text", ""),
+                                language=item.get("language", "und"),
+                                evidence_quote=quote, source_turn_id=turn_id,
+                            )
+                            if result.get("status") == "event_interpretation_recorded":
+                                receipt["proposals_recorded"] += 1
+                        continue
+                    if not callable(record):
+                        continue
                     candidate = candidates["consolidated"].get(str(item.get("concept_id") or ""))
                     if not candidate:
                         continue
@@ -803,7 +876,27 @@ class SemanticExtractor:
                     )
                     if result.get("status") == "hypothesis_recorded":
                         receipt["proposals_recorded"] += 1
-            if callable(apply_feedback) and feedback:
+            if isinstance(feedback, dict) and feedback.get("event_id"):
+                event_id = str(feedback.get("event_id") or "")[:128]
+                target = (
+                    candidates["event_pending"].get(event_id)
+                    or candidates["event_revisable"].get(event_id)
+                )
+                quote = " ".join(str(feedback.get("evidence_quote") or "").split())
+                source = " ".join(str(user_input or "").casefold().split())
+                if (target and callable(apply_event_feedback) and quote
+                        and " ".join(quote.casefold().split()) in source):
+                    result = apply_event_feedback(
+                        event_id, action=feedback.get("action", ""),
+                        text=feedback.get("text", ""), evidence_quote=quote,
+                        user_message=user_input, source_turn_id=turn_id,
+                    )
+                    if result.get("status") in {
+                        "event_interpretation_endorse", "event_interpretation_revise",
+                        "event_interpretation_reject",
+                    }:
+                        receipt["feedback_recorded"] += 1
+            if callable(apply_feedback) and feedback and not feedback.get("event_id"):
                 target_id = str(feedback.get("concept_id") or "")
                 target = (
                     candidates["pending"].get(target_id)
@@ -846,9 +939,14 @@ class SemanticExtractor:
             trusted_turn_kind = str(turn_kind_hint or "").strip().casefold()
             affect_candidates = self._affect_interpretation_candidates()
             has_affect_semantics = bool(
-                (trusted_turn_kind == "self_report" and affect_candidates["uninterpreted"])
+                (trusted_turn_kind == "self_report" and (
+                    affect_candidates["uninterpreted"]
+                    or affect_candidates["event_uninterpreted"]
+                ))
                 or (trusted_turn_kind == "feedback" and (
                     affect_candidates["pending"] or affect_candidates["revisable"]
+                    or affect_candidates["event_pending"]
+                    or affect_candidates["event_revisable"]
                 ))
             )
             prompt = _EXTRACTION_PROMPT.format(
@@ -867,6 +965,14 @@ class SemanticExtractor:
                 )
                 pending = ({**affect_candidates["revisable"], **affect_candidates["pending"]}
                            if trusted_turn_kind == "feedback" else {})
+                event_interpretation_candidates = (
+                    affect_candidates["event_uninterpreted"]
+                    if trusted_turn_kind == "self_report" else
+                    {
+                        **affect_candidates["event_revisable"],
+                        **affect_candidates["event_pending"],
+                    } if trusted_turn_kind == "feedback" else {}
+                )
                 affect_context = {
                     "consolidated_channels": [
                         {
@@ -889,14 +995,23 @@ class SemanticExtractor:
                         }
                         for item in list(pending.values())[:8]
                     ],
+                    "event_interpretation_candidates": [
+                        {
+                            key: item[key] for key in (
+                                "event_id", "event_type", "source", "turn_id", "cycle_id",
+                                "appraisal", "measurement_refs", "channel_deltas", "interpretation",
+                            ) if key in item
+                        }
+                        for item in list(event_interpretation_candidates.values())[:8]
+                    ],
                     "assistant_response": str(response or "")[:1800],
                 }
                 prompt = prompt.replace(
                     "No extra keys.",
-                    """Affect channel interpretation is a separate, optional layer. It does not change the user-authored topic graph. Use the supplied channel evidence only. For a self_report turn, propose at most two short interpretations only when the assistant response explicitly describes Lumina's own state and connects it to the supplied repeated pattern; cite an exact contiguous quote from assistant_response and at least two supplied episode_ids. These are hypotheses, never measured emotion labels. For any turn with pending_interpretations, return feedback only when the user's message clearly endorses, revises, or rejects one of those exact hypotheses or accepted interpretations; cite an exact contiguous quote from Message. If a prior `review.status=flagged_advisory` is present, treat it as a non-authoritative warning that wording may overreach its measurements; compare against the dimensions, preserve uncertainty, and do not treat the advisory alone as truth. A revision phrase must itself occur in Message. Ambiguity means no update. Never infer the user's emotion as Lumina's. Return affect_interpretations as [] and affect_interpretation_feedback as null when unsupported.
+                    """Affect interpretation is a separate, optional layer and does not change the user-authored topic graph. Use only supplied evidence. For a self_report turn, a one-event interpretation may be proposed only for an event in event_interpretation_candidates that has an event_id, appraisal, measurement_refs and channel_deltas; connect it to that exact event_id and cite an exact contiguous quote from assistant_response. Mark it as a hypothesis, not a measured emotion label or settled feeling. A recurring-pattern interpretation must instead cite at least two supplied episode_ids. For any turn with pending_interpretations or an event candidate whose interpretation status is hypothesis/accepted, return feedback only when the user's message clearly endorses, revises, or rejects that exact interpretation; cite an exact contiguous quote from Message. If a prior `review.status=flagged_advisory` is present, treat it as a non-authoritative warning; compare against supplied measurements and preserve uncertainty. A revision phrase must itself occur in Message. Ambiguity means no update. Never infer the user's emotion as Lumina's. Return empty interpretation and feedback arrays/objects when unsupported.
 
 Affect evidence JSON: {affect_context}
-Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"text\":\"\",\"language\":\"\",\"evidence_quote\":\"\",\"episode_ids\":[]}}], \"affect_interpretation_feedback\":{{\"concept_id\":\"\",\"action\":\"endorse|revise|reject\",\"text\":\"\",\"evidence_quote\":\"\"}} or null. No extra keys.""",
+Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"text\":\"\",\"language\":\"\",\"evidence_quote\":\"\",\"episode_ids\":[]}}], \"affect_interpretation_feedback\":{{\"concept_id\":\"\",\"event_id\":\"\",\"action\":\"endorse|revise|reject\",\"text\":\"\",\"evidence_quote\":\"\"}} or null. Use exactly one target identifier per item. No extra keys.""",
                 ).replace("{affect_context}", json.dumps(
                     affect_context, ensure_ascii=False, separators=(",", ":")
                 ))
@@ -922,6 +1037,20 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"text\":\"\",\"lang
                 for item in data.get("affect_interpretations", [])[:2]:
                     if not isinstance(item, dict):
                         continue
+                    event_id = str(item.get("event_id") or "")[:128]
+                    if event_id:
+                        event_candidate = affect_candidates["event_uninterpreted"].get(event_id)
+                        quote = " ".join(str(item.get("evidence_quote") or "").split())[:240]
+                        normalized_quote = " ".join(quote.casefold().split())
+                        text = " ".join(str(item.get("text") or "").split())[:180]
+                        if (event_candidate and text and quote and normalized_quote
+                                and normalized_quote in response_source):
+                            affect_interpretations.append({
+                                "event_id": event_id, "text": text,
+                                "language": str(item.get("language") or "und")[:16],
+                                "evidence_quote": quote,
+                            })
+                        continue
                     concept_id = str(item.get("concept_id") or "")[:48]
                     candidate = affect_candidates["consolidated"].get(concept_id)
                     quote = " ".join(str(item.get("evidence_quote") or "").split())[:240]
@@ -943,6 +1072,29 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"text\":\"\",\"lang
                         })
             affect_feedback = {}
             raw_feedback = data.get("affect_interpretation_feedback")
+            if has_affect_semantics and isinstance(raw_feedback, dict):
+                event_id = str(raw_feedback.get("event_id") or "")[:128]
+                if event_id:
+                    candidate = (
+                        affect_candidates["event_pending"].get(event_id)
+                        or (affect_candidates["event_revisable"].get(event_id)
+                            if trusted_turn_kind == "feedback" else None)
+                    )
+                    action = str(raw_feedback.get("action") or "").casefold()
+                    quote = " ".join(str(raw_feedback.get("evidence_quote") or "").split())[:240]
+                    normalized_input = " ".join(str(user_input or "").casefold().split())
+                    normalized_quote = " ".join(quote.casefold().split())
+                    revised_text = " ".join(str(raw_feedback.get("text") or "").split())[:180]
+                    if (candidate and action in {"endorse", "revise", "reject"} and quote
+                            and normalized_quote in normalized_input
+                            and (action != "revise" or (
+                                revised_text and " ".join(revised_text.casefold().split()) in normalized_input
+                            ))):
+                        affect_feedback = {
+                            "event_id": event_id, "action": action,
+                            "text": revised_text, "evidence_quote": quote,
+                        }
+                    raw_feedback = None
             if has_affect_semantics and isinstance(raw_feedback, dict):
                 concept_id = str(raw_feedback.get("concept_id") or "")[:48]
                 candidate = (

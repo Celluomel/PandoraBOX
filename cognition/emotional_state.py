@@ -579,6 +579,211 @@ class EmotionalStateManager:
                 self._save()
             return result
 
+    @staticmethod
+    def _event_has_measured_appraisal(event: Dict[str, Any]) -> bool:
+        appraisal = AffectConceptLearner._validate_vector(event.get("appraisal"))
+        refs = event.get("appraisal_measurement_refs")
+        changes = event.get("changes")
+        return bool(
+            event.get("source_event_id")
+            and len(appraisal) >= 2
+            and isinstance(refs, dict)
+            and set(appraisal) == set(refs)
+            and len(set(str(value) for value in refs.values())) >= 2
+            and isinstance(changes, dict)
+            and any(
+                isinstance(value, (int, float)) and math.isfinite(float(value))
+                and abs(float(value)) >= 0.00005
+                for value in changes.values()
+            )
+        )
+
+    @staticmethod
+    def _validate_event_interpretations(event: Dict[str, Any]) -> list[Dict[str, Any]]:
+        if not EmotionalStateManager._event_has_measured_appraisal(event):
+            return []
+        source_event_id = str(event.get("source_event_id") or "")
+        raw = event.get("interpretations", [])
+        if not isinstance(raw, list):
+            return []
+        result = []
+        for item in raw[-8:]:
+            if not isinstance(item, dict):
+                continue
+            text = " ".join(str(item.get("text") or "").split())[:180]
+            quote = " ".join(str(item.get("evidence_quote") or "").split())[:240]
+            turn_id = _safe_provenance_token(item.get("source_turn_id"), 96)
+            event_id = _safe_provenance_token(item.get("source_event_id"), 128)
+            status = str(item.get("status") or "").casefold()
+            if not text or not quote or not turn_id or event_id != source_event_id:
+                continue
+            if status not in {"hypothesis", "accepted", "rejected", "superseded"}:
+                continue
+            record = {
+                "text": text,
+                "language": _safe_provenance_token(item.get("language") or "und", 16),
+                "status": status,
+                "source_event_id": event_id,
+                "source_turn_id": turn_id,
+                "evidence_quote": quote,
+                "created_at": AffectConceptLearner._finite(item.get("created_at")),
+                "feedback": [],
+            }
+            feedback = item.get("feedback")
+            if isinstance(feedback, list):
+                for entry in feedback[-8:]:
+                    if not isinstance(entry, dict):
+                        continue
+                    action = str(entry.get("action") or "").casefold()
+                    feedback_turn = _safe_provenance_token(entry.get("source_turn_id"), 96)
+                    feedback_quote = " ".join(str(entry.get("evidence_quote") or "").split())[:240]
+                    if (action in {"endorse", "revise", "reject"}
+                            and feedback_turn and feedback_quote):
+                        record["feedback"].append({
+                            "action": action, "source_turn_id": feedback_turn,
+                            "evidence_quote": feedback_quote,
+                            "timestamp": AffectConceptLearner._finite(entry.get("timestamp")),
+                        })
+            review = item.get("review")
+            if isinstance(review, dict):
+                validated = AffectConceptLearner._validate_interpretation_review(review)
+                if validated:
+                    record["review"] = validated
+            result.append(record)
+        return result
+
+    def record_event_affect_interpretation(
+        self, event_id: str, *, text: str, language: str,
+        evidence_quote: str, source_turn_id: str,
+    ) -> Dict[str, Any]:
+        """Store a revisable interpretation on one measured event receipt."""
+        safe_event_id = _safe_provenance_token(event_id, 128)
+        safe_text = " ".join(str(text or "").split())[:180]
+        quote = " ".join(str(evidence_quote or "").split())[:240]
+        turn_id = _safe_provenance_token(source_turn_id, 96)
+        if not (safe_event_id and safe_text and quote and turn_id):
+            return {"status": "insufficient_interpretation_provenance"}
+        with self._lock:
+            event = next((
+                item for item in reversed(self._recent_affect_events)
+                if isinstance(item, dict)
+                and str(item.get("source_event_id") or "") == safe_event_id
+            ), None)
+            if event is None:
+                return {"status": "source_event_not_found"}
+            if not self._event_has_measured_appraisal(event):
+                return {"status": "event_appraisal_incomplete"}
+            history = event.setdefault("interpretations", [])
+            current = history[-1] if history else None
+            if (isinstance(current, dict)
+                    and current.get("status") in {"hypothesis", "accepted"}
+                    and str(current.get("text") or "").casefold() == safe_text.casefold()):
+                return {"status": "duplicate_interpretation", "event_id": safe_event_id}
+            if isinstance(current, dict) and current.get("status") == "hypothesis":
+                current["status"] = "superseded"
+            history.append({
+                "text": safe_text,
+                "language": _safe_provenance_token(language or "und", 16),
+                "status": "hypothesis",
+                "source_event_id": safe_event_id,
+                "source_turn_id": turn_id,
+                "evidence_quote": quote,
+                "created_at": time.time(),
+                "feedback": [],
+            })
+            event["interpretations"] = history[-8:]
+            self._save()
+            return {"status": "event_interpretation_recorded", "event_id": safe_event_id}
+
+    def apply_event_affect_interpretation_feedback(
+        self, event_id: str, *, action: str, text: str = "",
+        evidence_quote: str, user_message: str, source_turn_id: str,
+    ) -> Dict[str, Any]:
+        """Apply quote-grounded user feedback to one event interpretation."""
+        safe_event_id = _safe_provenance_token(event_id, 128)
+        action = str(action or "").casefold()
+        quote = " ".join(str(evidence_quote or "").split())[:240]
+        normalized_message = " ".join(str(user_message or "").casefold().split())
+        turn_id = _safe_provenance_token(source_turn_id, 96)
+        revised = " ".join(str(text or "").split())[:180]
+        if (not safe_event_id or action not in {"endorse", "revise", "reject"}
+                or not turn_id or not quote
+                or " ".join(quote.casefold().split()) not in normalized_message
+                or (action == "revise" and not revised)):
+            return {"status": "feedback_not_grounded"}
+        with self._lock:
+            event = next((
+                item for item in reversed(self._recent_affect_events)
+                if isinstance(item, dict)
+                and str(item.get("source_event_id") or "") == safe_event_id
+            ), None)
+            if event is None or not self._event_has_measured_appraisal(event):
+                return {"status": "source_event_not_found_or_incomplete"}
+            history = event.get("interpretations", [])
+            current = history[-1] if isinstance(history, list) and history else None
+            if not isinstance(current, dict) or current.get("status") not in {"hypothesis", "accepted"}:
+                return {"status": "no_pending_event_interpretation"}
+            if action == "endorse":
+                current["status"] = "accepted"
+            elif action == "reject":
+                current["status"] = "rejected"
+            else:
+                current["status"] = "superseded"
+                history.append({
+                    "text": revised,
+                    "language": current.get("language", "und"),
+                    "status": "hypothesis",
+                    "source_event_id": safe_event_id,
+                    "source_turn_id": turn_id,
+                    "evidence_quote": quote,
+                    "created_at": time.time(),
+                    "feedback": [],
+                })
+                event["interpretations"] = history[-8:]
+            current.setdefault("feedback", []).append({
+                "action": action,
+                "source_turn_id": turn_id,
+                "evidence_quote": quote,
+                "timestamp": time.time(),
+            })
+            self._save()
+            return {"status": f"event_interpretation_{action}", "event_id": safe_event_id}
+
+    def record_event_affect_interpretation_review(
+        self, event_id: str, *, source_turn_id: str, status: str,
+        evidence_support: str = "", causal_claim_assessment: str = "",
+    ) -> Dict[str, Any]:
+        """Attach an advisory reviewer receipt to the exact event hypothesis."""
+        safe_event_id = _safe_provenance_token(event_id, 128)
+        turn_id = _safe_provenance_token(source_turn_id, 96)
+        review = AffectConceptLearner._validate_interpretation_review({
+            "status": status,
+            "evidence_support": evidence_support,
+            "causal_claim_assessment": causal_claim_assessment,
+            "source_turn_id": turn_id,
+        })
+        if not safe_event_id or not review:
+            return {"status": "invalid_review_receipt", "updated": 0}
+        with self._lock:
+            event = next((
+                item for item in reversed(self._recent_affect_events)
+                if isinstance(item, dict)
+                and str(item.get("source_event_id") or "") == safe_event_id
+            ), None)
+            history = event.get("interpretations", []) if isinstance(event, dict) else []
+            matching = [
+                item for item in history if isinstance(item, dict)
+                and item.get("source_turn_id") == turn_id
+            ]
+            if not matching:
+                return {"status": "source_turn_not_found", "updated": 0}
+            matching[-1]["review"] = dict(review)
+            self._save()
+            return {
+                "status": "review_attached", "updated": 1,
+                "event_id": safe_event_id, "review": review,
+            }
+
     def get_self_model_snapshot(self, *, event_limit: int = 4) -> Dict[str, Any]:
         """Return affect dimensions, baselines, mood and recent event receipts.
 
@@ -599,6 +804,14 @@ class EmotionalStateManager:
                     "time_decay", "baseline_recalibration", "self_influence",
                 }
             ][-limit:] if limit else []
+            for event in causes:
+                history = event.get("interpretations", [])
+                if isinstance(history, list):
+                    event["interpretations"] = [
+                        dict(item) for item in history[-4:] if isinstance(item, dict)
+                    ]
+                else:
+                    event.pop("interpretations", None)
             channels = {
                 name: {
                     "value": round(float(values.get(name, emo.value)), 4),
@@ -1468,6 +1681,13 @@ class EmotionalStateManager:
             self._recent_affect_events = self._compact_time_decay_events(
                 saved_affect_events if isinstance(saved_affect_events, list) else []
             )
+            for event in self._recent_affect_events:
+                if isinstance(event, dict) and "interpretations" in event:
+                    validated = self._validate_event_interpretations(event)
+                    if validated:
+                        event["interpretations"] = validated
+                    else:
+                        event.pop("interpretations", None)
             affect_events_compacted = (
                 self._recent_affect_events != saved_affect_events[-20:]
                 if isinstance(saved_affect_events, list) else False
