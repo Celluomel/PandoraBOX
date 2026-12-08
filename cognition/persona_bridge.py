@@ -1141,9 +1141,10 @@ def _semantic_turn_kind_for_route(
         ):
             # The turn classifier could not distinguish a topic from a
             # follow-up, while Nomic links it strongly to the immediately
-            # preceding user question. Keep the durable learner from
-            # promoting this continuation into a new topic.
-            return "other"
+            # preceding user question. Preserve that unresolved conversational
+            # act so contextual learners (for example, affect feedback) can
+            # inspect it; SemanticExtractor still suppresses durable topics.
+            return "follow_up"
     if adjacent_context_selected:
         # The dialogue arbiter has already resolved this as a context-dependent
         # follow-up. Do not let the asynchronous learner reinterpret an

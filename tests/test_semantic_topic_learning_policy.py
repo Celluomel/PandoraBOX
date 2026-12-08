@@ -986,7 +986,7 @@ def test_adjacent_semantic_follow_up_keeps_its_act_without_becoming_a_topic():
         semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
         adjacent_user_question_match=True,
     )
-    assert uncertain_follow_up == "other"
+    assert uncertain_follow_up == "follow_up"
     uncertain_receipt = extractor._extract(
         "Meaning—what's on your mind?",
         "Clarification of the previous answer.",
@@ -997,7 +997,7 @@ def test_adjacent_semantic_follow_up_keeps_its_act_without_becoming_a_topic():
         None,
         uncertain_follow_up,
     )
-    assert uncertain_receipt["turn_kind"] == "other"
+    assert uncertain_receipt["turn_kind"] == "follow_up"
     assert uncertain_receipt["parse_status"] == "not_needed_upstream_classification"
     assert uncertain_receipt["concepts_parsed"] == 0
     llm_fn.assert_not_called()
