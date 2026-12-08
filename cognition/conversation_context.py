@@ -84,6 +84,7 @@ def current_turn_scope_instruction(
     current_focus_query: bool = False,
     affect_status_query: bool = False,
     has_recent_dialogue: bool = False,
+    antecedent_resolution_status: str = "",
     focus_route_deferred: bool = False,
     previous_assistant_reply: str | None = None,
 ) -> str:
@@ -125,6 +126,23 @@ def current_turn_scope_instruction(
             "focus or feeling."
         )
 
+    antecedent_status = str(antecedent_resolution_status or "").casefold()
+    if status == "uncertain" and antecedent_status == "no_semantic_match":
+        return (
+            "CURRENT TURN SCOPE: The semantic dialogue resolver found no supported relation "
+            "between this request and earlier assistant content. Treat a self-contained current "
+            "request as its own task; do not carry over an older topic, question, or options. "
+            "If the current message clearly depends on prior dialogue despite the missing match, "
+            "ask one brief clarification instead of guessing its referent."
+        )
+    if status == "uncertain" and antecedent_status == "ambiguous":
+        return (
+            "CURRENT TURN SCOPE: More than one prior dialogue passage is similarly plausible, "
+            "so none has been established as the referent. Answer a self-contained current "
+            "request directly. If it depends on an earlier passage, ask one brief clarification; "
+            "do not substitute the immediately preceding answer or a different decision route."
+        )
+
     if status == "uncertain":
         return (
             "CURRENT TURN SCOPE: The semantic intent classifier is uncertain; that is "
@@ -164,6 +182,13 @@ def current_turn_scope_instruction(
             "on its own terms; prior conversation remains available only if the current request "
             "explicitly asks to reuse a fact from it. Do not select or continue an older thread "
             "because its wording or broad subject is similar."
+        )
+    if status == "classified" and kind == "topic" and has_recent_dialogue:
+        return (
+            "The current user has presented a substantive topic request. Answer that request "
+            "directly; use earlier dialogue only where the current message refers to or depends "
+            "on it. Do not append an older topic or pending option set merely because it remains "
+            "in the history."
         )
     if status == "classified" and kind == "follow_up" and has_recent_dialogue:
         return (
@@ -1025,6 +1050,16 @@ def latest_prior_user_turn(
         if item.get("role") == "user":
             return str(item.get("content") or "").strip()[:max(0, int(max_chars))]
     return ""
+
+
+def is_dialogue_selection_turn(semantic_turn_kind: Any, *, has_exchange: bool) -> bool:
+    """Whether a semantic choice continues an assistant-offered conversation option set."""
+    return bool(
+        has_exchange
+        and isinstance(semantic_turn_kind, dict)
+        and str(semantic_turn_kind.get("status") or "").casefold() == "classified"
+        and str(semantic_turn_kind.get("kind") or "").casefold() == "selection"
+    )
 
 
 def previous_assistant_exchange_sources(

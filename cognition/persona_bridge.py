@@ -85,6 +85,7 @@ from cognition.conversation_context import (
     recent_dialogue_anchor,
     recent_dialogue_messages,
     current_turn_scope_instruction,
+    is_dialogue_selection_turn,
     ensure_resolved_antecedent_in_scope,
     scope_contains_quoted_passage,
     arbitrate_dialogue_response_route,
@@ -6814,6 +6815,10 @@ class PersonaBridge:
         _goal_means_gate_failed = False
         _goal_means_gate_response = ""
         _goal_means_scope_skip_status = ""
+        _dialogue_selection_turn = is_dialogue_selection_turn(
+            _memory_profile_intent.get("semantic_turn_kind"),
+            has_exchange=bool(_response_revision_exchange),
+        )
         # Initialize before routing: the eligibility check below must not read
         # this local before its later deterministic-answer selection block.
         _deterministic_response = ""
@@ -6842,6 +6847,7 @@ class PersonaBridge:
                 and not _internal_cognitive_query
                 and not _goal_means_scope_skip_status
                 and not _body_current_observation_turn
+                and not _dialogue_selection_turn
             ):
                 from cognition.goal_means_reasoning import (
                     classify_goal_means_intent, analysis_prompt, parse_analysis,
@@ -6957,6 +6963,34 @@ class PersonaBridge:
                             "Je n’ai pas pu valider les prérequis de cette décision; "
                             "je ne vais donc pas présenter une option comme faisable sans preuve."
                         )
+            elif _dialogue_selection_turn:
+                _goal_means_analysis_status = "skipped_dialogue_selection"
+                _goal_means_route = {
+                    "status": "skipped_dialogue_selection",
+                    "route": "skip",
+                    "reason_code": "conversation_option_selection_is_not_goal_execution",
+                    "abstract_reasoning": {
+                        "status": "skipped_dialogue_selection",
+                        "route": "skip",
+                    },
+                }
+                self._record_turn_stage(
+                    "goal_means_semantic_route", "skipped_dialogue_selection",
+                    "A semantic choice from assistant dialogue options is not a real-world goal-execution decision.",
+                    output=_goal_means_route,
+                    consumes=("memory_profile_intent", "conversation_history", "turn_input"),
+                    turn_id=_audit_turn_id,
+                )
+                self._record_turn_stage(
+                    "goal_means_pre_response_analysis", "skipped_dialogue_selection",
+                    "No Goal-Means provider call is applicable to selecting a conversational topic.",
+                    output={
+                        "provider_call": False,
+                        "reason_code": "conversation_option_selection_is_not_goal_execution",
+                    },
+                    consumes=("goal_means_semantic_route", "conversation_history"),
+                    turn_id=_audit_turn_id,
+                )
             elif _goal_means_scope_skip_status:
                 _goal_means_analysis_status = _goal_means_scope_skip_status
                 _goal_means_route = {
@@ -10469,18 +10503,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 elif (
                     isinstance(_response_revision_exchange, dict)
                     and _recent_anchor
-                    and (
-                        (
-                            _focus_route_dialogue_arbitration.get("status")
-                            == "deferred_to_dialogue"
-                            and not _current_focus_progress_evidence_query
-                        )
-                        or _scope_semantic_status == "uncertain"
-                        or (
-                            _scope_semantic_status == "classified"
-                            and _scope_semantic_name in {"follow_up", "selection"}
-                        )
-                    )
+                    and _focus_route_dialogue_arbitration.get("status")
+                    == "deferred_to_dialogue"
+                    and not _current_focus_progress_evidence_query
                 ):
                     _scope_reference_passage = str(
                         _response_revision_exchange.get("answer_text") or ""
@@ -10495,6 +10520,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     current_focus_query=_current_cognitive_focus_query,
                     affect_status_query=_social_affect_status_query,
                     has_recent_dialogue=bool(_recent_anchor),
+                    antecedent_resolution_status=(
+                        str(_conversation_antecedent.get("status") or "")
+                        if isinstance(_conversation_antecedent, dict) else ""
+                    ),
                     focus_route_deferred=(
                         _focus_route_dialogue_arbitration.get("status")
                         == "deferred_to_dialogue"

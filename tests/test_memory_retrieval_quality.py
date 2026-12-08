@@ -1208,6 +1208,10 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             {"selection": 0.78, "topic": 0.67, "social": 0.55},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
+        selection_near_boundary = _semantic_turn_kind_route(
+            {"selection": 0.7072, "retrieval": 0.6822, "topic": 0.60},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
         independent_topic = _semantic_turn_kind_route(
             {"independent_topic": 0.78, "topic": 0.67, "follow_up": 0.55},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
@@ -1227,6 +1231,9 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(follow_up["kind"], "follow_up")
         self.assertEqual(selection["status"], "classified")
         self.assertEqual(selection["kind"], "selection")
+        self.assertEqual(selection_near_boundary["status"], "classified")
+        self.assertEqual(selection_near_boundary["kind"], "selection")
+        self.assertEqual(selection_near_boundary["minimum_margin"], 0.02)
         self.assertEqual(independent_topic["status"], "classified")
         self.assertEqual(independent_topic["kind"], "independent_topic")
 

@@ -586,6 +586,54 @@ def test_independent_topic_scope_overrides_semantic_similarity_to_old_thread():
     assert "Do not select or continue an older thread" in instruction
 
 
+def test_classified_topic_answers_current_subject_without_resuming_open_thread():
+    instruction = current_turn_scope_instruction(
+        {"status": "classified", "kind": "topic"},
+        has_recent_dialogue=True,
+    )
+
+    assert "Answer that request directly" in instruction
+    assert "Do not append an older topic" in instruction
+
+
+def test_uncertain_self_contained_turn_does_not_inherit_topic_without_antecedent():
+    instruction = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "uncertain"},
+        has_recent_dialogue=True,
+        antecedent_resolution_status="no_semantic_match",
+    )
+
+    assert "found no supported relation" in instruction
+    assert "Treat a self-contained current request as its own task" in instruction
+    assert "do not carry over an older topic" in instruction
+
+
+def test_ambiguous_antecedent_requests_clarification_instead_of_defaulting_to_latest():
+    instruction = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "uncertain"},
+        has_recent_dialogue=True,
+        antecedent_resolution_status="ambiguous",
+    )
+
+    assert "none has been established as the referent" in instruction
+    assert "do not substitute the immediately preceding answer" in instruction
+
+
+def test_only_classified_dialogue_selection_skips_goal_means():
+    from cognition.conversation_context import is_dialogue_selection_turn
+
+    assert is_dialogue_selection_turn(
+        {"status": "classified", "kind": "selection"}, has_exchange=True,
+    )
+    assert not is_dialogue_selection_turn(
+        {"status": "uncertain", "kind": "uncertain", "top_kind": "selection"},
+        has_exchange=True,
+    )
+    assert not is_dialogue_selection_turn(
+        {"status": "classified", "kind": "selection"}, has_exchange=False,
+    )
+
+
 def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
     route = arbitrate_dialogue_response_route(
         "history_recall", response_revision=True, has_exchange=True,

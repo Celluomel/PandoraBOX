@@ -593,7 +593,8 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
     margin = top_score - ranked[1][1]
     min_margin = (
         _SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN
-        if top_kind == "retrieval" else _SEMANTIC_TURN_KIND_MIN_MARGIN
+        if top_kind in {"retrieval", "selection"}
+        else _SEMANTIC_TURN_KIND_MIN_MARGIN
     )
     classified = bool(
         top_kind in _SEMANTIC_TURN_KIND_EXAMPLES
