@@ -1008,7 +1008,7 @@ class SemanticExtractor:
                 }
                 prompt = prompt.replace(
                     "No extra keys.",
-                    """Affect interpretation is a separate, optional layer and does not change the user-authored topic graph. Use only supplied evidence. For a self_report turn, a one-event interpretation may be proposed only for an event in event_interpretation_candidates that has an event_id, appraisal, measurement_refs and channel_deltas; connect it to that exact event_id and cite an exact contiguous quote from assistant_response. Mark it as a hypothesis, not a measured emotion label or settled feeling. A recurring-pattern interpretation must instead cite at least two supplied episode_ids. For any turn with pending_interpretations or an event candidate whose interpretation status is hypothesis/accepted, return feedback only when the user's message clearly endorses, revises, or rejects that exact interpretation; cite an exact contiguous quote from Message. If a prior `review.status=flagged_advisory` is present, treat it as a non-authoritative warning; compare against supplied measurements and preserve uncertainty. A revision phrase must itself occur in Message. Ambiguity means no update. Never infer the user's emotion as Lumina's. Return empty interpretation and feedback arrays/objects when unsupported.
+                    """Affect interpretation is a separate, optional layer and does not change the user-authored topic graph. Use only supplied evidence. For a self_report turn, a one-event interpretation may be proposed only for an event in event_interpretation_candidates that has an event_id, appraisal, measurement_refs and channel_deltas; connect it to that exact event_id and cite an exact contiguous quote from assistant_response. Mark it as a hypothesis, not a measured emotion label or settled feeling. A recurring-pattern interpretation must instead cite at least two supplied episode_ids. For any turn with pending_interpretations or an event candidate whose interpretation status is hypothesis/accepted, return feedback only when the user's message clearly endorses, revises, or rejects that exact interpretation; cite an exact contiguous quote from Message. A revised interpretation may synthesize the user's correction with the supplied measurements; keep it provisional and do not claim a cause or outcome the measurements do not establish. If a prior `review.status=flagged_advisory` is present, treat it as a non-authoritative warning; compare against supplied measurements and preserve uncertainty. Ambiguity means no update. Never infer the user's emotion as Lumina's. Return empty interpretation and feedback arrays/objects when unsupported.
 
 Affect evidence JSON: {affect_context}
 Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"text\":\"\",\"language\":\"\",\"evidence_quote\":\"\",\"episode_ids\":[]}}], \"affect_interpretation_feedback\":{{\"concept_id\":\"\",\"event_id\":\"\",\"action\":\"endorse|revise|reject\",\"text\":\"\",\"evidence_quote\":\"\"}} or null. Use exactly one target identifier per item. No extra keys.""",
@@ -1087,9 +1087,7 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
                     revised_text = " ".join(str(raw_feedback.get("text") or "").split())[:180]
                     if (candidate and action in {"endorse", "revise", "reject"} and quote
                             and normalized_quote in normalized_input
-                            and (action != "revise" or (
-                                revised_text and " ".join(revised_text.casefold().split()) in normalized_input
-                            ))):
+                            and (action != "revise" or bool(revised_text))):
                         affect_feedback = {
                             "event_id": event_id, "action": action,
                             "text": revised_text, "evidence_quote": quote,
@@ -1109,9 +1107,7 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
                 revised_text = " ".join(str(raw_feedback.get("text") or "").split())[:180]
                 if (candidate and action in {"endorse", "revise", "reject"} and quote
                         and normalized_quote in normalized_input
-                        and (action != "revise" or (
-                            revised_text and " ".join(revised_text.casefold().split()) in normalized_input
-                        ))):
+                        and (action != "revise" or bool(revised_text))):
                     affect_feedback = {
                         "concept_id": concept_id, "action": action,
                         "text": revised_text, "evidence_quote": quote,

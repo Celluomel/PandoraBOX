@@ -149,6 +149,19 @@ def summarize_output(value: Any) -> dict[str, Any]:
                 receipt_fields[key] = list(items)
         if receipt_fields:
             result["receipt_fields"] = receipt_fields
+        affect_receipt = value.get("affect_interpretation_receipt")
+        if isinstance(affect_receipt, dict):
+            safe_affect_receipt = {}
+            status = affect_receipt.get("status")
+            if isinstance(status, str) and status.isascii() and len(status) <= 64 \
+                    and status.replace("_", "").replace("-", "").isalnum():
+                safe_affect_receipt["status"] = status
+            for key in ("proposals_recorded", "feedback_recorded"):
+                count = affect_receipt.get(key)
+                if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+                    safe_affect_receipt[key] = count
+            if safe_affect_receipt:
+                result["affect_interpretation_receipt"] = safe_affect_receipt
         # Some cognitive modules return a compact `summary` mapping alongside
         # detailed, potentially identifying records (for example goal IDs).
         # Preserve only known aggregate counts so the audit can evaluate

@@ -153,6 +153,23 @@ class ModuleTickLogTests(unittest.TestCase):
         self.assertNotIn("private user text", repr(summary))
         self.assertNotIn("turn_id", summary["receipt_fields"])
 
+    def test_semantic_extraction_exposes_redacted_affect_feedback_effect(self):
+        summary = summarize_output({
+            "affect_interpretation_receipt": {
+                "status": "recorded",
+                "proposals_recorded": 0,
+                "feedback_recorded": 1,
+                "private_quote": "private affect statement",
+            },
+        })
+
+        self.assertEqual(summary["affect_interpretation_receipt"], {
+            "status": "recorded",
+            "proposals_recorded": 0,
+            "feedback_recorded": 1,
+        })
+        self.assertNotIn("private affect statement", repr(summary))
+
     def test_none_output_is_unverified_not_a_claimed_side_effect(self):
         ticks = ModuleTickLog()
         ticks.register("side_effect", initialized=True)

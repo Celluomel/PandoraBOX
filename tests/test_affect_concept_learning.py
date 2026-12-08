@@ -723,6 +723,30 @@ class AffectConceptLearningTests(unittest.TestCase):
             event = next(item for item in current if item.get("source_event_id") == event_id)
             self.assertEqual(event["interpretations"][-1]["status"], "accepted")
 
+            correction_text = (
+                "The measurements show channel changes, but they do not prove that a need was fulfilled."
+            )
+            provider_payload["affect_interpretation_feedback"] = {
+                "event_id": event_id, "action": "revise",
+                "text": "The event shows measured channel changes; whether a need was fulfilled remains unknown.",
+                "evidence_quote": correction_text,
+            }
+            extractor._llm = lambda prompt: (prompts.append(prompt) or json.dumps(provider_payload))
+            revised = extractor._extract(
+                correction_text, "I will keep the event's meaning provisional.",
+                None, None, observation_role="user_topic", turn_id="event-revision-turn",
+                turn_kind_hint="follow_up",
+            )
+            self.assertEqual(revised["affect_interpretation_receipt"]["feedback_recorded"], 1)
+            self.assertIn("synthesize the user's correction", prompts[-1])
+            current = manager.get_self_model_snapshot(event_limit=8)["recent_events"]
+            event = next(item for item in current if item.get("source_event_id") == event_id)
+            self.assertEqual(event["interpretations"][-2]["status"], "superseded")
+            self.assertEqual(event["interpretations"][-1]["status"], "hypothesis")
+            self.assertEqual(event["interpretations"][-1]["text"], provider_payload[
+                "affect_interpretation_feedback"
+            ]["text"])
+
     def test_interpretation_history_survives_episode_ledger_rollover(self):
         stored = [{
             "text": "quiet readiness", "language": "en", "status": "accepted",
