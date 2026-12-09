@@ -20,6 +20,7 @@ from cognition.conversation_context import (
     previous_assistant_exchange_sources,
     recent_dialogue_anchor,
     recent_dialogue_messages,
+    previous_round_continuity_capsule,
 )
 
 
@@ -465,6 +466,24 @@ def test_semantic_antecedent_resolves_after_eight_interleaved_exchanges():
     assert result["status"] == "selected"
     assert "blue box" in result["passage"]
     assert result["candidate_count"] >= 9
+    assert result["source_question"] == "I hid the silver feather in a blue box."
+
+    # The prompt capsule must describe the semantically selected old exchange,
+    # not the unrelated exchange immediately before the current turn.
+    capsule = previous_round_continuity_capsule({
+        "source_question": result["source_question"],
+        "passage": result["passage"],
+    })
+    assert "I hid the silver feather in a blue box." in capsule
+    assert "The silver feather is in the blue box." in capsule
+    assert "Independent answer 7." not in capsule
+    scope = current_turn_scope_instruction(
+        {"status": "classified", "kind": "follow_up"},
+        has_recent_dialogue=True,
+        previous_assistant_reply=result["passage"],
+    )
+    assert "RELEVANT PRIOR ASSISTANT PASSAGE TO CLARIFY" in scope
+    assert "blue box" in scope
 
 
 def test_semantic_antecedent_resolver_does_not_force_a_weak_match():

@@ -10553,14 +10553,37 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     previous_assistant_reply=_scope_reference_passage or None,
                 )
                 _previous_round_capsule = ""
+                _continuity_exchange = _response_revision_exchange
+                _continuity_from_semantic_antecedent = False
+                if (
+                    isinstance(_conversation_antecedent, dict)
+                    and _conversation_antecedent.get("status") == "selected"
+                    and str(_conversation_antecedent.get("source_question") or "").strip()
+                    and str(_conversation_antecedent.get("passage") or "").strip()
+                ):
+                    # The semantic resolver can select an older exchange after
+                    # unrelated turns. Keep the question/reply capsule aligned
+                    # with that same source; the adjacent exchange may be a
+                    # different topic and must not overwrite the resolved link.
+                    _continuity_exchange = {
+                        "question_text": _conversation_antecedent.get("source_question"),
+                        "answer_text": _conversation_antecedent.get("passage"),
+                        "user_source_ref": _conversation_antecedent.get(
+                            "source_question_ref", "",
+                        ),
+                        "assistant_source_ref": _conversation_antecedent.get(
+                            "source_ref", "",
+                        ),
+                    }
+                    _continuity_from_semantic_antecedent = True
                 if should_attach_previous_round_capsule(
                     _focus_route_dialogue_arbitration,
-                    _response_revision_exchange,
+                    _continuity_exchange,
                     focus_progress_route_active=_current_focus_progress_evidence_query,
                     semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                 ):
                     _previous_round_capsule = previous_round_continuity_capsule(
-                        _response_revision_exchange,
+                        _continuity_exchange,
                     )
                     if _previous_round_capsule:
                         _turn_scope_note += (
@@ -10570,10 +10593,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         self._record_turn_stage(
                             "previous_round_continuity_capsule", "injected",
                             output={
-                                "source_question_ref": _response_revision_exchange.get(
+                                "source_question_ref": _continuity_exchange.get(
                                     "user_source_ref", "",
                                 ),
-                                "source_answer_ref": _response_revision_exchange.get(
+                                "source_answer_ref": _continuity_exchange.get(
                                     "assistant_source_ref", "",
                                 ),
                                 "summary_mode": "extractive_role_attributed",
@@ -10582,6 +10605,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             },
                             consumes=(
                                 "conversation_history", "turn_evidence_routing",
+                                *(
+                                    ("conversation_antecedent_resolution",)
+                                    if _continuity_from_semantic_antecedent else ()
+                                ),
                             ),
                             turn_id=_audit_turn_id,
                         )

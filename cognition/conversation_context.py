@@ -643,8 +643,10 @@ def previous_round_continuity_capsule(exchange: Any) -> str:
     """
     if not isinstance(exchange, dict):
         return ""
-    question = str(exchange.get("question_text") or "").strip()
-    answer = str(exchange.get("answer_text") or "").strip()
+    question = str(
+        exchange.get("question_text") or exchange.get("source_question") or ""
+    ).strip()
+    answer = str(exchange.get("answer_text") or exchange.get("passage") or "").strip()
     if not question or not answer:
         return ""
     question = question[:600]
@@ -1073,6 +1075,7 @@ def resolve_semantic_assistant_antecedent(
             status="selected",
             reason_code="semantic_assistant_antecedent_selected",
             source_ref=best_ref,
+            source_question=source_question,
             passage_fingerprint=hashlib.sha256(
                 best_passage.encode("utf-8", errors="replace")
             ).hexdigest(),
