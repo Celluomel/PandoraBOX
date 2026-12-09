@@ -99,6 +99,7 @@ from cognition.conversation_context import (
     arbitrate_focus_route_with_dialogue,
     previous_round_continuity_capsule,
     should_attach_previous_round_capsule,
+    provider_history_policy,
     arbitrate_abstract_reasoning_with_dialogue,
     append_and_fit_final_system_scope,
     latest_prior_user_turn,
@@ -10513,27 +10514,56 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         record_history=False,
                     )
                 else:
-                    # Keep prior turns in native user/assistant roles. Flattening
-                    # them into the system prompt weakened reference resolution;
-                    # the explicit provenance contract remains in system_prompt.
-                    _bounded_history = recent_dialogue_messages(
-                        _history_for_anchor, effective_input,
-                        max_chars=12_000, max_messages=20, max_message_chars=1800,
+                    _antecedent_status_for_history = (
+                        _conversation_antecedent.get("status", "")
+                        if isinstance(_conversation_antecedent, dict) else ""
                     )
+                    _history_policy = provider_history_policy(
+                        _antecedent_status_for_history,
+                    )
+                    if not _history_policy["include_recent_history"]:
+                        # The resolver has already chosen the relevant capsule,
+                        # supplied a provenance-labelled candidate set, or
+                        # established that no relation is supported. Sending
+                        # the whole native transcript as well reintroduces the
+                        # unrelated detail that scoped context excluded.
+                        # Durable history is still recorded for later turns;
+                        # only this provider input is narrowed.
+                        _bounded_history = []
+                        _history_stage_status = "semantic_scope_only_empty_history"
+                        _history_consumes = (
+                            "conversation_history", "conversation_antecedent_resolution",
+                        )
+                    else:
+                        # If semantic resolution is unavailable, preserve the
+                        # native role-tagged history as a continuity fallback.
+                        _bounded_history = recent_dialogue_messages(
+                            _history_for_anchor, effective_input,
+                            max_chars=12_000, max_messages=20, max_message_chars=1800,
+                        )
+                        _history_stage_status = (
+                            "bounded_role_tagged_context" if _bounded_history
+                            else "empty_explicit_override"
+                        )
+                        _history_consumes = (
+                            "conversation_history", "conversation_continuity_context",
+                        )
                     _stream_kwargs["history_override"] = _bounded_history
                     self._record_turn_stage(
                         "provider_history_context",
-                        "bounded_role_tagged_context" if _bounded_history else "empty_explicit_override",
-                        "Recent user/assistant turns from the active history window were sent as bounded native provider messages; an explicit empty history prevents fallback to a different persistent thread.",
+                        _history_stage_status,
+                        "The provider receives only context admitted by semantic dialogue resolution; durable conversation history remains preserved for future turns.",
                         output={
                             "provider_history_message_count": len(_bounded_history),
                             "dialogue_context_message_count": len(_bounded_history),
                             "provider_history_character_count": sum(
                                 len(item["content"]) for item in _bounded_history
                             ),
+                            "history_policy_reason": _history_policy["reason_code"],
+                            "antecedent_resolution_status": _history_policy["antecedent_status"],
                             "durable_history_preserved": True,
                         },
-                        consumes=("conversation_history", "conversation_continuity_context"),
+                        consumes=_history_consumes,
                         turn_id=_audit_turn_id,
                     )
                 _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")

@@ -283,6 +283,31 @@ def scope_contains_quoted_passage(scope: str, passage: str | None) -> bool:
     )
 
 
+def provider_history_policy(antecedent_resolution_status: Any) -> dict[str, str | bool]:
+    """Use a semantically resolved capsule instead of replaying every turn.
+
+    Once the dialogue resolver has an explicit result, passing the entire recent
+    provider transcript as well can re-prime an unrelated assistant answer or
+    compete with the selected archived passage. A selected/ambiguous/no-match
+    result is therefore authoritative for how much dialogue reaches generation:
+    the relevant capsule, candidate set, or clarification scope carries it.
+    If resolution was unavailable or never attempted, preserve native history as
+    a fallback rather than silently discarding context.
+    """
+    status = str(antecedent_resolution_status or "").casefold()
+    if status in {"selected", "ambiguous", "no_semantic_match"}:
+        return {
+            "include_recent_history": False,
+            "reason_code": "semantic_dialogue_result_is_scoped_context",
+            "antecedent_status": status,
+        }
+    return {
+        "include_recent_history": True,
+        "reason_code": "semantic_dialogue_result_unavailable_or_not_attempted",
+        "antecedent_status": status or "not_attempted",
+    }
+
+
 def quoted_text_source_integrity(
     response: str,
     source: str,

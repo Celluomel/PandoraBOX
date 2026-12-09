@@ -22,6 +22,7 @@ from cognition.conversation_context import (
     recent_dialogue_messages,
     previous_round_continuity_capsule,
     should_attach_previous_round_capsule,
+    provider_history_policy,
 )
 
 
@@ -603,6 +604,21 @@ def test_ambiguous_archive_lookup_does_not_fall_back_to_adjacent_capsule():
         semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
         antecedent_resolution_status="ambiguous",
     )
+
+
+def test_semantic_resolution_scopes_provider_history_to_capsule_or_clarification():
+    for status in ("selected", "ambiguous", "no_semantic_match"):
+        policy = provider_history_policy(status)
+        assert policy["include_recent_history"] is False
+        assert policy["antecedent_status"] == status
+        assert policy["reason_code"] == "semantic_dialogue_result_is_scoped_context"
+
+
+def test_unavailable_dialogue_resolution_preserves_native_history():
+    for status in ("", "unavailable", "embedding_failed", "not_attempted"):
+        policy = provider_history_policy(status)
+        assert policy["include_recent_history"] is True
+        assert policy["reason_code"] == "semantic_dialogue_result_unavailable_or_not_attempted"
 
 
 def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
