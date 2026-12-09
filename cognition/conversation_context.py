@@ -658,6 +658,28 @@ def previous_round_continuity_capsule(exchange: Any) -> str:
     )
 
 
+def should_attach_previous_round_capsule(
+    focus_route_arbitration: Any,
+    exchange: Any,
+    *,
+    focus_progress_route_active: bool = False,
+) -> bool:
+    """Attach the prior round when a focus report was deferred to dialogue.
+
+    The route arbiter is the authority for this decision. Requiring a second,
+    stricter embedding threshold here can discard the very exchange that made
+    the route ambiguous, even though its role-tagged transcript is available.
+    """
+    return bool(
+        isinstance(focus_route_arbitration, dict)
+        and focus_route_arbitration.get("status") == "deferred_to_dialogue"
+        and not focus_progress_route_active
+        and isinstance(exchange, dict)
+        and str(exchange.get("question_text") or "").strip()
+        and str(exchange.get("answer_text") or "").strip()
+    )
+
+
 def arbitrate_abstract_reasoning_with_dialogue(
     abstract_route: Any,
     semantic_turn_kind: Any,

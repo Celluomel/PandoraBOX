@@ -7,6 +7,7 @@ from cognition.conversation_context import (
     arbitrate_focus_route_with_dialogue,
     current_turn_scope_instruction,
     previous_round_continuity_capsule,
+    should_attach_previous_round_capsule,
     recent_dialogue_anchor,
     recent_dialogue_messages,
 )
@@ -245,3 +246,16 @@ def test_semantically_linked_question_defers_focus_report_and_summarizes_prior_r
     assert "Lumina replied: No specific cognitive focus can be confirmed." in capsule
     assert "assistant claims are unverified" in capsule
     assert previous_round_continuity_capsule({"question_text": "Only a question"}) == ""
+    assert should_attach_previous_round_capsule(
+        {"status": "deferred_to_dialogue"},
+        {"question_text": "What's on your mind?", "answer_text": "No focus was confirmed."},
+    )
+    assert not should_attach_previous_round_capsule(
+        {"status": "kept"},
+        {"question_text": "What's on your mind?", "answer_text": "No focus was confirmed."},
+    )
+    assert not should_attach_previous_round_capsule(
+        {"status": "deferred_to_dialogue"},
+        {"question_text": "What's on your mind?", "answer_text": "No focus was confirmed."},
+        focus_progress_route_active=True,
+    )

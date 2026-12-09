@@ -95,6 +95,7 @@ from cognition.conversation_context import (
     should_default_uncertain_turn_to_adjacent_exchange,
     arbitrate_focus_route_with_dialogue,
     previous_round_continuity_capsule,
+    should_attach_previous_round_capsule,
     arbitrate_abstract_reasoning_with_dialogue,
     append_and_fit_final_system_scope,
     latest_prior_user_turn,
@@ -10552,13 +10553,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     previous_assistant_reply=_scope_reference_passage or None,
                 )
                 _previous_round_capsule = ""
-                if (
-                    _focus_route_dialogue_arbitration.get("status")
-                    == "deferred_to_dialogue"
-                    and not _current_focus_progress_evidence_query
-                    and isinstance(_response_revision_exchange, dict)
-                    and isinstance(_adjacent_user_question_relation, dict)
-                    and _adjacent_user_question_relation.get("status") == "selected"
+                if should_attach_previous_round_capsule(
+                    _focus_route_dialogue_arbitration,
+                    _response_revision_exchange,
+                    focus_progress_route_active=_current_focus_progress_evidence_query,
                 ):
                     _previous_round_capsule = previous_round_continuity_capsule(
                         _response_revision_exchange,
@@ -10582,7 +10580,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 "character_count": len(_previous_round_capsule),
                             },
                             consumes=(
-                                "conversation_history", "adjacent_user_question_relation",
+                                "conversation_history", "turn_evidence_routing",
                             ),
                             turn_id=_audit_turn_id,
                         )
