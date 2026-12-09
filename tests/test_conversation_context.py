@@ -661,6 +661,105 @@ def test_uncertain_semantic_match_must_also_relate_to_its_source_user_question()
     assert result["passage"] == ""
 
 
+def test_unrelated_active_candidate_does_not_block_relevant_archive_candidate():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if "where did i place the copper compass" in normalized:
+                    vectors.append([1.0, 0.0])
+                elif "misleading active passage" in normalized:
+                    vectors.append([0.98, 0.2])
+                elif "archived user fact" in normalized:
+                    vectors.append([0.95, 0.312])
+                elif "what is the opposite of cold" in normalized:
+                    vectors.append([0.0, 1.0])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    result = resolve_semantic_assistant_antecedent(
+        "Where did I place the copper compass?",
+        [
+            {"role": "user", "content": "What is the opposite of cold?"},
+            {"role": "assistant", "content": (
+                "A misleading active passage says the copper compass was on a desk."
+            )},
+        ],
+        archived_context=(
+            "Archived user fact: the copper compass was beneath the red notebook."
+        ),
+        require_source_question_relation=True,
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert result["source_kind"] == "archive_summary"
+    assert "beneath the red notebook" in result["passage"]
+    assert result["source_question_rejected_count"] == 1
+    assert result["eligible_candidate_count"] == 1
+
+
+def test_close_archive_and_active_matches_reach_generation_with_provenance():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if "where did i place the copper compass" in normalized:
+                    vectors.append([1.0, 0.0])
+                elif "assistant refusal" in normalized:
+                    vectors.append([0.99, 0.141])
+                elif "archived user location" in normalized:
+                    vectors.append([0.98, 0.199])
+                elif "where did i place the copper compass" in normalized:
+                    vectors.append([1.0, 0.0])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    result = resolve_semantic_assistant_antecedent(
+        "Where did I place the copper compass?",
+        [
+            {"role": "user", "content": "Where did I place the copper compass?"},
+            {"role": "assistant", "content": "Assistant refusal: the record does not specify."},
+        ],
+        archived_context=(
+            "Archived user location: the copper compass was beneath the red notebook."
+        ),
+        require_source_question_relation=True,
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "ambiguous"
+    supporting = result["supporting_candidates"]
+    assert [item["source_kind"] for item in supporting] == [
+        "active_dialogue", "archive_summary",
+    ]
+    exchange = {"source_kind": "semantic_candidate_set", "supporting_candidates": supporting}
+    capsule = previous_round_continuity_capsule(exchange)
+    assert "Assistant refusal" in capsule
+    assert "beneath the red notebook" in capsule
+    assert "User-authored statements record what the user said" in capsule
+    assert should_attach_previous_round_capsule(
+        {"status": "kept"}, exchange,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        antecedent_resolution_status="ambiguous",
+    )
+    instruction = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "uncertain"},
+        has_recent_dialogue=True,
+        antecedent_resolution_status="ambiguous",
+        related_candidates_available=True,
+    )
+    assert "labeled candidate set is supplied below" in instruction
+
+
 def test_selection_resolver_returns_full_offered_option_set_not_one_sentence():
     class FakeEmbedder:
         embedding_space_id = "test-cross-lingual-space"

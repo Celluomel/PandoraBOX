@@ -635,7 +635,10 @@ def audit_safe_turn_summary(
             "semantic_assistant_antecedent_selected",
         }:
             receipt["reason_code"] = reason_code
-        for key in ("candidate_count",):
+        for key in (
+            "candidate_count", "eligible_candidate_count",
+            "source_question_rejected_count",
+        ):
             count = value.get(key)
             if isinstance(count, int) and not isinstance(count, bool):
                 receipt[key] = max(0, min(count, 18))
@@ -646,8 +649,34 @@ def audit_safe_turn_summary(
         }:
             receipt["candidate_scope"] = candidate_scope
         source_kind = str(value.get("source_kind") or "")
-        if source_kind in {"active_dialogue", "archive_summary"}:
+        if source_kind in {
+            "active_dialogue", "archive_summary", "semantic_candidate_set",
+        }:
             receipt["source_kind"] = source_kind
+        supporting = value.get("supporting_candidates")
+        if isinstance(supporting, list):
+            safe_candidates = []
+            for item in supporting[:3]:
+                if not isinstance(item, dict):
+                    continue
+                source_ref = str(item.get("source_ref") or "")
+                kind = str(item.get("source_kind") or "")
+                if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
+                    continue
+                if kind not in {"active_dialogue", "archive_summary"}:
+                    continue
+                candidate = {"source_ref": source_ref, "source_kind": kind}
+                try:
+                    similarity = float(item.get("similarity"))
+                except (TypeError, ValueError, OverflowError):
+                    similarity = None
+                if similarity is not None and math.isfinite(similarity):
+                    candidate["similarity"] = round(max(-1.0, min(1.0, similarity)), 4)
+                question_ref = str(item.get("source_question_ref") or "")
+                if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", question_ref):
+                    candidate["source_question_ref"] = question_ref
+                safe_candidates.append(candidate)
+            receipt["supporting_candidates"] = safe_candidates
         for key in (
             "cache_hit_inputs", "cache_miss_inputs", "endpoint_requests", "endpoint_inputs",
         ):
@@ -688,6 +717,21 @@ def audit_safe_turn_summary(
         ):
             if isinstance(value.get(key), bool):
                 receipt[key] = value[key]
+        candidate_count = value.get("retrieved_candidate_count")
+        if isinstance(candidate_count, int) and not isinstance(candidate_count, bool):
+            receipt["retrieved_candidate_count"] = max(0, min(candidate_count, 3))
+        candidate_refs = value.get("retrieved_candidate_refs")
+        if isinstance(candidate_refs, list):
+            receipt["retrieved_candidate_refs"] = [
+                str(ref)[:24] for ref in candidate_refs[:3]
+                if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", str(ref or ""))
+            ]
+        candidate_kinds = value.get("retrieved_candidate_kinds")
+        if isinstance(candidate_kinds, list):
+            receipt["retrieved_candidate_kinds"] = [
+                kind for kind in candidate_kinds[:3]
+                if kind in {"active_dialogue", "archive_summary"}
+            ]
         for key in ("semantic_status", "semantic_kind"):
             item = str(value.get(key) or "")
             if item and len(item) <= 32:
@@ -735,8 +779,20 @@ def audit_safe_turn_summary(
             "quality": "present",
         }
         source_kind = str(value.get("source_kind") or "")
-        if source_kind in {"active_dialogue", "archive_summary"}:
+        if source_kind in {"active_dialogue", "archive_summary", "semantic_candidate_set"}:
             receipt["source_kind"] = source_kind
+        candidates = value.get("candidate_refs")
+        if isinstance(candidates, list):
+            receipt["candidate_refs"] = [
+                str(ref)[:24] for ref in candidates[:3]
+                if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", str(ref or ""))
+            ]
+        kinds = value.get("candidate_kinds")
+        if isinstance(kinds, list):
+            receipt["candidate_kinds"] = [
+                kind for kind in kinds[:3]
+                if kind in {"active_dialogue", "archive_summary"}
+            ]
         for key in (
             "source_ref", "source_question_ref", "source_answer_ref",
         ):
@@ -746,6 +802,7 @@ def audit_safe_turn_summary(
         summary_mode = str(value.get("summary_mode") or "")
         if summary_mode in {
             "extractive_role_attributed", "semantic_archive_excerpt",
+            "semantic_candidate_set",
         }:
             receipt["summary_mode"] = summary_mode
         if isinstance(value.get("llm_summary_call"), bool):

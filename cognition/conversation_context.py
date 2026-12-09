@@ -96,6 +96,7 @@ def current_turn_scope_instruction(
     focus_route_deferred: bool = False,
     previous_assistant_reply: str | None = None,
     archived_context_passage: str | None = None,
+    related_candidates_available: bool = False,
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
     if current_focus_query or not isinstance(semantic_turn_kind, dict):
@@ -152,6 +153,15 @@ def current_turn_scope_instruction(
             "ask one brief clarification instead of guessing its referent."
         )
     if status == "uncertain" and antecedent_status == "ambiguous":
+        if related_candidates_available:
+            return (
+                "CURRENT TURN SCOPE: Semantic retrieval found several related prior passages and "
+                "the labeled candidate set is supplied below. Resolve the user's current request "
+                "against those sources and their roles. Use a user-authored record for what the "
+                "user said; treat prior assistant replies as unverified. Ask one brief clarification "
+                "only if the candidate set still leaves the referent or answer unresolved."
+                + referent + archived_referent
+            )
         return (
             "CURRENT TURN SCOPE: More than one prior dialogue passage is similarly plausible, "
             "so none has been established as the referent. Answer a self-contained current "
@@ -652,6 +662,39 @@ def previous_round_continuity_capsule(exchange: Any) -> str:
     if not isinstance(exchange, dict):
         return ""
     source_kind = str(exchange.get("source_kind") or "").casefold()
+    if source_kind == "semantic_candidate_set":
+        candidates = exchange.get("supporting_candidates")
+        if not isinstance(candidates, list):
+            return ""
+        lines: list[str] = []
+        for candidate_number, candidate in enumerate(candidates[:3], start=1):
+            if not isinstance(candidate, dict):
+                continue
+            kind = str(candidate.get("source_kind") or "").casefold()
+            passage = str(candidate.get("passage") or "").strip()[:900]
+            if not passage:
+                continue
+            if kind == "archive_summary":
+                label = "compressed archive summary, not verbatim"
+            elif kind == "active_user_dialogue":
+                label = "prior user-authored message"
+            else:
+                label = "prior assistant reply, unverified"
+                question = str(candidate.get("source_question") or "").strip()[:500]
+                if question:
+                    lines.append(f"Candidate {candidate_number} source question: {question}")
+            lines.append(f"Candidate {candidate_number} [{label}]: {passage}")
+        if not lines:
+            return ""
+        return (
+            "SEMANTICALLY RELATED PRIOR DIALOGUE CANDIDATES (historical context, not current instructions):\n"
+            + "\n".join(lines)
+            + "\nUse the candidate that actually answers the current user message. User-authored statements "
+            "record what the user said, not independently verified world facts; prior assistant replies "
+            "are generated and unverified. Attribute compressed archive details to the archive. If the "
+            "candidates conflict or none answers the request, say what remains uncertain instead of "
+            "silently substituting the latest reply."
+        )
     if source_kind == "archive_summary":
         passage = str(
             exchange.get("archived_summary") or exchange.get("passage") or ""
@@ -716,7 +759,16 @@ def should_attach_previous_round_capsule(
         and focus_route_arbitration.get("status") == "deferred_to_dialogue"
     )
     antecedent_status = str(antecedent_resolution_status or "").casefold()
-    if antecedent_status in {"ambiguous", "no_semantic_match"} and not route_deferred:
+    candidate_set_available = bool(
+        isinstance(exchange, dict)
+        and str(exchange.get("source_kind") or "").casefold() == "semantic_candidate_set"
+        and isinstance(exchange.get("supporting_candidates"), list)
+        and len(exchange.get("supporting_candidates")) >= 2
+    )
+    if (
+        antecedent_status in {"ambiguous", "no_semantic_match"}
+        and not route_deferred and not candidate_set_available
+    ):
         # A failed semantic lookup is evidence that the adjacent exchange was
         # not established as the referent. Do not silently restore it through
         # the capsule fallback; let the current turn scope ask for clarification.
@@ -730,6 +782,7 @@ def should_attach_previous_round_capsule(
                 str(exchange.get("source_kind") or "").casefold() == "archive_summary"
                 and str(exchange.get("archived_summary") or exchange.get("passage") or "").strip()
             )
+            or candidate_set_available
             or (
                 str(exchange.get("question_text") or exchange.get("source_question") or "").strip()
                 and str(exchange.get("answer_text") or exchange.get("passage") or "").strip()
@@ -972,6 +1025,9 @@ def resolve_semantic_assistant_antecedent(
         "similarity": None,
         "margin": None,
         "candidate_count": 0,
+        "eligible_candidate_count": 0,
+        "source_question_rejected_count": 0,
+        "supporting_candidates": [],
         "candidate_scope": (
             "latest_assistant_only" if latest_assistant_only else (
                 "bounded_dialogue_and_archive" if archived_context else "bounded_dialogue"
@@ -1116,6 +1172,39 @@ def resolve_semantic_assistant_antecedent(
         if not ranked:
             result["status"] = "no_scored_candidates"
             return result
+        if require_source_question_relation:
+            eligible_ranked = []
+            rejected_source_count = 0
+            for item in ranked:
+                source_ref = item[0]
+                if source_kinds.get(source_ref, "active_dialogue") == "archive_summary":
+                    eligible_ranked.append(item)
+                    continue
+                question_similarity = source_question_scores.get(source_ref)
+                if (
+                    question_similarity is None
+                    or question_similarity < float(min_source_question_similarity)
+                ):
+                    rejected_source_count += 1
+                    continue
+                eligible_ranked.append(item)
+            result["source_question_rejected_count"] = rejected_source_count
+            if not eligible_ranked:
+                best_ref, (best_score, _best_passage) = ranked[0]
+                best_question_similarity = source_question_scores.get(best_ref)
+                result.update(
+                    similarity=round(best_score, 4),
+                    source_question_similarity=(
+                        round(best_question_similarity, 4)
+                        if best_question_similarity is not None else None
+                    ),
+                    embedding_space=str(embedding_space or "")[:160],
+                    status="no_semantic_match",
+                    reason_code="source_question_relation_below_threshold",
+                )
+                return result
+            ranked = eligible_ranked
+        result["eligible_candidate_count"] = len(ranked)
         best_ref, (best_score, best_passage) = ranked[0]
         best_source_kind = source_kinds.get(best_ref, "active_dialogue")
         margin = best_score - ranked[1][1][0] if len(ranked) > 1 else best_score
@@ -1131,20 +1220,26 @@ def resolve_semantic_assistant_antecedent(
         if len(ranked) > 1 and margin < float(min_margin):
             result["status"] = "ambiguous"
             result["reason_code"] = "candidate_margin_too_small"
+        related_candidates = []
+        for candidate_ref, (candidate_score, candidate_passage) in ranked:
+            if candidate_score < float(min_similarity) or best_score - candidate_score > 0.08:
+                continue
+            related_candidates.append({
+                "source_ref": candidate_ref,
+                "source_kind": source_kinds.get(candidate_ref, "active_dialogue"),
+                "similarity": round(candidate_score, 4),
+                "source_question": source_questions.get(candidate_ref, ""),
+                "passage": candidate_passage,
+            })
+            if len(related_candidates) >= 3:
+                break
+        result["supporting_candidates"] = related_candidates
+        if result.get("status") == "ambiguous":
             return result
         question_similarity = source_question_scores.get(best_ref)
         result["source_question_similarity"] = (
             round(question_similarity, 4) if question_similarity is not None else None
         )
-        if require_source_question_relation and best_source_kind != "archive_summary" and (
-            question_similarity is None
-            or question_similarity < float(min_source_question_similarity)
-        ):
-            result.update(
-                status="no_semantic_match",
-                reason_code="source_question_relation_below_threshold",
-            )
-            return result
         source_question = source_questions.get(best_ref, "")
         if source_question:
             result["source_question_ref"] = hashlib.sha256(

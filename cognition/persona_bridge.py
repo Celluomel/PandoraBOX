@@ -5832,6 +5832,12 @@ class PersonaBridge:
                 "reason_code": _conversation_antecedent.get("reason_code", ""),
                 "source_kind": _conversation_antecedent.get("source_kind", ""),
                 "candidate_count": _conversation_antecedent.get("candidate_count", 0),
+                "eligible_candidate_count": _conversation_antecedent.get(
+                    "eligible_candidate_count", 0,
+                ),
+                "source_question_rejected_count": _conversation_antecedent.get(
+                    "source_question_rejected_count", 0,
+                ),
                 "candidate_scope": _conversation_antecedent.get(
                     "candidate_scope", "bounded_dialogue",
                 ),
@@ -5844,6 +5850,21 @@ class PersonaBridge:
                 "source_question_similarity": _conversation_antecedent.get(
                     "source_question_similarity",
                 ),
+                "supporting_candidates": [
+                    {
+                        "source_ref": item.get("source_ref", ""),
+                        "source_kind": item.get("source_kind", ""),
+                        "similarity": item.get("similarity"),
+                        "source_question_ref": (
+                            hashlib.sha256(
+                                str(item.get("source_question") or "").encode("utf-8")
+                            ).hexdigest()[:20]
+                            if item.get("source_question") else ""
+                        ),
+                    }
+                    for item in _conversation_antecedent.get("supporting_candidates", [])
+                    if isinstance(item, dict)
+                ],
                 "passage_fingerprint": _conversation_antecedent.get(
                     "passage_fingerprint", "",
                 ),
@@ -10546,6 +10567,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and _conversation_antecedent.get("status") == "selected"
                     and _conversation_antecedent.get("source_kind") == "archive_summary"
                 )
+                _supporting_candidates = (
+                    _conversation_antecedent.get("supporting_candidates", [])
+                    if isinstance(_conversation_antecedent, dict) else []
+                )
+                _semantic_candidate_set_selected = bool(
+                    len(_supporting_candidates) > 1
+                    and any(
+                        isinstance(item, dict)
+                        and item.get("source_kind") == "archive_summary"
+                        for item in _supporting_candidates
+                    )
+                )
                 if (
                     isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
@@ -10586,6 +10619,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         str(_conversation_antecedent.get("status") or "")
                         if isinstance(_conversation_antecedent, dict) else ""
                     ),
+                    related_candidates_available=_semantic_candidate_set_selected,
                     focus_route_deferred=(
                         _focus_route_dialogue_arbitration.get("status")
                         == "deferred_to_dialogue"
@@ -10603,7 +10637,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _previous_round_capsule = ""
                 _continuity_exchange = _response_revision_exchange
                 _continuity_from_semantic_antecedent = False
-                if _archive_antecedent_selected:
+                if _semantic_candidate_set_selected:
+                    _continuity_exchange = {
+                        "source_kind": "semantic_candidate_set",
+                        "supporting_candidates": _supporting_candidates,
+                    }
+                    _continuity_from_semantic_antecedent = True
+                    # The whole labeled set is delivered in one capsule. Do
+                    # not separately privilege the top-ranked assistant item.
+                    _scope_reference_passage = ""
+                    _scope_reference_source_ref = ""
+                    _scope_reference_policy = "native_history_only"
+                elif _archive_antecedent_selected:
                     _continuity_exchange = {
                         "source_kind": "archive_summary",
                         "archived_summary": _conversation_antecedent.get("passage"),
@@ -10656,6 +10701,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 "source_kind": _continuity_exchange.get(
                                     "source_kind", "active_dialogue",
                                 ),
+                                "candidate_refs": [
+                                    item.get("source_ref", "")
+                                    for item in _continuity_exchange.get(
+                                        "supporting_candidates", [],
+                                    ) if isinstance(item, dict)
+                                ][:3],
+                                "candidate_kinds": [
+                                    item.get("source_kind", "")
+                                    for item in _continuity_exchange.get(
+                                        "supporting_candidates", [],
+                                    ) if isinstance(item, dict)
+                                ][:3],
                                 "source_ref": _continuity_exchange.get("source_ref", ""),
                                 "source_question_ref": _continuity_exchange.get(
                                     "user_source_ref", "",
@@ -10664,9 +10721,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     "assistant_source_ref", "",
                                 ),
                                 "summary_mode": (
-                                    "semantic_archive_excerpt"
-                                    if _archive_antecedent_selected
-                                    else "extractive_role_attributed"
+                                    "semantic_candidate_set"
+                                    if _semantic_candidate_set_selected else (
+                                        "semantic_archive_excerpt"
+                                        if _archive_antecedent_selected
+                                        else "extractive_role_attributed"
+                                    )
                                 ),
                                 "llm_summary_call": False,
                                 "character_count": len(_previous_round_capsule),
@@ -10847,10 +10907,33 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _prompt_budget_receipt = _final_scope_budget_receipt
                     _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
                     _scope_prior_reply = _scope_reference_passage
+                    _scope_archive_candidate = next((
+                        item for item in _supporting_candidates
+                        if isinstance(item, dict)
+                        and item.get("source_kind") == "archive_summary"
+                        and scope_contains_quoted_passage(
+                            _turn_scope_note, str(item.get("passage") or "")[:900],
+                        )
+                    ), None) if _semantic_candidate_set_selected else None
                     _scope_archive_included = bool(
-                        _archive_antecedent_selected
-                        and scope_contains_quoted_passage(_turn_scope_note, _scope_prior_reply)
+                        (
+                            _archive_antecedent_selected
+                            and scope_contains_quoted_passage(
+                                _turn_scope_note, _scope_prior_reply,
+                            )
+                        )
+                        or _scope_archive_candidate is not None
                     )
+                    _scope_candidate_refs = [
+                        str(item.get("source_ref") or "")[:24]
+                        for item in _supporting_candidates[:3]
+                        if isinstance(item, dict)
+                    ] if _semantic_candidate_set_selected else []
+                    _scope_candidate_kinds = [
+                        str(item.get("source_kind") or "")
+                        for item in _supporting_candidates[:3]
+                        if isinstance(item, dict)
+                    ] if _semantic_candidate_set_selected else []
                     _scope_prior_reply_included = bool(
                         not _archive_antecedent_selected
                         and scope_contains_quoted_passage(
@@ -10872,22 +10955,40 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             ),
                             "dialogue_available": bool(_recent_anchor),
                             "archive_summary_included": _scope_archive_included,
+                            "retrieved_candidate_count": len(_scope_candidate_refs),
+                            "retrieved_candidate_refs": _scope_candidate_refs,
+                            "retrieved_candidate_kinds": _scope_candidate_kinds,
                             "archive_source_ref": (
-                                _scope_reference_source_ref if _scope_archive_included else ""
+                                (
+                                    str(_scope_archive_candidate.get("source_ref") or "")
+                                    if _scope_archive_candidate else _scope_reference_source_ref
+                                ) if _scope_archive_included else ""
                             ),
                             "archive_summary_fingerprint": (
-                                hashlib.sha256(_scope_prior_reply.encode("utf-8")).hexdigest()
+                                hashlib.sha256(
+                                    str(
+                                        _scope_archive_candidate.get("passage")
+                                        if _scope_archive_candidate else _scope_prior_reply
+                                    ).encode("utf-8")
+                                ).hexdigest()
                                 if _scope_archive_included else ""
                             ),
                             "archive_summary_chars": (
-                                len(_scope_prior_reply) if _scope_archive_included else 0
+                                len(str(
+                                    _scope_archive_candidate.get("passage")
+                                    if _scope_archive_candidate else _scope_prior_reply
+                                )) if _scope_archive_included else 0
                             ),
                             "antecedent_resolution_status": (
                                 str(_conversation_antecedent.get("status") or "")
                                 if isinstance(_conversation_antecedent, dict) else "not_attempted"
                             ),
                             "antecedent_source_ref": (
-                                str(_conversation_antecedent.get("source_ref") or "")[:24]
+                                str(
+                                    _scope_archive_candidate.get("source_ref")
+                                    if _scope_archive_candidate else
+                                    _conversation_antecedent.get("source_ref") or ""
+                                )[:24]
                                 if isinstance(_conversation_antecedent, dict) else ""
                             ),
                             "prior_assistant_reply_included": _scope_prior_reply_included,
@@ -10902,7 +11003,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 len(_scope_prior_reply) if _scope_prior_reply_included else 0
                             ),
                             "reference_policy": (
-                                _scope_reference_policy
+                                (
+                                    "compressed_archive_summary_unverified"
+                                    if _scope_archive_candidate else _scope_reference_policy
+                                )
                                 if (_scope_prior_reply_included or _scope_archive_included)
                                 else "native_history_only"
                             ),
