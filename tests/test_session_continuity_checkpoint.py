@@ -8,7 +8,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from managers.llm_manager import LLMManager
-from managers.session_manager import SessionManager, archived_context_for_explicit_recall
+from managers.session_manager import (
+    SessionManager,
+    archived_context_for_explicit_recall,
+    archived_context_for_semantic_retrieval,
+)
 from core.state import AppState, _create_llm_with_restored_session
 from cognition.memory_retrieval import explicit_recall_archive_source_result
 
@@ -451,6 +455,14 @@ class SessionContinuityCheckpointTests(unittest.TestCase):
             archived_context_for_explicit_recall(llm, True),
             llm.archived_conversation_context,
         )
+
+    def test_semantic_archive_lookup_is_bounded_and_does_not_inject_archive(self):
+        text = "Historical objective: preserve the blue box detail."
+        llm = SimpleNamespace(archived_conversation_context=text)
+        self.assertEqual(archived_context_for_semantic_retrieval(llm), text)
+        self.assertEqual(archived_context_for_semantic_retrieval(None), "")
+        llm.archived_conversation_context = "x" * 12_000
+        self.assertEqual(len(archived_context_for_semantic_retrieval(llm)), 10_000)
 
     def test_fallback_summary_stays_bounded_across_compressions(self):
         session = SessionManager.__new__(SessionManager)

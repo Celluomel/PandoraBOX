@@ -601,6 +601,20 @@ def audit_safe_turn_summary(
                 receipt[key] = value[key]
         return receipt
 
+    if value.get("type") == "session_archive_context_receipt":
+        receipt: dict[str, Any] = {
+            "type": "session_archive_context_receipt",
+            "quality": "present",
+            "available": value.get("available") is True,
+        }
+        count = value.get("character_count")
+        if isinstance(count, int) and not isinstance(count, bool):
+            receipt["character_count"] = max(0, min(count, 10000))
+        fingerprint = str(value.get("archive_fingerprint") or "")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
+            receipt["archive_fingerprint"] = fingerprint.lower()
+        return receipt
+
     if value.get("type") == "conversation_antecedent_resolution_receipt":
         status = str(value.get("resolution_status") or "unavailable")
         if status not in {
@@ -626,8 +640,14 @@ def audit_safe_turn_summary(
             if isinstance(count, int) and not isinstance(count, bool):
                 receipt[key] = max(0, min(count, 18))
         candidate_scope = str(value.get("candidate_scope") or "")
-        if candidate_scope in {"latest_assistant_only", "bounded_dialogue"}:
+        if candidate_scope in {
+            "latest_assistant_only", "bounded_dialogue",
+            "bounded_dialogue_and_archive",
+        }:
             receipt["candidate_scope"] = candidate_scope
+        source_kind = str(value.get("source_kind") or "")
+        if source_kind in {"active_dialogue", "archive_summary"}:
+            receipt["source_kind"] = source_kind
         for key in (
             "cache_hit_inputs", "cache_miss_inputs", "endpoint_requests", "endpoint_inputs",
         ):
@@ -664,6 +684,7 @@ def audit_safe_turn_summary(
         }
         for key in (
             "dialogue_available", "prior_assistant_reply_included",
+            "archive_summary_included",
         ):
             if isinstance(value.get(key), bool):
                 receipt[key] = value[key]
@@ -684,18 +705,54 @@ def audit_safe_turn_summary(
         source_ref = str(value.get("prior_assistant_source_ref") or "")
         if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
             receipt["prior_assistant_source_ref"] = source_ref
+        archive_ref = str(value.get("archive_source_ref") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", archive_ref):
+            receipt["archive_source_ref"] = archive_ref
         fingerprint = str(value.get("prior_assistant_reply_fingerprint") or "")
         if re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
             receipt["prior_assistant_reply_fingerprint"] = fingerprint.lower()
         chars = value.get("prior_assistant_reply_chars")
         if isinstance(chars, int) and not isinstance(chars, bool):
             receipt["prior_assistant_reply_chars"] = max(0, min(chars, 1200))
+        archive_fingerprint = str(value.get("archive_summary_fingerprint") or "")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", archive_fingerprint):
+            receipt["archive_summary_fingerprint"] = archive_fingerprint.lower()
+        archive_chars = value.get("archive_summary_chars")
+        if isinstance(archive_chars, int) and not isinstance(archive_chars, bool):
+            receipt["archive_summary_chars"] = max(0, min(archive_chars, 1200))
         policy = str(value.get("reference_policy") or "")
         if policy in {
             "quoted_conditional_not_evidence", "native_history_only",
             "semantically_matched_unverified",
+            "compressed_archive_summary_unverified",
         }:
             receipt["reference_policy"] = policy
+        return receipt
+
+    if value.get("type") == "dialogue_continuity_capsule_receipt":
+        receipt: dict[str, Any] = {
+            "type": "dialogue_continuity_capsule_receipt",
+            "quality": "present",
+        }
+        source_kind = str(value.get("source_kind") or "")
+        if source_kind in {"active_dialogue", "archive_summary"}:
+            receipt["source_kind"] = source_kind
+        for key in (
+            "source_ref", "source_question_ref", "source_answer_ref",
+        ):
+            source_ref = str(value.get(key) or "")
+            if re.fullmatch(r"[A-Za-z0-9_.:-]{1,24}", source_ref):
+                receipt[key] = source_ref
+        summary_mode = str(value.get("summary_mode") or "")
+        if summary_mode in {
+            "extractive_role_attributed", "semantic_archive_excerpt",
+        }:
+            receipt["summary_mode"] = summary_mode
+        if isinstance(value.get("llm_summary_call"), bool):
+            receipt["llm_summary_call"] = value["llm_summary_call"]
+        chars = value.get("character_count")
+        if isinstance(chars, int) and not isinstance(chars, bool):
+            receipt["character_count"] = max(0, min(chars, 2000))
         return receipt
 
     if value.get("type") == "affect_checkin_prompt_delivery_receipt":

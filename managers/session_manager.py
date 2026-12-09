@@ -157,6 +157,20 @@ def archived_context_for_explicit_recall(llm_manager: Any, explicit_recall: bool
     )
 
 
+def archived_context_for_semantic_retrieval(llm_manager: Any) -> str:
+    """Return the bounded archive for relevance-ranked, scoped dialogue lookup.
+
+    Callers must retrieve a relevant passage before adding any archive content
+    to a prompt. This does not make the entire compressed archive ambient
+    context or treat its assistant claims as verified facts.
+    """
+    if llm_manager is None:
+        return ""
+    return _bound_session_summary(
+        getattr(llm_manager, "archived_conversation_context", "")
+    )
+
+
 class SessionManager:
     """
     Singleton — one instance shared across the app.

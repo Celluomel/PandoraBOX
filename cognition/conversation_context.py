@@ -95,6 +95,7 @@ def current_turn_scope_instruction(
     antecedent_resolution_status: str = "",
     focus_route_deferred: bool = False,
     previous_assistant_reply: str | None = None,
+    archived_context_passage: str | None = None,
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
     if current_focus_query or not isinstance(semantic_turn_kind, dict):
@@ -109,6 +110,13 @@ def current_turn_scope_instruction(
         + json.dumps(prior_reply, ensure_ascii=False)
         if prior_reply else ""
     )
+    archived_passage = str(archived_context_passage or "").strip()[:1200]
+    archived_referent = (
+        "\n\nRELEVANT COMPRESSED CONVERSATION ARCHIVE SUMMARY "
+        "(not verbatim; assistant claims remain unverified):\n"
+        + json.dumps(archived_passage, ensure_ascii=False)
+        if archived_passage else ""
+    )
     if focus_route_deferred and has_recent_dialogue:
         return (
             "CURRENT TURN SCOPE: A specialized current-focus route was deferred because "
@@ -121,7 +129,7 @@ def current_turn_scope_instruction(
             "feelings, or motives. If the current "
             "message also asks a new question, answer it after resolving the prior reference; "
             "ask one concise clarification only if the referent remains genuinely unclear."
-            + referent
+            + referent + archived_referent
         )
     if status == "uncertain" and not has_recent_dialogue:
         return ""
@@ -155,8 +163,8 @@ def current_turn_scope_instruction(
         return (
             "CURRENT TURN SCOPE: The semantic intent classifier is uncertain; that is "
             "not evidence that this is a new subject. Read the current user message "
-            "together with the recent role-tagged exchange and the quoted relevant "
-            "assistant passage. If the current message is underspecified and does not "
+            "together with the recent role-tagged exchange and any retrieved archived "
+            "summary. If the current message is underspecified and does not "
             "name a new subject, treat the immediately preceding assistant reply as its "
             "default conversational referent and answer the implied continuation directly. "
             "A fragment is not a blank-slate request for a generic definition or abstract "
@@ -173,7 +181,7 @@ def current_turn_scope_instruction(
             "does not resolve the referent. Do not replace an "
             "uncertain user intent with a story about your feelings, motives, or internal "
             "focus; affect context may shape tone only unless the user asks about affect."
-            + referent
+            + referent + archived_referent
         )
 
     if status == "classified" and kind == "selection" and has_recent_dialogue:
@@ -210,7 +218,7 @@ def current_turn_scope_instruction(
             "Do not turn the follow-up into a fresh abstract topic or a report about "
             "your internal state. If the preceding exchange does not resolve its "
             "referent, ask one brief clarification."
-            + referent
+            + referent + archived_referent
         )
 
     if status != "classified" or kind != "social":
@@ -643,6 +651,21 @@ def previous_round_continuity_capsule(exchange: Any) -> str:
     """
     if not isinstance(exchange, dict):
         return ""
+    source_kind = str(exchange.get("source_kind") or "").casefold()
+    if source_kind == "archive_summary":
+        passage = str(
+            exchange.get("archived_summary") or exchange.get("passage") or ""
+        ).strip()[:900]
+        if not passage:
+            return ""
+        return (
+            "RETRIEVED ARCHIVED CONVERSATION SUMMARY (compressed and not verbatim; "
+            "assistant claims are unverified):\n"
+            f"Relevant summary passage: {passage}\n"
+            "Use this only when the current message refers to it. Attribute recalled "
+            "details to the archive summary; do not present paraphrase as an exact quote. "
+            "If the summary does not preserve the requested detail, say so."
+        )
     question = str(
         exchange.get("question_text") or exchange.get("source_question") or ""
     ).strip()
@@ -695,8 +718,16 @@ def should_attach_previous_round_capsule(
         (route_deferred or context_dependent_turn)
         and not focus_progress_route_active
         and isinstance(exchange, dict)
-        and str(exchange.get("question_text") or "").strip()
-        and str(exchange.get("answer_text") or "").strip()
+        and (
+            (
+                str(exchange.get("source_kind") or "").casefold() == "archive_summary"
+                and str(exchange.get("archived_summary") or exchange.get("passage") or "").strip()
+            )
+            or (
+                str(exchange.get("question_text") or exchange.get("source_question") or "").strip()
+                and str(exchange.get("answer_text") or exchange.get("passage") or "").strip()
+            )
+        )
     )
 
 
@@ -912,12 +943,15 @@ def resolve_semantic_assistant_antecedent(
     require_source_question_relation: bool = False,
     preserve_source_message: bool = False,
     min_source_question_similarity: float = 0.82,
+    archived_context: str = "",
 ) -> dict[str, Any]:
     """Find which prior assistant passage an ambiguous turn most resembles.
 
     This uses the existing cross-lingual embedding model over bounded recent
-    dialogue. Assistant text is returned only as a continuity reference; it is
-    never treated as evidence that the earlier claim was true.
+    dialogue and, when supplied, sentence-sized passages from the compressed
+    archive. Archive passages remain attributed summaries, not verbatim turns.
+    Assistant text is returned only as a continuity reference; it is never
+    treated as evidence that the earlier claim was true.
     """
     result: dict[str, Any] = {
         "status": "unavailable",
@@ -925,13 +959,16 @@ def resolve_semantic_assistant_antecedent(
         "source_ref": "",
         "passage_fingerprint": "",
         "passage": "",
+        "source_kind": "",
         "source_question_ref": "",
         "source_question_similarity": None,
         "similarity": None,
         "margin": None,
         "candidate_count": 0,
         "candidate_scope": (
-            "latest_assistant_only" if latest_assistant_only else "bounded_dialogue"
+            "latest_assistant_only" if latest_assistant_only else (
+                "bounded_dialogue_and_archive" if archived_context else "bounded_dialogue"
+            )
         ),
         "embedding_space": "",
         "embedding_work": {},
@@ -953,6 +990,7 @@ def resolve_semantic_assistant_antecedent(
         messages = [latest_assistant] if latest_assistant else []
     candidates: list[dict[str, str]] = []
     source_questions: dict[str, str] = {}
+    source_kinds: dict[str, str] = {}
     latest_user_question = ""
     for item in messages:
         if item.get("role") == "user":
@@ -964,6 +1002,7 @@ def resolve_semantic_assistant_antecedent(
         if not content:
             continue
         source_ref = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[:20]
+        source_kinds[source_ref] = "active_dialogue"
         if latest_user_question:
             source_questions[source_ref] = latest_user_question[:1400]
         if preserve_source_message:
@@ -983,6 +1022,43 @@ def resolve_semantic_assistant_antecedent(
             # message order used for tie-breaking below.
             for passage in passages[-6:]:
                 candidates.append({"source_ref": source_ref, "passage": passage})
+    archive_candidates: list[dict[str, str]] = []
+    if archived_context and not latest_assistant_only:
+        archive_sentences = [
+            re.sub(r"^[\s#>*-]+", "", piece).strip()
+            for piece in re.split(r"(?<=[.!?…])\s+|\n+", str(archived_context))
+        ]
+        archive_sentences = [piece for piece in archive_sentences if len(piece) >= 20]
+        # Keep the complete bounded archive searchable. Taking only its final
+        # 32 sentences silently made old but still-retained session details
+        # unreachable. Pack adjacent sentences into bounded passages instead:
+        # this preserves coverage while keeping one Nomic batch small.
+        archive_passages: list[str] = []
+        passage_parts: list[str] = []
+        passage_chars = 0
+        for sentence in archive_sentences:
+            sentence = sentence[:900]
+            if passage_parts and passage_chars + len(sentence) + 1 > 700:
+                archive_passages.append(" ".join(passage_parts))
+                passage_parts = []
+                passage_chars = 0
+            passage_parts.append(sentence)
+            passage_chars += len(sentence) + 1
+        if passage_parts:
+            archive_passages.append(" ".join(passage_parts))
+        for passage in archive_passages:
+            source_ref = hashlib.sha256(
+                ("archived_session_summary\0" + passage).encode("utf-8", errors="replace")
+            ).hexdigest()[:20]
+            source_kinds[source_ref] = "archive_summary"
+            archive_candidates.append({"source_ref": source_ref, "passage": passage})
+        if archive_candidates:
+            archive_budget = min(len(archive_candidates), max(1, min(24, int(max_candidates) // 3)))
+            active_budget = max(1, int(max_candidates) - archive_budget)
+            candidates = (
+                candidates[-active_budget:]
+                + archive_candidates[-archive_budget:]
+            )[-max(1, int(max_candidates)):]
     if not candidates:
         result["status"] = "no_assistant_candidates"
         return result
@@ -1034,6 +1110,7 @@ def resolve_semantic_assistant_antecedent(
             result["status"] = "no_scored_candidates"
             return result
         best_ref, (best_score, best_passage) = ranked[0]
+        best_source_kind = source_kinds.get(best_ref, "active_dialogue")
         margin = best_score - ranked[1][1][0] if len(ranked) > 1 else best_score
         result.update(
             similarity=round(best_score, 4),
@@ -1052,7 +1129,7 @@ def resolve_semantic_assistant_antecedent(
         result["source_question_similarity"] = (
             round(question_similarity, 4) if question_similarity is not None else None
         )
-        if require_source_question_relation and (
+        if require_source_question_relation and best_source_kind != "archive_summary" and (
             question_similarity is None
             or question_similarity < float(min_source_question_similarity)
         ):
@@ -1075,6 +1152,7 @@ def resolve_semantic_assistant_antecedent(
             status="selected",
             reason_code="semantic_assistant_antecedent_selected",
             source_ref=best_ref,
+            source_kind=best_source_kind,
             source_question=source_question,
             passage_fingerprint=hashlib.sha256(
                 best_passage.encode("utf-8", errors="replace")

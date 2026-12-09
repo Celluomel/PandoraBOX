@@ -55,7 +55,10 @@ from cognition.memory_retrieval import (
     merge_user_authored_memories,
     should_defer_explicit_recall_to_archive,
 )
-from managers.session_manager import archived_context_for_explicit_recall
+from managers.session_manager import (
+    archived_context_for_explicit_recall,
+    archived_context_for_semantic_retrieval,
+)
 from cognition.turn_context_evidence import (
     affect_learning_evidence,
     audit_safe_turn_summary,
@@ -5610,9 +5613,13 @@ class PersonaBridge:
             }
         )
         _route_history = conversation_history
+        _route_manager = getattr(self._llm_stream_fn, "__self__", None)
         if _route_history is None and not peer_name:
-            _route_manager = getattr(self._llm_stream_fn, "__self__", None)
             _route_history = getattr(_route_manager, "history", [])
+        _archive_context_for_dialogue = (
+            archived_context_for_semantic_retrieval(_route_manager)
+            if not peer_name else ""
+        )
         _history_for_anchor = _route_history
         _history_source = "provided_turn_context" if conversation_history is not None else "llm_manager_history"
         if peer_name and conversation_history is None:
@@ -5760,6 +5767,7 @@ class PersonaBridge:
                     type(_body_sensor_preflight_error).__name__,
                 )
         _conversation_antecedent: dict[str, Any] | None = None
+        _archive_antecedent_selected = False
         _adjacent_user_question_relation: dict[str, Any] | None = None
         _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
         _scope_semantic_status = (
@@ -5772,7 +5780,7 @@ class PersonaBridge:
         )
         if (
             not peer_name
-            and _response_revision_exchange
+            and (_response_revision_exchange or _history_messages or _archive_context_for_dialogue)
             and not _body_current_observation_turn
             and not _prompt_source_provenance_intent.get(
                 "current_cognitive_focus_route"
@@ -5788,9 +5796,28 @@ class PersonaBridge:
                 )
             )
         ):
+            self._record_turn_stage(
+                "session_archive_context",
+                "available" if _archive_context_for_dialogue else "empty",
+                "Compressed conversation archive is available only as a candidate source for scoped semantic retrieval.",
+                output={
+                    "type": "session_archive_context_receipt",
+                    "available": bool(_archive_context_for_dialogue),
+                    "character_count": len(_archive_context_for_dialogue),
+                    "archive_fingerprint": (
+                        hashlib.sha256(
+                            _archive_context_for_dialogue.encode("utf-8", errors="replace")
+                        ).hexdigest()
+                        if _archive_context_for_dialogue else ""
+                    ),
+                },
+                consumes=("conversation_history",),
+                turn_id=_audit_turn_id,
+            )
             _conversation_antecedent = resolve_semantic_assistant_antecedent(
                 effective_input,
                 _history_for_anchor,
+                archived_context=_archive_context_for_dialogue,
                 require_source_question_relation=(
                     _scope_semantic_status == "uncertain"
                 ),
@@ -5803,6 +5830,7 @@ class PersonaBridge:
                 "type": "conversation_antecedent_resolution_receipt",
                 "resolution_status": _conversation_antecedent.get("status"),
                 "reason_code": _conversation_antecedent.get("reason_code", ""),
+                "source_kind": _conversation_antecedent.get("source_kind", ""),
                 "candidate_count": _conversation_antecedent.get("candidate_count", 0),
                 "candidate_scope": _conversation_antecedent.get(
                     "candidate_scope", "bounded_dialogue",
@@ -5834,7 +5862,10 @@ class PersonaBridge:
                 "conversation_antecedent_resolution",
                 str(_conversation_antecedent.get("status") or "unavailable"),
                 output=_antecedent_receipt,
-                consumes=("turn_input", "conversation_history"),
+                consumes=(
+                    ("turn_input", "conversation_history")
+                    + (("session_archive_context",) if _archive_context_for_dialogue else ())
+                ),
                 turn_id=_audit_turn_id,
             )
         _adjacent_dialogue_resolution = should_default_uncertain_turn_to_adjacent_exchange(
@@ -5982,6 +6013,7 @@ class PersonaBridge:
             antecedent_selected=bool(
                 isinstance(_conversation_antecedent, dict)
                 and _conversation_antecedent.get("status") == "selected"
+                and _conversation_antecedent.get("source_kind") != "archive_summary"
             ),
             adjacent_context_selected=bool(
                 _adjacent_dialogue_resolution.get("selected")
@@ -10509,6 +10541,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _scope_reference_passage = ""
                 _scope_reference_source_ref = ""
                 _scope_reference_policy = "native_history_only"
+                _archive_antecedent_selected = bool(
+                    isinstance(_conversation_antecedent, dict)
+                    and _conversation_antecedent.get("status") == "selected"
+                    and _conversation_antecedent.get("source_kind") == "archive_summary"
+                )
                 if (
                     isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
@@ -10520,7 +10557,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _conversation_antecedent.get("source_ref") or ""
                     )[:24]
                     if _scope_reference_passage:
-                        _scope_reference_policy = "semantically_matched_unverified"
+                        _scope_reference_policy = (
+                            "compressed_archive_summary_unverified"
+                            if _archive_antecedent_selected
+                            else "semantically_matched_unverified"
+                        )
                 elif (
                     isinstance(_response_revision_exchange, dict)
                     and _recent_anchor
@@ -10550,12 +10591,26 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         == "deferred_to_dialogue"
                         and not _current_focus_progress_evidence_query
                     ),
-                    previous_assistant_reply=_scope_reference_passage or None,
+                    previous_assistant_reply=(
+                        _scope_reference_passage
+                        if _scope_reference_passage and not _archive_antecedent_selected
+                        else None
+                    ),
+                    archived_context_passage=(
+                        _scope_reference_passage if _archive_antecedent_selected else None
+                    ),
                 )
                 _previous_round_capsule = ""
                 _continuity_exchange = _response_revision_exchange
                 _continuity_from_semantic_antecedent = False
-                if (
+                if _archive_antecedent_selected:
+                    _continuity_exchange = {
+                        "source_kind": "archive_summary",
+                        "archived_summary": _conversation_antecedent.get("passage"),
+                        "source_ref": _conversation_antecedent.get("source_ref", ""),
+                    }
+                    _continuity_from_semantic_antecedent = True
+                elif (
                     isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
                     and str(_conversation_antecedent.get("source_question") or "").strip()
@@ -10593,13 +10648,22 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         self._record_turn_stage(
                             "previous_round_continuity_capsule", "injected",
                             output={
+                                "type": "dialogue_continuity_capsule_receipt",
+                                "source_kind": _continuity_exchange.get(
+                                    "source_kind", "active_dialogue",
+                                ),
+                                "source_ref": _continuity_exchange.get("source_ref", ""),
                                 "source_question_ref": _continuity_exchange.get(
                                     "user_source_ref", "",
                                 ),
                                 "source_answer_ref": _continuity_exchange.get(
                                     "assistant_source_ref", "",
                                 ),
-                                "summary_mode": "extractive_role_attributed",
+                                "summary_mode": (
+                                    "semantic_archive_excerpt"
+                                    if _archive_antecedent_selected
+                                    else "extractive_role_attributed"
+                                ),
                                 "llm_summary_call": False,
                                 "character_count": len(_previous_round_capsule),
                             },
@@ -10618,6 +10682,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 if (
                     _dialogue_response_route.get("route") == "dialogue_response_revision"
                     and _scope_reference_passage
+                    and not _archive_antecedent_selected
                 ):
                     _dialogue_user_quote_integrity = quoted_text_source_integrity(
                         effective_input, _scope_reference_passage,
@@ -10729,7 +10794,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _scope_reference_source_ref = str(
                             _conversation_antecedent.get("source_ref") or ""
                         )[:24]
-                        _scope_reference_policy = "semantically_matched_unverified"
+                        _scope_reference_policy = (
+                            "compressed_archive_summary_unverified"
+                            if _conversation_antecedent.get("source_kind") == "archive_summary"
+                            else "semantically_matched_unverified"
+                        )
                         _turn_scope_note = ensure_resolved_antecedent_in_scope(
                             _turn_scope_note, _scope_reference_passage,
                         )
@@ -10774,8 +10843,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _prompt_budget_receipt = _final_scope_budget_receipt
                     _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
                     _scope_prior_reply = _scope_reference_passage
-                    _scope_prior_reply_included = scope_contains_quoted_passage(
+                    _scope_archive_included = bool(
+                        _archive_antecedent_selected
+                        and scope_contains_quoted_passage(_turn_scope_note, _scope_prior_reply)
+                    )
+                    _scope_prior_reply_included = bool(
+                        not _archive_antecedent_selected
+                        and scope_contains_quoted_passage(
                         _turn_scope_note, _scope_prior_reply,
+                        )
                     )
                     self._record_turn_stage(
                         "conversation_turn_scope", "applied",
@@ -10791,6 +10867,17 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 if isinstance(_scope_semantic_kind, dict) else "unavailable"
                             ),
                             "dialogue_available": bool(_recent_anchor),
+                            "archive_summary_included": _scope_archive_included,
+                            "archive_source_ref": (
+                                _scope_reference_source_ref if _scope_archive_included else ""
+                            ),
+                            "archive_summary_fingerprint": (
+                                hashlib.sha256(_scope_prior_reply.encode("utf-8")).hexdigest()
+                                if _scope_archive_included else ""
+                            ),
+                            "archive_summary_chars": (
+                                len(_scope_prior_reply) if _scope_archive_included else 0
+                            ),
                             "antecedent_resolution_status": (
                                 str(_conversation_antecedent.get("status") or "")
                                 if isinstance(_conversation_antecedent, dict) else "not_attempted"
@@ -10812,7 +10899,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             ),
                             "reference_policy": (
                                 _scope_reference_policy
-                                if _scope_prior_reply_included else "native_history_only"
+                                if (_scope_prior_reply_included or _scope_archive_included)
+                                else "native_history_only"
                             ),
                             "focus_route_arbitration": {
                                 "status": _focus_route_dialogue_arbitration.get("status"),
@@ -10844,6 +10932,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) + (
                             ("conversation_antecedent_resolution",)
                             if _conversation_antecedent is not None else ()
+                        ) + (
+                            ("session_archive_context",)
+                            if _scope_archive_included else ()
                         ) + (
                             ("dialogue_route_arbitration",)
                             if _dialogue_response_route.get("route")

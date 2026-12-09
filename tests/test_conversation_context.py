@@ -21,6 +21,7 @@ from cognition.conversation_context import (
     recent_dialogue_anchor,
     recent_dialogue_messages,
     previous_round_continuity_capsule,
+    should_attach_previous_round_capsule,
 )
 
 
@@ -484,6 +485,109 @@ def test_semantic_antecedent_resolves_after_eight_interleaved_exchanges():
     )
     assert "RELEVANT PRIOR ASSISTANT PASSAGE TO CLARIFY" in scope
     assert "blue box" in scope
+
+
+def test_compressed_archive_is_semantically_retrieved_for_followup_without_lexical_route():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if "where did i say i put the silver feather" in normalized:
+                    vectors.append([1.0, 0.0])
+                elif "silver feather in the blue box" in normalized:
+                    vectors.append([0.96, 0.28])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    archive = (
+        "[CONTEXT FROM EARLIER IN THIS CONVERSATION] "
+        "Fred registered the detail, 'the silver feather in the blue box,' "
+        "which Lumina acknowledged."
+    )
+    result = resolve_semantic_assistant_antecedent(
+        "Where did I say I put the silver feather?",
+        [
+            {"role": "user", "content": "What is the opposite of cold?"},
+            {"role": "assistant", "content": "Hot is the opposite of cold."},
+        ],
+        archived_context=archive,
+        require_source_question_relation=True,
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert result["source_kind"] == "archive_summary"
+    assert "silver feather in the blue box" in result["passage"]
+    assert result["candidate_scope"] == "bounded_dialogue_and_archive"
+
+    archive_exchange = {
+        "source_kind": "archive_summary",
+        "archived_summary": result["passage"],
+        "source_ref": result["source_ref"],
+    }
+    capsule = previous_round_continuity_capsule(archive_exchange)
+    assert "not verbatim" in capsule
+    assert "Relevant summary passage" in capsule
+    assert "User asked:" not in capsule
+    assert should_attach_previous_round_capsule(
+        {"status": "kept"}, archive_exchange,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+    )
+    scope = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "uncertain"},
+        has_recent_dialogue=True,
+        antecedent_resolution_status="selected",
+        archived_context_passage=result["passage"],
+    )
+    assert "RELEVANT COMPRESSED CONVERSATION ARCHIVE SUMMARY" in scope
+    assert "silver feather in the blue box" in scope
+
+
+def test_compressed_archive_search_covers_older_sentences_beyond_recent_tail():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if "where did i put the silver feather" in normalized:
+                    vectors.append([1.0, 0.0])
+                elif "silver feather in the blue box" in normalized:
+                    vectors.append([0.96, 0.28])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    archive = "Fred registered the detail, silver feather in the blue box, in the archive. " + " ".join(
+        f"Later archived conversation detail number {index} is unrelated."
+        for index in range(40)
+    )
+    result = resolve_semantic_assistant_antecedent(
+        "Where did I put the silver feather?", [], archived_context=archive,
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert result["source_kind"] == "archive_summary"
+    assert "silver feather in the blue box" in result["passage"]
+    assert result["candidate_count"] >= 3
+
+
+def test_archive_capsule_is_not_attached_to_explicit_independent_topic():
+    archive_exchange = {
+        "source_kind": "archive_summary",
+        "archived_summary": "The user said the silver feather was in the blue box.",
+    }
+
+    assert not should_attach_previous_round_capsule(
+        {"status": "kept"}, archive_exchange,
+        semantic_turn_kind={"status": "classified", "kind": "independent_topic"},
+    )
 
 
 def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
