@@ -10636,6 +10636,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _continuity_exchange,
                     focus_progress_route_active=_current_focus_progress_evidence_query,
                     semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                    antecedent_resolution_status=(
+                        str(_conversation_antecedent.get("status") or "")
+                        if isinstance(_conversation_antecedent, dict) else ""
+                    ),
                 ):
                     _previous_round_capsule = previous_round_continuity_capsule(
                         _continuity_exchange,

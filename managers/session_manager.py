@@ -18,7 +18,7 @@ Architecture:
   - Persists to: data/persona/session.json   (raw history, last N turns)
   - Persists to: data/persona/session_summary.json  (compressed older context)
   - LLMManager.history stays at MAX_RAW_TURNS (recent turns only)
-  - Older turns remain available as an archive, supplied only for explicit recall
+  - Older turns remain available for explicit recall or relevance-ranked dialogue lookup
 """
 from __future__ import annotations
 
@@ -334,7 +334,7 @@ class SessionManager:
 
             logger.info(
                 f"SessionManager boot: restored {restored_turns} recent turns "
-                f"+ {'recall-only archive' if self._summary else 'no archive'} "
+                f"+ {'compressed semantic archive' if self._summary else 'no archive'} "
                 f"(session from {summary_age or 'unknown'})"
             )
             return {

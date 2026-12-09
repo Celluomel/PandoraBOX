@@ -691,6 +691,7 @@ def should_attach_previous_round_capsule(
     *,
     focus_progress_route_active: bool = False,
     semantic_turn_kind: Any = None,
+    antecedent_resolution_status: str = "",
 ) -> bool:
     """Attach the prior round when a focus report was deferred to dialogue.
 
@@ -714,6 +715,12 @@ def should_attach_previous_round_capsule(
         isinstance(focus_route_arbitration, dict)
         and focus_route_arbitration.get("status") == "deferred_to_dialogue"
     )
+    antecedent_status = str(antecedent_resolution_status or "").casefold()
+    if antecedent_status in {"ambiguous", "no_semantic_match"} and not route_deferred:
+        # A failed semantic lookup is evidence that the adjacent exchange was
+        # not established as the referent. Do not silently restore it through
+        # the capsule fallback; let the current turn scope ask for clarification.
+        return False
     return bool(
         (route_deferred or context_dependent_turn)
         and not focus_progress_route_active
@@ -1029,36 +1036,36 @@ def resolve_semantic_assistant_antecedent(
             for piece in re.split(r"(?<=[.!?…])\s+|\n+", str(archived_context))
         ]
         archive_sentences = [piece for piece in archive_sentences if len(piece) >= 20]
-        # Keep the complete bounded archive searchable. Taking only its final
-        # 32 sentences silently made old but still-retained session details
-        # unreachable. Pack adjacent sentences into bounded passages instead:
-        # this preserves coverage while keeping one Nomic batch small.
-        archive_passages: list[str] = []
-        passage_parts: list[str] = []
-        passage_chars = 0
-        for sentence in archive_sentences:
-            sentence = sentence[:900]
-            if passage_parts and passage_chars + len(sentence) + 1 > 700:
-                archive_passages.append(" ".join(passage_parts))
-                passage_parts = []
-                passage_chars = 0
-            passage_parts.append(sentence)
-            passage_chars += len(sentence) + 1
-        if passage_parts:
-            archive_passages.append(" ".join(passage_parts))
-        for passage in archive_passages:
+        # Preserve sentence-level meaning: grouping several old exchanges
+        # dilutes Nomic similarity and can make a correct memory lose to an
+        # unrelated neighboring topic. Keep every sentence when it fits the
+        # archive budget; for unusually dense summaries, sample across the
+        # whole bounded archive so older passages remain reachable.
+        for passage in archive_sentences:
             source_ref = hashlib.sha256(
                 ("archived_session_summary\0" + passage).encode("utf-8", errors="replace")
             ).hexdigest()[:20]
             source_kinds[source_ref] = "archive_summary"
             archive_candidates.append({"source_ref": source_ref, "passage": passage})
         if archive_candidates:
-            archive_budget = min(len(archive_candidates), max(1, min(24, int(max_candidates) // 3)))
-            active_budget = max(1, int(max_candidates) - archive_budget)
+            total_budget = max(1, int(max_candidates))
+            archive_budget = min(
+                len(archive_candidates), max(1, min(48, total_budget - 1)),
+            )
+            if len(archive_candidates) > archive_budget:
+                if archive_budget == 1:
+                    selected_indices = [len(archive_candidates) - 1]
+                else:
+                    selected_indices = sorted({
+                        round(index * (len(archive_candidates) - 1) / (archive_budget - 1))
+                        for index in range(archive_budget)
+                    })
+                archive_candidates = [archive_candidates[index] for index in selected_indices]
+            active_budget = max(1, total_budget - len(archive_candidates))
             candidates = (
                 candidates[-active_budget:]
-                + archive_candidates[-archive_budget:]
-            )[-max(1, int(max_candidates)):]
+                + archive_candidates
+            )[-total_budget:]
     if not candidates:
         result["status"] = "no_assistant_candidates"
         return result

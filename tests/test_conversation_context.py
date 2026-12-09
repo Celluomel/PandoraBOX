@@ -576,6 +576,8 @@ def test_compressed_archive_search_covers_older_sentences_beyond_recent_tail():
     assert result["source_kind"] == "archive_summary"
     assert "silver feather in the blue box" in result["passage"]
     assert result["candidate_count"] >= 3
+    assert result["candidate_count"] <= 64
+    assert len(result["passage"]) < 200
 
 
 def test_archive_capsule_is_not_attached_to_explicit_independent_topic():
@@ -587,6 +589,19 @@ def test_archive_capsule_is_not_attached_to_explicit_independent_topic():
     assert not should_attach_previous_round_capsule(
         {"status": "kept"}, archive_exchange,
         semantic_turn_kind={"status": "classified", "kind": "independent_topic"},
+    )
+
+
+def test_ambiguous_archive_lookup_does_not_fall_back_to_adjacent_capsule():
+    adjacent_exchange = {
+        "question_text": "What is the opposite of cold?",
+        "answer_text": "The prior answer mentioned the silver feather while discussing cold.",
+    }
+
+    assert not should_attach_previous_round_capsule(
+        {"status": "kept"}, adjacent_exchange,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        antecedent_resolution_status="ambiguous",
     )
 
 
