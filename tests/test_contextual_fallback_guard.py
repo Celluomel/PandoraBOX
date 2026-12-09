@@ -6,6 +6,7 @@ from pathlib import Path
 from cognition.conversation_context import (
     arbitrate_focus_route_with_dialogue,
     current_turn_scope_instruction,
+    previous_round_continuity_capsule,
     recent_dialogue_anchor,
     recent_dialogue_messages,
 )
@@ -222,3 +223,25 @@ def test_ambiguous_focus_followup_preserves_exchange_through_provider_boundary()
     assert "specialized current-focus route was deferred" in provider.system_prompt
     assert "clarify the specific claim or label" in provider.system_prompt
     assert history[-1]["content"] in provider.system_prompt
+
+
+def test_semantically_linked_question_defers_focus_report_and_summarizes_prior_round():
+    arbitration = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "uncertain", "kind": "uncertain"},
+        has_preceding_exchange=True,
+        prior_question_relation={"status": "selected"},
+    )
+
+    assert arbitration["route"] is False
+    assert arbitration["status"] == "deferred_to_dialogue"
+    assert arbitration["reason_code"] == "current_turn_semantically_relates_to_prior_question"
+
+    capsule = previous_round_continuity_capsule({
+        "question_text": "What's on your mind?",
+        "answer_text": "No specific cognitive focus can be confirmed.",
+    })
+    assert "User asked: What's on your mind?" in capsule
+    assert "Lumina replied: No specific cognitive focus can be confirmed." in capsule
+    assert "assistant claims are unverified" in capsule
+    assert previous_round_continuity_capsule({"question_text": "Only a question"}) == ""

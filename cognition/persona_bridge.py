@@ -94,6 +94,7 @@ from cognition.conversation_context import (
     dialogue_source_quote_repair_instruction,
     should_default_uncertain_turn_to_adjacent_exchange,
     arbitrate_focus_route_with_dialogue,
+    previous_round_continuity_capsule,
     arbitrate_abstract_reasoning_with_dialogue,
     append_and_fit_final_system_scope,
     latest_prior_user_turn,
@@ -6189,21 +6190,26 @@ class PersonaBridge:
                 and not _explicit_memory_recall
                 and not _explicit_named_profile_query
             )
-            _focus_route_dialogue_arbitration = arbitrate_focus_route_with_dialogue(
-                _current_focus_route_requested,
-                _memory_profile_intent.get("semantic_turn_kind"),
-                has_preceding_exchange=bool(_response_revision_exchange),
-            )
-            _current_cognitive_focus_query = bool(
-                _focus_route_dialogue_arbitration.get("route")
-            )
-            _current_focus_progress_evidence_query = bool(
+            _current_focus_progress_route_requested = bool(
                 _prompt_source_provenance_intent.get(
                     "current_focus_progress_evidence_route"
                 )
                 and not peer_name
                 and not _explicit_memory_recall
                 and not _explicit_named_profile_query
+            )
+            _focus_route_dialogue_arbitration = arbitrate_focus_route_with_dialogue(
+                _current_focus_route_requested or _current_focus_progress_route_requested,
+                _memory_profile_intent.get("semantic_turn_kind"),
+                has_preceding_exchange=bool(_response_revision_exchange),
+                prior_question_relation=_adjacent_user_question_relation,
+            )
+            _focus_route_allowed = bool(_focus_route_dialogue_arbitration.get("route"))
+            _current_cognitive_focus_query = bool(
+                _current_focus_route_requested and _focus_route_allowed
+            )
+            _current_focus_progress_evidence_query = bool(
+                _current_focus_progress_route_requested and _focus_route_allowed
             )
             _active_goal_plan_state_query = bool(
                 _prompt_source_provenance_intent.get("active_goal_plan_state_route") is True
@@ -10545,6 +10551,41 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     previous_assistant_reply=_scope_reference_passage or None,
                 )
+                _previous_round_capsule = ""
+                if (
+                    _focus_route_dialogue_arbitration.get("status")
+                    == "deferred_to_dialogue"
+                    and not _current_focus_progress_evidence_query
+                    and isinstance(_response_revision_exchange, dict)
+                    and isinstance(_adjacent_user_question_relation, dict)
+                    and _adjacent_user_question_relation.get("status") == "selected"
+                ):
+                    _previous_round_capsule = previous_round_continuity_capsule(
+                        _response_revision_exchange,
+                    )
+                    if _previous_round_capsule:
+                        _turn_scope_note += (
+                            ("\n\n" if _turn_scope_note else "")
+                            + _previous_round_capsule
+                        )
+                        self._record_turn_stage(
+                            "previous_round_continuity_capsule", "injected",
+                            output={
+                                "source_question_ref": _response_revision_exchange.get(
+                                    "user_source_ref", "",
+                                ),
+                                "source_answer_ref": _response_revision_exchange.get(
+                                    "assistant_source_ref", "",
+                                ),
+                                "summary_mode": "extractive_role_attributed",
+                                "llm_summary_call": False,
+                                "character_count": len(_previous_round_capsule),
+                            },
+                            consumes=(
+                                "conversation_history", "adjacent_user_question_relation",
+                            ),
+                            turn_id=_audit_turn_id,
+                        )
                 _dialogue_reference_revision_note = ""
                 _dialogue_user_quote_integrity = None
                 _dialogue_request_for_generation = effective_input

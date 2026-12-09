@@ -546,6 +546,7 @@ def arbitrate_focus_route_with_dialogue(
     semantic_turn_kind: Any,
     *,
     has_preceding_exchange: bool,
+    prior_question_relation: Any = None,
     ambiguity_margin: float = 0.03,
 ) -> dict[str, Any]:
     """Keep a deterministic focus route from swallowing an ambiguous follow-up.
@@ -570,6 +571,10 @@ def arbitrate_focus_route_with_dialogue(
     if not has_preceding_exchange:
         result.update(status="kept", reason_code="no_preceding_exchange")
         return result
+    relation_status = (
+        str(prior_question_relation.get("status") or "").casefold()
+        if isinstance(prior_question_relation, dict) else ""
+    )
     if not isinstance(semantic_turn_kind, dict):
         result.update(status="kept", reason_code="speech_act_unavailable")
         return result
@@ -581,6 +586,13 @@ def arbitrate_focus_route_with_dialogue(
             route=False,
             status="deferred_to_dialogue",
             reason_code="classified_follow_up",
+        )
+        return result
+    if status == "uncertain" and relation_status == "selected":
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code="current_turn_semantically_relates_to_prior_question",
         )
         return result
     if status != "uncertain":
@@ -619,6 +631,31 @@ def arbitrate_focus_route_with_dialogue(
     else:
         result.update(status="kept", reason_code="self_report_leads_beyond_margin")
     return result
+
+
+def previous_round_continuity_capsule(exchange: Any) -> str:
+    """Build a compact, role-attributed transcript capsule for a linked follow-up.
+
+    This is deliberately extractive: an extra LLM summary call could distort the
+    referent, add latency, or turn a prior assistant claim into a fact. The
+    capsule keeps the prior user request and Lumina reply together and labels
+    the latter as conversational context only.
+    """
+    if not isinstance(exchange, dict):
+        return ""
+    question = str(exchange.get("question_text") or "").strip()
+    answer = str(exchange.get("answer_text") or "").strip()
+    if not question or not answer:
+        return ""
+    question = question[:600]
+    answer = answer[:900]
+    return (
+        "PREVIOUS ROUND CONTEXT (extractive transcript summary; assistant claims are unverified):\n"
+        f"User asked: {question}\n"
+        f"Lumina replied: {answer}\n"
+        "Interpret the current message against this exchange when it continues or asks for clarification. "
+        "If the current message is independent, answer it on its own."
+    )
 
 
 def arbitrate_abstract_reasoning_with_dialogue(
