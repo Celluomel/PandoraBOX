@@ -295,7 +295,7 @@ def provider_history_policy(antecedent_resolution_status: Any) -> dict[str, str 
     a fallback rather than silently discarding context.
     """
     status = str(antecedent_resolution_status or "").casefold()
-    if status in {"selected", "ambiguous", "no_semantic_match"}:
+    if status in {"selected", "ambiguous", "no_semantic_match", "not_admitted"}:
         return {
             "include_recent_history": False,
             "reason_code": "semantic_dialogue_result_is_scoped_context",
@@ -404,11 +404,23 @@ def arbitrate_dialogue_response_route(
     response_revision: bool,
     has_exchange: bool,
     antecedent_selected: bool = False,
+    semantic_dialogue_act: str = "",
     adjacent_context_selected: bool = False,
 ) -> dict[str, Any]:
-    """Prefer a resolved dialogue reference over competing profile-memory routes."""
+    """Route actual dialogue revisions without treating topical recall as intent.
+
+    A retrieved antecedent is evidence that old content is similar, not proof
+    that the user is asking to revise or continue it. Require a classified
+    follow-up act before that retrieval can take authority over the current
+    request. Explicit response-format revision and a separately verified
+    adjacent relation remain valid sources of dialogue-revision intent.
+    """
     profile_recall = str(memory_intent or "").casefold() == "history_recall"
-    antecedent_revision = bool(antecedent_selected and has_exchange)
+    antecedent_revision = bool(
+        antecedent_selected
+        and has_exchange
+        and str(semantic_dialogue_act or "").casefold() == "follow_up"
+    )
     adjacent_revision = bool(adjacent_context_selected and has_exchange)
     dialogue_revision = bool(
         (response_revision or antecedent_revision or adjacent_revision) and has_exchange
@@ -432,6 +444,57 @@ def arbitrate_dialogue_response_route(
         "antecedent_selected": antecedent_revision,
         "adjacent_context_selected": adjacent_revision,
         "reason_code": reason_code,
+    }
+
+
+def admit_semantic_dialogue_antecedent(
+    semantic_turn_kind: Any,
+    antecedent_status: Any,
+    *,
+    adjacent_question_relation_status: Any = "",
+    explicit_response_revision: bool = False,
+) -> dict[str, Any]:
+    """Decide whether a retrieved passage is allowed to enter this turn's prompt.
+
+    Similarity retrieval proposes a source. The current speech act or an
+    independently verified adjacent-question relation must establish that the
+    source belongs in this dialogue turn; an uncertain act plus a topical hit
+    alone is insufficient.
+    """
+    status = str(antecedent_status or "").casefold()
+    result = {
+        "admitted": False,
+        "status": "not_admitted",
+        "reason_code": "antecedent_not_selected",
+    }
+    if status != "selected":
+        result["reason_code"] = "antecedent_not_selected"
+        return result
+    if explicit_response_revision:
+        return {
+            "admitted": True,
+            "status": "admitted",
+            "reason_code": "explicit_semantic_response_revision",
+        }
+    if str(adjacent_question_relation_status or "").casefold() == "selected":
+        return {
+            "admitted": True,
+            "status": "admitted",
+            "reason_code": "adjacent_question_relation_verified",
+        }
+    if isinstance(semantic_turn_kind, dict):
+        kind_status = str(semantic_turn_kind.get("status") or "").casefold()
+        kind = str(semantic_turn_kind.get("kind") or "").casefold()
+        if kind_status == "classified" and kind in {"follow_up", "selection"}:
+            return {
+                "admitted": True,
+                "status": "admitted",
+                "reason_code": f"classified_{kind}_act",
+            }
+    return {
+        "admitted": False,
+        "status": "not_admitted",
+        "reason_code": "retrieval_similarity_without_dialogue_relation",
     }
 
 

@@ -23,6 +23,7 @@ from cognition.conversation_context import (
     previous_round_continuity_capsule,
     should_attach_previous_round_capsule,
     provider_history_policy,
+    admit_semantic_dialogue_antecedent,
 )
 
 
@@ -1022,11 +1023,22 @@ def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
 
 
 def test_selected_semantic_antecedent_preempts_competing_profile_recall():
+    unclassified = arbitrate_dialogue_response_route(
+        "history_recall",
+        response_revision=False,
+        has_exchange=True,
+        antecedent_selected=True,
+    )
+
+    assert unclassified["route"] == "profile_history_recall"
+    assert unclassified["antecedent_selected"] is False
+
     route = arbitrate_dialogue_response_route(
         "history_recall",
         response_revision=False,
         has_exchange=True,
         antecedent_selected=True,
+        semantic_dialogue_act="follow_up",
     )
 
     assert route == {
@@ -1067,6 +1079,48 @@ def test_ambiguous_act_scores_do_not_forge_an_adjacent_context_link():
     assert route["route"] == "profile_history_recall"
     assert route["explicit_memory_recall"] is True
     assert route["adjacent_context_selected"] is False
+
+
+def test_retrieved_passage_needs_dialogue_relation_before_prompt_admission():
+    uncertain = {"status": "uncertain", "kind": "uncertain"}
+    rejected = admit_semantic_dialogue_antecedent(
+        uncertain, "selected",
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert rejected == {
+        "admitted": False,
+        "status": "not_admitted",
+        "reason_code": "retrieval_similarity_without_dialogue_relation",
+    }
+
+    adjacent_link = admit_semantic_dialogue_antecedent(
+        uncertain, "selected",
+        adjacent_question_relation_status="selected",
+    )
+    assert adjacent_link["admitted"] is True
+    assert adjacent_link["reason_code"] == "adjacent_question_relation_verified"
+
+    classified_follow_up = admit_semantic_dialogue_antecedent(
+        {"status": "classified", "kind": "follow_up"}, "selected",
+    )
+    assert classified_follow_up["admitted"] is True
+    assert classified_follow_up["reason_code"] == "classified_follow_up_act"
+
+    selection = admit_semantic_dialogue_antecedent(
+        {"status": "classified", "kind": "selection"}, "selected",
+    )
+    assert selection["admitted"] is True
+    assert not provider_history_policy("not_admitted")["include_recent_history"]
+
+    adjacent_exchange = {
+        "question_text": "What detail did I give you?",
+        "answer_text": "You mentioned a striped acorn in a glass jar.",
+    }
+    assert should_attach_previous_round_capsule(
+        {}, adjacent_exchange,
+        semantic_turn_kind=uncertain,
+        antecedent_resolution_status="not_admitted",
+    )
 
 
 def test_low_support_or_clear_topic_does_not_override_normal_route():

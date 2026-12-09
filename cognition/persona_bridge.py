@@ -5926,6 +5926,68 @@ class PersonaBridge:
             and _response_revision_exchange
             and _memory_profile_intent.get("response_format_revision")
         )
+        from cognition.conversation_context import admit_semantic_dialogue_antecedent
+        _antecedent_admission = admit_semantic_dialogue_antecedent(
+            _memory_profile_intent.get("semantic_turn_kind"),
+            _conversation_antecedent.get("status")
+            if isinstance(_conversation_antecedent, dict) else "",
+            adjacent_question_relation_status=(
+                _adjacent_user_question_relation.get("status")
+                if isinstance(_adjacent_user_question_relation, dict) else ""
+            ),
+            explicit_response_revision=_response_format_revision,
+        )
+        self._record_turn_stage(
+            "conversation_antecedent_admission",
+            str(_antecedent_admission.get("status") or "not_admitted"),
+            output={
+                "type": "conversation_antecedent_admission_receipt",
+                "admitted": bool(_antecedent_admission.get("admitted")),
+                "reason_code": _antecedent_admission.get("reason_code", ""),
+                "candidate_status": (
+                    _conversation_antecedent.get("status")
+                    if isinstance(_conversation_antecedent, dict) else "not_attempted"
+                ),
+                "candidate_source_kind": (
+                    _conversation_antecedent.get("source_kind", "")
+                    if isinstance(_conversation_antecedent, dict) else ""
+                ),
+                "semantic_turn_status": _scope_semantic_status,
+                "semantic_turn_kind": _scope_semantic_name,
+                "adjacent_question_relation_status": (
+                    _adjacent_user_question_relation.get("status")
+                    if isinstance(_adjacent_user_question_relation, dict) else "not_checked"
+                ),
+            },
+            consumes=(
+                ("memory_profile_intent",)
+                + (("conversation_antecedent_resolution",)
+                   if isinstance(_conversation_antecedent, dict) else ())
+                + (("adjacent_user_question_relation",)
+                   if _adjacent_user_question_relation is not None else ())
+                + (("response_format_revision",) if _response_format_revision else ())
+            ),
+            turn_id=_audit_turn_id,
+        )
+        if (
+            isinstance(_conversation_antecedent, dict)
+            and _conversation_antecedent.get("status") == "selected"
+            and not _antecedent_admission.get("admitted")
+        ):
+            # Keep the raw retrieval receipt above as evidence, but expose no
+            # candidate passage to downstream routing or prompt assembly.
+            _conversation_antecedent = {
+                **_conversation_antecedent,
+                "status": "not_admitted",
+                "reason_code": _antecedent_admission.get("reason_code"),
+                "source_ref": "",
+                "passage_fingerprint": "",
+                "passage": "",
+                "source_kind": "",
+                "source_question": "",
+                "source_question_ref": "",
+                "supporting_candidates": [],
+            }
         _dialogue_semantic_question_candidates = {
             source_text for source_text, result in zip(
                 _route_user_messages, _intent_batch[1:],
@@ -6033,70 +6095,89 @@ class PersonaBridge:
             response_revision=_response_format_revision,
             has_exchange=bool(_response_revision_exchange),
             antecedent_selected=bool(
-                isinstance(_conversation_antecedent, dict)
+                _antecedent_admission.get("admitted")
+                and _scope_semantic_status == "classified"
+                and _scope_semantic_name == "follow_up"
+                and isinstance(_conversation_antecedent, dict)
                 and _conversation_antecedent.get("status") == "selected"
                 and _conversation_antecedent.get("source_kind") != "archive_summary"
             ),
+            semantic_dialogue_act=(
+                _scope_semantic_name if _scope_semantic_status == "classified" else ""
+            ),
             adjacent_context_selected=bool(
                 _adjacent_dialogue_resolution.get("selected")
+                or (
+                    isinstance(_adjacent_user_question_relation, dict)
+                    and _adjacent_user_question_relation.get("status") == "selected"
+                )
             ),
         )
         _explicit_memory_recall = bool(
             _dialogue_response_route.get("explicit_memory_recall")
         )
-        if (
-            _dialogue_response_route.get("route") == "dialogue_response_revision"
-            and _response_revision_exchange
-        ):
-            self._record_turn_stage(
-                "dialogue_route_arbitration",
-                "selected",
-                output={
-                    "type": "dialogue_route_arbitration_receipt",
-                    "route": _dialogue_response_route.get("route"),
-                    "reason_code": _dialogue_response_route.get("reason_code"),
-                    "overrode_profile_recall": _dialogue_response_route.get(
-                        "overrode_profile_recall"
-                    ),
-                    "semantic_memory_intent": _memory_profile_intent.get("intent"),
-                    "response_revision": _response_format_revision,
-                    "antecedent_selected": _dialogue_response_route.get(
-                        "antecedent_selected", False,
-                    ),
-                    "adjacent_context_selected": _dialogue_response_route.get(
-                        "adjacent_context_selected", False,
-                    ),
-                    "adjacent_context_reason_code": _adjacent_dialogue_resolution.get(
-                        "reason_code"
-                    ),
-                    "topic_similarity": _adjacent_dialogue_resolution.get(
-                        "topic_similarity"
-                    ),
-                    "follow_up_similarity": _adjacent_dialogue_resolution.get(
-                        "follow_up_similarity"
-                    ),
-                    "topic_follow_up_margin": _adjacent_dialogue_resolution.get(
-                        "topic_follow_up_margin"
-                    ),
-                    "antecedent_source_ref": (
-                        _conversation_antecedent.get("source_ref")
-                        if isinstance(_conversation_antecedent, dict)
-                        and _conversation_antecedent.get("status") == "selected"
-                        else None
-                    ),
-                    "user_source_ref": _response_revision_exchange.get("user_source_ref"),
-                    "assistant_source_ref": _response_revision_exchange.get(
-                        "assistant_source_ref"
-                    ),
-                },
-                consumes=(
-                    "memory_profile_intent", "response_format_revision", "conversation_history",
-                ) + (
-                    ("conversation_antecedent_resolution",)
-                    if _dialogue_response_route.get("antecedent_selected") else ()
+        self._record_turn_stage(
+            "dialogue_route_arbitration",
+            "selected" if _dialogue_response_route.get("route") == "dialogue_response_revision" else "not_selected",
+            output={
+                "type": "dialogue_route_arbitration_receipt",
+                "route": _dialogue_response_route.get("route"),
+                "reason_code": _dialogue_response_route.get("reason_code"),
+                "overrode_profile_recall": _dialogue_response_route.get(
+                    "overrode_profile_recall"
                 ),
-                turn_id=_audit_turn_id,
-            )
+                "semantic_memory_intent": _memory_profile_intent.get("intent"),
+                "semantic_turn_status": _scope_semantic_status,
+                "semantic_turn_kind": _scope_semantic_name,
+                "response_revision": _response_format_revision,
+                "antecedent_admitted": bool(_antecedent_admission.get("admitted")),
+                "antecedent_selected": _dialogue_response_route.get(
+                    "antecedent_selected", False,
+                ),
+                "adjacent_context_selected": _dialogue_response_route.get(
+                    "adjacent_context_selected", False,
+                ),
+                "adjacent_question_relation_status": (
+                    _adjacent_user_question_relation.get("status")
+                    if isinstance(_adjacent_user_question_relation, dict) else "not_checked"
+                ),
+                "adjacent_context_reason_code": _adjacent_dialogue_resolution.get(
+                    "reason_code"
+                ),
+                "topic_similarity": _adjacent_dialogue_resolution.get(
+                    "topic_similarity"
+                ),
+                "follow_up_similarity": _adjacent_dialogue_resolution.get(
+                    "follow_up_similarity"
+                ),
+                "topic_follow_up_margin": _adjacent_dialogue_resolution.get(
+                    "topic_follow_up_margin"
+                ),
+                "antecedent_source_ref": (
+                    _conversation_antecedent.get("source_ref")
+                    if isinstance(_conversation_antecedent, dict)
+                    and _conversation_antecedent.get("status") == "selected"
+                    else None
+                ),
+                "user_source_ref": (
+                    _response_revision_exchange.get("user_source_ref")
+                    if isinstance(_response_revision_exchange, dict) else None
+                ),
+                "assistant_source_ref": (
+                    _response_revision_exchange.get("assistant_source_ref")
+                    if isinstance(_response_revision_exchange, dict) else None
+                ),
+            },
+            consumes=(
+                "memory_profile_intent", "response_format_revision", "conversation_history",
+            ) + (
+                ("conversation_antecedent_admission",)
+            ) + (
+                ("adjacent_user_question_relation",)
+                if isinstance(_adjacent_user_question_relation, dict) else ()
+            ),
+            turn_id=_audit_turn_id,
+        )
         _assistant_self_profile_query = is_assistant_self_profile_query(
             _memory_profile_intent
         )
