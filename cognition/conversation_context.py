@@ -654,6 +654,8 @@ def previous_round_continuity_capsule(exchange: Any) -> str:
         f"User asked: {question}\n"
         f"Lumina replied: {answer}\n"
         "Interpret the current message against this exchange when it continues or asks for clarification. "
+        "Clarify only what the prior reply actually stated; do not invent an unstated cause or rationale. "
+        "If no reason was given, say the prior reply did not record one. "
         "If the current message is independent, answer it on its own."
     )
 
@@ -663,6 +665,7 @@ def should_attach_previous_round_capsule(
     exchange: Any,
     *,
     focus_progress_route_active: bool = False,
+    semantic_turn_kind: Any = None,
 ) -> bool:
     """Attach the prior round when a focus report was deferred to dialogue.
 
@@ -670,9 +673,24 @@ def should_attach_previous_round_capsule(
     stricter embedding threshold here can discard the very exchange that made
     the route ambiguous, even though its role-tagged transcript is available.
     """
-    return bool(
+    semantic_status = (
+        str(semantic_turn_kind.get("status") or "").casefold()
+        if isinstance(semantic_turn_kind, dict) else ""
+    )
+    semantic_kind = (
+        str(semantic_turn_kind.get("kind") or "").casefold()
+        if isinstance(semantic_turn_kind, dict) else ""
+    )
+    context_dependent_turn = (
+        semantic_status == "uncertain"
+        or (semantic_status == "classified" and semantic_kind in {"follow_up", "selection"})
+    )
+    route_deferred = (
         isinstance(focus_route_arbitration, dict)
         and focus_route_arbitration.get("status") == "deferred_to_dialogue"
+    )
+    return bool(
+        (route_deferred or context_dependent_turn)
         and not focus_progress_route_active
         and isinstance(exchange, dict)
         and str(exchange.get("question_text") or "").strip()

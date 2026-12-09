@@ -10557,6 +10557,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _focus_route_dialogue_arbitration,
                     _response_revision_exchange,
                     focus_progress_route_active=_current_focus_progress_evidence_query,
+                    semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                 ):
                     _previous_round_capsule = previous_round_continuity_capsule(
                         _response_revision_exchange,

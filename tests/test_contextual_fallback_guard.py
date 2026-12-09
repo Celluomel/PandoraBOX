@@ -245,6 +245,7 @@ def test_semantically_linked_question_defers_focus_report_and_summarizes_prior_r
     assert "User asked: What's on your mind?" in capsule
     assert "Lumina replied: No specific cognitive focus can be confirmed." in capsule
     assert "assistant claims are unverified" in capsule
+    assert "do not invent an unstated cause or rationale" in capsule
     assert previous_round_continuity_capsule({"question_text": "Only a question"}) == ""
     assert should_attach_previous_round_capsule(
         {"status": "deferred_to_dialogue"},
@@ -258,4 +259,14 @@ def test_semantically_linked_question_defers_focus_report_and_summarizes_prior_r
         {"status": "deferred_to_dialogue"},
         {"question_text": "What's on your mind?", "answer_text": "No focus was confirmed."},
         focus_progress_route_active=True,
+    )
+    assert should_attach_previous_round_capsule(
+        {"status": "kept"},
+        {"question_text": "What's on your mind?", "answer_text": "No focus was confirmed."},
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+    )
+    assert not should_attach_previous_round_capsule(
+        {"status": "kept"},
+        {"question_text": "What's on your mind?", "answer_text": "No focus was confirmed."},
+        semantic_turn_kind={"status": "classified", "kind": "independent_topic"},
     )
