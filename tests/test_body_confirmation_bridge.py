@@ -129,6 +129,34 @@ class BodyConfirmationBridgeTests(unittest.TestCase):
         self.assertIn("checklist or request to test a capability remains BODY_DIAGNOSTIC", manager.system)
         self.assertIn("vérifier les capacités sensorielles", manager.prompt)
 
+    def test_action_gate_uses_dialogue_context_for_conversational_selections(self):
+        class Manager:
+            history = [
+                {"role": "assistant", "content": "Choose one: A) explain tides, B) write a haiku about an amber lake."},
+                {"role": "user", "content": "What is 17 times 8?"},
+                {"role": "assistant", "content": "136."},
+            ]
+
+            def generate_interactive_analysis(self, prompt, system, **kwargs):
+                self.system = system
+                self.prompt = prompt
+                return "NORMAL"
+
+            def stream(self, *args, **kwargs):
+                return iter(())
+
+        manager = Manager()
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._llm_stream_fn = manager.stream
+
+        with patch("managers.settings_manager.config", SimpleNamespace(FAST_ROUND_ENABLED=False)):
+            route = bridge._classify_body_chat_turn("I choose B. Make it now.")
+
+        self.assertEqual(route, "normal")
+        self.assertIn("Use recent_dialogue to determine", manager.system)
+        self.assertIn("physical robot operation", manager.system)
+        self.assertIn("amber lake", manager.prompt)
+
     def test_status_ambiguity_is_rechecked_as_confirmation(self):
         bridge = PersonaBridge.__new__(PersonaBridge)
         bridge._pending_body_plans = {

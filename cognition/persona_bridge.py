@@ -16915,6 +16915,15 @@ Memory honesty — two distinct cases:
                 classifier_labels = "BODY_DIAGNOSTIC|BODY_ACTION|NORMAL"
                 meaning = "explicitly requests a read-only Body inspection/test to be run now, requests physical actuation now, or is ordinary conversation"
             system = f"Classify whether the user's latest message {meaning}. Return exactly one label and nothing else: {labels}. Understand the user's language semantically across languages; do not use a phrase list or translate by matching words. BODY_DIAGNOSTIC is only for an explicit request to perform/check a diagnostic now; it is not the default for a factual question, a mention of the Body, or a bare word such as 'body'. Factual questions about Body sensors, camera, motor/servo inventory, or status are NORMAL and belong to the main conversational model with timestamped evidence. A checklist or request to test a capability remains BODY_DIAGNOSTIC even if it mentions movement examples such as forward or crawl. BODY_ACTION means the user asks the Body to perform a physical action now. A question about whether the Body can act is read-only NORMAL. A short imperative or affirmative can confirm the already prepared plan when its conversational function is approval, while a new physical objective is NEW_ACTION. A refusal or withdrawal is CANCEL. This classification is only a gate for physical actuation; read-only questions must be answered from timestamped evidence and must never be compiled as a motor plan. Infer the speech act from context and intent, not vocabulary alone."
+            if not pending and not confirmation_probe:
+                system += (
+                    " Use recent_dialogue to determine whether an imperative continues a "
+                    "textual, creative, or other conversational option Lumina offered. If it "
+                    "does, return NORMAL so the main conversation can produce that result. "
+                    "Do not infer physical Body actuation from a generic imperative; choose "
+                    "BODY_ACTION only when the request in its dialogue context is for a "
+                    "physical robot operation."
+                )
             if retry and pending:
                 system += " Re-evaluate the speech act carefully. The user is responding immediately after the Body asked whether to execute the already validated plan."
             if confirmation_probe:
@@ -16965,6 +16974,7 @@ Memory honesty — two distinct cases:
                     "Return exactly JSON with route equal to one of: body_diagnostic, body_action, normal. body_diagnostic means inspect or test current sensor/camera/controller evidence without sending commands; a checklist that mentions movement examples is still diagnostic. body_action means the user requests physical movement or manipulation now. "
                     "Every read-only question about Body sensors, camera, detections, distances, battery, GPS, status, capabilities, or workspace is normal: let the main conversational model answer from the timestamped Body evidence already included in its context. "
                     "A factual question about motors/servos is also normal. A bare mention such as 'body' is ambiguous and is not a request for a full diagnostic. "
+                    "When recent dialogue shows the user selecting a textual or creative option Lumina offered, interpret an accompanying request to proceed as that conversational task and return normal; do not infer physical Body actuation from a generic imperative. Only classify body_action when the request in context is for a physical operation of the robot. "
                     "Do not turn a request to inspect/test into a physical action plan. Use semantic meaning across languages, not a fixed phrase list."
                 )
             raw = fast(text, system, model=model, timeout=6.0, max_tokens=120)
