@@ -1148,10 +1148,12 @@ def resolve_semantic_assistant_antecedent(
     """Find which prior assistant passage an ambiguous turn most resembles.
 
     This uses the existing cross-lingual embedding model over bounded recent
-    dialogue and, when supplied, sentence-sized passages from the compressed
-    archive. Archive passages remain attributed summaries, not verbatim turns.
-    Assistant text is returned only as a continuity reference; it is never
-    treated as evidence that the earlier claim was true.
+    dialogue and, for ordinary follow-ups, sentence-sized passages from the
+    compressed archive. A classified selection is different: its referent is
+    an exact offered option set, so compressed archive summaries are ineligible
+    and cannot outrank the original assistant message. Assistant text is
+    returned only as a continuity reference; it is never treated as evidence
+    that the earlier claim was true.
     """
     result: dict[str, Any] = {
         "status": "unavailable",
@@ -1170,7 +1172,10 @@ def resolve_semantic_assistant_antecedent(
         "supporting_candidates": [],
         "candidate_scope": (
             "latest_assistant_only" if latest_assistant_only else (
-                "bounded_dialogue_and_archive" if archived_context else "bounded_dialogue"
+                "bounded_dialogue_exact_source_only"
+                if preserve_source_message else (
+                    "bounded_dialogue_and_archive" if archived_context else "bounded_dialogue"
+                )
             )
         ),
         "embedding_space": "",
@@ -1226,7 +1231,9 @@ def resolve_semantic_assistant_antecedent(
             for passage in passages[-6:]:
                 candidates.append({"source_ref": source_ref, "passage": passage})
     archive_candidates: list[dict[str, str]] = []
-    if archived_context and not latest_assistant_only:
+    # A compressed summary may preserve topic but loses the exact option labels
+    # and alternatives. Never use it to resolve a selection such as "B".
+    if archived_context and not latest_assistant_only and not preserve_source_message:
         archive_sentences = [
             re.sub(r"^[\s#>*-]+", "", piece).strip()
             for piece in re.split(r"(?<=[.!?…])\s+|\n+", str(archived_context))

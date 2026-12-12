@@ -871,6 +871,57 @@ def test_selection_resolver_returns_full_offered_option_set_not_one_sentence():
     assert "B. Galactic Evolution" in result["passage"]
 
 
+def test_selection_resolver_never_uses_compressed_archive_as_option_source():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                normalized = str(value).casefold()
+                if normalized == "i choose b. make it now.":
+                    vectors.append([1.0, 0.0])
+                elif "b. write a haiku about a violet whale" in normalized:
+                    vectors.append([0.90, 0.436])
+                elif "archived note about a different option" in normalized:
+                    # Demonstrate that semantic similarity cannot make this
+                    # compressed, non-verbatim text authoritative for a choice.
+                    vectors.append([0.99, 0.141])
+                else:
+                    vectors.append([0.10, 0.995])
+            return vectors, self.embedding_space_id
+
+    option_set = (
+        "Choose one creative task:\n"
+        "A. Explain lunar eclipses.\n"
+        "B. Write a haiku about a violet whale circling a moonlit tower.\n"
+        "C. Suggest a lentil soup recipe."
+    )
+    result = resolve_semantic_assistant_antecedent(
+        "I choose B. Make it now.",
+        [
+            {"role": "user", "content": "Give me three options."},
+            {"role": "assistant", "content": option_set},
+            {"role": "user", "content": "What is Norway's capital?"},
+            {"role": "assistant", "content": "Oslo."},
+            {"role": "user", "content": "What is 16 times 12?"},
+            {"role": "assistant", "content": "192."},
+            {"role": "user", "content": "At what temperature does water boil at sea level?"},
+            {"role": "assistant", "content": "100 degrees Celsius."},
+        ],
+        archived_context=(
+            "Archived note about a different option; its wording is compressed."
+        ),
+        preserve_source_message=True,
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert result["source_kind"] == "active_dialogue"
+    assert result["passage"] == option_set
+    assert result["candidate_scope"] == "bounded_dialogue_exact_source_only"
+
+
 def test_adjacent_question_relation_uses_semantic_match_and_keeps_text_private():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):
