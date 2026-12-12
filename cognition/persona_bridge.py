@@ -5186,7 +5186,8 @@ class PersonaBridge:
                 str(evidence_scope or "") == "historical_affect_followup"
             )
             affect_evidence_review = str(evidence_scope or "") in {
-                "affect_self_report", "affect_self_integration", "affect_self_evidence",
+                "affect_social_checkin", "affect_self_report",
+                "affect_self_integration", "affect_self_evidence",
             }
             research_evidence_review = str(evidence_scope or "") == "external_research"
             if affect_evidence_review or historical_affect_evidence_review:
@@ -12179,6 +12180,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _affect_self_integration_query
                     else "affect_self_evidence"
                     if _affect_self_evidence_query
+                    else "affect_social_checkin"
+                    if _social_affect_status_query
                     else "affect_self_report"
                 )
             elif _semantic_review_post_response and _affect_historical_followup_query:
@@ -15488,19 +15491,29 @@ Memory honesty — two distinct cases:
                 or _affect_self_integration_query
                 or _affect_self_evidence_query
             ):
-                from cognition.self_description import affect_self_report_review_evidence
-                _affect_review_evidence = affect_self_report_review_evidence(
-                    _affect_profile,
-                    _affect_self_model_snapshot,
-                    _recent_affect_events,
-                    _affect_report_latest_event,
-                    current_turn_id=audit_turn_id,
-                    learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
-                )
+                if (
+                    _social_affect_status_query
+                    and not _affect_self_integration_query
+                    and not _affect_self_evidence_query
+                ):
+                    from cognition.self_description import affect_social_checkin_review_evidence
+                    _affect_review_evidence = affect_social_checkin_review_evidence(
+                        _affect_profile, _affect_self_model_snapshot,
+                    )
+                else:
+                    from cognition.self_description import affect_self_report_review_evidence
+                    _affect_review_evidence = affect_self_report_review_evidence(
+                        _affect_profile,
+                        _affect_self_model_snapshot,
+                        _recent_affect_events,
+                        _affect_report_latest_event,
+                        current_turn_id=audit_turn_id,
+                        learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
+                    )
                 self._record_turn_stage(
                     "affect_self_review_evidence",
                     "prepared" if _affect_review_evidence else "unavailable_over_bound",
-                    "Bounded affect evidence serialized from the same prompt snapshot for optional post-response review.",
+                    "Same-turn affect review evidence serialized from the check-in snapshot or the full self-report evidence, depending on route.",
                     output={
                         "type": "affect_self_review_evidence_receipt",
                         "context_chars": len(_affect_review_evidence),

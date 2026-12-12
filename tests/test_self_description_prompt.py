@@ -17,6 +17,7 @@ from cognition.self_description import (
     affect_social_checkin_context,
     affect_social_checkin_answer_contract,
     affect_social_checkin_projection,
+    affect_social_checkin_review_evidence,
     affect_social_checkin_prompt_retained,
     affect_social_checkin_receipt,
     affect_social_checkin_receipt_from_stages,
@@ -1760,6 +1761,36 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(receipt["slow_mood"], {"valence": 0.12, "arousal": 0.34})
         self.assertNotIn("private", repr(projection).casefold())
         self.assertNotIn("private", repr(receipt).casefold())
+
+    def test_social_checkin_review_evidence_reuses_bounded_prompt_snapshot(self):
+        import json
+
+        profile = {"care": 0.50, "satisfaction": 0.47, "curiosity": 0.46}
+        snapshot = {
+            "channels": {
+                "care": {"value": 0.50, "baseline": 0.50, "deviation": 0.0},
+                "satisfaction": {"value": 0.47, "baseline": 0.46, "deviation": 0.01},
+                "curiosity": {"value": 0.46, "baseline": 0.45, "deviation": 0.01},
+            },
+            "recent_events": [],
+            "private_text": "must not leak",
+        }
+        evidence = affect_social_checkin_review_evidence(profile, snapshot)
+        payload = json.loads(evidence)
+        self.assertLessEqual(len(evidence), 8000)
+        self.assertEqual(payload["channel_values"], {
+            "care": 0.5, "curiosity": 0.46, "satisfaction": 0.47,
+        })
+        self.assertEqual(payload["channel_baselines"]["care"]["deviation"], 0.0)
+        self.assertEqual(payload["channel_baselines"]["satisfaction"]["deviation"], 0.01)
+        self.assertEqual(payload["causal_attribution"]["status"], "not_established")
+        self.assertEqual(payload["causal_attribution"]["causal_edges"], [])
+        self.assertNotIn("learned_patterns", payload)
+        self.assertNotIn("must not leak", evidence)
+        self.assertEqual(
+            affect_social_checkin_review_evidence(profile, snapshot, max_chars=256),
+            "",
+        )
 
     def test_compact_checkin_delivery_receipt_requires_same_snapshot_values(self):
         profile = {"curiosity": 0.81, "relief": 0.62}

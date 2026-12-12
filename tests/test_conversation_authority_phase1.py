@@ -732,6 +732,42 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             ],
         )
 
+    def test_compact_social_checkin_evidence_is_passed_to_advisory_review(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "mixed",
+            "evidence_support": "unsupported",
+            "causal_claim_assessment": "unsupported",
+            "contract_compliant": True,
+            "material_issues": ["The description calls baseline channels elevated."],
+            "repair": "Care is at baseline; satisfaction is only slightly above it.",
+        })
+        bridge = _bridge_for_review(manager)
+        bridge._last_turn_trace["turn_id"] = "turn-social-checkin-compact"
+        evidence = json.dumps({
+            "channel_values": {"care": 0.50, "satisfaction": 0.47},
+            "channel_baselines": {
+                "care": {"baseline": 0.50, "deviation": 0.0},
+                "satisfaction": {"baseline": 0.46, "deviation": 0.01},
+            },
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+        }, separators=(",", ":"))
+
+        result = bridge.run_deferred_semantic_validation(
+            "How are you feeling right now?",
+            "Care is high and satisfaction is elevated.", "fred",
+            turn_id="turn-social-checkin-compact", reflection_epoch=2,
+            evidence_context=evidence, evidence_scope="affect_social_checkin",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        self.assertIn(evidence, manager.last_prompt)
+        self.assertIn("structured affect snapshot supplied to this same turn", manager.last_prompt)
+        receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
+        self.assertTrue(receipt["output_summary"]["reference_evidence_available"])
+        self.assertEqual(receipt["output_summary"]["reference_evidence_chars"], len(evidence))
+        self.assertFalse(receipt["output_summary"]["response_replaced"])
+
     def test_supported_affect_channels_with_unsupported_cause_create_followup_advisory(self):
         manager = _ReviewManager({
             "relevant": True,

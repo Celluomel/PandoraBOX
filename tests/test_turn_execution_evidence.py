@@ -2264,6 +2264,12 @@ def test_affect_review_evidence_crosses_prompt_worker_boundary_explicitly():
         and node.func.id == "affect_self_report_review_evidence"
         for node in ast.walk(builder)
     )
+    serializes_compact_checkin_evidence = any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "affect_social_checkin_review_evidence"
+        for node in ast.walk(builder)
+    )
     returns_evidence = any(
         isinstance(node, ast.Return)
         and isinstance(node.value, ast.Tuple)
@@ -2298,6 +2304,7 @@ def test_affect_review_evidence_crosses_prompt_worker_boundary_explicitly():
         for node in ast.walk(lifecycle)
     )
     assert serializes_evidence
+    assert serializes_compact_checkin_evidence
     assert returns_evidence
     assert caller_receives_evidence
     assert reviewer_consumes_explicit_evidence

@@ -4111,6 +4111,46 @@ def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = No
     return projection
 
 
+def affect_social_checkin_review_evidence(
+    profile: Any,
+    self_model_snapshot: Any = None,
+    *,
+    max_chars: int = AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS,
+) -> str:
+    """Serialize the exact compact check-in snapshot for same-turn review.
+
+    Current-state check-ins do not need the full learned-pattern archive. Reuse
+    the prompt's bounded channel/baseline/event projection so an unrelatedly
+    large history cannot leave the advisory reviewer with an empty context.
+    """
+    evidence = {
+        "source": "EmotionalStateManager compact social check-in snapshot",
+        "semantics": {
+            "channels": "coexisting modeled values, not causes",
+            "changes": "latest per-channel update receipts; no full time series",
+            "turn_link": "software association, not user causation",
+            "cause_context": "a trigger only when explicitly recorded; otherwise unknown",
+        },
+        "causal_attribution": {
+            "status": "not_established",
+            "causal_edges": [],
+            "interpretation": (
+                "recorded producer, operation, and event appraisal do not establish an "
+                "external trigger or the complete cause of the current profile"
+            ),
+        },
+        **affect_social_checkin_projection(profile, self_model_snapshot),
+    }
+    serialized = json.dumps(
+        evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    try:
+        limit = max(256, min(int(max_chars), AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS))
+    except (TypeError, ValueError, OverflowError):
+        limit = AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
+    return serialized if len(serialized) <= limit else ""
+
+
 def affect_social_checkin_receipt(profile: Any, self_model_snapshot: Any = None) -> dict[str, Any]:
     """Build redacted audit evidence matching the compact check-in prompt."""
     projection = affect_social_checkin_projection(profile, self_model_snapshot)
