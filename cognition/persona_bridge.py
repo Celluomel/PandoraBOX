@@ -11218,6 +11218,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) + (
                             ("adjacent_user_question_relation",)
                             if _verified_adjacent_exchange else ()
+                        ) + (
+                            ("previous_round_continuity_capsule",)
+                            if _previous_round_capsule else ()
                         ),
                         turn_id=_audit_turn_id,
                     )

@@ -736,6 +736,22 @@ def audit_safe_turn_summary(
             item = str(value.get(key) or "")
             if item and len(item) <= 32:
                 receipt[key] = item
+        context_source = str(value.get("context_source") or "")
+        if context_source in {
+            "verified_adjacent_exchange", "semantic_candidate_set",
+            "retrieved_antecedent_or_native_scope",
+        }:
+            receipt["context_source"] = context_source
+        relation_status = str(value.get("adjacent_exchange_relation_status") or "")
+        if relation_status in {"selected", "no_semantic_match", "unavailable", "not_checked"}:
+            receipt["adjacent_exchange_relation_status"] = relation_status
+        for key in (
+            "adjacent_exchange_user_source_ref",
+            "adjacent_exchange_assistant_source_ref",
+        ):
+            source_ref = str(value.get(key) or "")
+            if re.fullmatch(r"[a-f0-9]{20}", source_ref):
+                receipt[key] = source_ref
         antecedent_status = str(value.get("antecedent_resolution_status") or "")
         if antecedent_status in {
             "selected", "no_semantic_match", "ambiguous", "no_assistant_candidates",

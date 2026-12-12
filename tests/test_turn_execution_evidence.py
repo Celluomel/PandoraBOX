@@ -1911,6 +1911,27 @@ def test_conversation_scope_receipt_links_quoted_prior_reply_without_exposing_te
     assert "private answer content" not in repr(summary)
 
 
+def test_conversation_scope_receipt_preserves_adjacent_exchange_provenance():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    summary = audit_safe_turn_summary({
+        "type": "conversation_turn_scope_receipt",
+        "context_source": "verified_adjacent_exchange",
+        "adjacent_exchange_relation_status": "selected",
+        "adjacent_exchange_user_source_ref": "a" * 20,
+        "adjacent_exchange_assistant_source_ref": "b" * 20,
+        "user_text": "private user message",
+        "assistant_text": "private assistant answer",
+    })
+
+    assert summary["context_source"] == "verified_adjacent_exchange"
+    assert summary["adjacent_exchange_relation_status"] == "selected"
+    assert summary["adjacent_exchange_user_source_ref"] == "a" * 20
+    assert summary["adjacent_exchange_assistant_source_ref"] == "b" * 20
+    assert "private user message" not in repr(summary)
+    assert "private assistant answer" not in repr(summary)
+
+
 def test_conversation_antecedent_receipt_is_bounded_and_hides_passage_text():
     from cognition.turn_context_evidence import audit_safe_turn_summary
 
@@ -4620,6 +4641,36 @@ def test_final_dialogue_scope_budget_is_a_causal_input_to_generation():
         and node.func.id == "append_and_fit_final_system_scope"
     )
     assert final_fit.lineno < final_budget.lineno < generation_input.lineno
+
+
+def test_conversation_scope_consumes_an_injected_continuity_capsule():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    scope_call = next(
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "conversation_turn_scope"
+    )
+    consumes = next(
+        keyword.value for keyword in scope_call.keywords
+        if keyword.arg == "consumes"
+    )
+
+    assert "previous_round_continuity_capsule" in ast.unparse(consumes)
+    assert "_previous_round_capsule" in ast.unparse(consumes)
 
 
 def test_skipped_goal_means_route_emits_receipt_before_are_arbitration():
