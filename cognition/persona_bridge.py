@@ -10725,6 +10725,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _history_policy = provider_history_policy(
                         _antecedent_status_for_history,
                         _memory_profile_intent.get("semantic_turn_kind"),
+                        adjacent_question_relation_status=(
+                            _adjacent_user_question_relation.get("status")
+                            if isinstance(_adjacent_user_question_relation, dict) else ""
+                        ),
                     )
                     if _selection_turn and isinstance(_dialogue_option_context, dict):
                         _bounded_history = list(_dialogue_option_context.get("messages") or [])
@@ -10751,12 +10755,25 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     else:
                         # If semantic resolution is unavailable, preserve the
                         # native role-tagged history as a continuity fallback.
+                        # For an uncertain speech act whose relation test did
+                        # not prove a link, keep only the latest few exchanges:
+                        # the primary model must still be able to resolve an
+                        # elliptical follow-up from dialogue, while the
+                        # rejected retrieval passage remains excluded.
+                        _uncertain_dialogue_fallback = (
+                            _history_policy.get("reason_code")
+                            == "uncertain_turn_needs_recent_dialogue"
+                        )
                         _bounded_history = recent_dialogue_messages(
                             _history_for_anchor, effective_input,
-                            max_chars=12_000, max_messages=20, max_message_chars=1800,
+                            max_chars=4_800 if _uncertain_dialogue_fallback else 12_000,
+                            max_messages=6 if _uncertain_dialogue_fallback else 20,
+                            max_message_chars=1200 if _uncertain_dialogue_fallback else 1800,
                         )
                         _history_stage_status = (
-                            "bounded_role_tagged_context" if _bounded_history
+                            "bounded_recent_dialogue_for_uncertain_act"
+                            if _bounded_history and _uncertain_dialogue_fallback
+                            else "bounded_role_tagged_context" if _bounded_history
                             else "empty_explicit_override"
                         )
                         _history_consumes = (

@@ -301,6 +301,7 @@ def scope_contains_quoted_passage(scope: str, passage: str | None) -> bool:
 def provider_history_policy(
     antecedent_resolution_status: Any,
     semantic_turn_kind: Any = None,
+    adjacent_question_relation_status: Any = "",
 ) -> dict[str, str | bool]:
     """Use a semantically resolved capsule instead of replaying every turn.
 
@@ -325,11 +326,22 @@ def provider_history_policy(
         str(semantic_turn_kind.get("kind") or "").casefold()
         if isinstance(semantic_turn_kind, dict) else ""
     )
+    adjacent_relation = str(adjacent_question_relation_status or "").casefold()
     if semantic_status == "classified" and semantic_kind == "selection":
         return {
             "include_recent_history": True,
             "reason_code": "selection_uses_role_tagged_dialogue",
             "antecedent_status": status,
+        }
+    if semantic_status == "uncertain" and adjacent_relation != "selected":
+        # A failed/ambiguous semantic match must not erase the only context
+        # that could resolve an elliptical user turn. Keep a small recent
+        # transcript for the primary model to interpret conditionally; the
+        # retrieved passage remains inadmissible and carries no authority.
+        return {
+            "include_recent_history": True,
+            "reason_code": "uncertain_turn_needs_recent_dialogue",
+            "antecedent_status": status or "not_attempted",
         }
     if status in {"selected", "ambiguous", "no_semantic_match", "not_admitted"}:
         return {

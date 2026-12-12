@@ -663,6 +663,19 @@ def test_verified_adjacent_exchange_scope_overrides_an_ambiguous_archive_search(
     assert "ceramic whale" in scope
 
 
+def test_uncertain_short_turn_scope_can_use_dialogue_without_claiming_verified_relation():
+    scope = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "uncertain"},
+        has_recent_dialogue=True,
+        antecedent_resolution_status="selected",
+        adjacent_exchange_relation_status="related_topic_only",
+        previous_assistant_reply="The earlier answer described a balance between attention and curiosity.",
+    )
+    assert "underspecified" in scope
+    assert "immediately preceding assistant reply" in scope
+    assert "self-contained new request" in scope
+
+
 def test_semantic_resolution_scopes_provider_history_to_capsule_or_clarification():
     for status in ("selected", "ambiguous", "no_semantic_match"):
         policy = provider_history_policy(status)
@@ -676,6 +689,25 @@ def test_unavailable_dialogue_resolution_preserves_native_history():
         policy = provider_history_policy(status)
         assert policy["include_recent_history"] is True
         assert policy["reason_code"] == "semantic_dialogue_result_unavailable_or_not_attempted"
+
+
+def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven():
+    uncertain = {"status": "uncertain", "kind": "uncertain"}
+    for antecedent_status in ("selected", "ambiguous", "no_semantic_match", "not_admitted"):
+        policy = provider_history_policy(
+            antecedent_status,
+            uncertain,
+            adjacent_question_relation_status="related_topic_only",
+        )
+        assert policy["include_recent_history"] is True
+        assert policy["reason_code"] == "uncertain_turn_needs_recent_dialogue"
+
+    independent = provider_history_policy(
+        "no_semantic_match",
+        {"status": "classified", "kind": "independent_topic"},
+        adjacent_question_relation_status="related_topic_only",
+    )
+    assert independent["include_recent_history"] is False
 
 
 def test_classified_selection_always_resolves_from_role_tagged_dialogue():
