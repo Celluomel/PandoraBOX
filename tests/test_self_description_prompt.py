@@ -8,6 +8,7 @@ import tempfile
 from cognition.self_description import (
     ARCHITECTURE_ANSWER_CONTRACT,
     CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT,
+    CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT,
     affect_report_mode,
     affect_advisory_route_is_relevant,
     ComponentDesc,
@@ -52,6 +53,14 @@ from cognition.self_description import (
 
 
 class SelfDescriptionPromptTests(unittest.TestCase):
+    def test_current_focus_dialogue_contract_preserves_request_and_causal_limits(self):
+        contract = CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
+        self.assertIn("latest user message", contract)
+        self.assertIn("recent role-tagged exchange", contract)
+        self.assertIn("not why it was selected", contract)
+        self.assertIn("only if a current structured record supports it", contract)
+        self.assertNotIn("answer in one concise sentence", contract)
+
     def test_route_competition_uses_same_top_k_similarity_reducer(self):
         import numpy as np
 

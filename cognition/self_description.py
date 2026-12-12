@@ -360,6 +360,9 @@ _GOAL_PERSISTENCE_VERIFICATION_NEGATIVE = (
 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT ATTENTION EVIDENCE ━━
 The user asks what currently occupies your attention. If a fresh dominant-thought/workspace selection is supplied, answer in one concise sentence using its recorded subject. Do not explain what that subject means or add inferred activity, emotional state, motivation, cause, or history. It is a software-selected attention item, not proof of a human-like stream of consciousness. If no fresh selection is supplied, say plainly that you cannot tell what your current focus is right now. Do not invent prior beliefs, recent realizations, recurring thoughts, feelings, causes, motives, or a history of change. Speak naturally in your own voice; never quote this instruction or mention an evidence contract, cycle, timestamp, or provenance unless the user asks for diagnostics."""
 
+CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT = """━━ CURRENT ATTENTION IN DIALOGUE ━━
+If a fresh workspace focus selection is supplied, use it only as current-state context; the latest user message and recent role-tagged exchange define the task. Use the dialogue to resolve what the user is referring to; do not replace a follow-up with a bare repetition of the current focus. A focus record identifies what was selected, not why it was selected. Explain a cause only if a current structured record supports it; otherwise say that no cause is recorded. Prior assistant wording is conversational context, not independent evidence. Do not invent an inner event, motive, emotion, or personal history. If the latest request is self-contained, answer it on its own."""
+
 
 def _arbitrate_focus_adjacent_intents(
     *,

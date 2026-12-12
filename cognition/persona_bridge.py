@@ -100,6 +100,7 @@ from cognition.conversation_context import (
     dialogue_source_quote_repair_instruction,
     should_default_uncertain_turn_to_adjacent_exchange,
     arbitrate_focus_route_with_dialogue,
+    arbitrate_focus_projection_to_dialogue,
     previous_round_continuity_capsule,
     should_attach_previous_round_capsule,
     should_use_semantic_candidate_set,
@@ -7664,7 +7665,7 @@ class PersonaBridge:
             # topics cannot contaminate a new answer through FAISS neighbors.
             max_prior_user_messages=0,
         )
-        _minimal_current_focus_context = _minimal_current_focus_context_eligible(
+        _focus_only_context_candidate = _minimal_current_focus_context_eligible(
             current_focus=_current_cognitive_focus_query,
             peer_dialogue=bool(peer_name),
             explicit_memory_recall=_explicit_memory_recall,
@@ -7688,6 +7689,43 @@ class PersonaBridge:
             response_revision=_response_format_revision,
             focus_progress_evidence_query=_current_focus_progress_evidence_query,
         )
+        _focus_projection_dialogue_arbitration = arbitrate_focus_projection_to_dialogue(
+            _memory_profile_intent.get("semantic_turn_kind"),
+            has_preceding_exchange=bool(_response_revision_exchange),
+            focus_only_context=_focus_only_context_candidate,
+        )
+        _focus_dialogue_generation = bool(
+            _focus_projection_dialogue_arbitration.get("defer_projection")
+        )
+        _minimal_current_focus_context = bool(
+            _focus_only_context_candidate and not _focus_dialogue_generation
+        )
+        if _focus_only_context_candidate:
+            self._record_turn_stage(
+                "current_focus_dialogue_resolution",
+                "deferred_to_primary_dialogue"
+                if _focus_dialogue_generation else "focus_projection_retained",
+                "A semantically leading but uncertain follow-up keeps bounded dialogue in the primary generation path; no prior source is selected by this decision."
+                if _focus_dialogue_generation else
+                "The current-focus source projection remains eligible; uncertain act scores did not independently create a dialogue link.",
+                output={
+                    "defer_projection": _focus_dialogue_generation,
+                    "reason_code": str(
+                        _focus_projection_dialogue_arbitration.get("reason_code")
+                        or "unavailable"
+                    ),
+                    "semantic_top_kind": str(
+                        _focus_projection_dialogue_arbitration.get("top_kind") or ""
+                    ),
+                    "history_available": bool(_response_revision_exchange),
+                    "focus_source_only_route": True,
+                },
+                consumes=(
+                    "turn_input", "semantic_turn_classification",
+                    "conversation_history", "turn_evidence_routing",
+                ),
+                turn_id=_audit_turn_id,
+            )
         (
             system_prompt, emo_dict, cond_dict, arb_temperature,
             _memory_recall_result, _research_receipt,
@@ -9186,7 +9224,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _current_focus_source_origin = ""
         _current_focus_source_updated_at = None
         if _current_cognitive_focus_query:
-            from cognition.self_description import CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT
+            from cognition.self_description import (
+                CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT,
+                CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT,
+            )
 
             _focus_stages = (
                 self._last_turn_trace.get("stages")
@@ -9307,8 +9348,21 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "Current focus evidence: unavailable or not fresh with verified cycle/time "
                     "provenance. State that no current focus can be confirmed."
                 )
+            if _focus_dialogue_generation:
+                _focus_source_note = (
+                    "Recorded current-focus state (context only):\n"
+                    + _focus_source_fragment
+                    + "\nThis state identifies the selected focus, not its cause."
+                    if _focus_source_verified else
+                    "Current-focus state is unavailable or stale; do not infer it from prior prose."
+                )
             _current_focus_prompt_contract = (
-                CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT + "\n\n" + _focus_source_note
+                (
+                    CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
+                    if _focus_dialogue_generation
+                    else CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT
+                )
+                + "\n\n" + _focus_source_note
             )
             if _current_focus_progress_evidence_query:
                 _progress_contract = (
@@ -9322,10 +9376,17 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _current_focus_prompt_contract += _progress_contract
             if not _minimal_current_focus_context:
                 system_prompt += "\n\n" + _current_focus_prompt_contract
-                _generation_input += (
-                    "\n\nAnswer the latest question directly and naturally. Use only the "
-                    "available current-focus evidence; do not invent an inner event."
-                )
+                if _focus_dialogue_generation:
+                    _generation_input += (
+                        "\n\nUse the recent role-tagged exchange to understand the latest "
+                        "request. The workspace focus is context, not an automatic answer; "
+                        "only state a cause if one is recorded."
+                    )
+                else:
+                    _generation_input += (
+                        "\n\nAnswer the latest question directly and naturally. Use only the "
+                        "available current-focus evidence; do not invent an inner event."
+                    )
             _focus_context_dependencies = ["turn_evidence_routing"]
             if _minimal_current_focus_context:
                 _focus_context_dependencies.append("global_workspace_prompt_source")
@@ -9333,6 +9394,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _focus_context_dependencies.extend((
                     "dominant_thought_context", "global_workspace_prompt_source",
                 ))
+            if _focus_dialogue_generation:
+                _focus_context_dependencies.append("current_focus_dialogue_resolution")
             self._record_turn_stage(
                 "current_cognitive_focus_context",
                 "injected" if _focus_source_verified else "injected_source_unavailable",

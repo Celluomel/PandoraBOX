@@ -1,6 +1,7 @@
 from cognition.conversation_context import (
     arbitrate_abstract_reasoning_with_dialogue,
     arbitrate_focus_route_with_dialogue,
+    arbitrate_focus_projection_to_dialogue,
     append_system_scope,
     append_and_fit_final_system_scope,
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
@@ -122,6 +123,55 @@ def test_current_focus_route_preserves_existing_route_without_semantic_scores():
     )
     assert result["route"] is True
     assert result["reason_code"] == "ambiguous_act_without_selected_dialogue_relation"
+
+
+def test_ambiguous_leading_follow_up_uses_primary_dialogue_instead_of_focus_projection():
+    live_follow_up = {
+        "status": "uncertain",
+        "kind": "uncertain",
+        "top_kind": "follow_up",
+        "scores": {
+            "follow_up": 0.6671,
+            "self_report": 0.6539,
+            "topic": 0.6282,
+        },
+    }
+    result = arbitrate_focus_projection_to_dialogue(
+        live_follow_up,
+        has_preceding_exchange=True,
+        focus_only_context=True,
+    )
+    assert result["defer_projection"] is True
+    assert result["status"] == "deferred_to_primary_dialogue"
+    assert result["reason_code"] == "uncertain_act_follow_up_leads"
+
+
+def test_direct_focus_or_composite_route_keeps_existing_delivery_path():
+    direct_focus = {
+        "status": "uncertain",
+        "kind": "uncertain",
+        "top_kind": "self_report",
+        "scores": {"self_report": 0.6168, "follow_up": 0.5887, "topic": 0.5381},
+    }
+    assert arbitrate_focus_projection_to_dialogue(
+        direct_focus, has_preceding_exchange=True, focus_only_context=True,
+    )["defer_projection"] is False
+    assert arbitrate_focus_projection_to_dialogue(
+        {
+            "status": "uncertain", "top_kind": "follow_up",
+            "scores": {"follow_up": 0.70, "topic": 0.65},
+        },
+        has_preceding_exchange=True,
+        focus_only_context=False,
+    )["reason_code"] == "another_route_already_requires_generation"
+    assert arbitrate_focus_projection_to_dialogue(
+        {
+            "status": "uncertain", "top_kind": "follow_up",
+            "scores": {"follow_up": 0.70, "topic": 0.65},
+        },
+        has_preceding_exchange=False,
+        focus_only_context=True,
+    )["defer_projection"] is False
 
 
 def test_anchor_keeps_three_recent_exchanges_for_elliptical_followups():

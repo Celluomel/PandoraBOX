@@ -786,6 +786,71 @@ def arbitrate_focus_route_with_dialogue(
     return result
 
 
+def arbitrate_focus_projection_to_dialogue(
+    semantic_turn_kind: Any,
+    *,
+    has_preceding_exchange: bool,
+    focus_only_context: bool,
+) -> dict[str, Any]:
+    """Use the primary dialogue model when an uncertain act leads as follow-up.
+
+    This does not select or admit a prior source. It only prevents the
+    deterministic focus projection from short-circuiting the primary model;
+    the bounded role-tagged dialogue remains responsible for resolving the
+    current request. The rule applies only to an otherwise focus-only turn,
+    so an independently selected composite route is preserved.
+    """
+    result: dict[str, Any] = {
+        "defer_projection": False,
+        "status": "not_deferred",
+        "reason_code": "focus_projection_remains_eligible",
+        "top_kind": "",
+    }
+    if not focus_only_context:
+        result["reason_code"] = "another_route_already_requires_generation"
+        return result
+    if not has_preceding_exchange:
+        result["reason_code"] = "no_preceding_exchange"
+        return result
+    if not isinstance(semantic_turn_kind, dict):
+        result["reason_code"] = "semantic_turn_kind_unavailable"
+        return result
+    if str(semantic_turn_kind.get("status") or "").casefold() != "uncertain":
+        result["reason_code"] = "turn_kind_not_uncertain"
+        return result
+
+    scores = semantic_turn_kind.get("scores")
+    if not isinstance(scores, dict) or not scores:
+        result["reason_code"] = "semantic_scores_unavailable"
+        return result
+    try:
+        ranked = sorted(
+            ((str(kind).casefold(), float(score)) for kind, score in scores.items()),
+            key=lambda item: item[1], reverse=True,
+        )
+    except (TypeError, ValueError, OverflowError):
+        result["reason_code"] = "semantic_scores_invalid"
+        return result
+    if not ranked or not all(math.isfinite(score) for _kind, score in ranked):
+        result["reason_code"] = "semantic_scores_invalid"
+        return result
+    top_kind = str(semantic_turn_kind.get("top_kind") or ranked[0][0]).casefold()
+    result["top_kind"] = top_kind
+    if top_kind != ranked[0][0]:
+        result["reason_code"] = "semantic_top_kind_inconsistent"
+        return result
+    if top_kind != "follow_up":
+        result["reason_code"] = "follow_up_not_leading_semantic_act"
+        return result
+
+    result.update(
+        defer_projection=True,
+        status="deferred_to_primary_dialogue",
+        reason_code="uncertain_act_follow_up_leads",
+    )
+    return result
+
+
 def previous_round_continuity_capsule(exchange: Any) -> str:
     """Build a compact, role-attributed transcript capsule for a linked follow-up.
 
