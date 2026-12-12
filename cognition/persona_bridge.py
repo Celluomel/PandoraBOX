@@ -10605,13 +10605,17 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                     _history_policy = provider_history_policy(
                         _antecedent_status_for_history,
+                        _memory_profile_intent.get("semantic_turn_kind"),
                     )
                     if not _history_policy["include_recent_history"]:
                         # The resolver has already chosen the relevant capsule,
                         # supplied a provenance-labelled candidate set, or
-                        # established that no relation is supported. Sending
-                        # the whole native transcript as well reintroduces the
-                        # unrelated detail that scoped context excluded.
+                        # established that no relation is supported. A
+                        # classified selection with no exact option source is
+                        # handled by provider_history_policy as a native-history
+                        # fallback. Otherwise, sending the transcript here
+                        # could reintroduce unrelated detail that scoped context
+                        # excluded.
                         # Durable history is still recorded for later turns;
                         # only this provider input is narrowed.
                         _bounded_history = []
