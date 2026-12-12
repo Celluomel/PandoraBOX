@@ -326,7 +326,7 @@ def provider_history_policy(
     antecedent_resolution_status: Any,
     semantic_turn_kind: Any = None,
     adjacent_question_relation_status: Any = "",
-) -> dict[str, str | bool]:
+) -> dict[str, str | bool | int]:
     """Use a semantically resolved capsule instead of replaying every turn.
 
     Once the dialogue resolver has an explicit result, passing the entire recent
@@ -359,13 +359,33 @@ def provider_history_policy(
         }
     if semantic_status == "uncertain" and adjacent_relation != "selected":
         # A failed/ambiguous semantic match must not erase the only context
-        # that could resolve an elliptical user turn. Keep a small recent
-        # transcript for the primary model to interpret conditionally; the
-        # retrieved passage remains inadmissible and carries no authority.
+        # that could resolve an elliptical user turn. If the cross-lingual
+        # act classifier's leading candidate is follow_up, keep only the
+        # immediately preceding exchange: older turns can contain stale
+        # assistant wording that competes with the current referent. For other
+        # uncertain acts, retain the existing bounded multi-turn window.
+        scores = semantic_turn_kind.get("scores") if isinstance(semantic_turn_kind, dict) else None
+        top_kind = ""
+        if isinstance(scores, dict):
+            finite_scores: list[tuple[str, float]] = []
+            for name, value in scores.items():
+                try:
+                    score = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(score):
+                    finite_scores.append((str(name).casefold(), score))
+            if finite_scores:
+                top_kind = max(finite_scores, key=lambda item: item[1])[0]
+        immediate_follow_up = top_kind == "follow_up"
         return {
             "include_recent_history": True,
-            "reason_code": "uncertain_turn_needs_recent_dialogue",
+            "reason_code": (
+                "uncertain_follow_up_uses_immediate_exchange"
+                if immediate_follow_up else "uncertain_turn_needs_recent_dialogue"
+            ),
             "antecedent_status": status or "not_attempted",
+            "max_history_messages": 2 if immediate_follow_up else 6,
         }
     if status in {"selected", "ambiguous", "no_semantic_match", "not_admitted"}:
         return {

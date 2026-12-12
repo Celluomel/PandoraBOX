@@ -10844,13 +10844,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         # elliptical follow-up from dialogue, while the
                         # rejected retrieval passage remains excluded.
                         _uncertain_dialogue_fallback = (
-                            _history_policy.get("reason_code")
-                            == "uncertain_turn_needs_recent_dialogue"
+                            str(_history_policy.get("reason_code") or "").startswith(
+                                "uncertain_"
+                            )
+                        )
+                        _history_message_limit = int(
+                            _history_policy.get("max_history_messages")
+                            or (6 if _uncertain_dialogue_fallback else 20)
                         )
                         _bounded_history = recent_dialogue_messages(
                             _history_for_anchor, effective_input,
                             max_chars=4_800 if _uncertain_dialogue_fallback else 12_000,
-                            max_messages=6 if _uncertain_dialogue_fallback else 20,
+                            max_messages=_history_message_limit,
                             max_message_chars=1200 if _uncertain_dialogue_fallback else 1800,
                         )
                         _history_stage_status = (
@@ -10874,6 +10879,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 len(item["content"]) for item in _bounded_history
                             ),
                             "history_policy_reason": _history_policy["reason_code"],
+                            "history_message_limit": _history_message_limit,
                             "antecedent_resolution_status": _history_policy["antecedent_status"],
                             "dialogue_selection_source_ref": (
                                 str(_dialogue_option_context.get("source_ref") or "")[:24]

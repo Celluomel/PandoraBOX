@@ -784,6 +784,50 @@ def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven()
     assert independent["include_recent_history"] is False
 
 
+def test_uncertain_leading_follow_up_uses_only_the_immediately_preceding_exchange():
+    semantic_kind = {
+        "status": "uncertain",
+        "kind": "uncertain",
+        "scores": {"topic": 0.62, "follow_up": 0.67, "self_report": 0.65},
+    }
+    policy = provider_history_policy(
+        "no_semantic_match",
+        semantic_kind,
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "uncertain_follow_up_uses_immediate_exchange"
+    assert policy["max_history_messages"] == 2
+
+    history = [
+        {"role": "user", "content": "What was your focus earlier?"},
+        {"role": "assistant", "content": "I confronted a gap."},
+        {"role": "user", "content": "What is on your mind now?"},
+        {"role": "assistant", "content": "My current focus is goal_pressure."},
+    ]
+    bounded = recent_dialogue_messages(
+        history,
+        "Why is that on your mind?",
+        max_messages=int(policy["max_history_messages"]),
+    )
+    assert bounded == history[-2:]
+    assert all("confronted a gap" not in item["content"] for item in bounded)
+
+
+def test_uncertain_non_follow_up_keeps_the_existing_multi_turn_window():
+    policy = provider_history_policy(
+        "no_semantic_match",
+        {
+            "status": "uncertain",
+            "kind": "uncertain",
+            "scores": {"topic": 0.67, "follow_up": 0.62, "self_report": 0.65},
+        },
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert policy["reason_code"] == "uncertain_turn_needs_recent_dialogue"
+    assert policy["max_history_messages"] == 6
+
+
 def test_classified_selection_always_resolves_from_role_tagged_dialogue():
     for status in ("selected", "ambiguous", "no_semantic_match", "not_admitted"):
         policy = provider_history_policy(
