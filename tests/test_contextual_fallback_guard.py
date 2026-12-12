@@ -195,6 +195,7 @@ def test_ambiguous_focus_followup_preserves_exchange_through_provider_boundary()
 
     arbitration = arbitrate_focus_route_with_dialogue(
         True, semantic_turn_kind, has_preceding_exchange=True,
+        prior_question_relation={"status": "selected"},
     )
     assert arbitration["status"] == "deferred_to_dialogue"
     assert arbitration["route"] is False

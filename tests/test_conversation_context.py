@@ -81,11 +81,11 @@ def test_current_focus_route_defers_to_recent_dialogue_when_follow_up_competes()
     }
     result = arbitrate_focus_route_with_dialogue(
         True, ambiguous, has_preceding_exchange=True,
+        prior_question_relation={"status": "selected"},
     )
     assert result["route"] is False
     assert result["status"] == "deferred_to_dialogue"
-    assert result["reason_code"] == "follow_up_competes_with_self_report"
-    assert result["self_report_follow_up_margin"] == 0.0147
+    assert result["reason_code"] == "current_turn_semantically_relates_to_prior_question"
 
 
 def test_current_focus_route_stays_direct_for_unambiguous_self_report():
@@ -100,7 +100,7 @@ def test_current_focus_route_stays_direct_for_unambiguous_self_report():
         True, direct, has_preceding_exchange=True,
     )
     assert result["route"] is True
-    assert result["reason_code"] == "self_report_leads_beyond_margin"
+    assert result["reason_code"] == "ambiguous_act_without_selected_dialogue_relation"
 
 
 def test_current_focus_route_defers_classified_follow_up_but_keeps_fresh_query():
@@ -121,7 +121,7 @@ def test_current_focus_route_preserves_existing_route_without_semantic_scores():
         True, {"status": "uncertain"}, has_preceding_exchange=True,
     )
     assert result["route"] is True
-    assert result["reason_code"] == "speech_act_scores_unavailable"
+    assert result["reason_code"] == "ambiguous_act_without_selected_dialogue_relation"
 
 
 def test_anchor_keeps_three_recent_exchanges_for_elliptical_followups():

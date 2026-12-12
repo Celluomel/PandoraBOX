@@ -725,16 +725,14 @@ def arbitrate_focus_route_with_dialogue(
     *,
     has_preceding_exchange: bool,
     prior_question_relation: Any = None,
-    ambiguity_margin: float = 0.03,
 ) -> dict[str, Any]:
     """Keep a deterministic focus route from swallowing an ambiguous follow-up.
 
-    The focus detector sees only the current utterance. When Nomic's existing
-    speech-act classifier reports that self-report and follow-up are within its
-    own decision margin, a preceding exchange is needed to resolve which act
-    the user intended. In that case the normal conversation path retains the
-    role-tagged history and resolves the turn instead of projecting a new focus
-    answer. No lexical rules or extra model calls are involved.
+    The focus detector sees only the current utterance. When Nomic's speech-act
+    classifier marks the act uncertain, suppress the selected focus route only
+    if the dialogue-relation stage independently links the request to the
+    preceding question. Ambiguity by itself is not evidence of a follow-up.
+    No lexical rules or extra model calls are involved.
     """
     result: dict[str, Any] = {
         "route": bool(focus_route),
@@ -766,48 +764,25 @@ def arbitrate_focus_route_with_dialogue(
             reason_code="classified_follow_up",
         )
         return result
-    if status == "uncertain" and relation_status == "selected":
+    if status == "uncertain":
+        if relation_status == "selected":
+            result.update(
+                route=False,
+                status="deferred_to_dialogue",
+                reason_code="current_turn_semantically_relates_to_prior_question",
+            )
+            return result
+        # Speech-act uncertainty alone does not establish that a strong,
+        # independently selected focus request is a follow-up. Require the
+        # dialogue relation stage to connect it to the prior question before
+        # suppressing the focus route. This keeps the semantic evidence from
+        # the two stages in their proper roles without relying on wording.
         result.update(
-            route=False,
-            status="deferred_to_dialogue",
-            reason_code="current_turn_semantically_relates_to_prior_question",
+            status="kept",
+            reason_code="ambiguous_act_without_selected_dialogue_relation",
         )
         return result
-    if status != "uncertain":
-        result.update(status="kept", reason_code="speech_act_not_ambiguous")
-        return result
-
-    scores = semantic_turn_kind.get("scores")
-    if not isinstance(scores, dict):
-        result.update(status="kept", reason_code="speech_act_scores_unavailable")
-        return result
-    try:
-        self_report = float(scores["self_report"])
-        follow_up = float(scores["follow_up"])
-        margin_limit = float(
-            semantic_turn_kind.get("minimum_margin", ambiguity_margin)
-        )
-    except (KeyError, TypeError, ValueError, OverflowError):
-        result.update(status="kept", reason_code="speech_act_scores_invalid")
-        return result
-    if not all(math.isfinite(value) for value in (self_report, follow_up, margin_limit)):
-        result.update(status="kept", reason_code="speech_act_scores_invalid")
-        return result
-
-    difference = self_report - follow_up
-    result.update(
-        self_report_similarity=round(self_report, 4),
-        follow_up_similarity=round(follow_up, 4),
-        self_report_follow_up_margin=round(difference, 4),
-    )
-    if difference < margin_limit:
-        result.update(
-            route=False,
-            status="deferred_to_dialogue",
-            reason_code="follow_up_competes_with_self_report",
-        )
-    else:
-        result.update(status="kept", reason_code="self_report_leads_beyond_margin")
+    result.update(status="kept", reason_code="speech_act_not_ambiguous")
     return result
 
 
