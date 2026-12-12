@@ -4,6 +4,7 @@ import json
 import requests
 import threading
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from typing import Optional, List, Dict, Iterator, Any
@@ -880,7 +881,11 @@ class LLMManager:
         # LM Studio/Ollama may serialize inference internally.  Keep shared
         # provider calls coordinated and give an interactive turn priority.
         self._provider_lock = threading.Lock()
+        self._provider_idle = threading.Event()
+        self._provider_idle.set()
         self._chat_active = threading.Event()
+        self._chat_inactive = threading.Event()
+        self._chat_inactive.set()
 
         # Attach session manager for persistence + compression
         from managers.session_manager import get_session_manager
@@ -888,6 +893,7 @@ class LLMManager:
 
     def begin_interactive_turn(self) -> None:
         """Reserve the LLM for a user turn, including prompt preparation."""
+        self._chat_inactive.clear()
         self._chat_active.set()
         try:
             from utils.shared_embedder import set_interactive_priority
@@ -898,11 +904,60 @@ class LLMManager:
     def end_interactive_turn(self) -> None:
         """Release the reservation after the complete user turn finishes."""
         self._chat_active.clear()
+        self._chat_inactive.set()
         try:
             from utils.shared_embedder import set_interactive_priority
             set_interactive_priority(False)
         except Exception:
             pass
+
+    def _acquire_provider(self, blocking: bool = True, timeout: float = -1) -> bool:
+        if timeout < 0:
+            acquired = self._provider_lock.acquire(blocking)
+        else:
+            acquired = self._provider_lock.acquire(blocking, timeout)
+        if acquired:
+            idle_signal = getattr(self, "_provider_idle", None)
+            if idle_signal is not None:
+                idle_signal.clear()
+        return acquired
+
+    def _release_provider(self) -> None:
+        self._provider_lock.release()
+        idle_signal = getattr(self, "_provider_idle", None)
+        if idle_signal is None:
+            return
+        if self._provider_lock.locked():
+            return
+        idle_signal.set()
+        # A waiter may win the lock between release() and set(). Do not leave
+        # an idle signal asserted while another provider call owns it.
+        if self._provider_lock.locked():
+            idle_signal.clear()
+
+    @contextmanager
+    def _provider_guard(self):
+        self._acquire_provider()
+        try:
+            yield
+        finally:
+            self._release_provider()
+
+    def wait_for_background_idle(self, timeout: Optional[float] = None) -> bool:
+        """Wait until neither an interactive turn nor a provider call owns LLM."""
+        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
+        while True:
+            if not self._chat_active.is_set() and self._provider_idle.is_set():
+                if not self._chat_active.is_set() and not self._provider_lock.locked():
+                    return True
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                return False
+            if self._chat_active.is_set():
+                wait_event = self._chat_inactive
+            else:
+                wait_event = self._provider_idle
+            wait_event.wait(remaining)
 
     def _apply_interactive_provider_defaults(self, kwargs: Dict[str, Any]) -> None:
         """Carry LM Studio's reasoning preference into inference API calls.
@@ -972,7 +1027,7 @@ class LLMManager:
         It yields immediately if another request owns the shared provider, so
         this optional pass can never queue ahead of the main response.
         """
-        if not self._provider_lock.acquire(blocking=False):
+        if not self._acquire_provider(blocking=False):
             return None
         try:
             result = self.provider.generate(
@@ -986,7 +1041,7 @@ class LLMManager:
             )
             return str(result or "").strip()
         finally:
-            self._provider_lock.release()
+            self._release_provider()
 
     def generate_bare_result(
         self,
@@ -1045,9 +1100,9 @@ class LLMManager:
                 "provider_call_count": 0,
             }
         acquired = (
-            self._provider_lock.acquire(timeout=5.0)
+            self._acquire_provider(timeout=5.0)
             if allow_interactive_turn
-            else self._provider_lock.acquire(False)
+            else self._acquire_provider(blocking=False)
         )
         if not acquired:
             logger.warning(
@@ -1288,7 +1343,7 @@ class LLMManager:
             current_llm_call_execution_id.reset(execution_token)
             current_llm_call_origin.reset(origin_token)
             current_llm_call_role.reset(role_token)
-            self._provider_lock.release()
+            self._release_provider()
 
     @_audit_llm_call_role("foreground_auxiliary")
     def generate_interactive_analysis(
@@ -1311,7 +1366,7 @@ class LLMManager:
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
-        with self._provider_lock:
+        with self._provider_guard():
             structured_requested = bool(
                 kwargs.get("json_mode") or isinstance(kwargs.get("json_schema"), dict)
             )
@@ -1437,7 +1492,7 @@ class LLMManager:
             > history_budget
         ):
             prior_history = prior_history[2:]
-        with self._provider_lock:
+        with self._provider_guard():
             response = self.provider.generate_with_history(
                 recovery_prompt, prior_history, system_prompt, **kwargs
             )
@@ -1460,7 +1515,7 @@ class LLMManager:
         self._apply_interactive_provider_defaults(kwargs)
         model = self.provider.model if use_vision_model else self.text_model
         self._trim_history()
-        with self._provider_lock:
+        with self._provider_guard():
             response = self.provider.generate_with_history(
                 prompt, self.history, system_prompt, model=model, **kwargs
             )
@@ -1498,9 +1553,10 @@ class LLMManager:
         accumulated = []
         owns_chat_marker = not self._chat_active.is_set()
         if owns_chat_marker:
+            self._chat_inactive.clear()
             self._chat_active.set()
         lock_started = time.monotonic()
-        self._provider_lock.acquire()
+        self._acquire_provider()
         lock_wait = time.monotonic() - lock_started
         if lock_wait > 0.25:
             logger.info("Interactive stream waited %.0fms for an in-flight provider call", lock_wait * 1000)
@@ -1529,9 +1585,10 @@ class LLMManager:
         finally:
             current_llm_call_origin.reset(origin_token)
             current_llm_call_role.reset(role_token)
-            self._provider_lock.release()
+            self._release_provider()
             if owns_chat_marker:
                 self._chat_active.clear()
+                self._chat_inactive.set()
         full_response = "".join(accumulated)
         # Native reasoning events are excluded above. Remove tagged private
         # channels from the persisted fallback as well.
@@ -1564,7 +1621,7 @@ class LLMManager:
             # Vision perception is a background task.  It must never queue
             # ahead of an interactive chat turn or hold the provider lock
             # while the UI is waiting for speech/text.
-            if self._chat_active.is_set() or not self._provider_lock.acquire(False):
+            if self._chat_active.is_set() or not self._acquire_provider(blocking=False):
                 logger.debug("Skipping background vision call while the interactive chat is active.")
                 return {"text": "", "success": False, "skipped": True}
             try:
@@ -1572,7 +1629,7 @@ class LLMManager:
                     prompt, image_base64, model, system_prompt, **kwargs
                 )
             finally:
-                self._provider_lock.release()
+                self._release_provider()
         return {"text": "Vision not supported by current provider", "success": False}
 
     def is_available(self) -> bool:

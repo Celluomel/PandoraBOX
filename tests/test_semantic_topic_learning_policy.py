@@ -453,6 +453,9 @@ def test_semantic_learning_marks_provider_contention_for_queue_retry():
                 }
             return {"status": "ok", "text": '{"turn_kind":"topic"}'}
 
+        def wait_for_background_idle(self):
+            return True
+
     manager = Manager()
     learning_fn = _resolve_semantic_extractor_llm_fn(
         SimpleNamespace(), manager.generate_bare,
@@ -462,6 +465,7 @@ def test_semantic_learning_marks_provider_contention_for_queue_retry():
         learning_fn("extract from completed exchange")
     except RuntimeError as exc:
         assert getattr(exc, "semantic_learning_deferred", False) is True
+        assert exc.wait_for_idle == manager.wait_for_background_idle
     else:
         raise AssertionError("provider contention was not returned to the semantic queue")
     assert manager.calls == 1
@@ -480,6 +484,7 @@ def test_semantic_learning_marks_provider_contention_for_queue_retry():
     )
     assert receipt["status"] == "deferred"
     assert receipt["learning_status"] == "deferred_provider_busy"
+    assert receipt["_wait_for_provider_idle"] == manager.wait_for_background_idle
 
 
 def test_deferred_semantic_turn_yields_worker_to_next_queued_turn():
@@ -512,6 +517,46 @@ def test_deferred_semantic_turn_yields_worker_to_next_queued_turn():
     assert extractor._extract.call_args_list[1].args[0] == "second"
     assert extractor._extract.call_args_list[2].args[0] == "first"
     assert finished == [("turn-2", "completed"), ("turn-1", "completed")]
+    assert extractor._queue.unfinished_tasks == 0
+
+
+def test_semantic_learning_waits_for_interactive_provider_idle_without_retry_exhaustion():
+    import threading
+
+    provider_idle = threading.Event()
+    extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=None)
+    attempts = []
+
+    def wait_for_provider_idle():
+        return provider_idle.wait(2.0)
+
+    def extract(*args, **kwargs):
+        attempts.append(args[5])
+        if len(attempts) == 1:
+            return {
+                "status": "deferred",
+                "learning_status": "deferred_provider_busy",
+                "_wait_for_provider_idle": wait_for_provider_idle,
+            }
+        return {
+            "status": "completed",
+            "learning_status": "accepted_topic_turn",
+            "turn_id": args[5],
+        }
+
+    extractor._extract = Mock(side_effect=extract)
+    with patch("cognition.semantic_extractor._MAX_DEFERRED_RETRIES", 0):
+        future = extractor.extract_async(
+            "A durable topic from this user message", "A grounded answer",
+            turn_id="turn-provider-deferred", turn_kind_hint="topic",
+        )
+        assert not future.done()
+        provider_idle.set()
+        receipt = future.result(timeout=3.0)
+
+    assert receipt["status"] == "completed"
+    assert receipt["turn_id"] == "turn-provider-deferred"
+    assert attempts == ["turn-provider-deferred", "turn-provider-deferred"]
     assert extractor._queue.unfinished_tasks == 0
 
 

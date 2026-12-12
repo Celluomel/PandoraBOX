@@ -242,8 +242,9 @@ class SemanticExtractor:
                         "error_type": type(extraction_error).__name__,
                     }
                 retry_count = int(item[9]) if len(item) > 9 else 0
+                wait_for_idle = receipt.pop("_wait_for_provider_idle", None)
                 if receipt.get("status") == "deferred":
-                    if retry_count < _MAX_DEFERRED_RETRIES:
+                    if callable(wait_for_idle) or retry_count < _MAX_DEFERRED_RETRIES:
                         self._schedule_retry((
                             *item[:9], retry_count + 1,
                             item[10] if len(item) > 10 else None,
@@ -252,7 +253,7 @@ class SemanticExtractor:
                             item[13] if len(item) > 13 else "",
                             item[14] if len(item) > 14 else None,
                             item[15] if len(item) > 15 else True,
-                        ))
+                        ), wait_for_idle=wait_for_idle)
                         continue
                     receipt.update({
                         "status": "failed",
@@ -280,8 +281,8 @@ class SemanticExtractor:
             finally:
                 self._queue.task_done()
 
-    def _schedule_retry(self, item) -> None:
-        """Requeue a provider-deferred turn without occupying the sole worker."""
+    def _schedule_retry(self, item, *, wait_for_idle=None) -> None:
+        """Requeue provider-deferred work after capacity returns, off-worker."""
         def _enqueue_retry():
             should_start_worker = False
             with self._lock:
@@ -295,6 +296,30 @@ class SemanticExtractor:
                     daemon=True,
                     name="SemanticExtractor",
                 ).start()
+
+        if callable(wait_for_idle):
+            def _wait_until_available():
+                try:
+                    if wait_for_idle():
+                        _enqueue_retry()
+                        return
+                except Exception:
+                    logger.debug(
+                        "Semantic extraction provider-idle wait failed; using timed retry.",
+                        exc_info=True,
+                    )
+                retry_timer = threading.Timer(
+                    _DEFERRED_RETRY_DELAY_SECONDS, _enqueue_retry,
+                )
+                retry_timer.daemon = True
+                retry_timer.start()
+
+            threading.Thread(
+                target=_wait_until_available,
+                daemon=True,
+                name="SemanticExtractorProviderWait",
+            ).start()
+            return
 
         retry_timer = threading.Timer(_DEFERRED_RETRY_DELAY_SECONDS, _enqueue_retry)
         retry_timer.daemon = True
@@ -707,6 +732,9 @@ class SemanticExtractor:
                     "status": "deferred",
                     "learning_status": "deferred_provider_busy",
                 })
+                wait_for_idle = getattr(e, "wait_for_idle", None)
+                if callable(wait_for_idle):
+                    receipt["_wait_for_provider_idle"] = wait_for_idle
             logger.debug(f"[SemanticExtractor] Error: {e}")
         return receipt
 

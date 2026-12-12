@@ -132,6 +132,10 @@ class _SemanticLearningDeferred(RuntimeError):
 
     semantic_learning_deferred = True
 
+    def __init__(self, message: str, *, wait_for_idle=None):
+        super().__init__(message)
+        self.wait_for_idle = wait_for_idle
+
 
 def _await_profile_learning_for_lookup(
     future: Any, *, is_profile_lookup: bool, timeout_seconds: float = 8.0,
@@ -228,6 +232,9 @@ def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
     background_result = getattr(manager, "generate_bare_result", None)
     if not callable(background_result):
         return candidate
+    wait_for_provider_idle = getattr(manager, "wait_for_background_idle", None)
+    if not callable(wait_for_provider_idle):
+        wait_for_provider_idle = None
 
     def _semantic_learning_call(prompt: str) -> str:
         # Semantic extraction is post-response learning, never part of the
@@ -248,7 +255,10 @@ def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
         if not isinstance(result, dict):
             raise RuntimeError("semantic learning provider returned no result receipt")
         if result.get("status") == "deferred":
-            raise _SemanticLearningDeferred("semantic learning provider is busy")
+            raise _SemanticLearningDeferred(
+                "semantic learning provider is busy",
+                wait_for_idle=wait_for_provider_idle,
+            )
         if result.get("status") != "ok":
             raise RuntimeError(
                 "semantic learning provider failed: "
