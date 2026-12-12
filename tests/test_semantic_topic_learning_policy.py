@@ -71,6 +71,34 @@ def test_semantic_learning_only_expands_output_budget_for_affect_schema():
     assert manager.budgets == [400, 640]
 
 
+def test_semantic_learning_forwards_current_turn_to_provider_audit():
+    from core.turn_execution_context import current_turn_id, set_current_turn_id
+
+    class Manager:
+        def __init__(self):
+            self.kwargs = None
+
+        def generate_bare(self, prompt):
+            return "unused"
+
+        def generate_bare_result(self, prompt, **kwargs):
+            self.kwargs = kwargs
+            return {"status": "ok", "text": "{}"}
+
+    manager = Manager()
+    learn = _resolve_semantic_extractor_llm_fn(
+        SimpleNamespace(), manager.generate_bare,
+    )
+    token = set_current_turn_id("turn-semantic-parent")
+    try:
+        learn("extract a grounded topic")
+    finally:
+        current_turn_id.reset(token)
+
+    assert manager.kwargs["audit_turn_id"] == "turn-semantic-parent"
+    assert manager.kwargs["_audit_origin"] == "cognition.semantic_extractor._parse"
+
+
 def test_semantic_learning_prompt_contains_user_input_but_not_assistant_response():
     prompts = []
     extractor = SemanticExtractor(

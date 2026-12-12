@@ -248,9 +248,12 @@ def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
         # task enough headroom to finish its object; ordinary post-turn
         # extraction keeps the lower 400-token budget.
         semantic_budget = 640 if '"affect_interpretations"' in prompt_text else 400
+        from core.turn_execution_context import current_turn_id
+        audit_turn_id = str(current_turn_id.get() or "")
         result = background_result(
             prompt_text, max_tokens=semantic_budget, temperature=0.1,
             _audit_origin="cognition.semantic_extractor._parse",
+            audit_turn_id=audit_turn_id,
         )
         if not isinstance(result, dict):
             raise RuntimeError("semantic learning provider returned no result receipt")
