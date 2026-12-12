@@ -6,6 +6,7 @@ from cognition.conversation_context import (
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
     RECENT_DIALOGUE_INSTRUCTIONS,
     current_turn_scope_instruction,
+    should_attach_conditional_recent_reply,
     ensure_resolved_antecedent_in_scope,
     scope_contains_quoted_passage,
     arbitrate_dialogue_response_route,
@@ -312,6 +313,29 @@ def test_uncertain_semantic_route_uses_recent_exchange_without_guessing_a_new_to
     assert current_turn_scope_instruction(
         uncertain, has_recent_dialogue=True, current_focus_query=True,
     ) == ""
+
+
+def test_uncertain_turn_quotes_recent_reply_conditionally_without_claiming_relation():
+    exchange = {"question_text": "What is on your mind?", "answer_text": "Meaning is a tension between discovery and creation."}
+    uncertain = {"status": "uncertain", "kind": "uncertain"}
+    assert should_attach_conditional_recent_reply(
+        uncertain, exchange, has_recent_dialogue=True,
+        adjacent_exchange_relation_status="no_semantic_match",
+    ) is True
+    assert should_attach_conditional_recent_reply(
+        {"status": "classified", "kind": "independent_topic"}, exchange,
+        has_recent_dialogue=True,
+    ) is False
+    assert should_attach_conditional_recent_reply(
+        uncertain, exchange, has_recent_dialogue=True,
+        adjacent_exchange_relation_status="selected",
+    ) is False
+    assert should_attach_conditional_recent_reply(
+        uncertain, exchange, has_recent_dialogue=False,
+    ) is False
+    assert should_attach_conditional_recent_reply(
+        uncertain, {"answer_text": ""}, has_recent_dialogue=True,
+    ) is False
 
 
 def test_deferred_focus_route_gets_specific_clarification_scope():

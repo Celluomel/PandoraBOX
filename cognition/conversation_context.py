@@ -86,6 +86,30 @@ PERSONAL_STATE_EVIDENCE_CONTRACT = (
 )
 
 
+def should_attach_conditional_recent_reply(
+    semantic_turn_kind: Any,
+    exchange: Any,
+    *,
+    has_recent_dialogue: bool,
+    adjacent_exchange_relation_status: Any = "",
+) -> bool:
+    """Whether uncertain intent needs a quoted, conditional recent referent.
+
+    This does not claim that a semantic relation was verified. The quote is
+    conversational context for the model to use only when the current request
+    is underspecified; self-contained requests remain authoritative.
+    """
+    if not has_recent_dialogue or not isinstance(exchange, dict):
+        return False
+    if str(adjacent_exchange_relation_status or "").casefold() == "selected":
+        return False
+    return bool(
+        isinstance(semantic_turn_kind, dict)
+        and str(semantic_turn_kind.get("status") or "").casefold() == "uncertain"
+        and str(exchange.get("answer_text") or "").strip()
+    )
+
+
 def current_turn_scope_instruction(
     semantic_turn_kind: Any,
     *,

@@ -90,6 +90,7 @@ from cognition.conversation_context import (
     recent_dialogue_anchor,
     recent_dialogue_messages,
     current_turn_scope_instruction,
+    should_attach_conditional_recent_reply,
     is_dialogue_selection_turn,
     ensure_resolved_antecedent_in_scope,
     scope_contains_quoted_passage,
@@ -10871,6 +10872,32 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             if _archive_antecedent_selected
                             else "semantically_matched_unverified"
                         )
+                elif (
+                    not _is_dialogue_selection
+                    and should_attach_conditional_recent_reply(
+                        _scope_semantic_kind,
+                        _response_revision_exchange,
+                        has_recent_dialogue=bool(_recent_anchor),
+                        adjacent_exchange_relation_status=(
+                            _adjacent_user_question_relation.get("status")
+                            if isinstance(_adjacent_user_question_relation, dict) else ""
+                        ),
+                    )
+                ):
+                    # Preserve the last actual assistant turn as a conditional
+                    # referent for an underspecified message. The relation was
+                    # not proven, so this is not an authoritative semantic
+                    # match: the scope tells the model to use it only when the
+                    # current message depends on the recent dialogue, and to
+                    # answer a self-contained request independently.
+                    _scope_reference_passage = str(
+                        _response_revision_exchange.get("answer_text") or ""
+                    ).strip()[:1200]
+                    _scope_reference_source_ref = str(
+                        _response_revision_exchange.get("assistant_source_ref") or ""
+                    )[:24]
+                    if _scope_reference_passage:
+                        _scope_reference_policy = "quoted_conditional_not_evidence"
                 elif (
                     not _is_dialogue_selection
                     and isinstance(_response_revision_exchange, dict)
