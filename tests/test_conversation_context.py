@@ -1012,6 +1012,10 @@ def test_semantic_selection_scope_uses_open_option_set_from_history():
 
     assert "still-open option set" in instruction
     assert "Do not ask the user to repeat the options" in instruction
+    assert "carry it out in this response" in instruction
+    assert "requested substantive result" in instruction
+    assert "Do not merely acknowledge the choice" in instruction
+    assert "ask whether the user is ready" in instruction
     assert current_turn_scope_instruction(
         {"status": "classified", "kind": "selection"},
         has_recent_dialogue=False,

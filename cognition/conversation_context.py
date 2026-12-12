@@ -210,9 +210,12 @@ def current_turn_scope_instruction(
         return (
             "The current user turn is a semantic selection from an earlier assistant-offered "
             "set of options. Find the most recent still-open option set in the supplied "
-            "role-tagged history, select from those actual options, and continue the task. "
-            "Do not ask the user to repeat the options or invent a new set. If the history "
-            "contains no recoverable option set, say so plainly."
+            "role-tagged history and select from those actual options. Treat any clear action "
+            "the user gives with the selection as part of the current task: carry it out in this "
+            "response, with the requested substantive result. Do not merely acknowledge the "
+            "choice, promise to act later, or ask whether the user is ready when they have asked "
+            "you to begin. Do not ask the user to repeat the options or invent a new set. If the "
+            "history contains no recoverable option set, say so plainly."
         )
     if status == "classified" and kind == "independent_topic" and has_recent_dialogue:
         return (
