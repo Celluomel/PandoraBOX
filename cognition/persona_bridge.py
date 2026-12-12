@@ -9351,7 +9351,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             if _focus_dialogue_generation:
                 _focus_source_note = (
                     "Recorded current-focus state (context only):\n"
-                    + _focus_source_fragment
+                    + _current_focus_source_fragment
                     + "\nThis state identifies the selected focus, not its cause."
                     if _focus_source_verified else
                     "Current-focus state is unavailable or stale; do not infer it from prior prose."
@@ -15521,7 +15521,7 @@ Memory honesty — two distinct cases:
                        if prior_affect_review_advisory else ()),
                     turn_id=audit_turn_id,
                 )
-            elif _current_cognitive_focus_query and not _current_affect_route_selected and not peer_name:
+            elif current_cognitive_focus_query and not _current_affect_route_selected and not peer_name:
                 self._record_turn_stage(
                     "affect_checkin_context",
                     "skipped_current_focus_scope",

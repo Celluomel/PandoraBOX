@@ -4575,6 +4575,29 @@ def test_current_focus_route_crosses_prompt_builder_boundary():
     assert isinstance(route_value, ast.Name)
     assert route_value.id == "_current_cognitive_focus_query"
 
+    # Keep the callee on its declared parameter and on the source-fragment
+    # name actually assigned in the lifecycle. A spelling drift here breaks
+    # the whole generative prompt path and can make every contextual follow-up
+    # fall through to a generic error response.
+    builder_loaded_names = {
+        node.id for node in ast.walk(builder)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    }
+    assert "current_cognitive_focus_query" in builder_loaded_names
+    assert "_current_cognitive_focus_query" not in builder_loaded_names
+
+    lifecycle = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    lifecycle_names = {
+        node.id for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Name)
+    }
+    assert "_current_focus_source_fragment" in lifecycle_names
+    assert "_focus_source_fragment" not in lifecycle_names
+
 
 def test_structured_affect_integration_skips_lossy_advisory_summary():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
