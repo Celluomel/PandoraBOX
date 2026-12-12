@@ -133,6 +133,10 @@ class BodyConfirmationBridgeTests(unittest.TestCase):
         class Manager:
             history = [
                 {"role": "assistant", "content": "Choose one: A) explain tides, B) write a haiku about an amber lake."},
+                {"role": "user", "content": "What is the capital of Latvia?"},
+                {"role": "assistant", "content": "Riga."},
+                {"role": "user", "content": "What is 19 times 23?"},
+                {"role": "assistant", "content": "437."},
                 {"role": "user", "content": "What is 17 times 8?"},
                 {"role": "assistant", "content": "136."},
             ]

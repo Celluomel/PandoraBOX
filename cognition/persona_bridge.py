@@ -16930,7 +16930,9 @@ Memory honesty — two distinct cases:
                 system += " This is a confirmation-focused second judgment: do not classify an approval as a status request merely because it contains the word plan or action."
                 system += " A read-only question about Body telemetry, including battery, sensors, camera, or motor inventory, is not approval or cancellation; return NORMAL so the main conversational model can analyze the timestamped Body evidence."
             prompt = json.dumps({
-                "recent_dialogue": self._recent_dialogue_excerpt(),
+                "recent_dialogue": self._recent_dialogue_excerpt(
+                    max_messages=10, max_chars=7000, max_message_chars=900,
+                ),
                 "pending_objective": pending.get("plan", {}).get("objective", "") if isinstance(pending, dict) else "",
                 "user_message": text,
             }, ensure_ascii=False)
@@ -19061,22 +19063,25 @@ Memory honesty — two distinct cases:
         # semantic and is delegated to the existing YES/NO judge.
         return True
 
-    def _recent_dialogue_excerpt(self) -> str:
+    def _recent_dialogue_excerpt(
+        self, *, max_messages: int = 6, max_chars: int = 3000,
+        max_message_chars: int = 650,
+    ) -> str:
         """Return bounded prior turns for semantic intent decisions."""
         manager = getattr(self._llm_stream_fn, "__self__", None)
         history = getattr(manager, "history", None)
         if not isinstance(history, list):
             return ""
         turns = [
-            item for item in history[-8:]
+            item for item in history[-max(1, int(max_messages)):]
             if isinstance(item, dict)
             and item.get("role") in {"user", "assistant"}
             and str(item.get("content") or "").strip()
         ]
         return "\n".join(
-            f"{item['role'].upper()}: {' '.join(str(item.get('content') or '').split())[-650:]}"
-            for item in turns[-6:]
-        )[-3000:]
+            f"{item['role'].upper()}: {' '.join(str(item.get('content') or '').split())[-max(1, int(max_message_chars)):]}"
+            for item in turns
+        )[-max(1, int(max_chars)):]
 
     def _quick_web_search(self, user_input: str) -> dict[str, Any]:
         """Return this turn's research context, sources, and provider trace together.
