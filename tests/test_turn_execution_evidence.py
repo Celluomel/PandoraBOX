@@ -2940,6 +2940,90 @@ def test_semantic_turn_receipt_preserves_independent_topic_act():
     assert summary["semantic_turn_kind"] == "independent_topic"
 
 
+def test_semantic_turn_classification_receipt_is_safe_and_preserves_causal_stage_links():
+    bridge = _bridge()
+    turn_id = "turn-semantic-classification-causality"
+    bridge._last_turn_trace["turn_id"] = turn_id
+    bridge._record_turn_stage(
+        "turn_input", "received", output="I choose B. Make it now.", turn_id=turn_id,
+    )
+    classification = {
+        "type": "semantic_turn_classification_receipt",
+        "status": "classified",
+        "kind": "selection",
+        "source": "cross_lingual_semantic_centroid",
+        "similarity": 0.81,
+        "margin": 0.12,
+        "private_text": "do not retain this prompt text",
+    }
+    summary = audit_safe_turn_summary(classification, current_turn_id=turn_id)
+    assert summary == {
+        "type": "semantic_turn_classification_receipt",
+        "quality": "present",
+        "status": "classified",
+        "kind": "selection",
+        "source": "cross_lingual_semantic_centroid",
+        "similarity": 0.81,
+        "margin": 0.12,
+    }
+    assert "private_text" not in repr(summary)
+    bridge._record_turn_stage(
+        "semantic_turn_classification", "classified", output=classification,
+        consumes=("turn_input",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "conversation_antecedent_resolution", "no_semantic_match",
+        output={"status": "no_semantic_match"}, consumes=("turn_input",),
+        turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "response_format_revision", "not_selected",
+        output={"source": "nomic_v1.5_semantic_centroid", "selected": False},
+        consumes=("turn_input",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "conversation_antecedent_admission", "not_admitted",
+        output={"type": "conversation_antecedent_admission_receipt", "admitted": False},
+        consumes=(
+            "semantic_turn_classification", "conversation_antecedent_resolution",
+            "response_format_revision",
+        ),
+        turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "memory_profile_intent", "completed",
+        output={"type": "memory_profile_intent_receipt", "semantic_turn_kind": {
+            "status": "classified", "kind": "selection",
+        }},
+        consumes=(
+            "turn_input", "semantic_turn_classification",
+            "conversation_antecedent_admission", "conversation_antecedent_resolution",
+            "response_format_revision",
+        ),
+        turn_id=turn_id,
+    )
+
+    stages = bridge.get_turn_trace(turn_id)["stages"]
+    for downstream, upstream_stages in {
+        "semantic_turn_classification": ("turn_input",),
+        "conversation_antecedent_admission": (
+            "semantic_turn_classification", "conversation_antecedent_resolution",
+            "response_format_revision",
+        ),
+        "memory_profile_intent": (
+            "turn_input", "semantic_turn_classification",
+            "conversation_antecedent_admission", "conversation_antecedent_resolution",
+            "response_format_revision",
+        ),
+    }.items():
+        consumed = {entry["stage"]: entry["fingerprint"] for entry in stages[downstream]["consumes"]}
+        assert set(consumed) == set(upstream_stages)
+        for upstream in upstream_stages:
+            assert consumed[upstream] == stages[upstream]["output_fingerprint"]
+
+    assert "do not retain this prompt text" not in repr(stages)
+
+
 def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
     route = audit_safe_turn_summary({
         "type": "dialogue_route_arbitration_receipt",

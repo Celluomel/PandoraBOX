@@ -5933,6 +5933,66 @@ class PersonaBridge:
             and _memory_profile_intent.get("response_format_revision")
         )
         from cognition.conversation_context import admit_semantic_dialogue_antecedent
+        _semantic_turn_classification = _memory_profile_intent.get("semantic_turn_kind")
+        self._record_turn_stage(
+            "response_format_revision",
+            "selected" if _response_format_revision else (
+                "no_prior_exchange" if _memory_profile_intent.get("response_format_revision")
+                else "not_selected"
+            ),
+            "Nomic semantic intent to revise the immediately preceding answer, gated on a complete role-tagged exchange."
+            if _response_format_revision else "No sourced previous-answer revision operation was selected.",
+            output={
+                "source": "nomic_v1.5_semantic_centroid",
+                "similarity": _memory_profile_intent.get(
+                    "response_format_revision_similarity"
+                ),
+                "competitor_similarity": _memory_profile_intent.get(
+                    "response_format_revision_competitor_similarity"
+                ),
+                "margin": _memory_profile_intent.get("response_format_revision_margin"),
+                "user_source_ref": (
+                    _response_revision_exchange.get("user_source_ref")
+                    if _response_format_revision else None
+                ),
+                "assistant_source_ref": (
+                    _response_revision_exchange.get("assistant_source_ref")
+                    if _response_format_revision else None
+                ),
+            },
+            consumes=("turn_input", "conversation_history"),
+            turn_id=_audit_turn_id,
+        )
+        self._record_turn_stage(
+            "semantic_turn_classification",
+            str(_semantic_turn_classification.get("status") or "unavailable")
+            if isinstance(_semantic_turn_classification, dict) else "unavailable",
+            output={
+                "type": "semantic_turn_classification_receipt",
+                "status": (
+                    str(_semantic_turn_classification.get("status") or "unavailable")
+                    if isinstance(_semantic_turn_classification, dict) else "unavailable"
+                ),
+                "kind": (
+                    str(_semantic_turn_classification.get("kind") or "unavailable")
+                    if isinstance(_semantic_turn_classification, dict) else "unavailable"
+                ),
+                "source": (
+                    str(_semantic_turn_classification.get("source") or "")
+                    if isinstance(_semantic_turn_classification, dict) else ""
+                ),
+                "similarity": (
+                    _semantic_turn_classification.get("similarity")
+                    if isinstance(_semantic_turn_classification, dict) else None
+                ),
+                "margin": (
+                    _semantic_turn_classification.get("margin")
+                    if isinstance(_semantic_turn_classification, dict) else None
+                ),
+            },
+            consumes=("turn_input",),
+            turn_id=_audit_turn_id,
+        )
         _antecedent_admission = admit_semantic_dialogue_antecedent(
             _memory_profile_intent.get("semantic_turn_kind"),
             _conversation_antecedent.get("status")
@@ -5966,7 +6026,7 @@ class PersonaBridge:
                 ),
             },
             consumes=(
-                ("memory_profile_intent",)
+                ("semantic_turn_classification",)
                 + (("conversation_antecedent_resolution",)
                    if isinstance(_conversation_antecedent, dict) else ())
                 + (("adjacent_user_question_relation",)
@@ -6063,35 +6123,13 @@ class PersonaBridge:
                     if _route_user_messages else "no_recent_user_history"
                 ),
             },
-        )
-        self._record_turn_stage(
-            "response_format_revision",
-            "selected" if _response_format_revision else (
-                "no_prior_exchange" if _memory_profile_intent.get("response_format_revision")
-                else "not_selected"
+            consumes=(
+                "turn_input", "semantic_turn_classification",
+                "conversation_antecedent_admission", "response_format_revision",
+            ) + (
+                ("conversation_antecedent_resolution",)
+                if isinstance(_conversation_antecedent, dict) else ()
             ),
-            "Nomic semantic intent to revise the immediately preceding answer, gated on a complete role-tagged exchange."
-            if _response_format_revision else "No sourced previous-answer revision operation was selected.",
-            output={
-                "source": "nomic_v1.5_semantic_centroid",
-                "similarity": _memory_profile_intent.get(
-                    "response_format_revision_similarity"
-                ),
-                "competitor_similarity": _memory_profile_intent.get(
-                    "response_format_revision_competitor_similarity"
-                ),
-                "margin": _memory_profile_intent.get("response_format_revision_margin"),
-                "user_source_ref": (
-                    _response_revision_exchange.get("user_source_ref")
-                    if _response_format_revision else None
-                ),
-                "assistant_source_ref": (
-                    _response_revision_exchange.get("assistant_source_ref")
-                    if _response_format_revision else None
-                ),
-            },
-            consumes=("turn_input", "conversation_history"),
-            turn_id=_audit_turn_id,
         )
         # Keep routing language-independent: the cross-lingual semantic
         # classifier is the authority. A lexical fallback silently makes

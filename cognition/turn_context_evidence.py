@@ -420,6 +420,36 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    if value.get("type") == "semantic_turn_classification_receipt":
+        allowed_statuses = {"classified", "uncertain", "unavailable"}
+        status = str(value.get("status") or "unavailable")
+        if status not in allowed_statuses:
+            status = "unavailable"
+        allowed_kinds = {
+            "follow_up", "selection", "independent_topic", "profile_lookup",
+            "history_recall", "social", "other", "uncertain", "unavailable",
+        }
+        kind = str(value.get("kind") or "unavailable")
+        if kind not in allowed_kinds:
+            kind = "unavailable"
+        source = str(value.get("source") or "")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]{0,63}", source):
+            source = "unavailable"
+        receipt: dict[str, Any] = {
+            "type": "semantic_turn_classification_receipt",
+            "quality": "present" if status in {"classified", "uncertain"} else "unverified",
+            "status": status,
+            "kind": kind,
+            "source": source,
+        }
+        for key in ("similarity", "margin"):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+        return receipt
+
     if value.get("type") == "interaction_pressure_receipt":
         status = str(value.get("status") or "unavailable")
         if status not in {"recorded", "no_pressure_change", "unavailable"}:
