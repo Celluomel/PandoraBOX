@@ -97,6 +97,7 @@ def current_turn_scope_instruction(
     previous_assistant_reply: str | None = None,
     archived_context_passage: str | None = None,
     related_candidates_available: bool = False,
+    adjacent_exchange_relation_status: str = "",
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
     if current_focus_query or not isinstance(semantic_turn_kind, dict):
@@ -144,6 +145,17 @@ def current_turn_scope_instruction(
         )
 
     antecedent_status = str(antecedent_resolution_status or "").casefold()
+    adjacent_relation = str(adjacent_exchange_relation_status or "").casefold()
+    if adjacent_relation == "selected" and has_recent_dialogue and not affect_status_query:
+        return (
+            "CURRENT TURN SCOPE: Semantic comparison verified that this turn relates to the "
+            "immediately preceding user/assistant exchange. Use that role-attributed exchange "
+            "to resolve the current request. A separate ambiguous archive lookup does not "
+            "override this verified adjacent link; do not substitute its older candidates. "
+            "Treat prior assistant claims as conversation content, not verified facts. If the "
+            "current message is actually self-contained and independent, answer that request."
+            + referent
+        )
     if status == "uncertain" and antecedent_status == "no_semantic_match":
         return (
             "CURRENT TURN SCOPE: The semantic dialogue resolver found no supported relation "
@@ -823,6 +835,7 @@ def should_attach_previous_round_capsule(
     focus_progress_route_active: bool = False,
     semantic_turn_kind: Any = None,
     antecedent_resolution_status: str = "",
+    adjacent_exchange_relation_status: str = "",
 ) -> bool:
     """Attach the prior round when a focus report was deferred to dialogue.
 
@@ -847,6 +860,7 @@ def should_attach_previous_round_capsule(
         and focus_route_arbitration.get("status") == "deferred_to_dialogue"
     )
     antecedent_status = str(antecedent_resolution_status or "").casefold()
+    adjacent_relation = str(adjacent_exchange_relation_status or "").casefold()
     candidate_set_available = bool(
         isinstance(exchange, dict)
         and str(exchange.get("source_kind") or "").casefold() == "semantic_candidate_set"
@@ -856,6 +870,7 @@ def should_attach_previous_round_capsule(
     if (
         antecedent_status in {"ambiguous", "no_semantic_match"}
         and not route_deferred and not candidate_set_available
+        and adjacent_relation != "selected"
     ):
         # A failed semantic lookup is evidence that the adjacent exchange was
         # not established as the referent. Do not silently restore it through
@@ -863,7 +878,9 @@ def should_attach_previous_round_capsule(
         return False
     return bool(
         (route_deferred or context_dependent_turn)
-        and not focus_progress_route_active
+        or adjacent_relation == "selected"
+    ) and bool(
+        not focus_progress_route_active
         and isinstance(exchange, dict)
         and (
             (
@@ -876,6 +893,45 @@ def should_attach_previous_round_capsule(
                 and str(exchange.get("answer_text") or exchange.get("passage") or "").strip()
             )
         )
+    )
+
+
+def should_use_semantic_candidate_set(
+    resolution: Any,
+    semantic_turn_kind: Any,
+    *,
+    antecedent_admitted: bool = False,
+    adjacent_exchange_relation_status: str = "",
+) -> bool:
+    """Admit retrieved alternatives only when the current turn asks to continue.
+
+    A near-tied archive search is not itself permission to put old material in
+    the prompt. A verified adjacent exchange takes precedence; otherwise a
+    candidate set needs either an admitted unique source or a classified
+    follow-up/selection act that can disambiguate the labeled alternatives.
+    """
+    if str(adjacent_exchange_relation_status or "").casefold() == "selected":
+        return False
+    if not isinstance(resolution, dict):
+        return False
+    candidates = resolution.get("supporting_candidates")
+    if not isinstance(candidates, list) or len(candidates) < 2:
+        return False
+    if not any(
+        isinstance(item, dict)
+        and str(item.get("source_kind") or "").casefold() == "archive_summary"
+        for item in candidates
+    ):
+        return False
+    status = str(resolution.get("status") or "").casefold()
+    if status == "selected" and antecedent_admitted:
+        return True
+    return bool(
+        status == "ambiguous"
+        and isinstance(semantic_turn_kind, dict)
+        and str(semantic_turn_kind.get("status") or "").casefold() == "classified"
+        and str(semantic_turn_kind.get("kind") or "").casefold()
+        in {"follow_up", "selection"}
     )
 
 
@@ -1360,6 +1416,7 @@ def resolve_semantic_adjacent_user_question(
     current_input: str,
     prior_question: str,
     *,
+    prior_answer: str = "",
     embedder: Any = None,
     min_similarity: float = 0.82,
 ) -> dict[str, Any]:
@@ -1374,7 +1431,10 @@ def resolve_semantic_adjacent_user_question(
         "status": "unavailable",
         "reason_code": "missing_question_text",
         "similarity": None,
+        "minimum_similarity": round(float(min_similarity), 4),
+        "matched_role": "",
         "source_ref": "",
+        "answer_source_ref": "",
         "embedding_space": "",
         "embedding_work": {},
     }
@@ -1383,6 +1443,11 @@ def resolve_semantic_adjacent_user_question(
     result["source_ref"] = hashlib.sha256(
         prior.encode("utf-8", errors="replace")
     ).hexdigest()[:20]
+    answer = " ".join(str(prior_answer or "").split())
+    if answer:
+        result["answer_source_ref"] = hashlib.sha256(
+            answer.encode("utf-8", errors="replace")
+        ).hexdigest()[:20]
     try:
         if embedder is None:
             from utils.shared_embedder import get_quality_embedder
@@ -1393,19 +1458,30 @@ def resolve_semantic_adjacent_user_question(
             return result
         from utils.shared_embedder import observe_interactive_embedding_work
         with observe_interactive_embedding_work() as work:
-            vectors, embedding_space = encoder([current, prior])
+            vectors, embedding_space = encoder(
+                [current, prior, answer] if answer else [current, prior]
+            )
         result["embedding_work"] = dict(work)
         import numpy as np
         matrix = np.asarray(vectors, dtype="float64")
-        if matrix.ndim != 2 or matrix.shape[0] != 2 or not np.isfinite(matrix).all():
+        expected_rows = 3 if answer else 2
+        if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
             result["reason_code"] = "embedding_shape_or_values_invalid"
             return result
         matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
-        similarity = float(matrix[0] @ matrix[1])
+        question_similarity = float(matrix[0] @ matrix[1])
+        answer_similarity = float(matrix[0] @ matrix[2]) if answer else None
+        if answer_similarity is not None and answer_similarity > question_similarity:
+            similarity = answer_similarity
+            matched_role = "assistant_reply"
+        else:
+            similarity = question_similarity
+            matched_role = "user_message"
         if not math.isfinite(similarity):
             result["reason_code"] = "similarity_invalid"
             return result
         result["similarity"] = round(similarity, 4)
+        result["matched_role"] = matched_role
         result["embedding_space"] = str(embedding_space or "")[:160]
         if similarity >= float(min_similarity):
             result.update(status="selected", reason_code="semantic_adjacent_user_question_match")

@@ -22,6 +22,7 @@ from cognition.conversation_context import (
     recent_dialogue_messages,
     previous_round_continuity_capsule,
     should_attach_previous_round_capsule,
+    should_use_semantic_candidate_set,
     provider_history_policy,
     admit_semantic_dialogue_antecedent,
 )
@@ -606,6 +607,47 @@ def test_ambiguous_archive_lookup_does_not_fall_back_to_adjacent_capsule():
         antecedent_resolution_status="ambiguous",
     )
 
+    assert should_attach_previous_round_capsule(
+        {"status": "not_selected"}, adjacent_exchange,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        antecedent_resolution_status="ambiguous",
+        adjacent_exchange_relation_status="selected",
+    )
+
+
+def test_ambiguous_archive_candidates_need_a_context_dependent_act():
+    resolution = {
+        "status": "ambiguous",
+        "supporting_candidates": [
+            {"source_kind": "archive_summary", "source_ref": "a"},
+            {"source_kind": "archive_summary", "source_ref": "b"},
+        ],
+    }
+    assert not should_use_semantic_candidate_set(
+        resolution, {"status": "uncertain", "kind": "uncertain"},
+    )
+    assert should_use_semantic_candidate_set(
+        resolution, {"status": "classified", "kind": "follow_up"},
+    )
+    assert not should_use_semantic_candidate_set(
+        resolution,
+        {"status": "classified", "kind": "follow_up"},
+        adjacent_exchange_relation_status="selected",
+    )
+
+
+def test_verified_adjacent_exchange_scope_overrides_an_ambiguous_archive_search():
+    scope = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "uncertain"},
+        has_recent_dialogue=True,
+        antecedent_resolution_status="ambiguous",
+        adjacent_exchange_relation_status="selected",
+        previous_assistant_reply="You said the ceramic whale was under the violet staircase.",
+    )
+    assert "immediately preceding user/assistant exchange" in scope
+    assert "ambiguous archive lookup does not" in scope
+    assert "ceramic whale" in scope
+
 
 def test_semantic_resolution_scopes_provider_history_to_capsule_or_clarification():
     for status in ("selected", "ambiguous", "no_semantic_match"):
@@ -841,6 +883,26 @@ def test_adjacent_question_relation_uses_semantic_match_and_keeps_text_private()
     assert "What's on your mind" not in repr(related)
     assert unrelated["status"] == "no_semantic_match"
     assert unrelated["reason_code"] == "below_similarity_threshold"
+
+
+def test_adjacent_relation_can_match_the_prior_assistant_reply():
+    class FakeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            assert len(values) == 3
+            return [[1.0, 0.0], [0.76, 0.65], [0.96, 0.28]], "test-cross-lingual-space"
+
+    result = resolve_semantic_adjacent_user_question(
+        "Where did I say the ceramic whale was?",
+        "I put the ceramic whale under the violet staircase.",
+        prior_answer="You said the ceramic whale was under the violet staircase.",
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert result["matched_role"] == "assistant_reply"
+    assert result["similarity"] == 0.96
+    assert result["answer_source_ref"]
+    assert "ceramic whale" not in repr(result)
 
 
 def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():

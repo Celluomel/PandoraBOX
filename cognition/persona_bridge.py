@@ -99,6 +99,7 @@ from cognition.conversation_context import (
     arbitrate_focus_route_with_dialogue,
     previous_round_continuity_capsule,
     should_attach_previous_round_capsule,
+    should_use_semantic_candidate_set,
     provider_history_policy,
     arbitrate_abstract_reasoning_with_dialogue,
     append_and_fit_final_system_scope,
@@ -5903,14 +5904,17 @@ class PersonaBridge:
             _adjacent_user_question_relation = resolve_semantic_adjacent_user_question(
                 effective_input,
                 str(_response_revision_exchange.get("question_text") or ""),
+                prior_answer=str(_response_revision_exchange.get("answer_text") or ""),
             )
             _relation_receipt = {
                 "type": "adjacent_user_question_relation_receipt",
                 "status": _adjacent_user_question_relation.get("status"),
                 "reason_code": _adjacent_user_question_relation.get("reason_code"),
                 "similarity": _adjacent_user_question_relation.get("similarity"),
-                "minimum_similarity": 0.82,
+                "minimum_similarity": _adjacent_user_question_relation.get("minimum_similarity", 0.82),
+                "matched_role": _adjacent_user_question_relation.get("matched_role"),
                 "source_ref": _adjacent_user_question_relation.get("source_ref"),
+                "answer_source_ref": _adjacent_user_question_relation.get("answer_source_ref"),
                 "embedding_space": _adjacent_user_question_relation.get("embedding_space"),
                 "embedding_work": _adjacent_user_question_relation.get("embedding_work"),
             }
@@ -10682,13 +10686,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _conversation_antecedent.get("supporting_candidates", [])
                     if isinstance(_conversation_antecedent, dict) else []
                 )
-                _semantic_candidate_set_selected = bool(
-                    len(_supporting_candidates) > 1
-                    and any(
-                        isinstance(item, dict)
-                        and item.get("source_kind") == "archive_summary"
-                        for item in _supporting_candidates
-                    )
+                _semantic_candidate_set_selected = should_use_semantic_candidate_set(
+                    _conversation_antecedent,
+                    _memory_profile_intent.get("semantic_turn_kind"),
+                    antecedent_admitted=bool(
+                        _antecedent_admission.get("admitted")
+                    ),
+                    adjacent_exchange_relation_status=(
+                        str(_adjacent_user_question_relation.get("status") or "")
+                        if isinstance(_adjacent_user_question_relation, dict) else ""
+                    ),
                 )
                 if (
                     isinstance(_conversation_antecedent, dict)
@@ -10731,6 +10738,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         if isinstance(_conversation_antecedent, dict) else ""
                     ),
                     related_candidates_available=_semantic_candidate_set_selected,
+                    adjacent_exchange_relation_status=(
+                        str(_adjacent_user_question_relation.get("status") or "")
+                        if isinstance(_adjacent_user_question_relation, dict) else ""
+                    ),
                     focus_route_deferred=(
                         _focus_route_dialogue_arbitration.get("status")
                         == "deferred_to_dialogue"
@@ -10748,7 +10759,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _previous_round_capsule = ""
                 _continuity_exchange = _response_revision_exchange
                 _continuity_from_semantic_antecedent = False
-                if _semantic_candidate_set_selected:
+                _verified_adjacent_exchange = bool(
+                    isinstance(_adjacent_user_question_relation, dict)
+                    and _adjacent_user_question_relation.get("status") == "selected"
+                    and isinstance(_response_revision_exchange, dict)
+                )
+                if _verified_adjacent_exchange:
+                    # A verified immediate exchange has priority over any
+                    # older archive match, including one selected uniquely.
+                    _continuity_exchange = _response_revision_exchange
+                elif _semantic_candidate_set_selected:
                     _continuity_exchange = {
                         "source_kind": "semantic_candidate_set",
                         "supporting_candidates": _supporting_candidates,
@@ -10796,6 +10816,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         str(_conversation_antecedent.get("status") or "")
                         if isinstance(_conversation_antecedent, dict) else ""
                     ),
+                    adjacent_exchange_relation_status=(
+                        str(_adjacent_user_question_relation.get("status") or "")
+                        if isinstance(_adjacent_user_question_relation, dict) else ""
+                    ),
                 ):
                     _previous_round_capsule = previous_round_continuity_capsule(
                         _continuity_exchange,
@@ -10832,12 +10856,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     "assistant_source_ref", "",
                                 ),
                                 "summary_mode": (
-                                    "semantic_candidate_set"
-                                    if _semantic_candidate_set_selected else (
-                                        "semantic_archive_excerpt"
-                                        if _archive_antecedent_selected
-                                        else "extractive_role_attributed"
-                                    )
+                                    str(_continuity_exchange.get("source_kind") or "")
+                                    if str(_continuity_exchange.get("source_kind") or "")
+                                    in {"semantic_candidate_set", "archive_summary"}
+                                    else "extractive_role_attributed"
                                 ),
                                 "llm_summary_call": False,
                                 "character_count": len(_previous_round_capsule),
@@ -10847,6 +10869,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 *(
                                     ("conversation_antecedent_resolution",)
                                     if _continuity_from_semantic_antecedent else ()
+                                ),
+                                *(
+                                    ("adjacent_user_question_relation",)
+                                    if (
+                                        isinstance(_adjacent_user_question_relation, dict)
+                                        and _adjacent_user_question_relation.get("status") == "selected"
+                                        and not _continuity_from_semantic_antecedent
+                                    ) else ()
                                 ),
                             ),
                             turn_id=_audit_turn_id,
@@ -10959,6 +10989,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if (
                         isinstance(_conversation_antecedent, dict)
                         and _conversation_antecedent.get("status") == "selected"
+                        and not _verified_adjacent_exchange
                     ):
                         # Rebind directly from the resolver result at the last
                         # prompt boundary so an intermediate scope branch can
@@ -11065,6 +11096,26 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 if isinstance(_scope_semantic_kind, dict) else "unavailable"
                             ),
                             "dialogue_available": bool(_recent_anchor),
+                            "adjacent_exchange_relation_status": (
+                                _adjacent_user_question_relation.get("status")
+                                if isinstance(_adjacent_user_question_relation, dict)
+                                else "not_checked"
+                            ),
+                            "adjacent_exchange_user_source_ref": (
+                                _adjacent_user_question_relation.get("source_ref")
+                                if isinstance(_adjacent_user_question_relation, dict) else ""
+                            ),
+                            "adjacent_exchange_assistant_source_ref": (
+                                _adjacent_user_question_relation.get("answer_source_ref")
+                                if isinstance(_adjacent_user_question_relation, dict) else ""
+                            ),
+                            "context_source": (
+                                "verified_adjacent_exchange"
+                                if _verified_adjacent_exchange else (
+                                    "semantic_candidate_set" if _semantic_candidate_set_selected
+                                    else "retrieved_antecedent_or_native_scope"
+                                )
+                            ),
                             "archive_summary_included": _scope_archive_included,
                             "retrieved_candidate_count": len(_scope_candidate_refs),
                             "retrieved_candidate_refs": _scope_candidate_refs,
@@ -11164,6 +11215,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) + (
                             ("dialogue_user_quote_validation",)
                             if _dialogue_user_quote_integrity is not None else ()
+                        ) + (
+                            ("adjacent_user_question_relation",)
+                            if _verified_adjacent_exchange else ()
                         ),
                         turn_id=_audit_turn_id,
                     )
