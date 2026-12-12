@@ -5923,6 +5923,8 @@ class PersonaBridge:
                 "status": _adjacent_user_question_relation.get("status"),
                 "reason_code": _adjacent_user_question_relation.get("reason_code"),
                 "similarity": _adjacent_user_question_relation.get("similarity"),
+                "question_similarity": _adjacent_user_question_relation.get("question_similarity"),
+                "answer_similarity": _adjacent_user_question_relation.get("answer_similarity"),
                 "minimum_similarity": _adjacent_user_question_relation.get("minimum_similarity", 0.82),
                 "matched_role": _adjacent_user_question_relation.get("matched_role"),
                 "source_ref": _adjacent_user_question_relation.get("source_ref"),

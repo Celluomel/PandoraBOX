@@ -1446,8 +1446,10 @@ def resolve_semantic_adjacent_user_question(
 ) -> dict[str, Any]:
     """Detect whether an uncertain turn semantically continues its prior question.
 
-    The receipt contains only an opaque source reference and numeric evidence;
-    the question text is passed to the embedder but is never returned.
+    Similarity to the prior user question establishes topic overlap only.
+    A dialogue link requires similarity to the prior assistant answer, since
+    that is the content a follow-up normally depends on. The receipt contains
+    opaque references and numeric evidence; source text is never returned.
     """
     current = " ".join(str(current_input or "").split())
     prior = " ".join(str(prior_question or "").split())
@@ -1455,6 +1457,8 @@ def resolve_semantic_adjacent_user_question(
         "status": "unavailable",
         "reason_code": "missing_question_text",
         "similarity": None,
+        "question_similarity": None,
+        "answer_similarity": None,
         "minimum_similarity": round(float(min_similarity), 4),
         "matched_role": "",
         "source_ref": "",
@@ -1472,6 +1476,12 @@ def resolve_semantic_adjacent_user_question(
         result["answer_source_ref"] = hashlib.sha256(
             answer.encode("utf-8", errors="replace")
         ).hexdigest()[:20]
+    if not answer:
+        result.update(
+            status="related_topic_only",
+            reason_code="prior_answer_required_for_dialogue_relation",
+        )
+        return result
     try:
         if embedder is None:
             from utils.shared_embedder import get_quality_embedder
@@ -1482,33 +1492,31 @@ def resolve_semantic_adjacent_user_question(
             return result
         from utils.shared_embedder import observe_interactive_embedding_work
         with observe_interactive_embedding_work() as work:
-            vectors, embedding_space = encoder(
-                [current, prior, answer] if answer else [current, prior]
-            )
+            vectors, embedding_space = encoder([current, prior, answer])
         result["embedding_work"] = dict(work)
         import numpy as np
         matrix = np.asarray(vectors, dtype="float64")
-        expected_rows = 3 if answer else 2
+        expected_rows = 3
         if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
             result["reason_code"] = "embedding_shape_or_values_invalid"
             return result
         matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
         question_similarity = float(matrix[0] @ matrix[1])
-        answer_similarity = float(matrix[0] @ matrix[2]) if answer else None
-        if answer_similarity is not None and answer_similarity > question_similarity:
-            similarity = answer_similarity
-            matched_role = "assistant_reply"
-        else:
-            similarity = question_similarity
-            matched_role = "user_message"
-        if not math.isfinite(similarity):
+        answer_similarity = float(matrix[0] @ matrix[2])
+        if not math.isfinite(question_similarity) or not math.isfinite(answer_similarity):
             result["reason_code"] = "similarity_invalid"
             return result
-        result["similarity"] = round(similarity, 4)
-        result["matched_role"] = matched_role
+        result["question_similarity"] = round(question_similarity, 4)
+        result["answer_similarity"] = round(answer_similarity, 4)
+        # Keep the legacy field as the relation-bearing score so downstream
+        # receipts cannot accidentally promote mere topic overlap.
+        result["similarity"] = round(answer_similarity, 4)
+        result["matched_role"] = "assistant_reply"
         result["embedding_space"] = str(embedding_space or "")[:160]
-        if similarity >= float(min_similarity):
-            result.update(status="selected", reason_code="semantic_adjacent_user_question_match")
+        if answer_similarity >= float(min_similarity):
+            result.update(status="selected", reason_code="semantic_prior_answer_relation")
+        elif question_similarity >= float(min_similarity):
+            result.update(status="related_topic_only", reason_code="topic_overlap_without_answer_relation")
         else:
             result.update(status="no_semantic_match", reason_code="below_similarity_threshold")
         return result

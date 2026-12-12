@@ -2350,26 +2350,29 @@ def audit_safe_turn_summary(
 
     if value.get("type") == "adjacent_user_question_relation_receipt":
         status = str(value.get("status") or "unavailable")
-        if status not in {"selected", "no_semantic_match", "unavailable"}:
+        if status not in {"selected", "related_topic_only", "no_semantic_match", "unavailable"}:
             status = "unavailable"
         reason = str(value.get("reason_code") or "")
         if reason not in {
             "semantic_adjacent_user_question_match", "below_similarity_threshold",
             "missing_question_text", "quality_embedder_unavailable",
             "embedding_shape_or_values_invalid", "similarity_invalid",
+            "semantic_prior_answer_relation", "topic_overlap_without_answer_relation",
+            "prior_answer_required_for_dialogue_relation",
         } and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", reason):
             reason = "unavailable"
         receipt: dict[str, Any] = {
             "type": "adjacent_user_question_relation_receipt",
-            "quality": "present" if status in {"selected", "no_semantic_match"} else "unverified",
+            "quality": "present" if status in {"selected", "related_topic_only", "no_semantic_match"} else "unverified",
             "status": status,
             "reason_code": reason,
         }
-        number = value.get("similarity")
-        if isinstance(number, (int, float)) and not isinstance(number, bool):
-            numeric = float(number)
-            if math.isfinite(numeric):
-                receipt["similarity"] = round(max(-1.0, min(1.0, numeric)), 4)
+        for key in ("similarity", "question_similarity", "answer_similarity"):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-1.0, min(1.0, numeric)), 4)
         threshold = value.get("minimum_similarity")
         if isinstance(threshold, (int, float)) and not isinstance(threshold, bool):
             numeric = float(threshold)
@@ -2378,6 +2381,11 @@ def audit_safe_turn_summary(
         source_ref = str(value.get("source_ref") or "")
         if re.fullmatch(r"[a-f0-9]{20}", source_ref):
             receipt["source_ref"] = source_ref
+        answer_source_ref = str(value.get("answer_source_ref") or "")
+        if re.fullmatch(r"[a-f0-9]{20}", answer_source_ref):
+            receipt["answer_source_ref"] = answer_source_ref
+        if value.get("matched_role") == "assistant_reply":
+            receipt["matched_role"] = "assistant_reply"
         if value.get("embedding_space") == "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5":
             receipt["embedding_space"] = "text-embedding-nomic-embed-text-v1.5"
         embedding_work = value.get("embedding_work")

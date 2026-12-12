@@ -943,27 +943,73 @@ def test_selection_resolver_never_uses_compressed_archive_as_option_source():
 def test_adjacent_question_relation_uses_semantic_match_and_keeps_text_private():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):
-            assert len(values) == 2
+            assert len(values) == 3
             if "meaning" in str(values[0]).casefold():
-                return [[1.0, 0.0], [0.94, 0.34]], "test-cross-lingual-space"
-            return [[1.0, 0.0], [0.39, 0.92]], "test-cross-lingual-space"
+                return [[1.0, 0.0], [0.94, 0.34], [0.96, 0.28]], "test-cross-lingual-space"
+            return [[1.0, 0.0], [0.39, 0.92], [0.39, 0.92]], "test-cross-lingual-space"
 
     related = resolve_semantic_adjacent_user_question(
         "Meaning—what's on your mind?", "What's on your mind?",
+        prior_answer="I was thinking about how ideas connect and form meaning.",
         embedder=FakeEmbedder(),
     )
     unrelated = resolve_semantic_adjacent_user_question(
         "Explain photosynthesis briefly.", "What's on your mind?",
+        prior_answer="I was thinking about how ideas connect and form meaning.",
         embedder=FakeEmbedder(),
     )
 
     assert related["status"] == "selected"
-    assert related["reason_code"] == "semantic_adjacent_user_question_match"
-    assert related["similarity"] == 0.9404
+    assert related["reason_code"] == "semantic_prior_answer_relation"
+    assert related["similarity"] == related["answer_similarity"] == 0.96
+    assert related["question_similarity"] == 0.9404
     assert "Meaning" not in repr(related)
     assert "What's on your mind" not in repr(related)
     assert unrelated["status"] == "no_semantic_match"
     assert unrelated["reason_code"] == "below_similarity_threshold"
+
+
+def test_same_domain_independent_question_is_topic_overlap_not_follow_up():
+    class FakeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            assert len(values) == 3
+            # Two arithmetic questions are close in embedding space, while
+            # the previous numerical answer does not support a dependency.
+            return [[1.0, 0.0], [0.88, 0.475], [0.42, 0.907]], "test-space"
+
+    result = resolve_semantic_adjacent_user_question(
+        "What is 31 times 17?",
+        "What is 17 times 19?",
+        prior_answer="17 times 19 is 323.",
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["question_similarity"] == 0.88
+    assert 0.419 <= result["answer_similarity"] <= 0.421
+    assert result["similarity"] == result["answer_similarity"]
+    assert result["status"] == "related_topic_only"
+    assert result["reason_code"] == "topic_overlap_without_answer_relation"
+    admission = admit_semantic_dialogue_antecedent(
+        {"status": "uncertain", "kind": "uncertain"},
+        "selected",
+        adjacent_question_relation_status=result["status"],
+    )
+    assert admission["admitted"] is False
+    assert admission["reason_code"] == "retrieval_similarity_without_dialogue_relation"
+    assert provider_history_policy(admission["status"])["include_recent_history"] is False
+
+
+def test_adjacent_topic_similarity_without_prior_answer_cannot_admit_dialogue():
+    class FakeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            raise AssertionError("no embedding work is justified without answer evidence")
+
+    result = resolve_semantic_adjacent_user_question(
+        "Meaning?", "What is on your mind?", embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "related_topic_only"
+    assert result["reason_code"] == "prior_answer_required_for_dialogue_relation"
 
 
 def test_adjacent_relation_can_match_the_prior_assistant_reply():

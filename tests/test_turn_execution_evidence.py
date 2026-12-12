@@ -2804,13 +2804,17 @@ def test_adjacent_user_question_relation_receipt_is_numeric_and_redacted():
     receipt = audit_safe_turn_summary({
         "type": "adjacent_user_question_relation_receipt",
         "status": "selected",
-        "reason_code": "semantic_adjacent_user_question_match",
+        "reason_code": "semantic_prior_answer_relation",
         "similarity": 0.9457,
+        "question_similarity": 0.8812,
+        "answer_similarity": 0.9457,
         "minimum_similarity": 0.82,
         "source_ref": "a3c76a667c43b50b5d9e",
+        "answer_source_ref": "b4c76a667c43b50b5d9e",
+        "matched_role": "assistant_reply",
         "embedding_space": "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5",
         "embedding_work": {
-            "cache_hit_inputs": 2,
+            "cache_hit_inputs": 3,
             "cache_miss_inputs": 0,
             "endpoint_requests": 0,
             "endpoint_inputs": 0,
@@ -2820,18 +2824,46 @@ def test_adjacent_user_question_relation_receipt_is_numeric_and_redacted():
     })
 
     assert receipt["status"] == "selected"
+    assert receipt["reason_code"] == "semantic_prior_answer_relation"
     assert receipt["similarity"] == 0.9457
+    assert receipt["question_similarity"] == 0.8812
+    assert receipt["answer_similarity"] == 0.9457
+    assert receipt["matched_role"] == "assistant_reply"
     assert receipt["minimum_similarity"] == 0.82
     assert receipt["source_ref"] == "a3c76a667c43b50b5d9e"
+    assert receipt["answer_source_ref"] == "b4c76a667c43b50b5d9e"
     assert receipt["embedding_space"] == "text-embedding-nomic-embed-text-v1.5"
     assert receipt["embedding_work"] == {
-        "cache_hit_inputs": 2,
+        "cache_hit_inputs": 3,
         "cache_miss_inputs": 0,
         "endpoint_requests": 0,
         "endpoint_inputs": 0,
     }
     assert "private_question" not in repr(receipt)
     assert "What did I ask" not in repr(receipt)
+
+
+def test_adjacent_question_topic_only_receipt_preserves_negative_relation_evidence():
+    receipt = audit_safe_turn_summary({
+        "type": "adjacent_user_question_relation_receipt",
+        "status": "related_topic_only",
+        "reason_code": "topic_overlap_without_answer_relation",
+        "similarity": 0.42,
+        "question_similarity": 0.88,
+        "answer_similarity": 0.42,
+        "minimum_similarity": 0.82,
+        "matched_role": "assistant_reply",
+        "source_ref": "a3c76a667c43b50b5d9e",
+        "answer_source_ref": "b4c76a667c43b50b5d9e",
+        "private_answer": "this must remain private",
+    })
+
+    assert receipt["status"] == "related_topic_only"
+    assert receipt["quality"] == "present"
+    assert receipt["question_similarity"] == 0.88
+    assert receipt["answer_similarity"] == 0.42
+    assert receipt["reason_code"] == "topic_overlap_without_answer_relation"
+    assert "private_answer" not in repr(receipt)
 
 
 def test_semantic_extraction_receipt_consumes_upstream_act_and_adjacent_relation():
