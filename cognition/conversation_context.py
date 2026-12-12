@@ -835,13 +835,15 @@ def should_attach_previous_round_capsule(
     focus_progress_route_active: bool = False,
     semantic_turn_kind: Any = None,
     antecedent_resolution_status: str = "",
+    antecedent_admitted: bool = False,
     adjacent_exchange_relation_status: str = "",
 ) -> bool:
-    """Attach the prior round when a focus report was deferred to dialogue.
+    """Attach prior dialogue only when a source has been admitted for this turn.
 
-    The route arbiter is the authority for this decision. Requiring a second,
-    stricter embedding threshold here can discard the very exchange that made
-    the route ambiguous, even though its role-tagged transcript is available.
+    A deferred route or uncertain speech act says context may be useful; it does
+    not identify which context is relevant. Source selection requires a
+    verified adjacent relation, an admitted unique antecedent, or a classified
+    follow-up/selection over an explicitly ranked candidate set.
     """
     semantic_status = (
         str(semantic_turn_kind.get("status") or "").casefold()
@@ -851,14 +853,6 @@ def should_attach_previous_round_capsule(
         str(semantic_turn_kind.get("kind") or "").casefold()
         if isinstance(semantic_turn_kind, dict) else ""
     )
-    context_dependent_turn = (
-        semantic_status == "uncertain"
-        or (semantic_status == "classified" and semantic_kind in {"follow_up", "selection"})
-    )
-    route_deferred = (
-        isinstance(focus_route_arbitration, dict)
-        and focus_route_arbitration.get("status") == "deferred_to_dialogue"
-    )
     antecedent_status = str(antecedent_resolution_status or "").casefold()
     adjacent_relation = str(adjacent_exchange_relation_status or "").casefold()
     candidate_set_available = bool(
@@ -867,33 +861,32 @@ def should_attach_previous_round_capsule(
         and isinstance(exchange.get("supporting_candidates"), list)
         and len(exchange.get("supporting_candidates")) >= 2
     )
-    if (
-        antecedent_status in {"ambiguous", "no_semantic_match"}
-        and not route_deferred and not candidate_set_available
-        and adjacent_relation != "selected"
-    ):
-        # A failed semantic lookup is evidence that the adjacent exchange was
-        # not established as the referent. Do not silently restore it through
-        # the capsule fallback; let the current turn scope ask for clarification.
+    if focus_progress_route_active or not isinstance(exchange, dict):
         return False
-    return bool(
-        (route_deferred or context_dependent_turn)
-        or adjacent_relation == "selected"
-    ) and bool(
-        not focus_progress_route_active
-        and isinstance(exchange, dict)
-        and (
-            (
-                str(exchange.get("source_kind") or "").casefold() == "archive_summary"
-                and str(exchange.get("archived_summary") or exchange.get("passage") or "").strip()
-            )
-            or candidate_set_available
-            or (
-                str(exchange.get("question_text") or exchange.get("source_question") or "").strip()
-                and str(exchange.get("answer_text") or exchange.get("passage") or "").strip()
-            )
+    source_kind = str(exchange.get("source_kind") or "").casefold()
+    has_exchange_content = bool(
+        (
+            source_kind == "archive_summary"
+            and str(exchange.get("archived_summary") or exchange.get("passage") or "").strip()
+        )
+        or candidate_set_available
+        or (
+            str(exchange.get("question_text") or exchange.get("source_question") or "").strip()
+            and str(exchange.get("answer_text") or exchange.get("passage") or "").strip()
         )
     )
+    if not has_exchange_content:
+        return False
+    verified_adjacent = adjacent_relation == "selected" and source_kind not in {
+        "archive_summary", "semantic_candidate_set",
+    }
+    admitted_unique = antecedent_status == "selected" and bool(antecedent_admitted)
+    classified_candidate_set = (
+        candidate_set_available
+        and semantic_status == "classified"
+        and semantic_kind in {"follow_up", "selection"}
+    )
+    return bool(verified_adjacent or admitted_unique or classified_candidate_set)
 
 
 def should_use_semantic_candidate_set(

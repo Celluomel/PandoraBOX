@@ -10816,6 +10816,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         str(_conversation_antecedent.get("status") or "")
                         if isinstance(_conversation_antecedent, dict) else ""
                     ),
+                    antecedent_admitted=bool(
+                        isinstance(_antecedent_admission, dict)
+                        and _antecedent_admission.get("admitted")
+                    ),
                     adjacent_exchange_relation_status=(
                         str(_adjacent_user_question_relation.get("status") or "")
                         if isinstance(_adjacent_user_question_relation, dict) else ""

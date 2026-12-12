@@ -538,7 +538,9 @@ def test_compressed_archive_is_semantically_retrieved_for_followup_without_lexic
     assert "User asked:" not in capsule
     assert should_attach_previous_round_capsule(
         {"status": "kept"}, archive_exchange,
-        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        semantic_turn_kind={"status": "classified", "kind": "follow_up"},
+        antecedent_resolution_status="selected",
+        antecedent_admitted=True,
     )
     scope = current_turn_scope_instruction(
         {"status": "uncertain", "kind": "uncertain"},
@@ -605,6 +607,16 @@ def test_ambiguous_archive_lookup_does_not_fall_back_to_adjacent_capsule():
         {"status": "kept"}, adjacent_exchange,
         semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
         antecedent_resolution_status="ambiguous",
+    )
+
+    # A deferred route and a retrieved-but-rejected antecedent do not grant
+    # authority to restore the adjacent exchange after the relation says no.
+    assert not should_attach_previous_round_capsule(
+        {"status": "deferred_to_dialogue"}, adjacent_exchange,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        antecedent_resolution_status="selected",
+        antecedent_admitted=False,
+        adjacent_exchange_relation_status="no_semantic_match",
     )
 
     assert should_attach_previous_round_capsule(
@@ -807,7 +819,7 @@ def test_close_archive_and_active_matches_reach_generation_with_provenance():
     assert "User-authored statements record what the user said" in capsule
     assert should_attach_previous_round_capsule(
         {"status": "kept"}, exchange,
-        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        semantic_turn_kind={"status": "classified", "kind": "selection"},
         antecedent_resolution_status="ambiguous",
     )
     instruction = current_turn_scope_instruction(
@@ -1178,10 +1190,16 @@ def test_retrieved_passage_needs_dialogue_relation_before_prompt_admission():
         "question_text": "What detail did I give you?",
         "answer_text": "You mentioned a striped acorn in a glass jar.",
     }
+    assert not should_attach_previous_round_capsule(
+        {}, adjacent_exchange,
+        semantic_turn_kind=uncertain,
+        antecedent_resolution_status="not_admitted",
+    )
     assert should_attach_previous_round_capsule(
         {}, adjacent_exchange,
         semantic_turn_kind=uncertain,
         antecedent_resolution_status="not_admitted",
+        adjacent_exchange_relation_status="selected",
     )
 
 
