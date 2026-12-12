@@ -1911,6 +1911,57 @@ def test_conversation_scope_receipt_links_quoted_prior_reply_without_exposing_te
     assert "private answer content" not in repr(summary)
 
 
+def test_dialogue_selection_receipts_preserve_source_chain_without_conversation_text():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    source_ref = "a" * 20
+    question_ref = "b" * 20
+    source = audit_safe_turn_summary({
+        "type": "dialogue_selection_source_receipt",
+        "status": "selected",
+        "source_kind": "active_dialogue_structured_options",
+        "source_ref": source_ref,
+        "source_question_ref": question_ref,
+        "option_count": 3,
+        "label_scheme": "alpha",
+        "selected_option_label": "B",
+        "selected_option_fingerprint": "c" * 64,
+        "message_count": 8,
+        "character_count": 2800,
+        "raw_dialogue_logged": False,
+        "passage": "private option text",
+    })
+    scope = audit_safe_turn_summary({
+        "type": "dialogue_selection_scope_receipt",
+        "status": "applied",
+        "source_ref": source_ref,
+        "source_present_after_budgeting": True,
+        "requested_action_contract_present": True,
+        "selected_option_label": "B",
+        "passage": "private option text",
+    })
+    turn_scope = audit_safe_turn_summary({
+        "type": "conversation_turn_scope_receipt",
+        "semantic_status": "classified",
+        "semantic_kind": "selection",
+        "dialogue_selection_source_ref": source_ref,
+        "dialogue_selection_option_label": "B",
+        "dialogue_selection_source_in_scope": True,
+    })
+
+    assert source["source_ref"] == source_ref
+    assert source["source_question_ref"] == question_ref
+    assert source["option_count"] == 3
+    assert source["selected_option_label"] == "B"
+    assert scope["source_ref"] == source_ref
+    assert scope["source_present_after_budgeting"] is True
+    assert scope["selected_option_label"] == "B"
+    assert turn_scope["dialogue_selection_source_ref"] == source_ref
+    assert turn_scope["dialogue_selection_option_label"] == "B"
+    assert turn_scope["dialogue_selection_source_in_scope"] is True
+    assert "private option text" not in repr((source, scope, turn_scope))
+
+
 def test_conversation_scope_receipt_preserves_adjacent_exchange_provenance():
     from cognition.turn_context_evidence import audit_safe_turn_summary
 

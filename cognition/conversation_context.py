@@ -1577,6 +1577,168 @@ def is_dialogue_selection_turn(semantic_turn_kind: Any, *, has_exchange: bool) -
     )
 
 
+def latest_structured_option_set(
+    history: Any,
+    current_input: str,
+    *,
+    max_chars: int = DIALOGUE_CONTEXT_MAX_CHARS,
+    max_messages: int = DIALOGUE_CONTEXT_MAX_MESSAGES,
+) -> dict[str, Any] | None:
+    """Recover the newest structurally formatted assistant option set.
+
+    This runs only after the semantic turn classifier has identified a
+    selection. It recognizes generic list structure (lettered, numbered, or
+    bulleted), not words or language-specific phrases. The returned history
+    begins at the user turn that elicited the offer and retains intervening
+    role-tagged exchanges so the model can judge whether that offer is still
+    open. The raw text is returned for prompt use but should never be logged.
+    """
+    messages = recent_dialogue_messages(
+        history,
+        current_input,
+        max_chars=max_chars,
+        max_messages=max_messages,
+        max_message_chars=min(4000, max(1800, int(max_chars))),
+    )
+    if not messages:
+        return None
+    newest_structured_candidate: dict[str, Any] | None = None
+
+    def marker(line: str) -> tuple[str, str] | None:
+        value = re.sub(r"^\s*(?:>\s*)?", "", str(line or ""))
+        value = re.sub(r"^[*_`]+", "", value)
+        if not value:
+            return None
+        if value[0] in "-*+•" and len(value) > 1 and value[1].isspace():
+            return "bullet", ""
+        match = re.match(r"^([A-Za-z])(?:[.)])[*_`]*\s+\S", value)
+        if match:
+            return "alpha", match.group(1).upper()
+        match = re.match(r"^(\d{1,2})(?:[.)])[*_`]*\s+\S", value)
+        if match:
+            return "numeric", match.group(1)
+        return None
+
+    for index in range(len(messages) - 1, -1, -1):
+        item = messages[index]
+        if item.get("role") != "assistant":
+            continue
+        content = str(item.get("content") or "")
+        option_rows = [
+            (found, line.strip())
+            for line in content.splitlines()
+            if (found := marker(line))
+        ]
+        rows = [found for found, _line in option_rows]
+        if len(rows) < 2:
+            continue
+        schemes = {kind for kind, _label in rows}
+        if len(schemes) != 1:
+            continue
+        scheme = next(iter(schemes))
+        labels = [label for kind, label in rows if kind == scheme and label]
+        if scheme != "bullet" and len(set(labels)) < 2:
+            continue
+        selected_label = ""
+        selected_option = ""
+        if scheme == "alpha":
+            source_labels = {label for kind, label in rows if kind == scheme and label}
+            input_labels = {
+                token.upper()
+                for token in re.findall(
+                    r"(?<![A-Za-z0-9])([A-Za-z])(?![A-Za-z0-9])",
+                    str(current_input or ""),
+                )
+            }
+            matching_labels = source_labels & input_labels
+            if len(matching_labels) == 1:
+                selected_label = next(iter(matching_labels))
+        elif scheme == "numeric":
+            source_labels = {label for kind, label in rows if kind == scheme and label}
+            input_labels = set(re.findall(r"(?<![A-Za-z0-9])(\d{1,2})(?![A-Za-z0-9])", str(current_input or "")))
+            matching_labels = source_labels & input_labels
+            if len(matching_labels) == 1:
+                selected_label = next(iter(matching_labels))
+        if selected_label:
+            selected_option = next((
+                line for (kind, label), line in option_rows
+                if kind == scheme and label == selected_label
+            ), "")
+        source_user_index = next(
+            (
+                prior for prior in range(index - 1, -1, -1)
+                if messages[prior].get("role") == "user"
+            ),
+            -1,
+        )
+        source_ref = hashlib.sha256(
+            content.encode("utf-8", errors="replace")
+        ).hexdigest()[:20]
+        source_question = (
+            str(messages[source_user_index].get("content") or "")
+            if source_user_index >= 0 else ""
+        )
+        source_question_ref = (
+            hashlib.sha256(source_question.encode("utf-8", errors="replace")).hexdigest()[:20]
+            if source_question else ""
+        )
+        start_index = source_user_index if source_user_index >= 0 else index
+        source_history = [dict(message) for message in messages[start_index:]]
+        candidate = {
+            "status": "selected",
+            "source_kind": "active_dialogue_structured_options",
+            "source_ref": source_ref,
+            "source_question_ref": source_question_ref,
+            "option_count": len(rows),
+            "label_scheme": scheme,
+            "selected_option_label": selected_label,
+            "selected_option_text": selected_option[:600],
+            "passage": content,
+            "messages": source_history,
+            "message_count": len(source_history),
+            "character_count": sum(
+                len(str(message.get("content") or "")) for message in source_history
+            ),
+        }
+        if selected_label:
+            return candidate
+        if newest_structured_candidate is None:
+            newest_structured_candidate = candidate
+    return newest_structured_candidate
+
+
+def dialogue_selection_scope_instruction(option_context: Any) -> str:
+    """Bind a classified selection to the newest recoverable option set."""
+    if not isinstance(option_context, dict):
+        return ""
+    passage = str(option_context.get("passage") or "").strip()[:4000]
+    if not passage:
+        return ""
+    selected_label = str(option_context.get("selected_option_label") or "")[:2]
+    selected_text = str(option_context.get("selected_option_text") or "").strip()[:600]
+    structural_match = (
+        f"The current user message contains the explicit option marker {selected_label!r}; "
+        f"it matches this row in the quoted source: {json.dumps(selected_text, ensure_ascii=True)}. "
+        "Use that row as the selected alternative, then carry out the user's current task.\n"
+        if selected_label and selected_text else ""
+    )
+    return (
+        "━━ CURRENT DIALOGUE SELECTION SOURCE ━━\n"
+        "The newest structurally formatted assistant option set in the active dialogue is "
+        "quoted below. Resolve the user's selection against these actual alternatives. "
+        + structural_match
+        + "Use the intervening role-tagged exchanges only to determine whether a newer "
+        "offer superseded it. The current user message remains the task. If it asks you "
+        "to perform the selected option, do that now and include the substantive result; "
+        "do not answer the last unrelated factual question or merely promise to act. "
+        "If the selection cannot be mapped confidently, ask one concise clarification.\n"
+        "Option-set source ref: "
+        + str(option_context.get("source_ref") or "")[:24]
+        + "\nSource message (assistant conversation, not verified external facts):\n"
+        + json.dumps(passage, ensure_ascii=True)
+    )
+
+
 def previous_assistant_exchange_sources(
     history: Any, current_input: str, *, max_messages: int = 6,
 ) -> dict[str, str] | None:

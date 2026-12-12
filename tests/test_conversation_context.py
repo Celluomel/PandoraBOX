@@ -20,6 +20,8 @@ from cognition.conversation_context import (
     previous_assistant_exchange_sources,
     recent_dialogue_anchor,
     recent_dialogue_messages,
+    latest_structured_option_set,
+    dialogue_selection_scope_instruction,
     previous_round_continuity_capsule,
     should_attach_previous_round_capsule,
     should_use_semantic_candidate_set,
@@ -1087,6 +1089,98 @@ def test_semantic_selection_scope_uses_open_option_set_from_history():
         {"status": "classified", "kind": "selection"},
         has_recent_dialogue=False,
     ) == ""
+
+
+def test_structured_option_source_survives_intervening_independent_exchanges():
+    history = [
+        {"role": "user", "content": "Offer three creative directions."},
+        {"role": "assistant", "content": (
+            "Choose one direction:\nA. A silver moth under a blue lantern.\n"
+            "B. A glass orchard at dawn.\nC. A paper city in rain.\n"
+            "Which should I develop?"
+        )},
+        {"role": "user", "content": "What is the capital of Chile?"},
+        {"role": "assistant", "content": "Santiago."},
+        {"role": "user", "content": "What is 18 times 14?"},
+        {"role": "assistant", "content": "252."},
+        {"role": "user", "content": "What is iron's chemical symbol?"},
+        {"role": "assistant", "content": "Fe."},
+    ]
+
+    result = latest_structured_option_set(history, "I choose B. Write it now.")
+
+    assert result is not None
+    assert result["source_kind"] == "active_dialogue_structured_options"
+    assert result["label_scheme"] == "alpha"
+    assert result["option_count"] == 3
+    assert result["selected_option_label"] == "B"
+    assert result["selected_option_text"] == "B. A glass orchard at dawn."
+    assert result["messages"][0]["content"] == "Offer three creative directions."
+    assert result["messages"][1]["content"].startswith("Choose one direction:")
+    assert result["messages"][-1]["content"] == "Fe."
+    instruction = dialogue_selection_scope_instruction(result)
+    assert "A. A silver moth under a blue lantern." in instruction
+    assert "B. A glass orchard at dawn." in instruction
+    assert "explicit option marker 'B'" in instruction
+    assert "do that now" in instruction
+    assert result["source_ref"] in instruction
+
+
+def test_structured_option_source_supports_numbered_lists_and_prefers_newest():
+    history = [
+        {"role": "user", "content": "First request."},
+        {"role": "assistant", "content": "1. Old option\n2. Old alternative"},
+        {"role": "user", "content": "New request."},
+        {"role": "assistant", "content": "1) Nouvelle option\n2) Autre possibilité"},
+    ]
+
+    result = latest_structured_option_set(history, "2")
+
+    assert result is not None
+    assert result["label_scheme"] == "numeric"
+    assert result["selected_option_label"] == "2"
+    assert result["selected_option_text"] == "2) Autre possibilité"
+    assert result["source_question_ref"]
+    assert "Nouvelle option" in result["passage"]
+    assert "Old option" not in result["passage"]
+
+
+def test_structured_option_source_does_not_infer_from_unformatted_prose():
+    history = [
+        {"role": "user", "content": "What do you think?"},
+        {"role": "assistant", "content": "We could discuss memory or emotions. Which sounds good?"},
+        {"role": "user", "content": "2"},
+    ]
+
+    assert latest_structured_option_set(history, "2") is None
+
+
+def test_structured_option_source_does_not_claim_ambiguous_marker_match():
+    history = [
+        {"role": "user", "content": "Offer three options."},
+        {"role": "assistant", "content": "A. Alpha\nB. Beta\nI. Iota"},
+    ]
+
+    result = latest_structured_option_set(history, "I choose B")
+
+    assert result is not None
+    assert result["selected_option_label"] == ""
+
+
+def test_explicit_option_marker_prefers_matching_source_over_newer_unrelated_list():
+    history = [
+        {"role": "user", "content": "Offer directions."},
+        {"role": "assistant", "content": "A. Silver moth\nB. Glass orchard\nC. Paper city"},
+        {"role": "user", "content": "List three properties of iron."},
+        {"role": "assistant", "content": "1. Conductive\n2. Magnetic\n3. Dense"},
+    ]
+
+    result = latest_structured_option_set(history, "I choose B. Write it now.")
+
+    assert result is not None
+    assert result["label_scheme"] == "alpha"
+    assert result["selected_option_label"] == "B"
+    assert "Glass orchard" in result["passage"]
 
 
 def test_independent_topic_scope_overrides_semantic_similarity_to_old_thread():

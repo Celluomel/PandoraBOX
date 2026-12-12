@@ -83,6 +83,8 @@ from cognition.conversation_context import (
     contextual_memory_query,
     previous_assistant_exchange_context,
     previous_assistant_exchange_sources,
+    latest_structured_option_set,
+    dialogue_selection_scope_instruction,
     resolve_semantic_assistant_antecedent,
     resolve_semantic_adjacent_user_question,
     recent_dialogue_anchor,
@@ -10555,6 +10557,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # below. Keep the durable conversation history canonical.
                     "history_user_input": effective_input,
                 }
+                _dialogue_option_context = None
+                _selection_turn = False
                 if _factual_self_report:
                     _manager = getattr(self._llm_stream_fn, "__self__", None)
                     _history_source = (
@@ -10599,6 +10603,68 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         record_history=False,
                     )
                 else:
+                    _selection_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
+                    _selection_turn = bool(
+                        isinstance(_selection_semantic_kind, dict)
+                        and _selection_semantic_kind.get("status") == "classified"
+                        and str(_selection_semantic_kind.get("kind") or "").casefold()
+                        == "selection"
+                    )
+                    _dialogue_option_context = (
+                        latest_structured_option_set(
+                            _history_for_anchor, effective_input,
+                        )
+                        if _selection_turn else None
+                    )
+                    if _selection_turn:
+                        self._record_turn_stage(
+                            "dialogue_selection_source",
+                            "selected" if _dialogue_option_context else "no_structured_option_set",
+                            output={
+                                "type": "dialogue_selection_source_receipt",
+                                "status": "selected" if _dialogue_option_context else "no_structured_option_set",
+                                "source_kind": (
+                                    str(_dialogue_option_context.get("source_kind") or "")
+                                    if isinstance(_dialogue_option_context, dict) else "unavailable"
+                                ),
+                                "source_ref": (
+                                    str(_dialogue_option_context.get("source_ref") or "")[:24]
+                                    if isinstance(_dialogue_option_context, dict) else ""
+                                ),
+                                "source_question_ref": (
+                                    str(_dialogue_option_context.get("source_question_ref") or "")[:24]
+                                    if isinstance(_dialogue_option_context, dict) else ""
+                                ),
+                                "option_count": int(
+                                    _dialogue_option_context.get("option_count") or 0
+                                ) if isinstance(_dialogue_option_context, dict) else 0,
+                                "label_scheme": (
+                                    str(_dialogue_option_context.get("label_scheme") or "")
+                                    if isinstance(_dialogue_option_context, dict) else ""
+                                ),
+                                "selected_option_label": (
+                                    str(_dialogue_option_context.get("selected_option_label") or "")[:2]
+                                    if isinstance(_dialogue_option_context, dict) else ""
+                                ),
+                                "selected_option_fingerprint": (
+                                    hashlib.sha256(
+                                        str(_dialogue_option_context.get("selected_option_text") or "")
+                                        .encode("utf-8", errors="replace")
+                                    ).hexdigest()
+                                    if isinstance(_dialogue_option_context, dict)
+                                    and _dialogue_option_context.get("selected_option_text") else ""
+                                ),
+                                "message_count": int(
+                                    _dialogue_option_context.get("message_count") or 0
+                                ) if isinstance(_dialogue_option_context, dict) else 0,
+                                "character_count": int(
+                                    _dialogue_option_context.get("character_count") or 0
+                                ) if isinstance(_dialogue_option_context, dict) else 0,
+                                "raw_dialogue_logged": False,
+                            },
+                            consumes=("conversation_history", "memory_profile_intent"),
+                            turn_id=_audit_turn_id,
+                        )
                     _antecedent_status_for_history = (
                         _conversation_antecedent.get("status", "")
                         if isinstance(_conversation_antecedent, dict) else ""
@@ -10607,7 +10673,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _antecedent_status_for_history,
                         _memory_profile_intent.get("semantic_turn_kind"),
                     )
-                    if not _history_policy["include_recent_history"]:
+                    if _selection_turn and isinstance(_dialogue_option_context, dict):
+                        _bounded_history = list(_dialogue_option_context.get("messages") or [])
+                        _history_stage_status = "bounded_from_structured_option_source"
+                        _history_consumes = (
+                            "conversation_history", "dialogue_selection_source",
+                        )
+                    elif not _history_policy["include_recent_history"]:
                         # The resolver has already chosen the relevant capsule,
                         # supplied a provenance-labelled candidate set, or
                         # established that no relation is supported. A
@@ -10650,6 +10722,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             ),
                             "history_policy_reason": _history_policy["reason_code"],
                             "antecedent_resolution_status": _history_policy["antecedent_status"],
+                            "dialogue_selection_source_ref": (
+                                str(_dialogue_option_context.get("source_ref") or "")[:24]
+                                if isinstance(_dialogue_option_context, dict) else ""
+                            ),
                             "durable_history_preserved": True,
                         },
                         consumes=_history_consumes,
@@ -10769,6 +10845,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _scope_reference_passage if _archive_antecedent_selected else None
                     ),
                 )
+                if _is_dialogue_selection and isinstance(_dialogue_option_context, dict):
+                    _selection_scope_instruction = dialogue_selection_scope_instruction(
+                        _dialogue_option_context
+                    )
+                    if _selection_scope_instruction:
+                        _turn_scope_note += (
+                            ("\n\n" if _turn_scope_note else "")
+                            + _selection_scope_instruction
+                        )
                 _previous_round_capsule = ""
                 _continuity_exchange = (
                     None if _is_dialogue_selection else _response_revision_exchange
@@ -11067,6 +11152,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         protected_tail=_protected_prompt_tail,
                     )
                     _prompt_budget_receipt = _final_scope_budget_receipt
+                    if _is_dialogue_selection and isinstance(_dialogue_option_context, dict):
+                        _selection_source_ref = str(
+                            _dialogue_option_context.get("source_ref") or ""
+                        )[:24]
+                        _selection_scope_present = bool(
+                            _selection_source_ref
+                            and _selection_source_ref in system_prompt
+                        )
+                        self._record_turn_stage(
+                            "dialogue_selection_scope",
+                            "applied" if _selection_scope_present else "omitted_prompt_budget",
+                            output={
+                                "type": "dialogue_selection_scope_receipt",
+                                "status": "applied" if _selection_scope_present else "omitted_prompt_budget",
+                                "source_ref": _selection_source_ref,
+                                "delivery_channel": "system_prompt",
+                                "source_present_after_budgeting": _selection_scope_present,
+                                "requested_action_contract_present": bool(
+                                    "include the substantive result" in _turn_scope_note
+                                ),
+                                "selected_option_label": (
+                                    str(_dialogue_option_context.get("selected_option_label") or "")[:2]
+                                    if isinstance(_dialogue_option_context, dict) else ""
+                                ),
+                            },
+                            consumes=("dialogue_selection_source", "turn_input"),
+                            turn_id=_audit_turn_id,
+                        )
                     _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
                     _scope_prior_reply = _scope_reference_passage
                     _scope_archive_candidate = next((
@@ -11114,6 +11227,19 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "semantic_kind": (
                                 str(_scope_semantic_kind.get("kind") or "")
                                 if isinstance(_scope_semantic_kind, dict) else "unavailable"
+                            ),
+                            "dialogue_selection_source_ref": (
+                                str(_dialogue_option_context.get("source_ref") or "")[:24]
+                                if isinstance(_dialogue_option_context, dict) else ""
+                            ),
+                            "dialogue_selection_option_label": (
+                                str(_dialogue_option_context.get("selected_option_label") or "")[:2]
+                                if isinstance(_dialogue_option_context, dict) else ""
+                            ),
+                            "dialogue_selection_source_in_scope": bool(
+                                isinstance(_dialogue_option_context, dict)
+                                and str(_dialogue_option_context.get("source_ref") or "")
+                                in _turn_scope_note
                             ),
                             "dialogue_available": bool(_recent_anchor),
                             "adjacent_exchange_relation_status": (
@@ -11235,6 +11361,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) + (
                             ("dialogue_user_quote_validation",)
                             if _dialogue_user_quote_integrity is not None else ()
+                        ) + (
+                            ("dialogue_selection_source",)
+                            if isinstance(_dialogue_option_context, dict) else ()
+                        ) + (
+                            ("dialogue_selection_scope",)
+                            if isinstance(_dialogue_option_context, dict) else ()
                         ) + (
                             ("adjacent_user_question_relation",)
                             if _verified_adjacent_exchange else ()

@@ -736,6 +736,16 @@ def audit_safe_turn_summary(
             item = str(value.get(key) or "")
             if item and len(item) <= 32:
                 receipt[key] = item
+        selection_ref = str(value.get("dialogue_selection_source_ref") or "")
+        if re.fullmatch(r"[a-f0-9]{20}", selection_ref):
+            receipt["dialogue_selection_source_ref"] = selection_ref
+        selection_label = str(value.get("dialogue_selection_option_label") or "")
+        if re.fullmatch(r"[A-Z]|\d{1,2}", selection_label):
+            receipt["dialogue_selection_option_label"] = selection_label
+        if isinstance(value.get("dialogue_selection_source_in_scope"), bool):
+            receipt["dialogue_selection_source_in_scope"] = value[
+                "dialogue_selection_source_in_scope"
+            ]
         context_source = str(value.get("context_source") or "")
         if context_source in {
             "verified_adjacent_exchange", "semantic_candidate_set",
@@ -787,6 +797,59 @@ def audit_safe_turn_summary(
             "compressed_archive_summary_unverified",
         }:
             receipt["reference_policy"] = policy
+        return receipt
+
+    if value.get("type") == "dialogue_selection_source_receipt":
+        receipt: dict[str, Any] = {
+            "type": "dialogue_selection_source_receipt",
+            "quality": "present",
+            "raw_dialogue_logged": False,
+        }
+        status = str(value.get("status") or "unavailable")
+        if status in {"selected", "no_structured_option_set", "unavailable"}:
+            receipt["status"] = status
+        source_kind = str(value.get("source_kind") or "")
+        if source_kind in {"active_dialogue_structured_options", "unavailable"}:
+            receipt["source_kind"] = source_kind
+        for key in ("source_ref", "source_question_ref"):
+            ref = str(value.get(key) or "")
+            if re.fullmatch(r"[a-f0-9]{20}", ref):
+                receipt[key] = ref
+        scheme = str(value.get("label_scheme") or "")
+        if scheme in {"alpha", "numeric", "bullet"}:
+            receipt["label_scheme"] = scheme
+        selected_label = str(value.get("selected_option_label") or "")
+        if re.fullmatch(r"[A-Z]|\d{1,2}", selected_label):
+            receipt["selected_option_label"] = selected_label
+        option_fingerprint = str(value.get("selected_option_fingerprint") or "")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", option_fingerprint):
+            receipt["selected_option_fingerprint"] = option_fingerprint.lower()
+        for key, maximum in (
+            ("option_count", 100), ("message_count", 20), ("character_count", 12000),
+        ):
+            count = value.get(key)
+            if isinstance(count, int) and not isinstance(count, bool):
+                receipt[key] = max(0, min(count, maximum))
+        return receipt
+
+    if value.get("type") == "dialogue_selection_scope_receipt":
+        receipt = {
+            "type": "dialogue_selection_scope_receipt",
+            "quality": "present",
+            "delivery_channel": "system_prompt",
+        }
+        status = str(value.get("status") or "")
+        if status in {"applied", "omitted_prompt_budget"}:
+            receipt["status"] = status
+        ref = str(value.get("source_ref") or "")
+        if re.fullmatch(r"[a-f0-9]{20}", ref):
+            receipt["source_ref"] = ref
+        for key in ("source_present_after_budgeting", "requested_action_contract_present"):
+            if isinstance(value.get(key), bool):
+                receipt[key] = value[key]
+        selected_label = str(value.get("selected_option_label") or "")
+        if re.fullmatch(r"[A-Z]|\d{1,2}", selected_label):
+            receipt["selected_option_label"] = selected_label
         return receipt
 
     if value.get("type") == "dialogue_continuity_capsule_receipt":
