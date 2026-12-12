@@ -10681,6 +10681,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _scope_reference_passage = ""
                 _scope_reference_source_ref = ""
                 _scope_reference_policy = "native_history_only"
+                _is_dialogue_selection = bool(
+                    _scope_semantic_status == "classified"
+                    and _scope_semantic_name == "selection"
+                )
                 _archive_antecedent_selected = bool(
                     isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
@@ -10690,19 +10694,23 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _conversation_antecedent.get("supporting_candidates", [])
                     if isinstance(_conversation_antecedent, dict) else []
                 )
-                _semantic_candidate_set_selected = should_use_semantic_candidate_set(
-                    _conversation_antecedent,
-                    _memory_profile_intent.get("semantic_turn_kind"),
-                    antecedent_admitted=bool(
-                        _antecedent_admission.get("admitted")
-                    ),
-                    adjacent_exchange_relation_status=(
-                        str(_adjacent_user_question_relation.get("status") or "")
-                        if isinstance(_adjacent_user_question_relation, dict) else ""
-                    ),
+                _semantic_candidate_set_selected = bool(
+                    not _is_dialogue_selection
+                    and should_use_semantic_candidate_set(
+                        _conversation_antecedent,
+                        _memory_profile_intent.get("semantic_turn_kind"),
+                        antecedent_admitted=bool(
+                            _antecedent_admission.get("admitted")
+                        ),
+                        adjacent_exchange_relation_status=(
+                            str(_adjacent_user_question_relation.get("status") or "")
+                            if isinstance(_adjacent_user_question_relation, dict) else ""
+                        ),
+                    )
                 )
                 if (
-                    isinstance(_conversation_antecedent, dict)
+                    not _is_dialogue_selection
+                    and isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
                 ):
                     _scope_reference_passage = str(
@@ -10718,7 +10726,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             else "semantically_matched_unverified"
                         )
                 elif (
-                    isinstance(_response_revision_exchange, dict)
+                    not _is_dialogue_selection
+                    and isinstance(_response_revision_exchange, dict)
                     and _recent_anchor
                     and _focus_route_dialogue_arbitration.get("status")
                     == "deferred_to_dialogue"
@@ -10761,14 +10770,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                 )
                 _previous_round_capsule = ""
-                _continuity_exchange = _response_revision_exchange
+                _continuity_exchange = (
+                    None if _is_dialogue_selection else _response_revision_exchange
+                )
                 _continuity_from_semantic_antecedent = False
                 _verified_adjacent_exchange = bool(
                     isinstance(_adjacent_user_question_relation, dict)
                     and _adjacent_user_question_relation.get("status") == "selected"
                     and isinstance(_response_revision_exchange, dict)
                 )
-                if _verified_adjacent_exchange:
+                if _verified_adjacent_exchange and not _is_dialogue_selection:
                     # A verified immediate exchange has priority over any
                     # older archive match, including one selected uniquely.
                     _continuity_exchange = _response_revision_exchange
@@ -10783,7 +10794,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _scope_reference_passage = ""
                     _scope_reference_source_ref = ""
                     _scope_reference_policy = "native_history_only"
-                elif _archive_antecedent_selected:
+                elif _archive_antecedent_selected and not _is_dialogue_selection:
                     _continuity_exchange = {
                         "source_kind": "archive_summary",
                         "archived_summary": _conversation_antecedent.get("passage"),
@@ -10791,7 +10802,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     }
                     _continuity_from_semantic_antecedent = True
                 elif (
-                    isinstance(_conversation_antecedent, dict)
+                    not _is_dialogue_selection
+                    and isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
                     and str(_conversation_antecedent.get("source_question") or "").strip()
                     and str(_conversation_antecedent.get("passage") or "").strip()

@@ -311,9 +311,10 @@ def provider_history_policy(
     the relevant capsule, candidate set, or clarification scope carries it.
     If resolution was unavailable or never attempted, preserve native history as
     a fallback rather than silently discarding context. A classified selection
-    whose exact option source was not found is the exception: the active,
-    role-tagged dialogue is the only remaining evidence from which the option
-    set can be recovered, so a semantic miss must not erase it.
+    always uses the bounded, role-tagged dialogue as its source of truth: an
+    embedding-ranked assistant passage can be an older menu, an ambiguous menu,
+    or an unrelated answer. Semantic retrieval remains diagnostic, but it does
+    not replace the discourse order needed to find the latest open option set.
     """
     status = str(antecedent_resolution_status or "").casefold()
     semantic_status = (
@@ -324,14 +325,10 @@ def provider_history_policy(
         str(semantic_turn_kind.get("kind") or "").casefold()
         if isinstance(semantic_turn_kind, dict) else ""
     )
-    if (
-        semantic_status == "classified"
-        and semantic_kind == "selection"
-        and status in {"no_semantic_match", "not_admitted"}
-    ):
+    if semantic_status == "classified" and semantic_kind == "selection":
         return {
             "include_recent_history": True,
-            "reason_code": "selection_source_unresolved_preserve_dialogue",
+            "reason_code": "selection_uses_role_tagged_dialogue",
             "antecedent_status": status,
         }
     if status in {"selected", "ambiguous", "no_semantic_match", "not_admitted"}:

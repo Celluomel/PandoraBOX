@@ -676,19 +676,16 @@ def test_unavailable_dialogue_resolution_preserves_native_history():
         assert policy["reason_code"] == "semantic_dialogue_result_unavailable_or_not_attempted"
 
 
-def test_unresolved_classified_selection_preserves_role_tagged_history():
-    policy = provider_history_policy(
-        "no_semantic_match",
-        {"status": "classified", "kind": "selection"},
-    )
+def test_classified_selection_always_resolves_from_role_tagged_dialogue():
+    for status in ("selected", "ambiguous", "no_semantic_match", "not_admitted"):
+        policy = provider_history_policy(
+            status, {"status": "classified", "kind": "selection"},
+        )
 
-    assert policy["include_recent_history"] is True
-    assert policy["antecedent_status"] == "no_semantic_match"
-    assert policy["reason_code"] == "selection_source_unresolved_preserve_dialogue"
-    # A resolved source is already delivered through the role-attributed scope.
-    assert provider_history_policy(
-        "selected", {"status": "classified", "kind": "selection"},
-    )["include_recent_history"] is False
+        assert policy["include_recent_history"] is True
+        assert policy["antecedent_status"] == status
+        assert policy["reason_code"] == "selection_uses_role_tagged_dialogue"
+
     # A clear independent topic still must not inherit stale history.
     assert provider_history_policy(
         "no_semantic_match", {"status": "classified", "kind": "independent_topic"},
