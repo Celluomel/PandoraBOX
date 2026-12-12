@@ -28,6 +28,7 @@ from cognition.conversation_context import (
     should_attach_previous_round_capsule,
     should_use_semantic_candidate_set,
     provider_history_policy,
+    should_suppress_episodic_memory_for_focus_dialogue,
     admit_semantic_dialogue_antecedent,
 )
 
@@ -826,6 +827,21 @@ def test_uncertain_non_follow_up_keeps_the_existing_multi_turn_window():
     )
     assert policy["reason_code"] == "uncertain_turn_needs_recent_dialogue"
     assert policy["max_history_messages"] == 6
+
+
+def test_focus_follow_up_suppresses_unrequested_episodic_recall_but_keeps_explicit_recall():
+    assert should_suppress_episodic_memory_for_focus_dialogue(
+        focus_dialogue_generation=True,
+        explicit_memory_recall=False,
+    )
+    assert not should_suppress_episodic_memory_for_focus_dialogue(
+        focus_dialogue_generation=True,
+        explicit_memory_recall=True,
+    )
+    assert not should_suppress_episodic_memory_for_focus_dialogue(
+        focus_dialogue_generation=False,
+        explicit_memory_recall=False,
+    )
 
 
 def test_classified_selection_always_resolves_from_role_tagged_dialogue():

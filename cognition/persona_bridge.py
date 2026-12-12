@@ -105,6 +105,7 @@ from cognition.conversation_context import (
     should_attach_previous_round_capsule,
     should_use_semantic_candidate_set,
     provider_history_policy,
+    should_suppress_episodic_memory_for_focus_dialogue,
     arbitrate_abstract_reasoning_with_dialogue,
     append_and_fit_final_system_scope,
     latest_prior_user_turn,
@@ -7697,6 +7698,10 @@ class PersonaBridge:
         _focus_dialogue_generation = bool(
             _focus_projection_dialogue_arbitration.get("defer_projection")
         )
+        _suppress_focus_dialogue_memory = should_suppress_episodic_memory_for_focus_dialogue(
+            focus_dialogue_generation=_focus_dialogue_generation,
+            explicit_memory_recall=_explicit_memory_recall,
+        )
         _minimal_current_focus_context = bool(
             _focus_only_context_candidate and not _focus_dialogue_generation
         )
@@ -10839,10 +10844,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         # If semantic resolution is unavailable, preserve the
                         # native role-tagged history as a continuity fallback.
                         # For an uncertain speech act whose relation test did
-                        # not prove a link, keep only the latest few exchanges:
-                        # the primary model must still be able to resolve an
-                        # elliptical follow-up from dialogue, while the
-                        # rejected retrieval passage remains excluded.
+                        # not prove a link, retain a bounded native transcript.
+                        # A leading follow-up candidate narrows this to the
+                        # immediately preceding exchange so stale older replies
+                        # cannot compete with the current referent.
                         _uncertain_dialogue_fallback = (
                             str(_history_policy.get("reason_code") or "").startswith(
                                 "uncertain_"
@@ -13728,7 +13733,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # The FAISS store and visual session buffer are shared with the
             # human conversation. Peer turns use only their scoped transcript.
             _primary_memory_retrieval = None
-            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn:
+            if (
+                not peer_name
+                and not _explicit_named_profile_query
+                and not _body_current_observation_turn
+                and not _suppress_focus_dialogue_memory
+            ):
                 _retrieve_with_receipt = getattr(
                     s.memory_system, "retrieve_memories_with_receipt", None
                 )
@@ -13782,7 +13792,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # entries (see ai_system.py's _extract_and_store_personal_facts)
             # get their own small pool instead, boosted well above regular
             # impact scores so they surface reliably when relevant.
-            if not peer_name and not _body_current_observation_turn:
+            if (
+                not peer_name
+                and not _body_current_observation_turn
+                and not _suppress_focus_dialogue_memory
+            ):
                 try:
                     _pfacts = s.memory_system.retrieve_by_tier(
                         _recall_query, tier="personal", limit=5, boost_impact=2.0,
@@ -13797,7 +13811,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # Visual tier — only retrieve visual memories for visual queries.
             # An explicit recall request can concern any domain; treating all
             # recall as visual was injecting irrelevant images into text recall.
-            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn and _is_visual:
+            if (
+                not peer_name
+                and not _explicit_named_profile_query
+                and not _body_current_observation_turn
+                and not _suppress_focus_dialogue_memory
+                and _is_visual
+            ):
                 try:
                     _vis = s.memory_system.retrieve_by_tier(
                         _recall_query, tier="visual", limit=3, boost_impact=1.8,
@@ -13821,7 +13841,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     pass
 
             # Event tier (dreams, life events)
-            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn and (_is_event or _is_recall_request):
+            if (
+                not peer_name
+                and not _explicit_named_profile_query
+                and not _body_current_observation_turn
+                and not _suppress_focus_dialogue_memory
+                and (_is_event or _is_recall_request)
+            ):
                 try:
                     _evts = s.memory_system.retrieve_by_tier(
                         _recall_query, tier="event", limit=2, boost_impact=1.4,
@@ -13870,7 +13896,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
 
             # ── Session visual buffer — always checked on recall/visual queries ──
             # These are guaranteed fresh (written before FAISS async write completes)
-            if not peer_name and not _explicit_named_profile_query and not _body_current_observation_turn and _is_visual and self._session_visuals:
+            if (
+                not peer_name
+                and not _explicit_named_profile_query
+                and not _body_current_observation_turn
+                and not _suppress_focus_dialogue_memory
+                and _is_visual
+                and self._session_visuals
+            ):
                 import time as _tsv
                 _seen_texts = {m.get('text','') for m in memories}
                 for _sv in reversed(self._session_visuals):  # most recent first
@@ -13930,6 +13963,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "skipped_by_scope" if peer_name else
                     "skipped_profile_read_turn" if _explicit_named_profile_query else
                     "skipped_current_observation_scope" if _body_current_observation_turn else
+                    "skipped_focus_dialogue_scope" if _suppress_focus_dialogue_memory else
                     "completed"
                 ),
                 (
@@ -13938,6 +13972,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _explicit_named_profile_query else
                     "Current typed Body evidence is authoritative for this turn; historical memories are not injected."
                     if _body_current_observation_turn else
+                    "This uncertain focus follow-up uses its immediate role-tagged exchange; unrelated episodic records are not competing context."
+                    if _suppress_focus_dialogue_memory else
                     f"{len(memories)} recalled items"
                 ),
                 output=memory_retrieval_evidence(
@@ -14534,6 +14570,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             self._record_turn_stage(
                 "memory_prompt_context",
                 "skipped_current_observation_scope" if _body_current_observation_turn else
+                "skipped_focus_dialogue_scope" if _suppress_focus_dialogue_memory else
                 "injected" if top_memories else "injected_archive_only" if _session_archive else "empty",
                 output=memory_prompt_injection_evidence(top_memories),
                 consumes=("memory_retrieval", "session_archive_retrieval") if _session_archive else ("memory_retrieval",),

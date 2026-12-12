@@ -400,6 +400,19 @@ def provider_history_policy(
     }
 
 
+def should_suppress_episodic_memory_for_focus_dialogue(
+    *, focus_dialogue_generation: bool, explicit_memory_recall: bool,
+) -> bool:
+    """Keep broad episodic retrieval out of an unresolved focus follow-up.
+
+    The immediately preceding exchange is already the dialogue source for this
+    task. Retrieved memories can contain older assistant-generated focus claims
+    and must not compete with that current conversational referent. Explicit
+    memory recall remains authorized to query the memory system.
+    """
+    return bool(focus_dialogue_generation and not explicit_memory_recall)
+
+
 def quoted_text_source_integrity(
     response: str,
     source: str,
