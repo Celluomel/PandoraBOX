@@ -1417,6 +1417,15 @@ def test_compact_affect_snapshot_is_suppressed_for_historical_review_followup_on
         )
         for keyword in scope_call.keywords
     )
+    assert any(
+        keyword.arg == "current_focus_query"
+        and any(
+            isinstance(node, ast.Name)
+            and node.id == "current_cognitive_focus_query"
+            for node in ast.walk(keyword.value)
+        )
+        for keyword in scope_call.keywords
+    )
 
 
 def test_live_affect_checkin_context_respects_historical_evidence_scope():
@@ -1445,6 +1454,18 @@ def test_live_affect_checkin_context_respects_historical_evidence_scope():
         peer_dialogue=True,
         prior_affect_review_advisory=False,
         current_affect_route_selected=True,
+    )
+    assert not _should_include_live_affect_checkin_snapshot(
+        peer_dialogue=False,
+        prior_affect_review_advisory=False,
+        current_affect_route_selected=False,
+        current_focus_query=True,
+    )
+    assert _should_include_live_affect_checkin_snapshot(
+        peer_dialogue=False,
+        prior_affect_review_advisory=False,
+        current_affect_route_selected=True,
+        current_focus_query=True,
     )
 
 

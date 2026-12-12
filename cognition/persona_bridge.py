@@ -1233,17 +1233,21 @@ def _should_include_live_affect_checkin_snapshot(
     prior_affect_review_advisory: bool,
     current_affect_route_selected: bool,
     historical_affect_followup: bool = False,
+    current_focus_query: bool = False,
 ) -> bool:
-    """Keep present-state affect out of a source-scoped historical follow-up.
+    """Include present affect only in scopes where it can answer the turn.
 
     Ordinary human turns retain the route-independent snapshot so a missed
-    social-intent route does not make check-ins ungrounded. Once the previous
-    affect answer has a pending, source-bound review, only a semantically
-    selected current-affect route may add a new snapshot to that follow-up.
+    social-intent route does not make check-ins ungrounded. Current-focus
+    questions are a separate evidence scope: their answer must describe the
+    workspace focus, not borrow affect values to embellish it. A semantically
+    selected affect route (including a genuine composite request) still gets
+    the snapshot. Historical follow-ups remain source-bound.
     """
     return bool(
         not peer_dialogue
         and not historical_affect_followup
+        and (not current_focus_query or current_affect_route_selected)
         and (not prior_affect_review_advisory or current_affect_route_selected)
     )
 
@@ -10230,6 +10234,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ),
                         current_affect_route_selected=_current_affect_route_selected,
                         historical_affect_followup=_affect_historical_followup_query,
+                        current_focus_query=_current_cognitive_focus_query,
                     )
                     _historical_affect_query_scope_retained = bool(
                         _historical_affect_query_scope_contract_text
@@ -10354,6 +10359,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             or _social_affect_status_query
                         )
                     ) else
+                    "skipped_current_focus_scope" if (
+                        _current_cognitive_focus_query
+                        and not (
+                            _affect_self_report_query
+                            or _affect_self_integration_query
+                            or _affect_self_evidence_query
+                            or _social_affect_status_query
+                        )
+                    ) else
                     "retained" if (
                         _affect_checkin_guidance_retained
                         and _live_affect_snapshot_retained
@@ -10377,6 +10391,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "scope_suppressed_by_historical_query": bool(
                             _affect_checkin_delivery_status == "skipped_historical_affect_scope"
                         ),
+                        "scope_suppressed_by_current_focus": bool(
+                            _affect_checkin_delivery_status == "skipped_current_focus_scope"
+                        ),
                         "always_on_affect_state_included": bool(
                             _should_include_live_affect_checkin_snapshot(
                                 peer_dialogue=bool(peer_name),
@@ -10390,6 +10407,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     or _social_affect_status_query
                                 ),
                                 historical_affect_followup=_affect_historical_followup_query,
+                                current_focus_query=_current_cognitive_focus_query,
                             )
                         ),
                         "route_selected": bool(_social_affect_status_query),
@@ -12943,6 +12961,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             prior_affect_review_advisory=bool(prior_affect_review_advisory),
             current_affect_route_selected=_current_affect_route_selected,
             historical_affect_followup=bool(historical_affect_followup_query),
+            current_focus_query=bool(current_cognitive_focus_query),
         )
         _affect_review_evidence = ""
         _explicit_named_profile_query = bool(explicit_named_profile_query)
@@ -15434,6 +15453,21 @@ Memory honesty — two distinct cases:
                     consumes=("turn_evidence_routing", "turn_input")
                     + (("prior_turn_review_advisory_context",)
                        if prior_affect_review_advisory else ()),
+                    turn_id=audit_turn_id,
+                )
+            elif _current_cognitive_focus_query and not _current_affect_route_selected and not peer_name:
+                self._record_turn_stage(
+                    "affect_checkin_context",
+                    "skipped_current_focus_scope",
+                    "Current-focus answers use workspace attention evidence; affect evidence is omitted unless the same turn also selects an affect intent.",
+                    output={
+                        "type": "affect_self_report_context_receipt",
+                        "context_mode": "omitted_outside_current_focus_scope",
+                        "semantic_route_required": False,
+                        "route_selected": False,
+                        "reason_code": "current_focus_without_affect_intent",
+                    },
+                    consumes=("turn_evidence_routing", "turn_input"),
                     turn_id=audit_turn_id,
                 )
 
