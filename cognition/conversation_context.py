@@ -132,9 +132,9 @@ def should_attach_conditional_recent_reply(
 
     This does not claim that a semantic relation was verified. The quote is
     conversational context for the model to use only when the current request
-    is underspecified; self-contained requests remain authoritative. A
-    classifier result of ``classified/unavailable`` is unresolved too: it is
-    not evidence that the user started an independent topic.
+    is underspecified; self-contained requests remain authoritative. A generic
+    ``topic`` act or ``classified/unavailable`` is not proof of an independent
+    topic; only the distinct ``independent_topic`` act has that meaning.
     """
     if not has_recent_dialogue or not isinstance(exchange, dict):
         return False
@@ -145,7 +145,7 @@ def should_attach_conditional_recent_reply(
     status = str(semantic_turn_kind.get("status") or "").casefold()
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
     unresolved = status == "uncertain" or (
-        status == "classified" and kind == "unavailable"
+        status == "classified" and kind in {"unavailable", "topic"}
     )
     return bool(unresolved and str(exchange.get("answer_text") or "").strip())
 
@@ -317,10 +317,14 @@ def current_turn_scope_instruction(
         )
     if status == "classified" and kind == "topic" and has_recent_dialogue:
         return (
-            "The current user has presented a substantive topic request. Answer that request "
-            "directly; use earlier dialogue only where the current message refers to or depends "
-            "on it. Do not append an older topic or pending option set merely because it remains "
-            "in the history."
+            "CURRENT TURN SCOPE: The current user has presented a topic request, but this "
+            "classification does not establish that it is independent of the immediately "
+            "preceding exchange. Answer a self-contained request directly; use the quoted "
+            "reply only if the current message refers to or depends on it. Treat that reply "
+            "as evidence of what was said, not as verified fact, and do not invent details "
+            "absent from it. Do not resume an older topic or pending option set merely "
+            "because it remains in history."
+            + referent
         )
     if status == "classified" and kind == "follow_up" and has_recent_dialogue:
         return (

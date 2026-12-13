@@ -426,7 +426,7 @@ def audit_safe_turn_summary(
         if status not in allowed_statuses:
             status = "unavailable"
         allowed_kinds = {
-            "follow_up", "selection", "independent_topic", "profile_lookup",
+            "follow_up", "selection", "topic", "independent_topic", "profile_lookup",
             "history_recall", "social", "other", "uncertain", "unavailable",
         }
         kind = str(value.get("kind") or "unavailable")

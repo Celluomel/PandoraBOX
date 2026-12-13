@@ -408,6 +408,14 @@ def test_classified_unavailable_act_keeps_adjacent_reply_as_conditional_context(
     assert should_attach_conditional_recent_reply(
         unavailable, exchange, has_recent_dialogue=False,
     ) is False
+    assert should_attach_conditional_recent_reply(
+        {"status": "classified", "kind": "topic", "margin": 0.0202},
+        exchange, has_recent_dialogue=True,
+    ) is True
+    assert should_attach_conditional_recent_reply(
+        {"status": "classified", "kind": "independent_topic"},
+        exchange, has_recent_dialogue=True,
+    ) is False
 
     note = current_turn_scope_instruction(
         unavailable,
@@ -1528,10 +1536,14 @@ def test_classified_topic_answers_current_subject_without_resuming_open_thread()
     instruction = current_turn_scope_instruction(
         {"status": "classified", "kind": "topic"},
         has_recent_dialogue=True,
+        previous_assistant_reply="My current focus is: goal_pressure.",
     )
 
-    assert "Answer that request directly" in instruction
-    assert "Do not append an older topic" in instruction
+    assert "does not establish that it is independent" in instruction
+    assert "Answer a self-contained request directly" in instruction
+    assert "only if the current message refers to or depends on it" in instruction
+    assert "My current focus is: goal_pressure." in instruction
+    assert "Do not resume an older topic" in instruction
 
 
 def test_uncertain_self_contained_turn_does_not_inherit_topic_without_antecedent():

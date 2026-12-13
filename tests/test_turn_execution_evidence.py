@@ -3097,6 +3097,16 @@ def test_semantic_turn_classification_receipt_is_safe_and_preserves_causal_stage
         "margin": 0.12,
     }
     assert "private_text" not in repr(summary)
+    topic_summary = audit_safe_turn_summary({
+        "type": "semantic_turn_classification_receipt",
+        "status": "classified",
+        "kind": "topic",
+        "source": "cross_lingual_semantic_centroid",
+        "margin": 0.0202,
+    })
+    assert topic_summary["status"] == "classified"
+    assert topic_summary["kind"] == "topic"
+    assert topic_summary["margin"] == 0.0202
     bridge._record_turn_stage(
         "semantic_turn_classification", "classified", output=classification,
         consumes=("turn_input",), turn_id=turn_id,
