@@ -7415,16 +7415,27 @@ class PersonaBridge:
                 and not _dialogue_selection_turn
             ):
                 from cognition.goal_means_reasoning import (
-                    classify_goal_means_intent, analysis_prompt, parse_analysis,
+                    classify_goal_means_intent, corroborate_goal_means_route,
+                    analysis_prompt, parse_analysis,
                 )
-                _goal_means_route = await asyncio.to_thread(
+                _goal_means_route_raw = await asyncio.to_thread(
                     classify_goal_means_intent, effective_input,
+                )
+                _goal_means_route = corroborate_goal_means_route(
+                    _goal_means_route_raw,
+                    _memory_profile_intent.get("semantic_turn_kind"),
                 )
                 self._record_turn_stage(
                     "goal_means_semantic_route",
                     str(_goal_means_route.get("status") or "unavailable"),
-                    output=_goal_means_route,
-                    consumes=("turn_input",), turn_id=_audit_turn_id,
+                    output={
+                        **_goal_means_route,
+                        "base_route_receipt": _goal_means_route_raw,
+                    },
+                    consumes=(
+                        "turn_input", "semantic_turn_classification",
+                        "memory_profile_intent",
+                    ), turn_id=_audit_turn_id,
                 )
                 if _goal_means_route.get("route") == "analyze":
                     _analysis_manager = getattr(self._external_llm_fn, "__self__", None)

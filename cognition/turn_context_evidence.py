@@ -514,7 +514,7 @@ def audit_safe_turn_summary(
         allowed_kinds = {
             "follow_up", "selection", "topic", "independent_topic", "profile_lookup",
             "history_recall", "social", "other", "uncertain", "unavailable",
-            "delegated_choice",
+            "delegated_choice", "decision",
         }
         kind = str(value.get("kind") or "unavailable")
         if kind not in allowed_kinds:
@@ -1234,6 +1234,7 @@ def audit_safe_turn_summary(
         status = str(value.get("status") or "unknown")
         if status not in {
             "semantic_action_candidate", "semantic_boundary_uncertain",
+            "semantic_action_candidate_corroborated",
             "semantic_non_action_or_low_evidence", "router_unavailable",
             "empty_input", "unavailable", "unknown",
         }:
@@ -1261,6 +1262,52 @@ def audit_safe_turn_summary(
                 number = float(number)
                 if math.isfinite(number):
                     receipt[key] = round(max(-1.0, min(1.0, number)), 4)
+        base_route = str(value.get("base_route") or "")
+        if base_route in {"analyze", "skip"}:
+            receipt["base_route"] = base_route
+        base_status = str(value.get("base_status") or "")
+        if base_status in {
+            "semantic_action_candidate", "semantic_boundary_uncertain",
+            "semantic_non_action_or_low_evidence", "router_unavailable",
+            "empty_input", "unavailable", "unknown",
+        }:
+            receipt["base_status"] = base_status
+        reason_code = str(value.get("reason_code") or "")
+        if reason_code == "same_turn_decision_act_corroborates_goal_means_boundary":
+            receipt["reason_code"] = reason_code
+        corroboration = value.get("route_corroboration")
+        if isinstance(corroboration, Mapping):
+            if (
+                corroboration.get("semantic_turn_kind") == "decision"
+                and corroboration.get("semantic_turn_kind_source")
+                == "cross_lingual_semantic_centroid"
+            ):
+                safe_corroboration: dict[str, Any] = {
+                    "semantic_turn_kind": "decision",
+                    "semantic_turn_kind_source": "cross_lingual_semantic_centroid",
+                }
+                for source_key, target_key in (
+                    ("semantic_turn_kind_similarity", "semantic_turn_kind_similarity"),
+                    ("semantic_turn_kind_margin", "semantic_turn_kind_margin"),
+                    ("goal_means_positive_floor", "goal_means_positive_floor"),
+                    ("goal_means_minimum_margin", "goal_means_minimum_margin"),
+                ):
+                    number = corroboration.get(source_key)
+                    if isinstance(number, (int, float)) and not isinstance(number, bool):
+                        number = float(number)
+                        if math.isfinite(number):
+                            safe_corroboration[target_key] = round(
+                                max(-1.0, min(1.0, number)), 4,
+                            )
+                safe_corroboration["embedding_space"] = (
+                    "nomic_v1.5"
+                    if corroboration.get("embedding_space") == "nomic_v1.5"
+                    else "unreported"
+                )
+                safe_corroboration["score_semantics"] = (
+                    "uncalibrated semantic cosine scores; not probabilities"
+                )
+                receipt["route_corroboration"] = safe_corroboration
         for key, source in (
             ("abstract_positive_similarity", "positive_similarity"),
             ("abstract_negative_similarity", "negative_similarity"),

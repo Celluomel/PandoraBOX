@@ -3140,6 +3140,49 @@ def test_semantic_turn_classification_receipt_preserves_delegated_choice_act():
     assert summary["kind"] == "delegated_choice"
 
 
+def test_semantic_turn_classification_receipt_preserves_decision_act():
+    summary = audit_safe_turn_summary({
+        "type": "semantic_turn_classification_receipt",
+        "status": "classified",
+        "kind": "decision",
+        "source": "cross_lingual_semantic_centroid",
+        "similarity": 0.7542,
+        "margin": 0.1606,
+    })
+
+    assert summary["status"] == "classified"
+    assert summary["kind"] == "decision"
+
+
+def test_goal_means_receipt_preserves_semantic_decision_corroboration():
+    summary = audit_safe_turn_summary({
+        "type": "goal_means_semantic_route_receipt",
+        "status": "semantic_action_candidate_corroborated",
+        "route": "analyze",
+        "base_status": "semantic_non_action_or_low_evidence",
+        "base_route": "skip",
+        "positive_similarity": 0.6204,
+        "negative_similarity": 0.5598,
+        "margin": 0.0606,
+        "reason_code": "same_turn_decision_act_corroborates_goal_means_boundary",
+        "route_corroboration": {
+            "semantic_turn_kind": "decision",
+            "semantic_turn_kind_source": "cross_lingual_semantic_centroid",
+            "semantic_turn_kind_similarity": 0.7542,
+            "semantic_turn_kind_margin": 0.1606,
+            "goal_means_positive_floor": 0.60,
+            "goal_means_minimum_margin": 0.03,
+            "embedding_space": "nomic_v1.5",
+        },
+        "abstract_reasoning": {"route": "skip", "status": "semantic_non_abstract_or_uncertain"},
+    })
+
+    assert summary["status"] == "semantic_action_candidate_corroborated"
+    assert summary["route"] == "analyze"
+    assert summary["base_route"] == "skip"
+    assert summary["route_corroboration"]["semantic_turn_kind"] == "decision"
+
+
 def test_semantic_turn_classification_receipt_is_safe_and_preserves_causal_stage_links():
     bridge = _bridge()
     turn_id = "turn-semantic-classification-causality"

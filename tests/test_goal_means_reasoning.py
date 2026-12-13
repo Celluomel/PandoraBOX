@@ -19,6 +19,7 @@ sys.modules["cognition"] = package
 from cognition.goal_means_reasoning import (
     analysis_prompt, goal_means_contract, guarded_response, is_analysis_followup,
     parse_analysis, classify_goal_means_intent, _GOAL_MEANS_ROUTER_CACHE,
+    corroborate_goal_means_route,
     goal_means_scope_skip_status,
     _GOAL_MEANS_POSITIVE_EXAMPLES, _GOAL_MEANS_NEGATIVE_EXAMPLES,
     _ABSTRACT_REASONING_POSITIVE_EXAMPLES, _ABSTRACT_REASONING_NEGATIVE_EXAMPLES,
@@ -27,6 +28,61 @@ from cognition.abstract_reasoning_engine import AbstractReasoningEngine, Reasoni
 
 
 class GoalMeansReasoningTests(unittest.TestCase):
+    def test_classified_decision_corroborates_only_positive_goal_means_boundary(self):
+        decision = {
+            "status": "classified", "kind": "decision",
+            "source": "cross_lingual_semantic_centroid",
+            "top_similarity": 0.7542, "margin": 0.1606,
+            "embedding_space": "nomic_v1.5",
+        }
+        boundary = {
+            "status": "semantic_non_action_or_low_evidence", "route": "skip",
+            "positive_similarity": 0.6204, "negative_similarity": 0.5598,
+            "margin": 0.0606,
+            "embedding_space": "nomic_v1.5",
+            "abstract_reasoning": {"route": "skip"},
+        }
+        routed = corroborate_goal_means_route(boundary, decision)
+        assert routed["route"] == "analyze"
+        assert routed["status"] == "semantic_action_candidate_corroborated"
+        assert routed["base_route"] == "skip"
+        assert routed["route_corroboration"]["semantic_turn_kind"] == "decision"
+
+    def test_decision_corroboration_does_not_promote_weak_or_abstract_routes(self):
+        decision = {
+            "status": "classified", "kind": "decision",
+            "source": "cross_lingual_semantic_centroid",
+            "top_similarity": 0.7542, "margin": 0.1606,
+            "embedding_space": "nomic_v1.5",
+        }
+        weak = {
+            "status": "semantic_non_action_or_low_evidence", "route": "skip",
+            "positive_similarity": 0.55, "margin": 0.10,
+            "embedding_space": "nomic_v1.5",
+            "abstract_reasoning": {"route": "skip"},
+        }
+        abstract = {
+            "status": "semantic_non_action_or_low_evidence", "route": "skip",
+            "positive_similarity": 0.6204, "margin": 0.0606,
+            "embedding_space": "nomic_v1.5",
+            "abstract_reasoning": {"route": "analyze"},
+        }
+        assert corroborate_goal_means_route(weak, decision)["route"] == "skip"
+        assert corroborate_goal_means_route(abstract, decision)["route"] == "skip"
+        assert corroborate_goal_means_route(
+            {**weak, "positive_similarity": 0.62},
+            {**decision, "source": "unverified"},
+        )["route"] == "skip"
+        near_boundary = {
+            **weak,
+            "positive_similarity": 0.6204,
+            "margin": 0.0606,
+        }
+        assert corroborate_goal_means_route(
+            {**near_boundary, "embedding_space": "quality-space-a"},
+            {**decision, "embedding_space": "quality-space-b"},
+        )["route"] == "skip"
+
     def test_source_backed_focus_and_workspace_routes_skip_goal_means(self):
         assert goal_means_scope_skip_status(current_focus=True) == (
             "skipped_current_focus_report_scope"

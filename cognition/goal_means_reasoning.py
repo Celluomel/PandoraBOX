@@ -259,6 +259,71 @@ def classify_goal_means_intent(text: str, *, embedder=None) -> dict:
         }
 
 
+def corroborate_goal_means_route(
+    route: dict | None,
+    semantic_turn_kind: dict | None,
+) -> dict:
+    """Fuse independent same-turn evidence for a concrete decision analysis.
+
+    A clearly classified semantic speech act may resolve a near-boundary
+    Goal-Means result, but only when Goal-Means itself has a positive lead and
+    the separate abstract-reasoning route did not select. This is semantic
+    arbitration, not a lexical trigger or a replacement for either router.
+    Similarities are uncalibrated scores, never probabilities.
+    """
+    result = dict(route) if isinstance(route, dict) else {}
+    act = semantic_turn_kind if isinstance(semantic_turn_kind, dict) else {}
+    abstract = result.get("abstract_reasoning")
+    abstract_route = (
+        str(abstract.get("route") or "skip").casefold()
+        if isinstance(abstract, dict) else "unavailable"
+    )
+    if (
+        result.get("route") != "skip"
+        or result.get("status") != "semantic_non_action_or_low_evidence"
+        or str(act.get("status") or "").casefold() != "classified"
+        or str(act.get("kind") or "").casefold() != "decision"
+        or str(act.get("source") or "") != "cross_lingual_semantic_centroid"
+        or abstract_route == "analyze"
+    ):
+        return result
+    route_space = str(result.get("embedding_space") or "")
+    act_space = str(act.get("embedding_space") or "")
+    if route_space and act_space and route_space != act_space:
+        return result
+    try:
+        positive = float(result.get("positive_similarity"))
+        margin = float(result.get("margin"))
+        if not (math.isfinite(positive) and math.isfinite(margin)):
+            return result
+    except (TypeError, ValueError, OverflowError):
+        return result
+
+    # Admit only the narrow region near the existing 0.65 positive floor,
+    # with a positive lead. The independent, classified decision act is the
+    # corroborating evidence; weak or negative Goal-Means evidence still skips.
+    if positive < 0.60 or margin < 0.03:
+        return result
+    result.update({
+        "base_status": result.get("status"),
+        "base_route": result.get("route"),
+        "status": "semantic_action_candidate_corroborated",
+        "route": "analyze",
+        "reason_code": "same_turn_decision_act_corroborates_goal_means_boundary",
+        "route_corroboration": {
+            "semantic_turn_kind": "decision",
+            "semantic_turn_kind_source": "cross_lingual_semantic_centroid",
+            "semantic_turn_kind_similarity": act.get("top_similarity"),
+            "semantic_turn_kind_margin": act.get("margin"),
+            "embedding_space": act_space or route_space or "unreported",
+            "goal_means_positive_floor": 0.60,
+            "goal_means_minimum_margin": 0.03,
+            "score_semantics": "uncalibrated semantic cosine scores; not probabilities",
+        },
+    })
+    return result
+
+
 def goal_means_contract(text: str) -> str:
     """Return concise, conditional guidance; semantic applicability is in-band.
 
