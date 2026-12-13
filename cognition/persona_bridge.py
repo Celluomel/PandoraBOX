@@ -374,56 +374,14 @@ def _current_focus_response(
     candidate_type: Any = "", selection_reason: Any = "",
     score_components: Any = None, selection_evidence: Any = None,
 ) -> str:
-    """Render a selected focus and its recorded candidate evidence, if present."""
+    """Render the selected focus for conversation, keeping score telemetry in receipts."""
     subject = " ".join(str(focus or "").split()).strip()[:240]
     if not subject:
         return _current_focus_unavailable_response(response_language)
-    kind = re.sub(r"[^A-Za-z0-9_.:-]", "", str(candidate_type or ""))[:48]
-    reason = " ".join(str(selection_reason or "").split()).strip()[:240]
-    score_data = _safe_workspace_score_evidence(score_components)
-    selection_data = _safe_workspace_selection_evidence(selection_evidence)
-    structured = ""
-    if score_data:
-        comparison = (
-            f"selected score {selection_data['winner_score']}; "
-            f"next score {selection_data['runner_up_score']}"
-            if selection_data and selection_data.get("runner_up_score") is not None
-            else "selection score recorded"
-        )
-        base = score_data.get("base_signal", {})
-        modifiers = score_data.get("modifiers", [])
-        modifier_text = ", ".join(
-            f"{item['name']}={item['value']}" for item in modifiers
-        )
-        persistence = score_data.get("persistence", {})
-        structured = (
-            f" Recorded score components: {base.get('name', 'base')}="
-            f"{base.get('value', 'n/a')} + modifiers={modifier_text or 'none'}; "
-            f"pre-penalty={score_data.get('pre_penalty_score', 'n/a')}; "
-            f"stagnation deduction={score_data.get('stagnation_penalty', 0.0)}; "
-            f"tie adjustment={score_data.get('tie_break_noise', 0.0)}; "
-            f"unscaled={score_data.get('unscaled_score', score_data.get('uncapped_score', 'n/a'))}; "
-            f"scale={score_data.get('score_scale', 1.0)}; "
-            f"uncapped={score_data.get('uncapped_score', 'n/a')}; "
-            f"cap={score_data.get('score_cap', 'n/a')}; "
-            f"score before persistence={score_data.get('score_before_persistence', 'n/a')}; "
-            f"persistence={'applied' if persistence.get('applied') else 'not applied'} "
-            f"(×{persistence.get('multiplier', 1.0)}); {comparison}."
-        )
     language = str(response_language or "en").casefold().strip()
     if language.startswith("fr"):
-        evidence = f" La sélection l’enregistre comme candidat « {kind} »." if kind else ""
-        if structured:
-            evidence += structured
-        elif reason:
-            evidence += f" Motif de sélection consigné : {reason}."
-        return f"Mon attention porte actuellement sur : {subject}.{evidence}"
-    evidence = f" The selection records it as a “{kind}” candidate." if kind else ""
-    if structured:
-        evidence += structured
-    elif reason:
-        evidence += f" Recorded selection rationale: {reason}."
-    return f"My current focus is: {subject}.{evidence}"
+        return f"Mon attention porte actuellement sur : {subject}."
+    return f"My current focus is: {subject}."
 
 
 def _prior_focus_cause_unrecorded_response(

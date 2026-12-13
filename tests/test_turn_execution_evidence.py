@@ -645,18 +645,17 @@ def test_current_focus_response_projects_only_the_recorded_subject():
     )
 
 
-def test_current_focus_response_reports_selection_basis_without_defining_the_label():
+def test_current_focus_response_keeps_internal_selection_metadata_out_of_chat():
     answer = _current_focus_response(
         "goal_pressure", "en", candidate_type="tension",
         selection_reason="Tension 0.72 + identity boost 0.00",
     )
-    assert "goal_pressure" in answer
-    assert "tension" in answer
-    assert "Recorded selection rationale" in answer
-    assert "means" not in answer
+    assert answer == "My current focus is: goal_pressure."
+    assert "tension" not in answer
+    assert "selection rationale" not in answer
 
 
-def test_current_focus_response_uses_typed_score_evidence_instead_of_ambiguous_prose():
+def test_current_focus_response_never_projects_score_evidence_to_the_user():
     answer = _current_focus_response(
         "goal_pressure", "en", candidate_type="tension",
         selection_reason="Tension 0.72 + identity boost 0.00 [+15% persistence]",
@@ -673,11 +672,9 @@ def test_current_focus_response_uses_typed_score_evidence_instead_of_ambiguous_p
             "candidate_count": 2,
         },
     )
-    assert "tension=0.72" in answer
-    assert "identity_boost=0.0" in answer
-    assert "persistence=applied (×1.15)" in answer
-    assert "next score 0.7" in answer
-    assert "Recorded selection rationale" not in answer
+    assert answer == "My current focus is: goal_pressure."
+    assert "score" not in answer
+    assert "identity_boost" not in answer
 
 
 def test_current_focus_accepts_fresh_attributed_workspace_snapshot_without_cycle_id():
