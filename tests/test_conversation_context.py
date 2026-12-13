@@ -1,6 +1,7 @@
 from cognition.conversation_context import (
     arbitrate_abstract_reasoning_with_dialogue,
     arbitrate_focus_route_with_dialogue,
+    should_resolve_semantic_adjacent_user_question,
     arbitrate_focus_projection_to_dialogue,
     append_system_scope,
     append_and_fit_final_system_scope,
@@ -133,7 +134,7 @@ def test_current_focus_route_defers_generic_topic_when_adjacent_relation_is_sele
     assert result["reason_code"] == "classified_turn_semantically_relates_to_prior_question"
 
 
-def test_current_focus_route_preserves_explicit_self_report_and_independent_topic():
+def test_current_focus_route_preserves_self_report_but_suppresses_independent_topic():
     relation = {"status": "selected"}
     assert arbitrate_focus_route_with_dialogue(
         True, {"status": "classified", "kind": "self_report"},
@@ -142,7 +143,22 @@ def test_current_focus_route_preserves_explicit_self_report_and_independent_topi
     assert arbitrate_focus_route_with_dialogue(
         True, {"status": "classified", "kind": "independent_topic"},
         has_preceding_exchange=True, prior_question_relation=relation,
-    )["route"] is True
+    )["route"] is False
+
+
+def test_adjacent_relation_resolver_runs_for_generic_topic_but_not_explicit_decision():
+    assert should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "independent_topic"}, has_exchange=True,
+    )
+    assert should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "topic"}, has_exchange=True,
+    )
+    assert not should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "decision"}, has_exchange=True,
+    )
+    assert not should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "self_report"}, has_exchange=True,
+    )
 
 
 def test_current_focus_route_preserves_existing_route_without_semantic_scores():

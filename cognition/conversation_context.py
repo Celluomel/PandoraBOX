@@ -802,6 +802,25 @@ def should_default_uncertain_turn_to_adjacent_exchange(
     return result
 
 
+def should_resolve_semantic_adjacent_user_question(
+    semantic_turn_kind: Any, *, has_exchange: bool,
+) -> bool:
+    """Whether adjacent relation evidence can resolve a generic/uncertain act.
+
+    The relation model is useful for short replies classified as a generic
+    topic or independent topic as well as for uncertain acts. Explicit
+    self-reports and practical decisions keep their own semantic routes.
+    """
+    if not has_exchange or not isinstance(semantic_turn_kind, dict):
+        return False
+    status = str(semantic_turn_kind.get("status") or "").casefold()
+    kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    return status == "uncertain" or (
+        status == "classified"
+        and kind in {"follow_up", "selection", "topic", "independent_topic", "unavailable"}
+    )
+
+
 def response_revision_scope_instruction(
     preceding_user_question: str,
     preceding_assistant_reply: str,
@@ -920,6 +939,19 @@ def arbitrate_focus_route_with_dialogue(
     }
     if not focus_route:
         return result
+    status = str(semantic_turn_kind.get("status") or "").casefold() if isinstance(
+        semantic_turn_kind, dict
+    ) else ""
+    kind = str(semantic_turn_kind.get("kind") or "").casefold() if isinstance(
+        semantic_turn_kind, dict
+    ) else ""
+    if status == "classified" and kind == "independent_topic":
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code="classified_independent_topic_is_not_focus_report",
+        )
+        return result
     if not has_preceding_exchange:
         result.update(status="kept", reason_code="no_preceding_exchange")
         return result
@@ -931,8 +963,6 @@ def arbitrate_focus_route_with_dialogue(
         result.update(status="kept", reason_code="speech_act_unavailable")
         return result
 
-    status = str(semantic_turn_kind.get("status") or "").casefold()
-    kind = str(semantic_turn_kind.get("kind") or "").casefold()
     if status == "classified" and kind == "follow_up":
         result.update(
             route=False,
@@ -941,7 +971,7 @@ def arbitrate_focus_route_with_dialogue(
         )
         return result
     if status == "classified" and relation_status == "selected" and kind not in {
-        "independent_topic", "self_report", "current_focus", "focus_report",
+        "self_report", "current_focus", "focus_report",
     }:
         # A selected semantic relation is evidence that a short answer such as
         # "a concrete topic" continues the immediately preceding exchange.

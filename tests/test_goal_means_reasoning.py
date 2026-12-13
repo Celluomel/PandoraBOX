@@ -77,6 +77,26 @@ class GoalMeansReasoningTests(unittest.TestCase):
             semantic_turn_kind=classified_follow_up, has_recent_dialogue=False,
         ) == ""
 
+        independent_topic = {"status": "classified", "kind": "independent_topic"}
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=independent_topic, has_recent_dialogue=True,
+        ) == "skipped_independent_conversational_topic_scope"
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=independent_topic,
+            has_recent_dialogue=False,
+        ) == ""
+        # A nearby exchange alone cannot disable practical decision analysis.
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=independent_topic,
+            has_recent_dialogue=True,
+            adjacent_dialogue_relation_selected=False,
+        ) == "skipped_independent_conversational_topic_scope"
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=decision,
+            has_recent_dialogue=True,
+            adjacent_dialogue_relation_selected=True,
+        ) == ""
+
     def test_semantic_router_uses_vector_margin_and_routes_uncertainty_to_analysis(self):
         class FakeEmbedder:
             embedding_space_id = "test-semantic-space"

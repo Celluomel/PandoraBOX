@@ -101,6 +101,7 @@ from cognition.conversation_context import (
     semantic_antecedent_revision_scope_instruction,
     dialogue_source_quote_repair_instruction,
     should_default_uncertain_turn_to_adjacent_exchange,
+    should_resolve_semantic_adjacent_user_question,
     arbitrate_focus_route_with_dialogue,
     arbitrate_focus_projection_to_dialogue,
     previous_round_continuity_capsule,
@@ -6173,7 +6174,9 @@ class PersonaBridge:
                 _scope_semantic_status == "uncertain"
                 or (
                     _scope_semantic_status == "classified"
-                    and _scope_semantic_name in {"follow_up", "selection"}
+                    and _scope_semantic_name in {
+                        "follow_up", "selection", "topic", "independent_topic", "unavailable",
+                    }
                 )
             )
         ):
@@ -6277,8 +6280,9 @@ class PersonaBridge:
         if (
             not peer_name
             and _response_revision_exchange
-            and isinstance(_scope_semantic_kind, dict)
-            and _scope_semantic_status == "uncertain"
+            and should_resolve_semantic_adjacent_user_question(
+                _scope_semantic_kind, has_exchange=True,
+            )
         ):
             _adjacent_user_question_relation = resolve_semantic_adjacent_user_question(
                 effective_input,
@@ -7431,6 +7435,10 @@ class PersonaBridge:
                 active_goal_plan_state=_active_goal_plan_state_query,
                 semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                 has_recent_dialogue=bool(_response_revision_exchange),
+                adjacent_dialogue_relation_selected=bool(
+                    isinstance(_adjacent_user_question_relation, dict)
+                    and _adjacent_user_question_relation.get("status") == "selected"
+                ),
             )
             # Nomic routes by semantic similarity, not a token/phrase list.
             # Only likely or boundary action-choice turns pay for the existing
