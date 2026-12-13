@@ -1946,6 +1946,8 @@ def test_current_turn_authority_keeps_external_subject_primary():
     assert "imagined recent action or experience" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "require a current-turn or retrieved record" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "Training knowledge and generated prose are not evidence" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "When the user delegates a decision or asks you to choose" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "do not return the decision as a menu" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
 
 
 def test_personal_state_evidence_contract_covers_unrecorded_intentions_without_language_gates():

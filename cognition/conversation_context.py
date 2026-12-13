@@ -97,8 +97,12 @@ CURRENT_TURN_AUTHORITY_INSTRUCTIONS = (
     "an imagined recent action or experience as personal history: claims that you recently read, "
     "reviewed, thought about, learned, observed, or did something require a current-turn or "
     "retrieved record that supports that event. Training knowledge and generated prose are not "
-    "evidence that you personally performed an action. Without such a record, answer the subject "
-    "directly or label an interpretation as an inference, without inventing autobiographical activity."
+    "evidence that you personally performed an action. When the user delegates a decision or asks "
+    "you to choose, make the requested choice from the available context and provide the requested "
+    "result; do not return the decision as a menu or ask the user to choose again unless essential "
+    "information is missing for a safe or meaningful choice. Without a personal-state record, "
+    "answer the subject directly or label an interpretation as an inference, without inventing "
+    "autobiographical activity."
 )
 
 
