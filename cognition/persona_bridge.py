@@ -2103,7 +2103,7 @@ def _prior_focus_answer_cause_evidence(
         stage = stages.get("current_focus_answer")
         if not isinstance(stage, dict):
             continue
-        output = stage.get("output")
+        output = stage.get("output") or stage.get("output_summary")
         if not isinstance(output, dict):
             continue
         focus_receipt_count += 1
@@ -2125,7 +2125,7 @@ def _prior_focus_answer_cause_evidence(
         )
         if not matched_by:
             continue
-        source_verified = bool(output.get("source_verified"))
+        source_verified = output.get("source_verified") is True
         cause_ref = str(
             output.get("cause_evidence_ref") or output.get("causal_source_ref") or ""
         ).strip()

@@ -335,7 +335,8 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
         "stages": {
             "current_focus_answer": {
                 "status": "rendered_from_source",
-                "output": {
+                "output_summary": {
+                    "type": "current_focus_source_projection_receipt",
                     "answer_fingerprint": fingerprint,
                     "source_verified": True,
                     "source_kind": "global_workspace_state",
@@ -360,6 +361,20 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert safe["cause_status"] == "not_recorded_in_focus_answer_receipt"
     assert safe["prior_turn_id"] == "focus-turn-1"
     assert "private_answer" not in repr(safe)
+
+    focus_safe = audit_safe_turn_summary({
+        "type": "current_focus_source_projection_receipt",
+        "source_verified": True,
+        "source_kind": "global_workspace_state",
+        "source_origin": "workspace_winner",
+        "answer_fingerprint": fingerprint,
+        "focus_subject_sha256": "c" * 64,
+        "source_updated_at": 123.0,
+        "private_focus_text": "must stay private",
+    })
+    assert focus_safe["answer_fingerprint"] == fingerprint
+    assert focus_safe["source_verified"] is True
+    assert "private_focus_text" not in repr(focus_safe)
 
     finalized_fingerprint = "d" * 64
     finalized_trace = {"recent_turns": [{

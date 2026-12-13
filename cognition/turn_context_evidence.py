@@ -1388,6 +1388,32 @@ def audit_safe_turn_summary(
             "max_sentences": max(1, min(2, int(value.get("max_sentences", 2) or 2))),
         }
 
+    if value.get("type") in {
+        "current_focus_source_projection_receipt",
+        "current_focus_unavailable_answer_receipt",
+    }:
+        source_verified = value.get("source_verified") is True
+        receipt: dict[str, Any] = {
+            "type": str(value.get("type")),
+            "quality": "present" if source_verified else "unverified",
+            "source_verified": source_verified,
+        }
+        for key in ("answer_fingerprint", "focus_subject_sha256"):
+            digest = str(value.get(key) or "")
+            if re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+                receipt[key] = digest.lower()
+        for key in ("source_kind", "source_origin"):
+            item = str(value.get(key) or "")[:96]
+            if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
+                receipt[key] = item
+        try:
+            updated_at = float(value.get("source_updated_at"))
+        except (TypeError, ValueError, OverflowError):
+            updated_at = 0.0
+        if math.isfinite(updated_at) and updated_at > 0:
+            receipt["source_updated_at"] = updated_at
+        return receipt
+
     if value.get("type") == "prior_focus_answer_grounding_receipt":
         status = str(value.get("status") or "unlinked")
         if status not in {
