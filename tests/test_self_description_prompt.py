@@ -59,6 +59,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("recent role-tagged exchange", contract)
         self.assertIn("not why it was selected", contract)
         self.assertIn("only if a current structured record supports it", contract)
+        self.assertIn("Preserve the epistemic status and modality", contract)
+        self.assertIn("tentative, planned, attempted, ongoing, unverified, and completed are distinct", contract)
+        self.assertIn("do not turn an unverified progress statement into a claim that work is actively underway", contract)
+        self.assertIn("state only the missing linked evidence or assessment", contract)
         self.assertNotIn("answer in one concise sentence", contract)
 
     def test_route_competition_uses_same_top_k_similarity_reducer(self):
