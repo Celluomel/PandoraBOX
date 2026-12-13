@@ -2079,13 +2079,22 @@ def _prior_assistant_evidence_detail(summary: dict[str, Any]) -> str:
 
 
 def _prior_focus_answer_cause_evidence(
-    trace: Any, assistant_source_ref: Any,
+    trace: Any, assistant_source_ref: Any, assistant_answer_text: Any = "",
 ) -> dict[str, Any]:
     """Link an adjacent assistant focus answer to its source receipt, without inferring why it won."""
     source_ref = str(assistant_source_ref or "").strip().casefold()
-    if len(source_ref) < 20 or not isinstance(trace, dict):
-        return {"status": "unlinked", "cause_status": "unknown"}
-    for prior_turn in reversed(trace.get("recent_turns", [])):
+    answer_text = str(assistant_answer_text or "").strip()
+    adjacent_answer_fingerprint = (
+        hashlib.sha256(answer_text.encode("utf-8", errors="replace")).hexdigest()
+        if answer_text else ""
+    )
+    if not isinstance(trace, dict):
+        return {"status": "unlinked", "cause_status": "unknown", "link_reason": "trace_unavailable"}
+    recent_turns = trace.get("recent_turns", [])
+    if not isinstance(recent_turns, list):
+        recent_turns = []
+    focus_receipt_count = 0
+    for prior_turn in reversed(recent_turns):
         if not isinstance(prior_turn, dict) or prior_turn.get("scope") != "human":
             continue
         stages = prior_turn.get("stages", {})
@@ -2097,8 +2106,24 @@ def _prior_focus_answer_cause_evidence(
         output = stage.get("output")
         if not isinstance(output, dict):
             continue
-        answer_fingerprint = str(output.get("answer_fingerprint") or "").casefold()
-        if not answer_fingerprint.startswith(source_ref):
+        focus_receipt_count += 1
+        focus_answer_fingerprint = str(output.get("answer_fingerprint") or "").casefold()
+        response_stage = stages.get("response_finalization") or stages.get("response") or {}
+        response_fingerprint = (
+            str(response_stage.get("output_fingerprint") or "").casefold()
+            if isinstance(response_stage, dict) else ""
+        )
+        matched_by = (
+            "focus_answer_receipt"
+            if source_ref and focus_answer_fingerprint.startswith(source_ref) else
+            "adjacent_answer_text"
+            if adjacent_answer_fingerprint and focus_answer_fingerprint == adjacent_answer_fingerprint else
+            "adjacent_final_response_text"
+            if adjacent_answer_fingerprint and response_fingerprint == adjacent_answer_fingerprint else
+            "final_response_receipt"
+            if source_ref and response_fingerprint.startswith(source_ref) else ""
+        )
+        if not matched_by:
             continue
         source_verified = bool(output.get("source_verified"))
         cause_ref = str(
@@ -2107,15 +2132,30 @@ def _prior_focus_answer_cause_evidence(
         return {
             "status": "linked_focus_answer" if source_verified else "linked_unverified_focus_answer",
             "prior_turn_id": str(prior_turn.get("turn_id") or "")[:120],
-            "answer_fingerprint": answer_fingerprint[:64],
+            "answer_fingerprint": focus_answer_fingerprint[:64],
             "source_kind": str(output.get("source_kind") or "")[:64],
             "source_origin": str(output.get("source_origin") or "")[:96],
             "source_verified": source_verified,
+            "link_method": matched_by,
             "cause_evidence_available": bool(cause_ref),
             "cause_status": "linked" if cause_ref else "not_recorded_in_focus_answer_receipt",
             "cause_evidence_ref": cause_ref[:96],
         }
-    return {"status": "unlinked", "cause_status": "unknown"}
+    return {
+        "status": "unlinked",
+        "cause_status": "unknown",
+        "link_reason": (
+            "no_prior_focus_receipt" if focus_receipt_count == 0
+            else "adjacent_answer_fingerprint_mismatch"
+        ),
+        "recent_human_turn_count": sum(
+            1 for item in recent_turns
+            if isinstance(item, dict) and item.get("scope") == "human"
+        ),
+        "prior_focus_receipt_count": focus_receipt_count,
+        "source_ref_available": bool(source_ref),
+        "adjacent_answer_available": bool(adjacent_answer_fingerprint),
+    }
 
 # Research MCP — lazy-imported after PandoraBOX boots so memory_system is ready
 _research_mcp_instance = None
@@ -7776,6 +7816,7 @@ class PersonaBridge:
             _prior_focus_grounding = _prior_focus_answer_cause_evidence(
                 self.get_last_turn_trace(),
                 (_response_revision_exchange or {}).get("assistant_source_ref"),
+                (_response_revision_exchange or {}).get("answer_text"),
             )
             self._record_turn_stage(
                 "prior_focus_answer_grounding",
@@ -10333,6 +10374,39 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _turn_research_context.strip(),
                         _research_candidate_contract,
                     ))
+                _focus_followup_grounding_block = ""
+                _focus_followup_grounding_output = {}
+                if _suppress_current_focus_context and not peer_name:
+                    _focus_followup_stage = (
+                        self._last_turn_trace.get("stages", {}).get(
+                            "prior_focus_answer_grounding", {}
+                        ) if isinstance(self._last_turn_trace, dict) else {}
+                    )
+                    _focus_followup_grounding_output = (
+                        _focus_followup_stage.get("output", {})
+                        if isinstance(_focus_followup_stage, dict) else {}
+                    )
+                    if not isinstance(_focus_followup_grounding_output, dict):
+                        _focus_followup_grounding_output = {}
+                    _cause_status = str(
+                        _focus_followup_grounding_output.get("cause_status") or "unknown"
+                    )
+                    _focus_followup_grounding_block = (
+                        "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
+                        "The preceding assistant reply is the referent for this question. Its linked "
+                        "focus record documents which item was selected; it does not document why "
+                        "that item was selected. No causal source is linked to that record. Do not "
+                        "turn current goals, pressures, personality, or plausible narrative into the "
+                        "cause of that earlier selection. Answer only from a distinct, causally linked "
+                        "record if one is present; otherwise state that the selection reason was not recorded."
+                        if _cause_status == "not_recorded_in_focus_answer_receipt" else
+                        "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
+                        "The preceding assistant reply is the referent for this question. Use only a "
+                        "cause explicitly linked to its source record; do not infer the cause from a "
+                        "different-time workspace state or from conversational plausibility."
+                    )
+                    system_prompt += "\n\n" + _focus_followup_grounding_block
+                    _protected_prompt_sections.append(_focus_followup_grounding_block)
                 _protected_prompt_tail = "\n\n".join(_protected_prompt_sections)
                 if _response_revision_contract:
                     _protected_prompt_tail = "\n\n".join(
@@ -10358,6 +10432,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("prompt_assembly", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
+                if _suppress_current_focus_context and not peer_name:
+                    _grounding_retained = bool(
+                        _focus_followup_grounding_block
+                        and _focus_followup_grounding_block in system_prompt
+                    )
+                    self._record_turn_stage(
+                        "prior_focus_followup_grounding_delivery",
+                        "retained" if _grounding_retained else "missing_after_prompt_budget",
+                        "Checks that the causal evidence boundary survives the final prompt budget at the provider boundary.",
+                        output={
+                            "type": "prior_focus_followup_grounding_delivery_receipt",
+                            "status": "retained" if _grounding_retained else "missing_after_prompt_budget",
+                            "cause_status": str(
+                                _focus_followup_grounding_output.get("cause_status") or "unknown"
+                            ),
+                            "prior_turn_id": str(
+                                _focus_followup_grounding_output.get("prior_turn_id") or ""
+                            ),
+                            "link_method": str(
+                                _focus_followup_grounding_output.get("link_method") or ""
+                            ),
+                            "grounding_sha256": hashlib.sha256(
+                                _focus_followup_grounding_block.encode("utf-8", errors="replace")
+                            ).hexdigest() if _focus_followup_grounding_block else "",
+                        },
+                        consumes=("prior_focus_answer_grounding", "prompt_context_budget"),
+                        turn_id=_audit_turn_id,
+                    )
                 if (
                     _historical_affect_followup_contract_text
                     or _historical_affect_query_scope_contract_text
@@ -15052,38 +15154,6 @@ Memory honesty — two distinct cases:
                 ),
                 audit_turn_id=audit_turn_id,
             )
-
-            if suppress_current_focus_context and not peer_name:
-                _focus_followup_stage = (
-                    self._last_turn_trace.get("stages", {}).get("prior_focus_answer_grounding", {})
-                    if isinstance(self._last_turn_trace, dict) else {}
-                )
-                _focus_followup_output = (
-                    _focus_followup_stage.get("output", {})
-                    if isinstance(_focus_followup_stage, dict) else {}
-                )
-                if isinstance(_focus_followup_output, dict):
-                    _cause_status = str(
-                        _focus_followup_output.get("cause_status") or "unknown"
-                    )
-                    _focus_grounding = (
-                        "The adjacent assistant answer is linked to a prior current-focus receipt. "
-                        "That receipt records the selected focus, not a causal explanation. The live "
-                        "workspace focus is withheld for this follow-up because it is a different-time "
-                        "state. No causal source is linked in the prior focus receipt. Answer from the "
-                        "adjacent exchange; explain that the selection reason is unrecorded unless a "
-                        "separate source in this prompt explicitly links a cause. Do not invent a "
-                        "psychological event or convert a focus label into a cause."
-                        if _cause_status == "not_recorded_in_focus_answer_receipt" else
-                        "The adjacent exchange is the referent for this follow-up. Keep any explanation "
-                        "within the provenance recorded for that exchange; do not infer a cause from "
-                        "the current workspace state."
-                    )
-                    system_prompt += (
-                        "\n\n<prior_focus_followup_grounding>\n"
-                        + _focus_grounding
-                        + "\n</prior_focus_followup_grounding>"
-                    )
 
             system_prompt += (
                 "\n\n━━ EVIDENCE-GROUNDED RESPONSE POLICY ━━\n"

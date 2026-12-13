@@ -2,6 +2,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import ast
+import hashlib
 import threading
 
 from cognition.abstract_reasoning_engine import AbstractReasoningEngine, ReasoningResult
@@ -360,8 +361,54 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert safe["prior_turn_id"] == "focus-turn-1"
     assert "private_answer" not in repr(safe)
 
+    finalized_fingerprint = "d" * 64
+    finalized_trace = {"recent_turns": [{
+        **prior_turn,
+        "stages": {
+            **prior_turn["stages"],
+            "response_finalization": {
+                "output_fingerprint": finalized_fingerprint,
+            },
+        },
+    }]}
+    finalized = _prior_focus_answer_cause_evidence(
+        finalized_trace, finalized_fingerprint[:20],
+    )
+    assert finalized["status"] == "linked_focus_answer"
+    assert finalized["link_method"] == "final_response_receipt"
+    adjacent_text = "The visible focus answer"
+    prior_turn["stages"]["response_finalization"] = {
+        "output_fingerprint": hashlib.sha256(adjacent_text.encode()).hexdigest(),
+    }
+    adjacent = _prior_focus_answer_cause_evidence(
+        {"recent_turns": [prior_turn]}, "unmatched-short-ref", adjacent_text,
+    )
+    assert adjacent["status"] == "linked_focus_answer"
+    assert adjacent["link_method"] == "adjacent_final_response_text"
+
+    mismatch = _prior_focus_answer_cause_evidence(
+        {"recent_turns": [prior_turn]}, "unmatched-short-ref", "unrelated adjacent answer",
+    )
+    assert mismatch["status"] == "unlinked"
+    assert mismatch["link_reason"] == "adjacent_answer_fingerprint_mismatch"
+    assert mismatch["prior_focus_receipt_count"] == 1
+    delivery = audit_safe_turn_summary({
+        "type": "prior_focus_followup_grounding_delivery_receipt",
+        "status": "retained",
+        "cause_status": "not_recorded_in_focus_answer_receipt",
+        "prior_turn_id": "focus-turn-1",
+        "link_method": "final_response_receipt",
+        "grounding_sha256": "e" * 64,
+        "private_text": "must stay private",
+    })
+    assert delivery["status"] == "retained"
+    assert delivery["link_method"] == "final_response_receipt"
+    assert "private_text" not in repr(delivery)
+
     unlinked = _prior_focus_answer_cause_evidence(trace, "b" * 20)
-    assert unlinked == {"status": "unlinked", "cause_status": "unknown"}
+    assert unlinked["status"] == "unlinked"
+    assert unlinked["cause_status"] == "unknown"
+    assert unlinked["link_reason"] == "adjacent_answer_fingerprint_mismatch"
 
 
 def test_effect_receipt_summary_preserves_only_bounded_non_text_evidence():

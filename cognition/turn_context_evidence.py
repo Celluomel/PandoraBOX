@@ -1409,10 +1409,56 @@ def audit_safe_turn_summary(
             item = str(value.get(key) or "")[:96]
             if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
                 receipt[key] = item
+        link_method = str(value.get("link_method") or "")
+        if link_method in {
+            "focus_answer_receipt", "final_response_receipt",
+            "adjacent_answer_text", "adjacent_final_response_text",
+        }:
+            receipt["link_method"] = link_method
+        link_reason = str(value.get("link_reason") or "")
+        if link_reason in {
+            "trace_unavailable", "no_prior_focus_receipt",
+            "adjacent_answer_fingerprint_mismatch",
+        }:
+            receipt["link_reason"] = link_reason
+        for key in ("recent_human_turn_count", "prior_focus_receipt_count"):
+            try:
+                receipt[key] = max(0, min(100, int(value.get(key, 0))))
+            except (TypeError, ValueError, OverflowError):
+                receipt[key] = 0
+        for key in ("source_ref_available", "adjacent_answer_available"):
+            receipt[key] = value.get(key) is True
         for key in ("answer_fingerprint", "cause_evidence_ref"):
             digest = str(value.get(key) or "")
             if re.fullmatch(r"[a-fA-F0-9]{64}", digest):
                 receipt[key] = digest.lower()
+        return receipt
+
+    if value.get("type") == "prior_focus_followup_grounding_delivery_receipt":
+        status = str(value.get("status") or "missing_after_prompt_budget")
+        if status not in {"retained", "missing_after_prompt_budget"}:
+            status = "missing_after_prompt_budget"
+        cause_status = str(value.get("cause_status") or "unknown")
+        if cause_status not in {"linked", "not_recorded_in_focus_answer_receipt", "unknown"}:
+            cause_status = "unknown"
+        receipt: dict[str, Any] = {
+            "type": "prior_focus_followup_grounding_delivery_receipt",
+            "quality": "present" if status == "retained" else "incomplete",
+            "status": status,
+            "cause_status": cause_status,
+        }
+        prior_turn_id = str(value.get("prior_turn_id") or "")
+        if prior_turn_id and re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", prior_turn_id):
+            receipt["prior_turn_id"] = prior_turn_id
+        link_method = str(value.get("link_method") or "")
+        if link_method in {
+            "focus_answer_receipt", "final_response_receipt",
+            "adjacent_answer_text", "adjacent_final_response_text",
+        }:
+            receipt["link_method"] = link_method
+        digest = str(value.get("grounding_sha256") or "")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+            receipt["grounding_sha256"] = digest.lower()
         return receipt
 
     if value.get("type") == "current_cognitive_focus_prompt_delivery_receipt":
