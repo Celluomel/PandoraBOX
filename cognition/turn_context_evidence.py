@@ -1237,6 +1237,12 @@ def audit_safe_turn_summary(
             "semantic_action_candidate_corroborated",
             "semantic_non_action_or_low_evidence", "router_unavailable",
             "empty_input", "unavailable", "unknown",
+            "skipped_by_scope", "skipped_not_selected",
+            "skipped_current_focus_report_scope", "skipped_focus_progress_report_scope",
+            "skipped_workspace_state_report_scope", "skipped_active_goal_plan_report_scope",
+            "skipped_delegated_conversational_choice_scope",
+            "skipped_independent_conversational_topic_scope",
+            "skipped_dialogue_follow_up_scope", "skipped_semantically_related_dialogue_scope",
         }:
             status = "unknown"
         nested_route = str(abstract_route.get("route") or "unknown")
@@ -1300,9 +1306,12 @@ def audit_safe_turn_summary(
                                 max(-1.0, min(1.0, number)), 4,
                             )
                 safe_corroboration["embedding_space"] = (
-                    "nomic_v1.5"
-                    if corroboration.get("embedding_space") == "nomic_v1.5"
-                    else "unreported"
+                    "same_semantic_space"
+                    if corroboration.get("embedding_space_matched") is True
+                    else "unverified"
+                )
+                safe_corroboration["embedding_space_matched"] = (
+                    corroboration.get("embedding_space_matched") is True
                 )
                 safe_corroboration["score_semantics"] = (
                     "uncalibrated semantic cosine scores; not probabilities"

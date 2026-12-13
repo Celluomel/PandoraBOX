@@ -3172,7 +3172,7 @@ def test_goal_means_receipt_preserves_semantic_decision_corroboration():
             "semantic_turn_kind_margin": 0.1606,
             "goal_means_positive_floor": 0.60,
             "goal_means_minimum_margin": 0.03,
-            "embedding_space": "nomic_v1.5",
+            "embedding_space_matched": True,
         },
         "abstract_reasoning": {"route": "skip", "status": "semantic_non_abstract_or_uncertain"},
     })
@@ -3181,6 +3181,22 @@ def test_goal_means_receipt_preserves_semantic_decision_corroboration():
     assert summary["route"] == "analyze"
     assert summary["base_route"] == "skip"
     assert summary["route_corroboration"]["semantic_turn_kind"] == "decision"
+    assert summary["route_corroboration"]["embedding_space_matched"] is True
+
+
+def test_goal_means_receipt_preserves_semantic_scope_skip_reason():
+    summary = audit_safe_turn_summary({
+        "type": "goal_means_semantic_route_receipt",
+        "status": "skipped_delegated_conversational_choice_scope",
+        "route": "skip",
+        "abstract_reasoning": {
+            "route": "skip",
+            "status": "semantic_non_abstract_or_uncertain",
+        },
+    })
+
+    assert summary["status"] == "skipped_delegated_conversational_choice_scope"
+    assert summary["route"] == "skip"
 
 
 def test_semantic_turn_classification_receipt_is_safe_and_preserves_causal_stage_links():

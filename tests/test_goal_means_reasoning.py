@@ -47,6 +47,7 @@ class GoalMeansReasoningTests(unittest.TestCase):
         assert routed["status"] == "semantic_action_candidate_corroborated"
         assert routed["base_route"] == "skip"
         assert routed["route_corroboration"]["semantic_turn_kind"] == "decision"
+        assert routed["route_corroboration"]["embedding_space_matched"] is True
 
     def test_decision_corroboration_does_not_promote_weak_or_abstract_routes(self):
         decision = {
@@ -81,6 +82,10 @@ class GoalMeansReasoningTests(unittest.TestCase):
         assert corroborate_goal_means_route(
             {**near_boundary, "embedding_space": "quality-space-a"},
             {**decision, "embedding_space": "quality-space-b"},
+        )["route"] == "skip"
+        assert corroborate_goal_means_route(
+            {key: value for key, value in near_boundary.items() if key != "embedding_space"},
+            {key: value for key, value in decision.items() if key != "embedding_space"},
         )["route"] == "skip"
 
     def test_source_backed_focus_and_workspace_routes_skip_goal_means(self):

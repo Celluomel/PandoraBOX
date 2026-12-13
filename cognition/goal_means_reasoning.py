@@ -289,7 +289,7 @@ def corroborate_goal_means_route(
         return result
     route_space = str(result.get("embedding_space") or "")
     act_space = str(act.get("embedding_space") or "")
-    if route_space and act_space and route_space != act_space:
+    if not route_space or not act_space or route_space != act_space:
         return result
     try:
         positive = float(result.get("positive_similarity"))
@@ -315,7 +315,7 @@ def corroborate_goal_means_route(
             "semantic_turn_kind_source": "cross_lingual_semantic_centroid",
             "semantic_turn_kind_similarity": act.get("top_similarity"),
             "semantic_turn_kind_margin": act.get("margin"),
-            "embedding_space": act_space or route_space or "unreported",
+            "embedding_space_matched": True,
             "goal_means_positive_floor": 0.60,
             "goal_means_minimum_margin": 0.03,
             "score_semantics": "uncalibrated semantic cosine scores; not probabilities",
