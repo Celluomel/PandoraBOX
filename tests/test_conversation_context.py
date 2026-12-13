@@ -120,6 +120,31 @@ def test_current_focus_route_defers_classified_follow_up_but_keeps_fresh_query()
     )["route"]
 
 
+def test_current_focus_route_defers_generic_topic_when_adjacent_relation_is_selected():
+    result = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "classified", "kind": "topic"},
+        has_preceding_exchange=True,
+        prior_question_relation={"status": "selected"},
+    )
+
+    assert result["route"] is False
+    assert result["status"] == "deferred_to_dialogue"
+    assert result["reason_code"] == "classified_turn_semantically_relates_to_prior_question"
+
+
+def test_current_focus_route_preserves_explicit_self_report_and_independent_topic():
+    relation = {"status": "selected"}
+    assert arbitrate_focus_route_with_dialogue(
+        True, {"status": "classified", "kind": "self_report"},
+        has_preceding_exchange=True, prior_question_relation=relation,
+    )["route"] is True
+    assert arbitrate_focus_route_with_dialogue(
+        True, {"status": "classified", "kind": "independent_topic"},
+        has_preceding_exchange=True, prior_question_relation=relation,
+    )["route"] is True
+
+
 def test_current_focus_route_preserves_existing_route_without_semantic_scores():
     result = arbitrate_focus_route_with_dialogue(
         True, {"status": "uncertain"}, has_preceding_exchange=True,

@@ -901,12 +901,13 @@ def arbitrate_focus_route_with_dialogue(
     has_preceding_exchange: bool,
     prior_question_relation: Any = None,
 ) -> dict[str, Any]:
-    """Keep a deterministic focus route from swallowing an ambiguous follow-up.
+    """Keep a deterministic focus route from swallowing a related dialogue turn.
 
     The focus detector sees only the current utterance. When Nomic's speech-act
-    classifier marks the act uncertain, suppress the selected focus route only
-    if the dialogue-relation stage independently links the request to the
-    preceding question. Ambiguity by itself is not evidence of a follow-up.
+    classifier marks a follow-up, or the independent dialogue-relation stage
+    links a generically classified turn to the preceding exchange, suppress the
+    focus route so the dialogue model can resolve the user's actual task. A
+    classified independent topic or explicit self-report keeps its own route.
     No lexical rules or extra model calls are involved.
     """
     result: dict[str, Any] = {
@@ -937,6 +938,19 @@ def arbitrate_focus_route_with_dialogue(
             route=False,
             status="deferred_to_dialogue",
             reason_code="classified_follow_up",
+        )
+        return result
+    if status == "classified" and relation_status == "selected" and kind not in {
+        "independent_topic", "self_report", "current_focus", "focus_report",
+    }:
+        # A selected semantic relation is evidence that a short answer such as
+        # "a concrete topic" continues the immediately preceding exchange.
+        # Generic topic/selection labels must not let a competing focus
+        # projection replace that requested dialogue action.
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code="classified_turn_semantically_relates_to_prior_question",
         )
         return result
     if status == "uncertain":
