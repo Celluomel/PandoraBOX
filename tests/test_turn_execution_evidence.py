@@ -547,6 +547,41 @@ def test_current_focus_can_fall_back_to_fresh_attributed_workspace_state():
     }
 
 
+def test_current_focus_fallback_carries_only_selected_candidate_evidence():
+    state = {
+        "focus": "goal_pressure",
+        "active_hypotheses": [{
+            "type": "tension",
+            "name": "goal_pressure",
+            "reason": "Tension 0.72 + identity boost 0.00",
+            "_ws_expires_at": 200.0,
+            "source_data": {"private": "do not expose"},
+        }],
+        "updated_by": [{
+            "source": "recursive_deliberation",
+            "fields": ["focus"],
+            "timestamp": 98.0,
+        }],
+    }
+    organism = SimpleNamespace(workspace=SimpleNamespace(get_state=lambda: state))
+    candidate = _verified_workspace_focus_candidate(
+        organism,
+        {
+            "status": "injected",
+            "context_included": True,
+            "source_cycle": 42,
+            "age_cycles": 0,
+            "source_evidence_ref": "evidence-42",
+        },
+        now=100.0,
+        max_age_seconds=30.0,
+    )
+
+    assert candidate["candidate_type"] == "tension"
+    assert candidate["selection_reason"] == "Tension 0.72 + identity boost 0.00"
+    assert "private" not in repr(candidate)
+
+
 def test_current_focus_workspace_fallback_rejects_stale_or_unattributed_state():
     state = {
         "focus": "stale focus",
@@ -589,6 +624,17 @@ def test_current_focus_response_projects_only_the_recorded_subject():
     assert _current_focus_response("développement cognitif", "fr-FR") == (
         "Mon attention porte actuellement sur : développement cognitif."
     )
+
+
+def test_current_focus_response_reports_selection_basis_without_defining_the_label():
+    answer = _current_focus_response(
+        "goal_pressure", "en", candidate_type="tension",
+        selection_reason="Tension 0.72 + identity boost 0.00",
+    )
+    assert "goal_pressure" in answer
+    assert "tension" in answer
+    assert "Recorded selection rationale" in answer
+    assert "means" not in answer
 
 
 def test_current_focus_accepts_fresh_attributed_workspace_snapshot_without_cycle_id():

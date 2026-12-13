@@ -1406,6 +1406,16 @@ def audit_safe_turn_summary(
             item = str(value.get(key) or "")[:96]
             if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
                 receipt[key] = item
+        candidate_type = re.sub(
+            r"[^A-Za-z0-9_.:-]", "", str(value.get("candidate_type") or ""),
+        )[:48]
+        if candidate_type:
+            receipt["candidate_type"] = candidate_type
+        selection_reason = " ".join(
+            str(value.get("selection_reason") or "").split()
+        )[:240]
+        if selection_reason:
+            receipt["selection_reason"] = selection_reason
         try:
             updated_at = float(value.get("source_updated_at"))
         except (TypeError, ValueError, OverflowError):
@@ -1428,11 +1438,16 @@ def audit_safe_turn_summary(
         for key in (
             "source_kind", "source_origin", "source_status", "progress_status",
             "assessment_status", "goal_outcome_status", "evidence_status",
-            "selected_answer_source",
+            "selected_answer_source", "candidate_type",
         ):
             item = str(value.get(key) or "")[:96]
             if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
                 receipt[key] = item
+        selection_reason = " ".join(
+            str(value.get("selection_reason") or "").split()
+        )[:240]
+        if selection_reason:
+            receipt["selection_reason"] = selection_reason
         try:
             source_cycle = int(value.get("source_cycle"))
         except (TypeError, ValueError, OverflowError):
@@ -1469,10 +1484,18 @@ def audit_safe_turn_summary(
             "source_verified": value.get("source_verified") is True,
             "cause_evidence_available": value.get("cause_evidence_available") is True,
         }
-        for key in ("prior_turn_id", "source_kind", "source_origin", "source_stage", "source_status"):
+        for key in (
+            "prior_turn_id", "source_kind", "source_origin", "source_stage",
+            "source_status", "candidate_type",
+        ):
             item = str(value.get(key) or "")[:96]
             if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
                 receipt[key] = item
+        selection_reason = " ".join(
+            str(value.get("selection_reason") or "").split()
+        )[:240]
+        if selection_reason:
+            receipt["selection_reason"] = selection_reason
         try:
             source_cycle = int(value.get("source_cycle"))
         except (TypeError, ValueError, OverflowError):

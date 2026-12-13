@@ -368,15 +368,26 @@ def _current_focus_unavailable_response(response_language: str = "en") -> str:
     return "I can’t confirm my current focus: no fresh, attributed workspace selection is available."
 
 
-def _current_focus_response(focus: Any, response_language: str = "en") -> str:
-    """Render a concise, source-faithful report of a selected attention item."""
+def _current_focus_response(
+    focus: Any, response_language: str = "en", *,
+    candidate_type: Any = "", selection_reason: Any = "",
+) -> str:
+    """Render a selected focus and its recorded candidate evidence, if present."""
     subject = " ".join(str(focus or "").split()).strip()[:240]
     if not subject:
         return _current_focus_unavailable_response(response_language)
+    kind = re.sub(r"[^A-Za-z0-9_.:-]", "", str(candidate_type or ""))[:48]
+    reason = " ".join(str(selection_reason or "").split()).strip()[:240]
     language = str(response_language or "en").casefold().strip()
     if language.startswith("fr"):
-        return f"Mon attention porte actuellement sur : {subject}."
-    return f"My current focus is: {subject}."
+        evidence = f" La sélection l’enregistre comme candidat « {kind} »." if kind else ""
+        if reason:
+            evidence += f" Motif de sélection consigné : {reason}."
+        return f"Mon attention porte actuellement sur : {subject}.{evidence}"
+    evidence = f" The selection records it as a “{kind}” candidate." if kind else ""
+    if reason:
+        evidence += f" Recorded selection rationale: {reason}."
+    return f"My current focus is: {subject}.{evidence}"
 
 
 def _prior_focus_cause_unrecorded_response(
@@ -404,6 +415,8 @@ def _current_focus_progress_response(
     *,
     source_kind: Any = "",
     source_origin: Any = "",
+    candidate_type: Any = "",
+    selection_reason: Any = "",
     source_cycle: Any = None,
     progress_status: Any = "unverified",
     assessment_status: Any = "not_recorded",
@@ -413,6 +426,8 @@ def _current_focus_progress_response(
     """Render current focus and progress strictly from linked turn evidence."""
     subject = " ".join(str(focus or "").split()).strip()[:240]
     source = " ".join(str(source_origin or source_kind or "").split()).strip()[:80]
+    candidate_kind = re.sub(r"[^A-Za-z0-9_.:-]", "", str(candidate_type or ""))[:48]
+    candidate_reason = " ".join(str(selection_reason or "").split()).strip()[:240]
     status = str(progress_status or "unverified")
     assessment = str(assessment_status or "not_recorded")
     evidence = str(evidence_status or "unverified")
@@ -425,6 +440,10 @@ def _current_focus_progress_response(
             else "Je ne peux pas confirmer mon focus actuel à partir d’une sélection récente."
         )
         provenance = f" Source enregistrée : {source}" if source else ""
+        if candidate_kind:
+            provenance += f" Candidat retenu : {candidate_kind}."
+        if candidate_reason:
+            provenance += f" Motif de sélection consigné : {candidate_reason}."
         if cycle > 0:
             provenance += f" (cycle {cycle})"
         if status == "verified_success":
@@ -444,6 +463,10 @@ def _current_focus_progress_response(
         else "I can’t confirm my current focus from a fresh workspace selection."
     )
     provenance = f" Recorded source: {source}" if source else ""
+    if candidate_kind:
+        provenance += f" Selected candidate type: {candidate_kind}."
+    if candidate_reason:
+        provenance += f" Recorded selection rationale: {candidate_reason}."
     if cycle > 0:
         provenance += f" (cycle {cycle})"
     if status == "verified_success":
@@ -1840,6 +1863,44 @@ def _verified_workspace_focus_candidate(
             return {}
     except Exception:
         return {}
+    selected_candidate = {}
+    hypotheses = snapshot.get("active_hypotheses", [])
+    if isinstance(hypotheses, list):
+        normalized_focus = " ".join(focus.casefold().split())
+        current_time = float(time.time() if now is None else now)
+        for hypothesis in hypotheses:
+            if not isinstance(hypothesis, dict):
+                continue
+            try:
+                expires_at = float(hypothesis.get("_ws_expires_at"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(expires_at) or expires_at <= current_time:
+                continue
+            candidate_subject = " ".join(
+                str(
+                    hypothesis.get("topic")
+                    or hypothesis.get("label")
+                    or hypothesis.get("name")
+                    or ""
+                ).split()
+            ).strip()
+            if candidate_subject.casefold() != normalized_focus:
+                continue
+            # Keep only the selected candidate's structural kind and its
+            # bounded selection rationale. Do not copy source_data: thought
+            # candidates can contain private text or raw payloads.
+            candidate_kind = re.sub(
+                r"[^A-Za-z0-9_.:-]", "", str(hypothesis.get("type") or ""),
+            )[:48]
+            candidate_reason = " ".join(
+                str(hypothesis.get("reason") or "").split()
+            ).strip()[:240]
+            selected_candidate = {
+                "candidate_type": candidate_kind,
+                "selection_reason": candidate_reason,
+            }
+            break
     return {
         "focus": focus[:240],
         "source_cycle": source_cycle,
@@ -1848,6 +1909,7 @@ def _verified_workspace_focus_candidate(
         "source": str(provenance.get("state_focus_source") or "")[:64],
         "updated_at": float(provenance.get("state_focus_updated_at") or 0.0),
         "evidence_ref": evidence_ref,
+        **selected_candidate,
     }
 
 
@@ -2189,6 +2251,14 @@ def _prior_focus_answer_cause_evidence(
             "source_status": str(
                 output.get("progress_status") or focus_context_output.get("source_status") or ""
             )[:64],
+            "candidate_type": str(
+                output.get("candidate_type") or focus_context_output.get("candidate_type") or ""
+            )[:48],
+            "selection_reason": " ".join(str(
+                output.get("selection_reason")
+                or focus_context_output.get("selection_reason")
+                or ""
+            ).split())[:240],
             "source_stage": stage_name,
             "source_verified": source_verified,
             "link_method": matched_by,
@@ -9427,6 +9497,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _current_focus_source_kind = "unavailable"
         _current_focus_source_origin = ""
         _current_focus_source_updated_at = None
+        _current_focus_candidate_type = ""
+        _current_focus_selection_reason = ""
         _focus_dialogue_contract_active = False
         if _current_cognitive_focus_query and not _suppress_current_focus_context:
             from cognition.self_description import (
@@ -9499,6 +9571,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _current_focus_subject = str(_workspace_candidate.get("focus") or "")
                     _current_focus_source_kind = "global_workspace_state"
                     _current_focus_source_origin = str(_workspace_candidate.get("source") or "")
+                    _current_focus_candidate_type = str(
+                        _workspace_candidate.get("candidate_type") or ""
+                    )[:48]
+                    _current_focus_selection_reason = " ".join(
+                        str(_workspace_candidate.get("selection_reason") or "").split()
+                    )[:240]
                     _current_focus_source_status = "injected"
                     _current_focus_source_cycle = int(_workspace_candidate.get("source_cycle") or 0)
                     _current_focus_source_age_seconds = float(_workspace_candidate["age_seconds"])
@@ -9507,6 +9585,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "Recorded Global Workspace focus: "
                         + str(_workspace_candidate["focus"])
                     )
+                    if _current_focus_candidate_type:
+                        _current_focus_source_fragment += (
+                            "; selected candidate type: "
+                            + _current_focus_candidate_type
+                        )
+                    if _current_focus_selection_reason:
+                        _current_focus_source_fragment += (
+                            "; recorded selection rationale: "
+                            + _current_focus_selection_reason
+                        )
                     system_prompt += (
                         "\n\n<recorded_current_workspace_focus>\n"
                         + _current_focus_source_fragment
@@ -9617,6 +9705,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "source_cycle": _current_focus_source_cycle or None,
                     "source_age_seconds": _current_focus_source_age_seconds,
                     "source_updated_at": _current_focus_source_updated_at,
+                    "candidate_type": _current_focus_candidate_type,
+                    "selection_reason": _current_focus_selection_reason,
                     "source_verified": _focus_source_verified,
                 },
                 consumes=tuple(_focus_context_dependencies),
@@ -9680,6 +9770,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _current_focus_subject if _focus_source_verified else "",
                     source_kind=_current_focus_source_kind,
                     source_origin=_current_focus_source_origin,
+                    candidate_type=_current_focus_candidate_type,
+                    selection_reason=_current_focus_selection_reason,
                     source_cycle=_current_focus_source_cycle,
                     progress_status=_progress_status,
                     assessment_status=_assessment_status,
@@ -9709,6 +9801,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "source_verified": _focus_source_verified,
                         "source_kind": _current_focus_source_kind,
                         "source_origin": _current_focus_source_origin,
+                        "candidate_type": _current_focus_candidate_type,
+                        "selection_reason": _current_focus_selection_reason,
                         "source_cycle": _current_focus_source_cycle or None,
                         "source_status": _current_focus_source_status,
                         "progress_status": _progress_status,
@@ -9748,6 +9842,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 if _focus_source_verified:
                     _deterministic_response = _current_focus_response(
                         _current_focus_subject, _focus_response_language,
+                        candidate_type=_current_focus_candidate_type,
+                        selection_reason=_current_focus_selection_reason,
                     )
                     _answer_status = "rendered_from_source"
                     _answer_type = "current_focus_source_projection_receipt"
@@ -9768,6 +9864,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "source_verified": _source_verified,
                         "source_kind": _current_focus_source_kind,
                         "source_origin": _current_focus_source_origin,
+                        "candidate_type": _current_focus_candidate_type,
+                        "selection_reason": _current_focus_selection_reason,
                         "source_updated_at": _current_focus_source_updated_at,
                         "focus_subject_sha256": hashlib.sha256(
                             _current_focus_subject.encode("utf-8", errors="replace")
@@ -10627,6 +10725,21 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _cause_status = str(
                         _focus_followup_grounding_output.get("cause_status") or "unknown"
                     )
+                    _recorded_candidate_type = re.sub(
+                        r"[^A-Za-z0-9_.:-]", "",
+                        str(_focus_followup_grounding_output.get("candidate_type") or ""),
+                    )[:48]
+                    _recorded_selection_reason = " ".join(str(
+                        _focus_followup_grounding_output.get("selection_reason") or ""
+                    ).split())[:240]
+                    _recorded_selection_evidence = ""
+                    if _recorded_candidate_type or _recorded_selection_reason:
+                        _recorded_selection_evidence = (
+                            "\nRecorded selection evidence: "
+                            + (f"candidate type={_recorded_candidate_type}; " if _recorded_candidate_type else "")
+                            + (f"selection rationale={_recorded_selection_reason}. " if _recorded_selection_reason else "")
+                            + "This records how the candidate was represented or scored; it is not, by itself, a definition, a user-visible event, or proof that an operation is underway."
+                        )
                     _focus_followup_grounding_block = (
                         "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
                         "The preceding assistant reply is the referent for this question. The linked "
@@ -10636,12 +10749,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "marked interpretation, and say when no further event or action is recorded. "
                         "If asked why this focus was selected, state that its cause was not recorded. "
                         "Do not turn another-time goal, pressure, or plausible narrative into evidence."
+                        + _recorded_selection_evidence
                         if _cause_status == "not_recorded_in_focus_answer_receipt" else
                         "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
                         "The preceding assistant reply is the referent for this question. Keep the "
                         "linked source and its recorded status distinct from interpretations. Do not "
                         "infer a cause or ongoing activity from a different-time workspace state or "
                         "from conversational plausibility."
+                        + _recorded_selection_evidence
                     )
                     system_prompt += "\n\n" + _focus_followup_grounding_block
                     _protected_prompt_sections.append(_focus_followup_grounding_block)

@@ -456,6 +456,8 @@ def test_prior_focus_progress_projection_links_to_visible_focus_answer():
                     "answer_fingerprint": answer_fingerprint,
                     "source_verified": True,
                     "progress_status": "unverified",
+                    "candidate_type": "tension",
+                    "selection_reason": "Tension 0.72 + identity boost 0.00",
                 },
             },
             "current_cognitive_focus_context": {
@@ -465,6 +467,8 @@ def test_prior_focus_progress_projection_links_to_visible_focus_answer():
                     "source_origin": "recursive_deliberation",
                     "source_cycle": 19200,
                     "source_status": "injected",
+                    "candidate_type": "tension",
+                    "selection_reason": "Tension 0.72 + identity boost 0.00",
                 },
             },
             "response_finalization": {"output_fingerprint": final_fingerprint},
@@ -482,6 +486,8 @@ def test_prior_focus_progress_projection_links_to_visible_focus_answer():
     assert linked["source_origin"] == "recursive_deliberation"
     assert linked["source_cycle"] == 19200
     assert linked["source_status"] == "unverified"
+    assert linked["candidate_type"] == "tension"
+    assert linked["selection_reason"] == "Tension 0.72 + identity boost 0.00"
     assert linked["cause_status"] == "not_recorded_in_focus_answer_receipt"
     safe = audit_safe_turn_summary({
         "type": "prior_focus_answer_grounding_receipt",
@@ -490,6 +496,8 @@ def test_prior_focus_progress_projection_links_to_visible_focus_answer():
     assert safe["source_stage"] == "current_focus_progress_answer"
     assert safe["source_cycle"] == 19200
     assert safe["source_status"] == "unverified"
+    assert safe["candidate_type"] == "tension"
+    assert safe["selection_reason"] == "Tension 0.72 + identity boost 0.00"
 
 
 def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
@@ -502,6 +510,8 @@ def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
         "source_status": "injected",
         "source_age_seconds": 1.5,
         "source_updated_at": 1234.5,
+        "candidate_type": "tension",
+        "selection_reason": "Tension 0.72 + identity boost 0.00",
         "private_focus_text": "must stay private",
     })
     assert context["source_verified"] is True
@@ -509,6 +519,8 @@ def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
     assert context["source_origin"] == "recursive_deliberation"
     assert context["source_cycle"] == 19200
     assert context["source_status"] == "injected"
+    assert context["candidate_type"] == "tension"
+    assert context["selection_reason"] == "Tension 0.72 + identity boost 0.00"
     assert "private_focus_text" not in repr(context)
 
     answer = audit_safe_turn_summary({
@@ -520,11 +532,15 @@ def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
         "source_status": "injected",
         "progress_status": "unverified",
         "assessment_status": "skipped_unverified_link",
+        "candidate_type": "tension",
+        "selection_reason": "Tension 0.72 + identity boost 0.00",
         "answer_fingerprint": "a" * 64,
         "private_answer": "must stay private",
     })
     assert answer["source_verified"] is True
     assert answer["progress_status"] == "unverified"
+    assert answer["candidate_type"] == "tension"
+    assert answer["selection_reason"] == "Tension 0.72 + identity boost 0.00"
     assert answer["answer_fingerprint"] == "a" * 64
     assert "private_answer" not in repr(answer)
 
