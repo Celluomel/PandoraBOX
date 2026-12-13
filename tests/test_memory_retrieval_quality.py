@@ -172,6 +172,10 @@ class _MemoryProfileRouterEmbedder:
                     row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                     row[semantic_kind_axis["instruction"]] = 1.0
                     vectors.append(row)
+                elif "semantic-delegated-choice-control" in text.casefold():
+                    row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                    row[semantic_kind_axis["delegated_choice"]] = 1.0
+                    vectors.append(row)
                 elif any(marker in text.casefold() for marker in (
                     "peux tu me donner les données actuelles du body",
                     "tell me the current sensor readings",
@@ -334,6 +338,10 @@ class _MemoryProfileRouterEmbedder:
             elif "semantic-instruction-control" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
                 row[semantic_kind_axis["instruction"]] = 1.0
+                vectors.append(row)
+            elif "semantic-delegated-choice-control" in text.casefold():
+                row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
+                row[semantic_kind_axis["delegated_choice"]] = 1.0
                 vectors.append(row)
             elif any(marker in text.casefold() for marker in (
                 "peux tu me donner les données actuelles du body",
@@ -1220,6 +1228,10 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             {"independent_topic": 0.78, "topic": 0.67, "follow_up": 0.55},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
+        delegated_choice = _semantic_turn_kind_route(
+            {"delegated_choice": 0.78, "self_report": 0.67, "topic": 0.55},
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
 
         self.assertEqual(topic["status"], "classified")
         self.assertEqual(topic["kind"], "topic")
@@ -1243,6 +1255,9 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(selection_near_boundary["minimum_margin"], 0.02)
         self.assertEqual(independent_topic["status"], "classified")
         self.assertEqual(independent_topic["kind"], "independent_topic")
+        self.assertEqual(delegated_choice["status"], "classified")
+        self.assertEqual(delegated_choice["kind"], "delegated_choice")
+        self.assertEqual(delegated_choice["minimum_margin"], 0.02)
 
     def test_last_question_target_needs_retrieval_as_the_leading_semantic_act(self):
         self.assertTrue(_last_question_recall_act_agrees(
@@ -1263,15 +1278,20 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         ))
 
     def test_semantic_turn_kind_is_computed_in_the_existing_nomic_batch(self):
-        topic, instruction = classify_memory_profile_intents([
+        topic, instruction, delegated_choice = classify_memory_profile_intents([
             "semantic-topic-control",
             "semantic-instruction-control",
+            "semantic-delegated-choice-control",
         ], embedder=_MemoryProfileRouterEmbedder())
 
         self.assertEqual(topic["semantic_turn_kind"]["kind"], "topic")
         self.assertEqual(topic["semantic_turn_kind"]["status"], "classified")
         self.assertEqual(instruction["semantic_turn_kind"]["kind"], "instruction")
         self.assertEqual(instruction["semantic_turn_kind"]["status"], "classified")
+        self.assertEqual(
+            delegated_choice["semantic_turn_kind"]["kind"], "delegated_choice"
+        )
+        self.assertEqual(delegated_choice["semantic_turn_kind"]["status"], "classified")
 
     def test_memory_route_yields_to_conflicting_classified_social_turn_kind(self):
         embedder = _MemoryProfileRouterEmbedder()

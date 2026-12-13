@@ -88,19 +88,22 @@ def goal_means_scope_skip_status(
     # For an uncertain near-tie, its leading follow-up class is enough to keep
     # the optional analyzer from taking authority; the primary dialogue model
     # still receives the recent exchange and can ask for clarification.
-    if has_recent_dialogue and isinstance(semantic_turn_kind, dict):
+    if isinstance(semantic_turn_kind, dict):
         status = str(semantic_turn_kind.get("status") or "").casefold()
         kind = str(semantic_turn_kind.get("kind") or "").casefold()
-        if status == "classified" and kind == "independent_topic":
-            return "skipped_independent_conversational_topic_scope"
-        if status == "classified" and kind == "follow_up":
-            return "skipped_dialogue_follow_up_scope"
-        if (
-            status == "classified"
-            and kind in {"topic", "independent_topic", "selection", "unavailable"}
-            and adjacent_dialogue_relation_selected
-        ):
-            return "skipped_semantically_related_dialogue_scope"
+        if status == "classified" and kind == "delegated_choice":
+            return "skipped_delegated_conversational_choice_scope"
+        if has_recent_dialogue:
+            if status == "classified" and kind == "independent_topic":
+                return "skipped_independent_conversational_topic_scope"
+            if status == "classified" and kind == "follow_up":
+                return "skipped_dialogue_follow_up_scope"
+            if (
+                status == "classified"
+                and kind in {"topic", "independent_topic", "selection", "unavailable"}
+                and adjacent_dialogue_relation_selected
+            ):
+                return "skipped_semantically_related_dialogue_scope"
         if status == "uncertain":
             scores = semantic_turn_kind.get("scores")
             if isinstance(scores, dict) and scores:

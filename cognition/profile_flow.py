@@ -468,6 +468,19 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Elige una de las opciones que acabas de proponer.",
         "Escoge la opción que consideres mejor.",
     ),
+    "delegated_choice": (
+        "Choose a concrete subject for us to discuss; I have no topic in mind.",
+        "Pick a topic that you think would make an interesting conversation and start discussing it.",
+        "I cannot think of a subject. Decide what we should talk about together.",
+        "Choose one subject for our conversation without asking me to choose again.",
+        "Choisis un sujet concret dont nous pouvons parler ensemble, je n’ai pas d’idée précise.",
+        "Décide du thème de notre conversation et commence à en parler.",
+        "Je n’ai pas de sujet en tête ; choisis-en un pour notre échange.",
+        "Wähle ein konkretes Gesprächsthema für uns aus und beginne damit.",
+        "Ich habe kein Thema im Kopf; entscheide, worüber wir sprechen können.",
+        "Elige un tema concreto para conversar y empieza a desarrollarlo.",
+        "No tengo ningún tema en mente; decide de qué podemos hablar.",
+    ),
     "independent_topic": (
         "Let's start a new, independent topic; do not continue the earlier discussion.",
         "This is a separate question unrelated to what we were discussing before.",
@@ -598,7 +611,7 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
     margin = top_score - ranked[1][1]
     min_margin = (
         _SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN
-        if top_kind in {"retrieval", "selection"}
+        if top_kind in {"retrieval", "selection", "delegated_choice"}
         else _SEMANTIC_TOPIC_KIND_MIN_MARGIN
         if top_kind == "topic"
         else _SEMANTIC_TURN_KIND_MIN_MARGIN

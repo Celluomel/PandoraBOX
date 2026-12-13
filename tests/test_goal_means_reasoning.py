@@ -42,6 +42,17 @@ class GoalMeansReasoningTests(unittest.TestCase):
         )
         assert goal_means_scope_skip_status() == ""
 
+    def test_delegated_conversation_choice_skips_practical_action_analysis(self):
+        semantic_kind = {"status": "classified", "kind": "delegated_choice"}
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=semantic_kind,
+            has_recent_dialogue=False,
+        ) == "skipped_delegated_conversational_choice_scope"
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=semantic_kind,
+            has_recent_dialogue=True,
+        ) == "skipped_delegated_conversational_choice_scope"
+
     def test_goal_means_yields_to_semantic_follow_up_when_exchange_exists(self):
         # A near-tie is explicitly uncertain, but follow_up is still the
         # leading semantic act. It must not be sent to a concrete-action

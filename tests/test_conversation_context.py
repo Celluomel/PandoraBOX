@@ -118,7 +118,7 @@ def test_current_focus_route_defers_classified_follow_up_but_keeps_fresh_query()
     )["route"]
     assert arbitrate_focus_route_with_dialogue(
         True, follow_up, has_preceding_exchange=False,
-    )["route"]
+    )["route"] is False
 
 
 def test_current_focus_route_defers_generic_topic_when_adjacent_relation_is_selected():
@@ -131,7 +131,7 @@ def test_current_focus_route_defers_generic_topic_when_adjacent_relation_is_sele
 
     assert result["route"] is False
     assert result["status"] == "deferred_to_dialogue"
-    assert result["reason_code"] == "classified_turn_semantically_relates_to_prior_question"
+    assert result["reason_code"] == "classified_non_self_report_act"
 
 
 def test_current_focus_route_preserves_self_report_but_suppresses_independent_topic():
@@ -144,6 +144,48 @@ def test_current_focus_route_preserves_self_report_but_suppresses_independent_to
         True, {"status": "classified", "kind": "independent_topic"},
         has_preceding_exchange=True, prior_question_relation=relation,
     )["route"] is False
+
+
+def test_current_focus_route_yields_to_classified_conversation_choice_without_history():
+    for kind in ("selection", "delegated_choice", "topic", "follow_up"):
+        result = arbitrate_focus_route_with_dialogue(
+            True, {"status": "classified", "kind": kind},
+            has_preceding_exchange=False,
+        )
+        assert result["route"] is False, kind
+        assert result["reason_code"] in {
+            "classified_non_self_report_act",
+            "classified_delegated_conversation_choice",
+        }, kind
+
+    explicit_self_report = arbitrate_focus_route_with_dialogue(
+        True, {"status": "classified", "kind": "self_report"},
+        has_preceding_exchange=False,
+    )
+    assert explicit_self_report["route"] is True
+
+
+def test_current_focus_route_yields_when_uncertain_semantic_candidate_is_not_self_report():
+    result = arbitrate_focus_route_with_dialogue(
+        True,
+        {
+            "status": "uncertain", "kind": "uncertain", "top_kind": "selection",
+            "scores": {"selection": 0.61, "self_report": 0.60, "topic": 0.58},
+        },
+        has_preceding_exchange=False,
+    )
+    assert result["route"] is False
+    assert result["reason_code"] == "uncertain_non_self_report_act_leads_semantically"
+
+    self_report_candidate = arbitrate_focus_route_with_dialogue(
+        True,
+        {
+            "status": "uncertain", "kind": "uncertain", "top_kind": "self_report",
+            "scores": {"self_report": 0.61, "topic": 0.60},
+        },
+        has_preceding_exchange=False,
+    )
+    assert self_report_candidate["route"] is True
 
 
 def test_adjacent_relation_resolver_runs_for_generic_topic_but_not_explicit_decision():
@@ -874,6 +916,15 @@ def test_unavailable_dialogue_resolution_preserves_native_history():
         assert policy["reason_code"] == "semantic_dialogue_result_unavailable_or_not_attempted"
 
 
+def test_delegated_conversation_choice_retains_bounded_dialogue_context():
+    policy = provider_history_policy(
+        "not_attempted",
+        {"status": "classified", "kind": "delegated_choice"},
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "delegated_choice_uses_role_tagged_dialogue"
+
+
 def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven():
     uncertain = {"status": "uncertain", "kind": "uncertain"}
     for antecedent_status in ("selected", "ambiguous", "no_semantic_match", "not_admitted"):
@@ -1479,7 +1530,7 @@ def test_semantic_selection_scope_uses_open_option_set_from_history():
         has_recent_dialogue=True,
     )
 
-    assert "still-open option set" in instruction
+    assert "still-open assistant question or option set" in instruction
     assert "Do not ask the user to repeat the options" in instruction
     assert "carry it out in this response" in instruction
     assert "requested substantive result" in instruction
@@ -1853,6 +1904,18 @@ def test_turn_scope_is_appended_to_system_prompt_and_empty_scope_is_noop():
         "system\n\nCURRENT TURN SCOPE"
     )
     assert append_system_scope("system", "") == "system"
+
+
+def test_delegated_conversation_choice_scope_requires_one_topic_and_an_opening():
+    scope = current_turn_scope_instruction(
+        {"status": "classified", "kind": "delegated_choice"},
+        has_recent_dialogue=False,
+    )
+    assert "Choose one suitable concrete subject" in scope
+    assert "begin discussing that subject" in scope
+    assert "Do not return a menu" in scope
+    assert "ask the user to choose again" in scope
+    assert "selection scores" in scope
 
 
 def test_final_dialogue_scope_is_budgeted_and_preserved_after_late_assembly():

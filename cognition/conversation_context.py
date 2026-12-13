@@ -230,6 +230,17 @@ def current_turn_scope_instruction(
     if status == "uncertain" and not has_recent_dialogue:
         return ""
 
+    if status == "classified" and kind == "delegated_choice":
+        return (
+            "CURRENT TURN SCOPE: The user has delegated a conversational choice, not asked "
+            "for a report of your internal focus. Choose one suitable concrete subject from "
+            "the available conversation context, then begin discussing that subject with a "
+            "substantive opening. Do not return a menu, ask the user to choose again, seek "
+            "approval for the choice, or replace the discussion with a report about your "
+            "focus, goals, affect, or selection scores. This is a conversational choice; do "
+            "not invoke practical action planning unless the user asks for an external action."
+        )
+
     if immediate_follow_up_anchor and has_recent_dialogue:
         return (
             "CURRENT TURN SCOPE: The semantic turn classifier identifies this as a follow-up. "
@@ -315,14 +326,16 @@ def current_turn_scope_instruction(
 
     if status == "classified" and kind == "selection" and has_recent_dialogue:
         return (
-            "The current user turn is a semantic selection from an earlier assistant-offered "
-            "set of options. Find the most recent still-open option set in the supplied "
-            "role-tagged history and select from those actual options. Treat any clear action "
+            "The current user turn is a semantic selection in the ongoing dialogue. Use the "
+            "most recent still-open assistant question or option set in the supplied role-tagged "
+            "history, even when it was phrased as a question rather than formatted as a list. "
+            "If no such open choice exists and the user has delegated a fresh conversational "
+            "choice, choose one suitable subject and begin it; if the intended alternatives "
+            "remain genuinely unclear, ask one concise clarification. Treat any clear action "
             "the user gives with the selection as part of the current task: carry it out in this "
             "response, with the requested substantive result. Do not merely acknowledge the "
             "choice, promise to act later, or ask whether the user is ready when they have asked "
-            "you to begin. Do not ask the user to repeat the options or invent a new set. If the "
-            "history contains no recoverable option set, say so plainly."
+            "you to begin. Do not ask the user to repeat the options or invent a new set."
         )
     if status == "classified" and kind == "independent_topic" and has_recent_dialogue:
         return (
@@ -456,10 +469,16 @@ def provider_history_policy(
         if isinstance(semantic_turn_kind, dict) else ""
     )
     adjacent_relation = str(adjacent_question_relation_status or "").casefold()
-    if semantic_status == "classified" and semantic_kind == "selection":
+    if semantic_status == "classified" and semantic_kind in {
+        "selection", "delegated_choice",
+    }:
         return {
             "include_recent_history": True,
-            "reason_code": "selection_uses_role_tagged_dialogue",
+            "reason_code": (
+                "delegated_choice_uses_role_tagged_dialogue"
+                if semantic_kind == "delegated_choice"
+                else "selection_uses_role_tagged_dialogue"
+            ),
             "antecedent_status": status,
         }
     if (
@@ -817,7 +836,10 @@ def should_resolve_semantic_adjacent_user_question(
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
     return status == "uncertain" or (
         status == "classified"
-        and kind in {"follow_up", "selection", "topic", "independent_topic", "unavailable"}
+        and kind in {
+            "follow_up", "selection", "delegated_choice", "topic",
+            "independent_topic", "unavailable",
+        }
     )
 
 
@@ -922,11 +944,11 @@ def arbitrate_focus_route_with_dialogue(
 ) -> dict[str, Any]:
     """Keep a deterministic focus route from swallowing a related dialogue turn.
 
-    The focus detector sees only the current utterance. When Nomic's speech-act
-    classifier marks a follow-up, or the independent dialogue-relation stage
-    links a generically classified turn to the preceding exchange, suppress the
-    focus route so the dialogue model can resolve the user's actual task. A
-    classified independent topic or explicit self-report keeps its own route.
+    The focus detector sees only the current utterance. A classified speech act
+    other than a self-report is stronger evidence of the user's requested task
+    and must be handled by the conversation pipeline. An explicit self-report
+    can still use the structured focus route. Uncertain speech acts defer only
+    when the independent relation stage links them to the preceding exchange.
     No lexical rules or extra model calls are involved.
     """
     result: dict[str, Any] = {
@@ -945,6 +967,13 @@ def arbitrate_focus_route_with_dialogue(
     kind = str(semantic_turn_kind.get("kind") or "").casefold() if isinstance(
         semantic_turn_kind, dict
     ) else ""
+    if status == "classified" and kind == "delegated_choice":
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code="classified_delegated_conversation_choice",
+        )
+        return result
     if status == "classified" and kind == "independent_topic":
         result.update(
             route=False,
@@ -952,6 +981,42 @@ def arbitrate_focus_route_with_dialogue(
             reason_code="classified_independent_topic_is_not_focus_report",
         )
         return result
+    if status == "classified" and kind not in {
+        "self_report", "current_focus", "focus_report",
+    }:
+        # A positively classified speech act is stronger evidence of the
+        # user's current task than a competing, one-turn focus projection.
+        # Only an explicit self-report may select that projection directly;
+        # the semantic dialogue model still resolves the ordinary request.
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code="classified_non_self_report_act",
+        )
+        return result
+    if status == "uncertain" and isinstance(semantic_turn_kind, dict):
+        candidate = str(semantic_turn_kind.get("top_kind") or "").casefold()
+        scores = semantic_turn_kind.get("scores")
+        if not candidate and isinstance(scores, dict):
+            finite_scores: list[tuple[str, float]] = []
+            for name, value in scores.items():
+                try:
+                    score = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(score):
+                    finite_scores.append((str(name).casefold(), score))
+            if finite_scores:
+                candidate = max(finite_scores, key=lambda item: item[1])[0]
+        if candidate and candidate not in {
+            "self_report", "current_focus", "focus_report",
+        }:
+            result.update(
+                route=False,
+                status="deferred_to_dialogue",
+                reason_code="uncertain_non_self_report_act_leads_semantically",
+            )
+            return result
     if not has_preceding_exchange:
         result.update(status="kept", reason_code="no_preceding_exchange")
         return result
