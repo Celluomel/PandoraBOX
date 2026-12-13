@@ -6261,6 +6261,18 @@ class PersonaBridge:
             _memory_profile_intent.get("intent"),
             response_revision=_response_format_revision,
             has_exchange=bool(_response_revision_exchange),
+            immediate_follow_up_preferred=bool(
+                _scope_semantic_status == "classified"
+                and _scope_semantic_name == "follow_up"
+                and isinstance(_response_revision_exchange, dict)
+                and not (
+                    _adjacent_dialogue_resolution.get("selected")
+                    or (
+                        isinstance(_adjacent_user_question_relation, dict)
+                        and _adjacent_user_question_relation.get("status") == "selected"
+                    )
+                )
+            ),
             antecedent_selected=bool(
                 _antecedent_admission.get("admitted")
                 and _scope_semantic_status == "classified"
@@ -6303,6 +6315,9 @@ class PersonaBridge:
                 ),
                 "adjacent_context_selected": _dialogue_response_route.get(
                     "adjacent_context_selected", False,
+                ),
+                "immediate_follow_up_preferred": _dialogue_response_route.get(
+                    "immediate_follow_up_preferred", False,
                 ),
                 "adjacent_question_relation_status": (
                     _adjacent_user_question_relation.get("status")
@@ -11213,6 +11228,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and str(_response_revision_exchange.get("question_text") or "").strip()
                     and str(_response_revision_exchange.get("answer_text") or "").strip()
                     and not _current_focus_progress_evidence_query
+                    and not _adjacent_dialogue_resolution.get("selected")
                     and not (
                         isinstance(_adjacent_user_question_relation, dict)
                         and _adjacent_user_question_relation.get("status") == "selected"
@@ -11347,9 +11363,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 _continuity_from_semantic_antecedent = False
                 _verified_adjacent_exchange = bool(
-                    isinstance(_adjacent_user_question_relation, dict)
-                    and _adjacent_user_question_relation.get("status") == "selected"
-                    and isinstance(_response_revision_exchange, dict)
+                    isinstance(_response_revision_exchange, dict)
+                    and (
+                        _adjacent_dialogue_resolution.get("selected")
+                        or (
+                            isinstance(_adjacent_user_question_relation, dict)
+                            and _adjacent_user_question_relation.get("status") == "selected"
+                        )
+                    )
                 )
                 if _verified_adjacent_exchange and not _is_dialogue_selection:
                     # A verified immediate exchange has priority over any
@@ -11608,6 +11629,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         isinstance(_conversation_antecedent, dict)
                         and _conversation_antecedent.get("status") == "selected"
                         and not _verified_adjacent_exchange
+                        and not _classified_follow_up_adjacent_default
                     ):
                         # Rebind directly from the resolver result at the last
                         # prompt boundary so an intermediate scope branch can

@@ -1543,6 +1543,7 @@ def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
         "overrode_profile_recall": True,
         "antecedent_selected": False,
         "adjacent_context_selected": False,
+        "immediate_follow_up_preferred": False,
         "reason_code": "sourced_response_revision_is_more_specific",
     }
     assert arbitrate_dialogue_response_route(
@@ -1578,6 +1579,7 @@ def test_selected_semantic_antecedent_preempts_competing_profile_recall():
         "overrode_profile_recall": True,
         "antecedent_selected": True,
         "adjacent_context_selected": False,
+        "immediate_follow_up_preferred": False,
         "reason_code": "semantic_antecedent_selected",
     }
     no_exchange = arbitrate_dialogue_response_route(
@@ -1588,6 +1590,27 @@ def test_selected_semantic_antecedent_preempts_competing_profile_recall():
     )
     assert no_exchange["route"] == "profile_history_recall"
     assert no_exchange["explicit_memory_recall"] is True
+
+
+def test_classified_follow_up_prevents_old_antecedent_from_claiming_revision_route():
+    route = arbitrate_dialogue_response_route(
+        "history_recall",
+        response_revision=False,
+        has_exchange=True,
+        antecedent_selected=True,
+        semantic_dialogue_act="follow_up",
+        immediate_follow_up_preferred=True,
+    )
+
+    assert route == {
+        "route": "normal_conversation",
+        "explicit_memory_recall": False,
+        "overrode_profile_recall": False,
+        "antecedent_selected": False,
+        "adjacent_context_selected": False,
+        "immediate_follow_up_preferred": True,
+        "reason_code": "classified_follow_up_uses_immediate_exchange",
+    }
 
 
 def test_ambiguous_act_scores_do_not_forge_an_adjacent_context_link():

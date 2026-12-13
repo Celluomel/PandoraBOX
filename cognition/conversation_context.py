@@ -546,6 +546,7 @@ def arbitrate_dialogue_response_route(
     antecedent_selected: bool = False,
     semantic_dialogue_act: str = "",
     adjacent_context_selected: bool = False,
+    immediate_follow_up_preferred: bool = False,
 ) -> dict[str, Any]:
     """Route actual dialogue revisions without treating topical recall as intent.
 
@@ -555,26 +556,30 @@ def arbitrate_dialogue_response_route(
     request. Explicit response-format revision and a separately verified
     adjacent relation remain valid sources of dialogue-revision intent.
     """
-    profile_recall = str(memory_intent or "").casefold() == "history_recall"
+    profile_recall = (
+        str(memory_intent or "").casefold() == "history_recall"
+        and not immediate_follow_up_preferred
+    )
     antecedent_revision = bool(
         antecedent_selected
         and has_exchange
         and str(semantic_dialogue_act or "").casefold() == "follow_up"
+        and not immediate_follow_up_preferred
     )
     adjacent_revision = bool(adjacent_context_selected and has_exchange)
     dialogue_revision = bool(
         (response_revision or antecedent_revision or adjacent_revision) and has_exchange
     )
-    reason_code = (
-        "semantic_antecedent_selected"
-        if antecedent_revision else (
-            "ambiguous_turn_defaults_to_adjacent_exchange"
-            if adjacent_revision else (
-                "sourced_response_revision_is_more_specific"
-                if dialogue_revision else "no_sourced_response_revision"
-            )
-        )
-    )
+    if antecedent_revision:
+        reason_code = "semantic_antecedent_selected"
+    elif adjacent_revision:
+        reason_code = "ambiguous_turn_defaults_to_adjacent_exchange"
+    elif immediate_follow_up_preferred and not response_revision:
+        reason_code = "classified_follow_up_uses_immediate_exchange"
+    elif dialogue_revision:
+        reason_code = "sourced_response_revision_is_more_specific"
+    else:
+        reason_code = "no_sourced_response_revision"
     return {
         "route": "dialogue_response_revision" if dialogue_revision else (
             "profile_history_recall" if profile_recall else "normal_conversation"
@@ -583,6 +588,7 @@ def arbitrate_dialogue_response_route(
         "overrode_profile_recall": bool(profile_recall and dialogue_revision),
         "antecedent_selected": antecedent_revision,
         "adjacent_context_selected": adjacent_revision,
+        "immediate_follow_up_preferred": bool(immediate_follow_up_preferred),
         "reason_code": reason_code,
     }
 
