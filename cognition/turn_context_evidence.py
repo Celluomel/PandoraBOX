@@ -1431,10 +1431,16 @@ def audit_safe_turn_summary(
             "source_verified": value.get("source_verified") is True,
             "cause_evidence_available": value.get("cause_evidence_available") is True,
         }
-        for key in ("prior_turn_id", "source_kind", "source_origin"):
+        for key in ("prior_turn_id", "source_kind", "source_origin", "source_stage", "source_status"):
             item = str(value.get(key) or "")[:96]
             if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
                 receipt[key] = item
+        try:
+            source_cycle = int(value.get("source_cycle"))
+        except (TypeError, ValueError, OverflowError):
+            source_cycle = 0
+        if 0 < source_cycle <= 2**63 - 1:
+            receipt["source_cycle"] = source_cycle
         link_method = str(value.get("link_method") or "")
         if link_method in {
             "focus_answer_receipt", "final_response_receipt",

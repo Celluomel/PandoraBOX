@@ -1813,6 +1813,7 @@ def test_dialogue_claim_status_contract_is_protected_for_semantic_followups():
     assert "distinguish the literal recorded label/source from your interpretation" in DIALOGUE_CLAIM_MODALITY_CONTRACT
     assert "An active goal or plan states an intended objective, not proof that its operation is underway" in DIALOGUE_CLAIM_MODALITY_CONTRACT
     assert "repeat the recorded missing evidence or assessment" in DIALOGUE_CLAIM_MODALITY_CONTRACT
+    assert "Do not merge a focus label with a separate goal or background aspiration" in DIALOGUE_CLAIM_MODALITY_CONTRACT
 
 
 def test_memory_query_uses_recent_user_context_but_never_assistant_claims():

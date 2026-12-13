@@ -2130,7 +2130,15 @@ def _prior_focus_answer_cause_evidence(
         stages = prior_turn.get("stages", {})
         if not isinstance(stages, dict):
             continue
-        stage = stages.get("current_focus_answer")
+        stage_name = "current_focus_answer"
+        stage = stages.get(stage_name)
+        if not isinstance(stage, dict):
+            # A focus question that also asks about progress is rendered by a
+            # separate deterministic projection. Its answer fingerprint is
+            # the visible focus answer too, and must remain linkable by the
+            # next conversational turn.
+            stage_name = "current_focus_progress_answer"
+            stage = stages.get(stage_name)
         if not isinstance(stage, dict):
             continue
         output = stage.get("output") or stage.get("output_summary")
@@ -2156,6 +2164,14 @@ def _prior_focus_answer_cause_evidence(
         if not matched_by:
             continue
         source_verified = output.get("source_verified") is True
+        focus_context_stage = stages.get("current_cognitive_focus_context", {})
+        focus_context_output = (
+            focus_context_stage.get("output")
+            if isinstance(focus_context_stage, dict) else None
+        )
+        focus_context_output = (
+            focus_context_output if isinstance(focus_context_output, dict) else {}
+        )
         cause_ref = str(
             output.get("cause_evidence_ref") or output.get("causal_source_ref") or ""
         ).strip()
@@ -2163,8 +2179,17 @@ def _prior_focus_answer_cause_evidence(
             "status": "linked_focus_answer" if source_verified else "linked_unverified_focus_answer",
             "prior_turn_id": str(prior_turn.get("turn_id") or "")[:120],
             "answer_fingerprint": focus_answer_fingerprint[:64],
-            "source_kind": str(output.get("source_kind") or "")[:64],
-            "source_origin": str(output.get("source_origin") or "")[:96],
+            "source_kind": str(
+                output.get("source_kind") or focus_context_output.get("source_kind") or ""
+            )[:64],
+            "source_origin": str(
+                output.get("source_origin") or focus_context_output.get("source_origin") or ""
+            )[:96],
+            "source_cycle": output.get("source_cycle") or focus_context_output.get("source_cycle"),
+            "source_status": str(
+                output.get("progress_status") or focus_context_output.get("source_status") or ""
+            )[:64],
+            "source_stage": stage_name,
             "source_verified": source_verified,
             "link_method": matched_by,
             "cause_evidence_available": bool(cause_ref),
@@ -10580,17 +10605,19 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                     _focus_followup_grounding_block = (
                         "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
-                        "The preceding assistant reply is the referent for this question. Its linked "
-                        "focus record documents which item was selected; it does not document why "
-                        "that item was selected. No causal source is linked to that record. Do not "
-                        "turn current goals, pressures, personality, or plausible narrative into the "
-                        "cause of that earlier selection. Answer only from a distinct, causally linked "
-                        "record if one is present; otherwise state that the selection reason was not recorded."
+                        "The preceding assistant reply is the referent for this question. The linked "
+                        "record establishes the selected focus and its recorded status, but does not "
+                        "establish an ongoing activity or explain the label's meaning. Answer the "
+                        "follow-up directly: if elaborating, separate the literal label from a clearly "
+                        "marked interpretation, and say when no further event or action is recorded. "
+                        "If asked why this focus was selected, state that its cause was not recorded. "
+                        "Do not turn another-time goal, pressure, or plausible narrative into evidence."
                         if _cause_status == "not_recorded_in_focus_answer_receipt" else
                         "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
-                        "The preceding assistant reply is the referent for this question. Use only a "
-                        "cause explicitly linked to its source record; do not infer the cause from a "
-                        "different-time workspace state or from conversational plausibility."
+                        "The preceding assistant reply is the referent for this question. Keep the "
+                        "linked source and its recorded status distinct from interpretations. Do not "
+                        "infer a cause or ongoing activity from a different-time workspace state or "
+                        "from conversational plausibility."
                     )
                     system_prompt += "\n\n" + _focus_followup_grounding_block
                     _protected_prompt_sections.append(_focus_followup_grounding_block)

@@ -355,6 +355,7 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert linked["prior_turn_id"] == "focus-turn-1"
     assert linked["cause_evidence_available"] is False
     assert linked["cause_status"] == "not_recorded_in_focus_answer_receipt"
+    assert linked["source_stage"] == "current_focus_answer"
     safe = audit_safe_turn_summary({
         "type": "prior_focus_answer_grounding_receipt",
         **linked,
@@ -437,6 +438,58 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert unlinked["status"] == "unlinked"
     assert unlinked["cause_status"] == "unknown"
     assert unlinked["link_reason"] == "adjacent_answer_fingerprint_mismatch"
+
+
+def test_prior_focus_progress_projection_links_to_visible_focus_answer():
+    from cognition.persona_bridge import _prior_focus_answer_cause_evidence
+
+    visible_answer = "My current focus is ‘I confronted a gap’. Progress is unverified."
+    answer_fingerprint = hashlib.sha256(visible_answer.encode()).hexdigest()
+    final_fingerprint = hashlib.sha256(visible_answer.encode()).hexdigest()
+    trace = {"recent_turns": [{
+        "turn_id": "focus-progress-turn",
+        "scope": "human",
+        "stages": {
+            "current_focus_progress_answer": {
+                "status": "rendered_from_linked_evidence",
+                "output": {
+                    "answer_fingerprint": answer_fingerprint,
+                    "source_verified": True,
+                    "progress_status": "unverified",
+                },
+            },
+            "current_cognitive_focus_context": {
+                "status": "injected",
+                "output": {
+                    "source_kind": "dominant_thought_selection",
+                    "source_origin": "recursive_deliberation",
+                    "source_cycle": 19200,
+                    "source_status": "injected",
+                },
+            },
+            "response_finalization": {"output_fingerprint": final_fingerprint},
+        },
+    }]}
+
+    linked = _prior_focus_answer_cause_evidence(
+        trace, final_fingerprint[:20], visible_answer,
+    )
+
+    assert linked["status"] == "linked_focus_answer"
+    assert linked["prior_turn_id"] == "focus-progress-turn"
+    assert linked["source_stage"] == "current_focus_progress_answer"
+    assert linked["source_kind"] == "dominant_thought_selection"
+    assert linked["source_origin"] == "recursive_deliberation"
+    assert linked["source_cycle"] == 19200
+    assert linked["source_status"] == "unverified"
+    assert linked["cause_status"] == "not_recorded_in_focus_answer_receipt"
+    safe = audit_safe_turn_summary({
+        "type": "prior_focus_answer_grounding_receipt",
+        **linked,
+    })
+    assert safe["source_stage"] == "current_focus_progress_answer"
+    assert safe["source_cycle"] == 19200
+    assert safe["source_status"] == "unverified"
 
 
 def test_provider_history_receipt_limit_is_initialized_for_every_route():
