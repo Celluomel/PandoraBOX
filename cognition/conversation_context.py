@@ -459,7 +459,10 @@ def provider_history_policy(
     A classified follow-up with no selected antecedent is a special case: retain
     only the latest exchange so the provider can resolve its local referent.
     If resolution was unavailable or never attempted, preserve native history as
-    a fallback rather than silently discarding context. A classified selection
+    a fallback rather than silently discarding context. An uncertain turn keeps
+    its immediately preceding exchange available even when embedding similarity
+    cannot establish a relation; the primary model decides whether that context
+    applies. A classified selection
     always uses the bounded, role-tagged dialogue as its source of truth: an
     embedding-ranked assistant passage can be an older menu, an ambiguous menu,
     or an unrelated answer. Semantic retrieval remains diagnostic, but it does
@@ -528,10 +531,16 @@ def provider_history_policy(
                 top_kind = max(finite_scores, key=lambda item: item[1])[0]
         immediate_follow_up = top_kind == "follow_up"
         if adjacent_relation == "no_semantic_match" and not immediate_follow_up:
+            # A weak embedding match is not proof of a relation, but it is
+            # also not enough evidence to erase the only context that could
+            # resolve an ambiguous turn. Give the LLM one adjacent exchange
+            # as conditional context; the current message remains authoritative
+            # and the model decides whether that context is relevant.
             return {
-                "include_recent_history": False,
-                "reason_code": "uncertain_no_adjacent_semantic_match",
+                "include_recent_history": True,
+                "reason_code": "uncertain_turn_keeps_adjacent_exchange_available",
                 "antecedent_status": status or "not_attempted",
+                "max_history_messages": 2,
             }
         return {
             "include_recent_history": True,

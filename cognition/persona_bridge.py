@@ -361,29 +361,6 @@ def _body_observation_unavailable_response(
     )
 
 
-def _current_focus_unavailable_response(response_language: str = "en") -> str:
-    """Render the closed-world answer when no attributed current focus exists."""
-    language = str(response_language or "en").casefold().strip()
-    if language.startswith("fr"):
-        return "Je ne peux pas confirmer mon focus actuel : aucune sélection récente et attribuée n’est disponible."
-    return "I can’t confirm my current focus: no fresh, attributed workspace selection is available."
-
-
-def _current_focus_response(
-    focus: Any, response_language: str = "en", *,
-    candidate_type: Any = "", selection_reason: Any = "",
-    score_components: Any = None, selection_evidence: Any = None,
-) -> str:
-    """Render the selected focus for conversation, keeping score telemetry in receipts."""
-    subject = " ".join(str(focus or "").split()).strip()[:240]
-    if not subject:
-        return _current_focus_unavailable_response(response_language)
-    language = str(response_language or "en").casefold().strip()
-    if language.startswith("fr"):
-        return f"Mon attention porte actuellement sur : {subject}."
-    return f"My current focus is: {subject}."
-
-
 def _prior_focus_cause_unrecorded_response(
     prior_answer: Any, source_origin: Any, response_language: str = "en",
 ) -> str:
@@ -2026,11 +2003,11 @@ def _minimal_current_focus_context_eligible(
     focus_progress_evidence_query: bool = False,
     for_dialogue_arbitration: bool = False,
 ) -> bool:
-    """Allow a source-only focus answer only when it is the sole selected task.
+    """Skip broad retrieval enrichment for a single-focus request.
 
-    The cognitive pre-interaction and affect update still run. This predicate
-    only avoids building retrieval and prompt context that a deterministic
-    current-focus projection cannot consume.
+    The cognitive pre-interaction and affect update still run. Fresh focus
+    evidence and a natural-language answer contract are supplied separately to
+    primary generation; this predicate never authorizes a deterministic reply.
     """
     return bool(
         current_focus
@@ -2043,17 +2020,6 @@ def _minimal_current_focus_context_eligible(
             focus_progress_evidence_query and not for_dialogue_arbitration,
         ))
     )
-
-
-def _current_focus_projection_eligible(
-    *, current_focus_query: bool, minimal_focus_only_context: bool,
-) -> bool:
-    """Use a deterministic focus-only answer only for a single-focus turn.
-
-    Composite requests may still route through current-focus context, but must
-    reach generation so every selected task can be answered.
-    """
-    return bool(current_focus_query and minimal_focus_only_context)
 
 
 def _current_focus_progress_projection_eligible(
@@ -3951,13 +3917,6 @@ class PersonaBridge:
                     stage_status.get("deterministic_reasoning") in {"selected_direct", "completed"}
                     and stage_status.get("primary_generation") == "skipped_deterministic"
                 )
-                deterministic_focus_path = (
-                    deterministic_reasoning_path
-                    and stage_status.get("prompt_context_build") == "skipped_deterministic_focus"
-                    and stage_status.get("current_focus_answer") in {
-                        "rendered_from_source", "rendered_unavailable",
-                    }
-                )
                 fast_direct_path = (
                     stage_status.get("fast_first_pass") == "selected_direct"
                     and stage_status.get("primary_generation") == "skipped_deterministic"
@@ -4001,14 +3960,10 @@ class PersonaBridge:
                         ("deterministic_goal_response", {"completed"}),
                     )
                 elif deterministic_reasoning_path:
-                    prompt_assembly_states = (
-                        {"skipped_deterministic_focus"}
-                        if deterministic_focus_path else {"completed"}
-                    )
                     required_stages = (
                         ("readiness", {"passed"}),
                         ("input_safety", {"passed"}),
-                        ("prompt_assembly", prompt_assembly_states),
+                        ("prompt_assembly", {"completed"}),
                         ("deterministic_reasoning", {"selected_direct", "completed"}),
                         ("output_safety", {"passed", "replaced"}),
                         ("response_finalization", {"completed"}),
@@ -4156,7 +4111,6 @@ class PersonaBridge:
                         else "deterministic_goal_write" if deterministic_goal_path
                         else "deterministic_input_safety_block" if deterministic_safety_block_path
                         else "blocking_fallback" if blocking_fallback_path
-                        else "deterministic_focus_projection" if deterministic_focus_path
                         else "deterministic_reasoning" if deterministic_reasoning_path
                         else "fast_direct_response" if fast_direct_path
                         else "recovered_generation"
@@ -9814,19 +9768,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "otherwise say that progress is unverified. Do not infer either success or failure."
                 )
                 _current_focus_prompt_contract += _progress_contract
-            if not _minimal_current_focus_context:
-                system_prompt += "\n\n" + _current_focus_prompt_contract
-                if _focus_dialogue_generation:
-                    _generation_input += (
-                        "\n\nUse the recent role-tagged exchange to understand the latest "
-                        "request. The workspace focus is context, not an automatic answer; "
-                        "only state a cause if one is recorded."
-                    )
-                else:
-                    _generation_input += (
-                        "\n\nAnswer the latest question directly and naturally. Use only the "
-                        "available current-focus evidence; do not invent an inner event."
-                    )
+            system_prompt += "\n\n" + _current_focus_prompt_contract
+            if _focus_dialogue_generation:
+                _generation_input += (
+                    "\n\nUse the recent role-tagged exchange to understand the latest "
+                    "request. The workspace focus is context, not an automatic answer; "
+                    "only state a cause if one is recorded."
+                )
+            else:
+                _generation_input += (
+                    "\n\nAnswer the latest question directly and naturally. Use the "
+                    "recorded focus as evidence, and distinguish it from any interpretation. "
+                    "Do not expose internal score arithmetic or invent an event, feeling, "
+                    "cause, motive, or ongoing activity."
+                )
             _focus_context_dependencies = ["turn_evidence_routing"]
             if _minimal_current_focus_context:
                 _focus_context_dependencies.append("global_workspace_prompt_source")
@@ -9973,73 +9928,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("current_focus_progress_answer",),
                         turn_id=_audit_turn_id,
                     )
-            elif (
-                _current_focus_projection_eligible(
-                    current_focus_query=_current_cognitive_focus_query,
-                    minimal_focus_only_context=_minimal_current_focus_context,
-                )
-                and not _deterministic_response
-            ):
-                try:
-                    from managers.settings_manager import config as _focus_cfg
-                    _focus_response_language = str(
-                        getattr(_focus_cfg, "RESPONSE_LANGUAGE", "en") or "en"
-                    )
-                except Exception:
-                    _focus_response_language = "en"
-                if _focus_source_verified:
-                    _deterministic_response = _current_focus_response(
-                        _current_focus_subject, _focus_response_language,
-                        candidate_type=_current_focus_candidate_type,
-                        selection_reason=_current_focus_selection_reason,
-                        score_components=_current_focus_score_components,
-                        selection_evidence=_current_focus_selection_evidence,
-                    )
-                    _answer_status = "rendered_from_source"
-                    _answer_type = "current_focus_source_projection_receipt"
-                    _answer_note = "Rendered the attributed focus subject without free-form inferred explanation."
-                    _source_verified = True
-                else:
-                    _deterministic_response = _current_focus_unavailable_response(
-                        _focus_response_language,
-                    )
-                    _answer_status = "rendered_unavailable"
-                    _answer_type = "current_focus_unavailable_answer_receipt"
-                    _answer_note = "No fresh, attributed focus subject was available."
-                    _source_verified = False
-                self._record_turn_stage(
-                    "current_focus_answer", _answer_status, _answer_note,
-                    output={
-                        "type": _answer_type,
-                        "source_verified": _source_verified,
-                        "source_kind": _current_focus_source_kind,
-                        "source_origin": _current_focus_source_origin,
-                        "candidate_type": _current_focus_candidate_type,
-                        "selection_reason": _current_focus_selection_reason,
-                        "score_components": _current_focus_score_components,
-                        "selection_evidence": _current_focus_selection_evidence,
-                        "source_updated_at": _current_focus_source_updated_at,
-                        "focus_subject_sha256": hashlib.sha256(
-                            _current_focus_subject.encode("utf-8", errors="replace")
-                        ).hexdigest() if _source_verified else None,
-                        "answer_fingerprint": hashlib.sha256(
-                            _deterministic_response.encode("utf-8", errors="replace")
-                        ).hexdigest(),
-                    },
-                    consumes=("current_cognitive_focus_context", "turn_input"),
-                    turn_id=_audit_turn_id,
-                )
-                self._record_turn_stage(
-                    "deterministic_reasoning", "selected_direct",
-                    "Rendered a source-backed focus projection or source-unavailable result.",
-                    output={
-                        "type": _answer_type,
-                        "source_verified": _source_verified,
-                    },
-                    consumes=("current_focus_answer",),
-                    turn_id=_audit_turn_id,
-                )
-
         elif _suppress_current_focus_context and _current_cognitive_focus_query and not peer_name:
             from cognition.self_description import CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
 
@@ -10132,19 +10020,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         # contract has been applied. Recording it immediately after the base
         # builder produced a partial fingerprint that omitted later additions
         # (epistemic, relational, temporal, location, and voice contracts).
-        if _minimal_current_focus_context or _prior_focus_cause_answer_selected:
-            _skip_reason = (
-                "prior_focus_cause_unrecorded"
-                if _prior_focus_cause_answer_selected else "deterministic_current_focus"
-            )
+        if _prior_focus_cause_answer_selected:
+            _skip_reason = "prior_focus_cause_unrecorded"
             self._record_turn_stage(
                 "turn_source_provenance_context", "skipped_deterministic_focus",
                 "No provider prompt is assembled for a source-projected focus answer.",
                 output={"reason": _skip_reason},
-                consumes=(
-                    ("prior_focus_cause_answer",) if _prior_focus_cause_answer_selected
-                    else ("current_focus_answer",)
-                ), turn_id=_audit_turn_id,
+                consumes=("prior_focus_cause_answer",), turn_id=_audit_turn_id,
             )
             self._record_turn_stage(
                 "prompt_assembly", "skipped_deterministic_focus",
@@ -10154,19 +10036,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "reason": _skip_reason,
                     "system_prompt_characters": 0,
                 },
-                consumes=(
-                    ("prior_focus_cause_answer",) if _prior_focus_cause_answer_selected
-                    else ("current_focus_answer",)
-                ), turn_id=_audit_turn_id,
+                consumes=("prior_focus_cause_answer",), turn_id=_audit_turn_id,
             )
             self._record_turn_stage(
                 "generation_request", "skipped_deterministic_focus",
                 "No generation request was prepared; the source projection is the final answer.",
                 output={"reason": _skip_reason},
-                consumes=(
-                    ("prior_focus_cause_answer",) if _prior_focus_cause_answer_selected
-                    else ("current_focus_answer",)
-                ), turn_id=_audit_turn_id,
+                consumes=("prior_focus_cause_answer",), turn_id=_audit_turn_id,
             )
         else:
             _recorded_stage_outputs = self._last_turn_trace.get("stages", {})
@@ -14435,7 +14311,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 self._record_turn_stage(
                     "affect_input_update", affect_input_status,
-                    "Affect input analysis ran before the deterministic source projection.",
+                    "Affect input analysis ran before primary generation.",
                     output={
                         "type": "affect_input_update_receipt",
                         "analysis_source": str(emo_dict.get("source") or "unassessed")[:64],
@@ -14444,22 +14320,21 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("turn_input",), turn_id=audit_turn_id,
                 )
                 # The cognitive cycle and affect update above are required for
-                # this turn. Episodic retrieval and natural-language prompt
-                # construction are not: the selected workspace focus is
-                # projected directly from its attributed source later in the
-                # deterministic response path.
+                # this turn. Episodic retrieval and broad prompt enrichment can
+                # be skipped for a focus-only request; its attributed focus is
+                # still passed to primary generation for a natural answer.
                 self._record_turn_stage(
-                    "memory_retrieval", "skipped_deterministic_focus",
-                    "Current-focus projection uses attributed workspace state; no episodic recall was requested.",
-                    output={"type": "memory_retrieval_skip_receipt", "reason": "deterministic_current_focus"},
+                    "memory_retrieval", "skipped_focus_context_optimization",
+                    "Current-focus questions use the fresh workspace selection directly; episodic recall was not requested.",
+                    output={"type": "memory_retrieval_skip_receipt", "reason": "focus_only_request"},
                     consumes=("turn_input",), turn_id=audit_turn_id,
                 )
                 self._record_turn_stage(
-                    "prompt_context_build", "skipped_deterministic_focus",
-                    "Cognitive pre-interaction and affect update completed; an LLM prompt would not be consumed by this source projection.",
+                    "prompt_context_build", "skipped_focus_context_optimization",
+                    "Broad retrieval enrichment was skipped; current-focus evidence and its answer contract are added to the primary-generation prompt.",
                     output={
                         "type": "prompt_context_build_skip_receipt",
-                        "reason": "deterministic_current_focus",
+                        "reason": "focus_only_request",
                         "cognitive_stage_statuses": cognitive_stage_statuses,
                         "affect_input_update_status": affect_input_status,
                     },

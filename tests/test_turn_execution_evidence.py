@@ -37,15 +37,12 @@ from cognition.persona_bridge import (
     _workspace_focus_state_provenance,
     _verified_workspace_focus_candidate,
     _minimal_current_focus_context_eligible,
-    _current_focus_projection_eligible,
     _current_focus_progress_projection_eligible,
     _verified_current_focus_progress_status,
-    _current_focus_response,
     _current_focus_progress_response,
     _select_planner_or_focus_progress_answer,
     _arbitrate_factual_plan_routes,
     _factual_plan_route_requested,
-    _current_focus_unavailable_response,
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
     _body_observation_unavailable_response,
@@ -112,18 +109,6 @@ def test_minimal_focus_path_preserves_cognition_but_rejects_competing_routes():
         assert _minimal_current_focus_context_eligible(
             current_focus=True, **{competing_route: True},
         ) is False, competing_route
-
-
-def test_deterministic_focus_projection_requires_focus_only_context():
-    assert _current_focus_projection_eligible(
-        current_focus_query=True, minimal_focus_only_context=True,
-    ) is True
-    assert _current_focus_projection_eligible(
-        current_focus_query=True, minimal_focus_only_context=False,
-    ) is False
-    assert _current_focus_projection_eligible(
-        current_focus_query=False, minimal_focus_only_context=True,
-    ) is False
 
 
 def test_focus_progress_can_yield_to_dialogue_without_enabling_deterministic_projection():
@@ -405,7 +390,7 @@ def test_focus_progress_is_verified_only_by_linked_terminal_outcome_receipt():
     ) == "unverified"
 
 
-def test_pipeline_validator_accepts_provenance_backed_focus_without_prompt_or_generation():
+def test_pipeline_validator_rejects_focus_projection_that_skips_primary_generation():
     bridge = _bridge()
     turn_id = "turn-evidence-1"
     bridge._record_turn_stage("turn_input", "received", output={"text": "focus?"}, turn_id=turn_id)
@@ -458,10 +443,58 @@ def test_pipeline_validator_accepts_provenance_backed_focus_without_prompt_or_ge
     bridge._finish_turn_trace("completed", turn_id)
 
     integrity = bridge._last_turn_trace["pipeline_integrity"]
-    assert integrity["status"] == "consistent"
-    assert integrity["execution_path"] == "deterministic_focus_projection"
-    assert integrity["missing_core_stages"] == []
+    assert integrity["status"] == "incomplete_evidence"
+    assert integrity["execution_path"] == "deterministic_reasoning"
+    assert "prompt_assembly" in integrity["missing_core_stages"]
     assert integrity["stage_order_violations"] == []
+    assert integrity["data_flow_issues"] == []
+
+
+def test_pipeline_validator_accepts_focus_evidence_consumed_by_primary_generation():
+    bridge = _bridge()
+    turn_id = "turn-evidence-1"
+    bridge._record_turn_stage("turn_input", "received", output={"text": "what's on your mind?"}, turn_id=turn_id)
+    bridge._record_turn_stage("readiness", "passed", output={"ready": True}, turn_id=turn_id)
+    bridge._record_turn_stage("input_safety", "passed", output={"safe": True}, turn_id=turn_id)
+    bridge._record_turn_stage(
+        "turn_evidence_routing", "classified", output={"current_focus": True}, turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "current_cognitive_focus_context", "injected",
+        output={"source_verified": True, "focus": "goal_pressure"},
+        consumes=("turn_evidence_routing",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "prompt_assembly", "completed", output={"prompt": "focus evidence + conversation"},
+        consumes=("turn_input", "current_cognitive_focus_context"), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "generation_request", "prepared", output={"provider": "primary"},
+        consumes=("turn_input", "prompt_assembly"), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "primary_generation", "completed", output={"answer": "The workspace is currently focused on goal pressure."},
+        consumes=("generation_request", "current_cognitive_focus_context"), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "output_safety", "passed", output={"safe": True},
+        consumes=("primary_generation",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "response_finalization", "completed", output={"final": True},
+        consumes=("output_safety",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "response", "completed", output={"visible": True},
+        consumes=("response_finalization",), turn_id=turn_id,
+    )
+
+    bridge._finish_turn_trace("completed", turn_id)
+
+    integrity = bridge._last_turn_trace["pipeline_integrity"]
+    assert integrity["status"] == "consistent"
+    assert integrity["execution_path"] == "generative_chat"
+    assert integrity["missing_core_stages"] == []
     assert integrity["data_flow_issues"] == []
 
 
@@ -625,56 +658,6 @@ def test_current_focus_workspace_fallback_rejects_stale_or_unattributed_state():
     assert _verified_workspace_focus_candidate(
         organism, receipt, now=100.0, max_age_seconds=300.0,
     ) == {}
-
-
-def test_current_focus_unavailable_response_reports_only_the_missing_source():
-    assert _current_focus_unavailable_response("en").startswith(
-        "I can’t confirm my current focus"
-    )
-    assert _current_focus_unavailable_response("fr-FR").startswith(
-        "Je ne peux pas confirmer mon focus actuel"
-    )
-
-
-def test_current_focus_response_projects_only_the_recorded_subject():
-    assert _current_focus_response("social_drive", "en") == (
-        "My current focus is: social_drive."
-    )
-    assert _current_focus_response("développement cognitif", "fr-FR") == (
-        "Mon attention porte actuellement sur : développement cognitif."
-    )
-
-
-def test_current_focus_response_keeps_internal_selection_metadata_out_of_chat():
-    answer = _current_focus_response(
-        "goal_pressure", "en", candidate_type="tension",
-        selection_reason="Tension 0.72 + identity boost 0.00",
-    )
-    assert answer == "My current focus is: goal_pressure."
-    assert "tension" not in answer
-    assert "selection rationale" not in answer
-
-
-def test_current_focus_response_never_projects_score_evidence_to_the_user():
-    answer = _current_focus_response(
-        "goal_pressure", "en", candidate_type="tension",
-        selection_reason="Tension 0.72 + identity boost 0.00 [+15% persistence]",
-        score_components={
-            "base_signal": {"name": "tension", "value": 0.72},
-            "modifiers": [{"name": "identity_boost", "value": 0.0}],
-            "score_before_persistence": 0.72,
-            "persistence": {"applied": True, "multiplier": 1.15, "cycle": 1, "limit": 3},
-            "final_score": 0.828,
-        },
-        selection_evidence={
-            "policy": "maximum_candidate_score", "winner_score": 0.828,
-            "runner_up_score": 0.7, "winning_margin": 0.128,
-            "candidate_count": 2,
-        },
-    )
-    assert answer == "My current focus is: goal_pressure."
-    assert "score" not in answer
-    assert "identity_boost" not in answer
 
 
 def test_current_focus_accepts_fresh_attributed_workspace_snapshot_without_cycle_id():

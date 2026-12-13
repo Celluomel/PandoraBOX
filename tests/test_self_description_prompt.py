@@ -80,10 +80,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             (0.6 + 0.8 + 0.9) / 3,
         )
 
-    def test_current_focus_contract_reports_recorded_subject_without_inferred_state(self):
-        self.assertIn("one concise sentence using its recorded subject", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
-        self.assertIn("Do not explain what that subject means", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
-        self.assertIn("emotional state, motivation, cause, or history", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+    def test_current_focus_contract_gives_the_llm_evidence_without_dictating_an_answer(self):
+        self.assertIn("Answer the user's actual question in a natural, useful way", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+        self.assertIn("Distinguish the recorded selection from your interpretation", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+        self.assertIn("do not expose internal score arithmetic", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
 
     def test_competing_prompt_provenance_and_affect_routes_keep_the_clearer_intent(self):
         # Compare scores only after putting both intents on the same reduction

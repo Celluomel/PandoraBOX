@@ -948,9 +948,10 @@ def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven()
         adjacent_question_relation_status="no_semantic_match",
     )
     assert no_match_independent == {
-        "include_recent_history": False,
-        "reason_code": "uncertain_no_adjacent_semantic_match",
+        "include_recent_history": True,
+        "reason_code": "uncertain_turn_keeps_adjacent_exchange_available",
         "antecedent_status": "not_attempted",
+        "max_history_messages": 2,
     }
 
 
@@ -1091,7 +1092,7 @@ def test_classified_follow_up_does_not_use_archive_as_adjacent_fallback():
     )
 
 
-def test_uncertain_non_follow_up_does_not_override_explicit_no_match():
+def test_uncertain_non_follow_up_keeps_adjacent_exchange_without_asserting_a_link():
     policy = provider_history_policy(
         "no_semantic_match",
         {
@@ -1102,9 +1103,10 @@ def test_uncertain_non_follow_up_does_not_override_explicit_no_match():
         adjacent_question_relation_status="no_semantic_match",
     )
     assert policy == {
-        "include_recent_history": False,
-        "reason_code": "uncertain_no_adjacent_semantic_match",
+        "include_recent_history": True,
+        "reason_code": "uncertain_turn_keeps_adjacent_exchange_available",
         "antecedent_status": "no_semantic_match",
+        "max_history_messages": 2,
     }
 
 
