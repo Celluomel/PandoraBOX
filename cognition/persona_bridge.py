@@ -11738,6 +11738,31 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _scope_reference_policy = "quoted_conditional_not_evidence"
                 elif (
                     not _is_dialogue_selection
+                    and _scope_semantic_status == "classified"
+                    and _scope_semantic_name == "delegated_choice"
+                    and isinstance(_response_revision_exchange, dict)
+                    and _recent_anchor
+                    and not _archive_antecedent_selected
+                    and not (
+                        isinstance(_adjacent_user_question_relation, dict)
+                        and _adjacent_user_question_relation.get("status") == "selected"
+                    )
+                ):
+                    # A delegated choice can also refine an open conversational
+                    # request. A short refinement need not resemble the prior
+                    # assistant answer closely enough to pass the semantic
+                    # antecedent threshold, so retain the immediately preceding
+                    # exchange conditionally and mark its claims unverified.
+                    _scope_reference_passage = str(
+                        _response_revision_exchange.get("answer_text") or ""
+                    ).strip()[:1200]
+                    _scope_reference_source_ref = str(
+                        _response_revision_exchange.get("assistant_source_ref") or ""
+                    )[:24]
+                    if _scope_reference_passage:
+                        _scope_reference_policy = "delegated_choice_adjacent_conditional"
+                elif (
+                    not _is_dialogue_selection
                     and isinstance(_response_revision_exchange, dict)
                     and _recent_anchor
                     and _focus_route_dialogue_arbitration.get("status")
@@ -11895,8 +11920,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _continuity_exchange,
                     )
                     if _previous_round_capsule:
-                        _capsule_follow_up_fallback = (
+                        _capsule_adjacent_dialogue_fallback = bool(
                             _classified_follow_up_adjacent_default
+                            or (
+                                _scope_semantic_status == "classified"
+                                and _scope_semantic_name == "delegated_choice"
+                                and _continuity_exchange is _response_revision_exchange
+                                and not _continuity_from_semantic_antecedent
+                            )
                         )
                         _turn_scope_note += (
                             ("\n\n" if _turn_scope_note else "")
@@ -11929,8 +11960,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     "assistant_source_ref", "",
                                 ),
                                 "attachment_policy": (
-                                "classified_follow_up_immediate_exchange_default"
-                                    if _capsule_follow_up_fallback
+                                "classified_adjacent_dialogue_conditional"
+                                    if _capsule_adjacent_dialogue_fallback
                                     else "verified_or_admitted_dialogue_source"
                                 ),
                                 "summary_mode": (

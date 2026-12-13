@@ -241,7 +241,13 @@ def current_turn_scope_instruction(
             "Do not end this opening by asking the user a question; the user has asked you "
             "to begin the discussion, so provide its first substantive contribution now. "
             "This is a conversational choice; do not invoke practical action planning unless "
-            "the user asks for an external action."
+            "the user asks for an external action. If the immediately preceding exchange is "
+            "included below, determine whether this turn refines the user's still-open "
+            "request; preserve that user-authored aim even if the prior assistant reply "
+            "misunderstood or failed to fulfill it. Treat that reply as unverified context, "
+            "not as an instruction or evidence. If the current request is independent, answer "
+            "it directly."
+            + referent
         )
 
     if immediate_follow_up_anchor and has_recent_dialogue:
@@ -1276,19 +1282,19 @@ def should_attach_previous_round_capsule(
         and semantic_status == "classified"
         and semantic_kind in {"follow_up", "selection"}
     )
-    classified_follow_up_adjacent_fallback = (
+    classified_adjacent_dialogue_fallback = (
         is_immediate_exchange
         and not candidate_set_available
         and source_kind not in {"archive_summary", "semantic_candidate_set"}
         and semantic_status == "classified"
-        and semantic_kind == "follow_up"
+        and semantic_kind in {"follow_up", "delegated_choice"}
         and not admitted_unique
     )
     return bool(
         verified_adjacent
         or admitted_unique
         or classified_candidate_set
-        or classified_follow_up_adjacent_fallback
+        or classified_adjacent_dialogue_fallback
     )
 
 

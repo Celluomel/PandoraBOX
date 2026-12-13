@@ -1026,6 +1026,46 @@ def test_classified_follow_up_attaches_immediate_exchange_as_unverified_capsule(
     assert "assistant claims are unverified" in capsule
 
 
+def test_delegated_choice_can_refine_immediate_exchange_without_embedding_match():
+    adjacent_exchange = {
+        "question_text": "Decide which subject we can speak about together.",
+        "answer_text": "The word subject can mean a grammatical subject or a person under authority.",
+        "user_source_ref": "user-ref",
+        "assistant_source_ref": "assistant-ref",
+    }
+
+    # A short constraint such as "A concrete topic" need not be similar to
+    # the mistaken assistant reply. The ordered immediate exchange remains
+    # available as conditional context, without claiming semantic verification.
+    assert should_attach_previous_round_capsule(
+        {"status": "deferred_to_dialogue"}, adjacent_exchange,
+        semantic_turn_kind={"status": "classified", "kind": "delegated_choice"},
+        antecedent_resolution_status="no_semantic_match",
+        adjacent_exchange_relation_status="no_semantic_match",
+        is_immediate_exchange=True,
+    )
+    assert not should_attach_previous_round_capsule(
+        {"status": "deferred_to_dialogue"}, adjacent_exchange,
+        semantic_turn_kind={"status": "classified", "kind": "delegated_choice"},
+        antecedent_resolution_status="no_semantic_match",
+        is_immediate_exchange=False,
+    )
+    assert provider_history_policy(
+        "no_semantic_match",
+        {"status": "classified", "kind": "delegated_choice"},
+        adjacent_question_relation_status="no_semantic_match",
+    )["include_recent_history"] is True
+
+    scope = current_turn_scope_instruction(
+        {"status": "classified", "kind": "delegated_choice"},
+        has_recent_dialogue=True,
+        previous_assistant_reply=adjacent_exchange["answer_text"],
+    )
+    assert "preserve that user-authored aim" in scope
+    assert "unverified context" in scope
+    assert adjacent_exchange["answer_text"] in scope
+
+
 def test_classified_follow_up_does_not_use_archive_as_adjacent_fallback():
     archive_exchange = {
         "source_kind": "archive_summary",
