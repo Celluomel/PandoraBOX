@@ -10888,3 +10888,15 @@ Le second rejeu live après `083a2ec` précise la cause que le premier diagnosti
 **Limite de la preuve live de `083a2ec` :** ce commit a bien supprimé le focus concurrent et conservé le contrat dans le prompt, mais le LLM invente encore une cause parce que le grounding est `unlinked`; ce n’est pas un échec du chargement. Le processus courant PID `33276` charge `083a2eca722fd58786d169f3eede8bf77b52191d`; le correctif racine décrit ici est local uniquement et doit être committé, poussé puis rechargé.
 
 **Validation locale du correctif racine :** les 4 mêmes suites passent **328 tests**, 9 avertissements préexistants; compilation, diff check et tests du résumé expurgé passent. Prochaine vérification live après publication: exiger `prior_focus_receipt_count>=1` ou `link_method=adjacent_final_response_text`, statut lié, cause explicitement absente du reçu, et une réponse qui n’invente pas d’événement. Progression globale inchangée: **3/10 (30 %)**.
+
+### Grounding live obtenu, mais Gemma ignore encore l’absence de cause — 13 décembre 2026
+
+**Version live :** PID `25556`, SHA chargé et dépôt `6a6ebdc61b68ad139843b1427948c999346f694a`, `/status.ready=true`, `/next/` HTTP 200.
+
+**Résultat du rejeu après correction des reçus :** le focus direct « My current focus is: goal_pressure » produit un `current_focus_source_projection_receipt` vérifié, avec source `global_workspace_state / recursive_deliberation`. Le tour suivant est relié au tour précédent par `prior_focus_answer_grounding=status=linked_focus_answer`, `link_method=focus_answer_receipt`, `cause_status=not_recorded_in_focus_answer_receipt`; le focus courant concurrent est exclu et le bloc de grounding est retenu. Malgré ces faits exacts, la génération répond que le focus vient d’un « active drive toward connection ». **Le LLM ajoute donc une cause contraire à l’absence enregistrée.**
+
+Le sujet indépendant « What does focus mean in photography? » répond correctement, ce qui confirme que le dialogue général et l’isolation du sujet fonctionnent sur ce rejeu. Aucun doublement de texte n’a été observé pour ce contrôle cette fois.
+
+**Correctif local suivant :** dans ce seul chemin sémantique de suivi d’un focus, lorsque le reçu du tour précédent est lié, vérifié et sans cause enregistrée, produire une réponse courte à partir du texte assistant adjacent et de `source_origin`, puis enregistrer `prior_focus_cause_answer` et sa dépendance au reçu. Aucun filtre de formulation/dictionnaire, aucun veto de reviewer, aucun appel LLM supplémentaire; un sujet indépendant ou un focus avec cause sourcée conserve la génération normale.
+
+**Validation locale :** quatre suites ciblées, **328 tests** passés, 9 avertissements préexistants; compilation et `git diff --check` passent. Le rendu déterministe ciblé est local uniquement. Prochaine étape: commit/push, un rechargement contrôlé, vérifier réponse exacte et reçus `prior_focus_cause_answer=rendered_unrecorded_cause`, `primary_generation=skipped_deterministic`; puis rejouer un sujet autonome pour confirmer qu’il reste génératif. Continuité toujours ouverte; audit global **3/10 (30 %)**.

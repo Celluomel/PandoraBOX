@@ -377,6 +377,26 @@ def _current_focus_response(focus: Any, response_language: str = "en") -> str:
     return f"My current focus is: {subject}."
 
 
+def _prior_focus_cause_unrecorded_response(
+    prior_answer: Any, source_origin: Any, response_language: str = "en",
+) -> str:
+    """Answer a grounded focus follow-up when its linked receipt has no cause."""
+    answer = " ".join(str(prior_answer or "").split()).strip()[:360]
+    origin = str(source_origin or "").strip()[:96]
+    quoted = f' « {answer} »' if answer else ""
+    origin_note = f" (source : {origin})" if origin else ""
+    language = str(response_language or "en").casefold().strip()
+    if language.startswith("fr"):
+        return (
+            f"J’ai indiqué{quoted}. Le reçu{origin_note} ne consigne pas pourquoi ce focus a été sélectionné. "
+            "Je ne peux pas attribuer une cause précise sans l’inventer."
+        )
+    return (
+        f"I said{quoted}. Its record{origin_note} does not say why this focus was selected. "
+        "I can’t give a specific cause without inventing one."
+    )
+
+
 def _current_focus_progress_response(
     focus: Any,
     *,
@@ -7126,6 +7146,8 @@ class PersonaBridge:
         # this local before its later deterministic-answer selection block.
         _deterministic_response = ""
         _planner_factual_response = ""
+        _prior_focus_grounding: dict[str, Any] = {}
+        _prior_focus_cause_answer_selected = False
         _conversation_recall_delegated = False
         _recall_target_unresolved = False
         try:
@@ -9696,32 +9718,96 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 turn_id=_audit_turn_id,
             )
 
+        if (
+            not _deterministic_response
+            and _focus_dialogue_generation
+            and _prior_focus_grounding.get("status") == "linked_focus_answer"
+            and _prior_focus_grounding.get("source_verified") is True
+            and _prior_focus_grounding.get("cause_status")
+            == "not_recorded_in_focus_answer_receipt"
+        ):
+            try:
+                from managers.settings_manager import config as _focus_followup_cfg
+                _focus_followup_language = str(
+                    getattr(_focus_followup_cfg, "RESPONSE_LANGUAGE", "en") or "en"
+                )
+            except Exception:
+                _focus_followup_language = "en"
+            _deterministic_response = _prior_focus_cause_unrecorded_response(
+                (_response_revision_exchange or {}).get("answer_text"),
+                _prior_focus_grounding.get("source_origin"),
+                _focus_followup_language,
+            )
+            _prior_focus_cause_answer_selected = True
+            _response_sha256 = hashlib.sha256(
+                _deterministic_response.encode("utf-8", errors="replace")
+            ).hexdigest()
+            self._record_turn_stage(
+                "prior_focus_cause_answer", "rendered_unrecorded_cause",
+                "A semantic focus follow-up is answered from its verified prior focus receipt, which contains no causal record.",
+                output={
+                    "type": "prior_focus_cause_answer_receipt",
+                    "status": "rendered_unrecorded_cause",
+                    "prior_turn_id": _prior_focus_grounding.get("prior_turn_id"),
+                    "source_kind": _prior_focus_grounding.get("source_kind"),
+                    "source_origin": _prior_focus_grounding.get("source_origin"),
+                    "cause_status": _prior_focus_grounding.get("cause_status"),
+                    "response_sha256": _response_sha256,
+                },
+                consumes=("prior_focus_answer_grounding", "conversation_history", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
+            self._record_turn_stage(
+                "deterministic_reasoning", "selected_direct",
+                "Rendered a source-bounded answer because the linked focus receipt has no recorded cause.",
+                output={
+                    "type": "deterministic_response_selection",
+                    "source_stage": "prior_focus_cause_answer",
+                    "response_sha256": _response_sha256,
+                },
+                consumes=("prior_focus_cause_answer",),
+                turn_id=_audit_turn_id,
+            )
+
         # Capture prompt assembly only after every context and route-specific
         # contract has been applied. Recording it immediately after the base
         # builder produced a partial fingerprint that omitted later additions
         # (epistemic, relational, temporal, location, and voice contracts).
-        if _minimal_current_focus_context:
+        if _minimal_current_focus_context or _prior_focus_cause_answer_selected:
+            _skip_reason = (
+                "prior_focus_cause_unrecorded"
+                if _prior_focus_cause_answer_selected else "deterministic_current_focus"
+            )
             self._record_turn_stage(
                 "turn_source_provenance_context", "skipped_deterministic_focus",
                 "No provider prompt is assembled for a source-projected focus answer.",
-                output={"reason": "deterministic_current_focus"},
-                consumes=("current_focus_answer",), turn_id=_audit_turn_id,
+                output={"reason": _skip_reason},
+                consumes=(
+                    ("prior_focus_cause_answer",) if _prior_focus_cause_answer_selected
+                    else ("current_focus_answer",)
+                ), turn_id=_audit_turn_id,
             )
             self._record_turn_stage(
                 "prompt_assembly", "skipped_deterministic_focus",
                 "No system prompt was assembled; the final response is either projected from an attributed workspace source or explicitly marked unavailable.",
                 output={
                     "type": "prompt_assembly_skip_receipt",
-                    "reason": "deterministic_current_focus",
+                    "reason": _skip_reason,
                     "system_prompt_characters": 0,
                 },
-                consumes=("current_focus_answer",), turn_id=_audit_turn_id,
+                consumes=(
+                    ("prior_focus_cause_answer",) if _prior_focus_cause_answer_selected
+                    else ("current_focus_answer",)
+                ), turn_id=_audit_turn_id,
             )
             self._record_turn_stage(
                 "generation_request", "skipped_deterministic_focus",
                 "No generation request was prepared; the source projection is the final answer.",
-                output={"reason": "deterministic_current_focus"},
-                consumes=("current_focus_answer",), turn_id=_audit_turn_id,
+                output={"reason": _skip_reason},
+                consumes=(
+                    ("prior_focus_cause_answer",) if _prior_focus_cause_answer_selected
+                    else ("current_focus_answer",)
+                ), turn_id=_audit_turn_id,
             )
         else:
             _recorded_stage_outputs = self._last_turn_trace.get("stages", {})
@@ -9955,6 +10041,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         logger.info(
                             "[QuantitativeReasoning] physically infeasible turn resolved without LLM; agent=%s",
                             _quantitative_analysis.agent,
+                        )
+                    elif _prior_focus_cause_answer_selected:
+                        self._chat_stage = 'grounded focus follow-up'
+                        self._record_turn_stage(
+                            "deterministic_reasoning", "selected_direct",
+                            output={
+                                "type": "deterministic_response_selection",
+                                "source_stage": "prior_focus_cause_answer",
+                                "response_sha256": hashlib.sha256(
+                                    _deterministic_response.encode("utf-8", errors="replace")
+                                ).hexdigest(),
+                            },
+                            consumes=("prior_focus_cause_answer", "turn_input"),
+                            turn_id=_audit_turn_id,
                         )
                     elif _api_route_query:
                         self._chat_stage = 'registered API route answer'

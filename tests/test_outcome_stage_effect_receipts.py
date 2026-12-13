@@ -326,7 +326,10 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
 
 
 def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link():
-    from cognition.persona_bridge import _prior_focus_answer_cause_evidence
+    from cognition.persona_bridge import (
+        _prior_focus_answer_cause_evidence,
+        _prior_focus_cause_unrecorded_response,
+    )
 
     fingerprint = "a" * 64
     prior_turn = {
@@ -375,6 +378,16 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert focus_safe["answer_fingerprint"] == fingerprint
     assert focus_safe["source_verified"] is True
     assert "private_focus_text" not in repr(focus_safe)
+    assert _prior_focus_cause_unrecorded_response(
+        "My current focus is: goal_pressure.", "recursive_deliberation", "en",
+    ) == (
+        "I said « My current focus is: goal_pressure. ». Its record (source : "
+        "recursive_deliberation) does not say why this focus was selected. "
+        "I can’t give a specific cause without inventing one."
+    )
+    assert "ne consigne pas pourquoi" in _prior_focus_cause_unrecorded_response(
+        "Mon attention porte actuellement sur : objectif.", "workspace_winner", "fr",
+    )
 
     finalized_fingerprint = "d" * 64
     finalized_trace = {"recent_turns": [{

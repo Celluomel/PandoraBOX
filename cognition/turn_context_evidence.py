@@ -1487,6 +1487,28 @@ def audit_safe_turn_summary(
             receipt["grounding_sha256"] = digest.lower()
         return receipt
 
+    if value.get("type") == "prior_focus_cause_answer_receipt":
+        status = str(value.get("status") or "unavailable")
+        if status not in {"rendered_unrecorded_cause", "unavailable"}:
+            status = "unavailable"
+        cause_status = str(value.get("cause_status") or "unknown")
+        if cause_status not in {"not_recorded_in_focus_answer_receipt", "unknown"}:
+            cause_status = "unknown"
+        receipt: dict[str, Any] = {
+            "type": "prior_focus_cause_answer_receipt",
+            "quality": "present" if status == "rendered_unrecorded_cause" else "unverified",
+            "status": status,
+            "cause_status": cause_status,
+        }
+        for key in ("prior_turn_id", "source_kind", "source_origin"):
+            item = str(value.get(key) or "")[:96]
+            if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
+                receipt[key] = item
+        digest = str(value.get("response_sha256") or "")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+            receipt["response_sha256"] = digest.lower()
+        return receipt
+
     if value.get("type") == "current_cognitive_focus_prompt_delivery_receipt":
         source_status = str(value.get("source_status") or "unavailable")
         if source_status not in {
