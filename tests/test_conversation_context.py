@@ -5,7 +5,9 @@ from cognition.conversation_context import (
     append_system_scope,
     append_and_fit_final_system_scope,
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
+    DIALOGUE_CLAIM_MODALITY_CONTRACT,
     RECENT_DIALOGUE_INSTRUCTIONS,
+    should_protect_dialogue_claim_modality_contract,
     current_turn_scope_instruction,
     should_attach_conditional_recent_reply,
     ensure_resolved_antecedent_in_scope,
@@ -1780,7 +1782,6 @@ def test_continuity_contract_expands_last_substantive_turn_and_respects_pending_
     assert "apply it to that reply directly" in RECENT_DIALOGUE_INSTRUCTIONS
     assert "do not merely acknowledge the instruction" in RECENT_DIALOGUE_INSTRUCTIONS
     assert "selection answers the latest still-open assistant question or option set" in RECENT_DIALOGUE_INSTRUCTIONS
-
     history = [
         {"role": "user", "content": "Choose a theme."},
         {"role": "assistant", "content": "We could explore connection, uncertainty, or the paradox of self-discovery."},
@@ -1794,6 +1795,22 @@ def test_continuity_contract_expands_last_substantive_turn_and_respects_pending_
     assert "Which aspect resonates for you?" in messages[-1]["content"]
     assert "That may be an engine of becoming" in messages[-1]["content"]
     assert messages[-2]["content"] == "The feeling of being perpetually unfinished."
+
+
+def test_dialogue_claim_status_contract_is_protected_for_semantic_followups():
+    assert should_protect_dialogue_claim_modality_contract(
+        {"status": "uncertain", "kind": "uncertain"}, has_recent_dialogue=True,
+    )
+    assert should_protect_dialogue_claim_modality_contract(
+        {"status": "classified", "kind": "follow_up"}, has_recent_dialogue=True,
+    )
+    assert not should_protect_dialogue_claim_modality_contract(
+        {"status": "classified", "kind": "topic"}, has_recent_dialogue=True,
+    )
+    assert not should_protect_dialogue_claim_modality_contract(
+        {"status": "uncertain", "kind": "uncertain"}, has_recent_dialogue=False,
+    )
+    assert "distinguish the literal recorded label/source from your interpretation" in DIALOGUE_CLAIM_MODALITY_CONTRACT
 
 
 def test_memory_query_uses_recent_user_context_but_never_assistant_claims():

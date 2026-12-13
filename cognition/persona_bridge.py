@@ -78,8 +78,10 @@ from cognition.factual_self_report_context import (
 )
 from cognition.conversation_context import (
     CURRENT_TURN_AUTHORITY_INSTRUCTIONS,
+    DIALOGUE_CLAIM_MODALITY_CONTRACT,
     PERSONAL_STATE_EVIDENCE_CONTRACT,
     RECENT_DIALOGUE_INSTRUCTIONS,
+    should_protect_dialogue_claim_modality_contract,
     contextual_memory_query,
     previous_assistant_exchange_context,
     previous_assistant_exchange_sources,
@@ -10333,6 +10335,30 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _prompt_ctx_limit = 4096
                 _protected_prompt_tail = ""
                 _protected_prompt_sections = [PERSONAL_STATE_EVIDENCE_CONTRACT]
+                _dialogue_claim_contract_active = should_protect_dialogue_claim_modality_contract(
+                    _memory_profile_intent.get("semantic_turn_kind"),
+                    has_recent_dialogue=bool(_recent_anchor),
+                )
+                if _dialogue_claim_contract_active and not peer_name:
+                    system_prompt += "\n\n" + DIALOGUE_CLAIM_MODALITY_CONTRACT
+                    _protected_prompt_sections.append(DIALOGUE_CLAIM_MODALITY_CONTRACT)
+                    self._record_turn_stage(
+                        "dialogue_claim_modality_contract", "injected_protected_tail",
+                        "Protects prior-claim modality and separates recorded state from interpretation on an uncertain or classified semantic follow-up.",
+                        output={
+                            "type": "dialogue_claim_modality_contract_receipt",
+                            "semantic_status": str(
+                                (_memory_profile_intent.get("semantic_turn_kind") or {}).get("status") or ""
+                            ),
+                            "semantic_kind": str(
+                                (_memory_profile_intent.get("semantic_turn_kind") or {}).get("kind") or ""
+                            ),
+                            "recent_dialogue_available": True,
+                            "protected_from_prompt_trimming": True,
+                        },
+                        consumes=("semantic_turn_classification", "conversation_continuity_context"),
+                        turn_id=_audit_turn_id,
+                    )
                 _current_affect_route_selected = bool(
                     _affect_self_report_query
                     or _affect_self_integration_query
@@ -10593,6 +10619,25 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("prompt_assembly", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
+                if _dialogue_claim_contract_active and not peer_name:
+                    _dialogue_claim_contract_retained = bool(
+                        DIALOGUE_CLAIM_MODALITY_CONTRACT in system_prompt
+                        and _prompt_budget_receipt.get("protected_tail_preserved") is True
+                    )
+                    self._record_turn_stage(
+                        "dialogue_claim_modality_contract_delivery",
+                        "retained" if _dialogue_claim_contract_retained else "missing",
+                        "Verifies the epistemic-continuity contract survived the provider context budget.",
+                        output={
+                            "type": "dialogue_claim_modality_contract_delivery_receipt",
+                            "retained": _dialogue_claim_contract_retained,
+                            "protected_tail_preserved": bool(
+                                _prompt_budget_receipt.get("protected_tail_preserved")
+                            ),
+                        },
+                        consumes=("dialogue_claim_modality_contract", "prompt_context_budget"),
+                        turn_id=_audit_turn_id,
+                    )
                 if _suppress_current_focus_context and not peer_name:
                     _grounding_retained = bool(
                         _focus_followup_grounding_block
@@ -11005,6 +11050,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     },
                     consumes=(
                         "turn_input", "prompt_assembly",
+                        *(("dialogue_claim_modality_contract_delivery",)
+                          if _dialogue_claim_contract_active and not peer_name else ()),
                         *(("current_focus_dialogue_contract",)
                           if _focus_dialogue_contract_active else ()),
                         *(("external_research_prompt_delivery",)
@@ -11983,6 +12030,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ["generation_request", "final_turn_scope_budget"]
                         + (["current_focus_dialogue_contract"]
                            if _focus_dialogue_contract_active else [])
+                        + (["dialogue_claim_modality_contract_delivery"]
+                           if _dialogue_claim_contract_active and not peer_name else [])
                         + (
                             ["provider_history_context"]
                             if _recent_anchor and record_history and not _factual_self_report

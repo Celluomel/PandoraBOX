@@ -17,6 +17,29 @@ DIALOGUE_CONTEXT_MAX_CHARS = 12_000
 DIALOGUE_ANTECEDENT_MAX_CANDIDATES = 64
 
 
+DIALOGUE_CLAIM_MODALITY_CONTRACT = (
+    "━━ DIALOGUE CLAIM STATUS ━━\n"
+    "For a follow-up, preserve the prior assistant claim's uncertainty and completion status; "
+    "do not turn a tentative, planned, attempted, ongoing, or unverified claim into completed work. "
+    "When elaborating an internal label, distinguish the literal recorded label/source from your "
+    "interpretation. Mark interpretation as interpretation, and do not claim a specific active "
+    "mechanism, effort, or emotion unless current structured evidence supports it."
+)
+
+
+def should_protect_dialogue_claim_modality_contract(
+    semantic_turn_kind: dict[str, Any] | None,
+    *,
+    has_recent_dialogue: bool,
+) -> bool:
+    """Protect epistemic continuity for semantic follow-ups, independent of wording."""
+    if not has_recent_dialogue or not isinstance(semantic_turn_kind, dict):
+        return False
+    status = str(semantic_turn_kind.get("status") or "").strip().casefold()
+    kind = str(semantic_turn_kind.get("kind") or "").strip().casefold()
+    return status == "uncertain" or (status == "classified" and kind == "follow_up")
+
+
 RECENT_DIALOGUE_INSTRUCTIONS = (
     "When the latest user message is a fragment, correction, pronoun, or continuation, "
     "resolve it against these messages and the role-tagged conversation history before answering. "
