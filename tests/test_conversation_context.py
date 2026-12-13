@@ -391,6 +391,43 @@ def test_uncertain_turn_quotes_recent_reply_conditionally_without_claiming_relat
     ) is False
 
 
+def test_classified_unavailable_act_keeps_adjacent_reply_as_conditional_context():
+    exchange = {
+        "question_text": "What is currently occupying your attention?",
+        "answer_text": "My current focus is: I confronted a gap.",
+    }
+    unavailable = {"status": "classified", "kind": "unavailable"}
+
+    assert should_attach_conditional_recent_reply(
+        unavailable, exchange, has_recent_dialogue=True,
+    ) is True
+    assert should_attach_conditional_recent_reply(
+        unavailable, exchange, has_recent_dialogue=True,
+        adjacent_exchange_relation_status="selected",
+    ) is False
+    assert should_attach_conditional_recent_reply(
+        unavailable, exchange, has_recent_dialogue=False,
+    ) is False
+
+    note = current_turn_scope_instruction(
+        unavailable,
+        has_recent_dialogue=True,
+        previous_assistant_reply=exchange["answer_text"],
+    )
+    assert "could not identify the relationship" in note
+    assert "conditional conversational reference" in note
+    assert "answer a self-contained request on its own terms" in note
+    assert "not verified fact" in note
+    assert '"My current focus is: I confronted a gap."' in note
+
+
+def test_unavailable_act_without_dialogue_does_not_create_a_contextual_scope():
+    assert current_turn_scope_instruction(
+        {"status": "classified", "kind": "unavailable"},
+        has_recent_dialogue=False,
+    ) == ""
+
+
 def test_deferred_focus_route_gets_specific_clarification_scope():
     note = current_turn_scope_instruction(
         {"status": "uncertain", "kind": "uncertain"},

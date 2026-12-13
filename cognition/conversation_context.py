@@ -128,21 +128,26 @@ def should_attach_conditional_recent_reply(
     has_recent_dialogue: bool,
     adjacent_exchange_relation_status: Any = "",
 ) -> bool:
-    """Whether uncertain intent needs a quoted, conditional recent referent.
+    """Whether unresolved intent needs a quoted, conditional recent referent.
 
     This does not claim that a semantic relation was verified. The quote is
     conversational context for the model to use only when the current request
-    is underspecified; self-contained requests remain authoritative.
+    is underspecified; self-contained requests remain authoritative. A
+    classifier result of ``classified/unavailable`` is unresolved too: it is
+    not evidence that the user started an independent topic.
     """
     if not has_recent_dialogue or not isinstance(exchange, dict):
         return False
     if str(adjacent_exchange_relation_status or "").casefold() == "selected":
         return False
-    return bool(
-        isinstance(semantic_turn_kind, dict)
-        and str(semantic_turn_kind.get("status") or "").casefold() == "uncertain"
-        and str(exchange.get("answer_text") or "").strip()
+    if not isinstance(semantic_turn_kind, dict):
+        return False
+    status = str(semantic_turn_kind.get("status") or "").casefold()
+    kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    unresolved = status == "uncertain" or (
+        status == "classified" and kind == "unavailable"
     )
+    return bool(unresolved and str(exchange.get("answer_text") or "").strip())
 
 
 def current_turn_scope_instruction(
@@ -296,6 +301,19 @@ def current_turn_scope_instruction(
             "on its own terms; prior conversation remains available only if the current request "
             "explicitly asks to reuse a fact from it. Do not select or continue an older thread "
             "because its wording or broad subject is similar."
+        )
+    if status == "classified" and kind == "unavailable" and has_recent_dialogue:
+        return (
+            "CURRENT TURN SCOPE: The semantic act classifier could not identify the "
+            "relationship of this message to the dialogue. That result does not mean "
+            "the message is independent. Use the immediately preceding exchange as a "
+            "conditional conversational reference only if the current request depends "
+            "on it; answer a self-contained request on its own terms. Treat the prior "
+            "assistant reply as evidence only of what was said, not as verified fact. "
+            "Do not invent a referent or detail absent from that reply. If the current "
+            "message depends on an older exchange and the referent is unclear, ask one "
+            "brief clarification."
+            + referent
         )
     if status == "classified" and kind == "topic" and has_recent_dialogue:
         return (
