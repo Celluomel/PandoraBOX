@@ -1774,6 +1774,9 @@ def test_latest_prior_user_turn_excludes_current_turn_and_assistant_claims():
 def test_continuity_contract_expands_last_substantive_turn_and_respects_pending_choice():
     assert "develop the most recent substantive assistant explanation as the referent" in RECENT_DIALOGUE_INSTRUCTIONS
     assert "do not replace it with a new topic menu" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "Preserve the prior answer's uncertainty and completion status" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "separate the literal recorded information from its interpretation" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "do not claim a specific active mechanism unless the current structured record supports it" in RECENT_DIALOGUE_INSTRUCTIONS
     assert "apply it to that reply directly" in RECENT_DIALOGUE_INSTRUCTIONS
     assert "do not merely acknowledge the instruction" in RECENT_DIALOGUE_INSTRUCTIONS
     assert "selection answers the latest still-open assistant question or option set" in RECENT_DIALOGUE_INSTRUCTIONS
