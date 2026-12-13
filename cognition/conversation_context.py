@@ -233,12 +233,15 @@ def current_turn_scope_instruction(
     if status == "classified" and kind == "delegated_choice":
         return (
             "CURRENT TURN SCOPE: The user has delegated a conversational choice, not asked "
-            "for a report of your internal focus. Choose one suitable concrete subject from "
-            "the available conversation context, then begin discussing that subject with a "
-            "substantive opening. Do not return a menu, ask the user to choose again, seek "
-            "approval for the choice, or replace the discussion with a report about your "
-            "focus, goals, affect, or selection scores. This is a conversational choice; do "
-            "not invoke practical action planning unless the user asks for an external action."
+            "for a report of your internal focus. Choose one concrete, externally discussable "
+            "subject. State the subject, then actually introduce and develop it with a clear "
+            "observation and a specific explanation or example in a short opening. Do not "
+            "substitute an abstract report about your own focus, goals, affect, or selection "
+            "scores. Do not return a menu, ask the user to choose again, or seek approval. "
+            "Do not end this opening by asking the user a question; the user has asked you "
+            "to begin the discussion, so provide its first substantive contribution now. "
+            "This is a conversational choice; do not invoke practical action planning unless "
+            "the user asks for an external action."
         )
 
     if immediate_follow_up_anchor and has_recent_dialogue:

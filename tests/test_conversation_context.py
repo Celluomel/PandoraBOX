@@ -1911,8 +1911,10 @@ def test_delegated_conversation_choice_scope_requires_one_topic_and_an_opening()
         {"status": "classified", "kind": "delegated_choice"},
         has_recent_dialogue=False,
     )
-    assert "Choose one suitable concrete subject" in scope
-    assert "begin discussing that subject" in scope
+    assert "Choose one concrete, externally discussable subject" in scope
+    assert "actually introduce and develop it" in scope
+    assert "Do not end this opening by asking the user a question" in scope
+    assert "first substantive contribution now" in scope
     assert "Do not return a menu" in scope
     assert "ask the user to choose again" in scope
     assert "selection scores" in scope

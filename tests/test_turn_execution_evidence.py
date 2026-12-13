@@ -3113,6 +3113,36 @@ def test_semantic_turn_receipt_preserves_independent_topic_act():
     assert summary["semantic_turn_kind"] == "independent_topic"
 
 
+def test_semantic_turn_receipt_preserves_delegated_choice_act():
+    summary = audit_safe_turn_summary({
+        "type": "memory_profile_intent_receipt",
+        "semantic_turn_kind": {
+            "status": "classified",
+            "kind": "delegated_choice",
+            "source": "cross_lingual_semantic_centroid",
+            "top_similarity": 0.84,
+            "margin": 0.11,
+        },
+    })
+
+    assert summary["semantic_turn_kind_status"] == "classified"
+    assert summary["semantic_turn_kind"] == "delegated_choice"
+
+
+def test_semantic_turn_classification_receipt_preserves_delegated_choice_act():
+    summary = audit_safe_turn_summary({
+        "type": "semantic_turn_classification_receipt",
+        "status": "classified",
+        "kind": "delegated_choice",
+        "source": "cross_lingual_semantic_centroid",
+        "similarity": 0.84,
+        "margin": 0.11,
+    })
+
+    assert summary["status"] == "classified"
+    assert summary["kind"] == "delegated_choice"
+
+
 def test_semantic_turn_classification_receipt_is_safe_and_preserves_causal_stage_links():
     bridge = _bridge()
     turn_id = "turn-semantic-classification-causality"
