@@ -922,6 +922,25 @@ def test_prompt_uses_current_workspace_sources_not_stale_slow_cycle_snapshot():
     assert "Several possible sources remain open." not in fragment
 
 
+def test_prior_exchange_scope_omits_only_live_workspace_focus_and_keeps_source_context():
+    state = SimpleNamespace(
+        focus="new live focus",
+        active_hypotheses=[{"name": "new live focus", "prompt_hint": "current hint"}],
+        executive_policy={"urgency": 0.8},
+        context_by_source={"body.sensor": {"range_status": "fresh"}},
+        uncertainty_sources=[],
+    )
+
+    fragment = _global_workspace_prompt_fragment(state, include_focus=False)
+
+    assert "new live focus" not in fragment
+    assert "current hint" not in fragment
+    assert "executive policy" not in fragment
+    assert "[Workspace contributions by source; preserve distinct origins;" in fragment
+    assert "body.sensor" in fragment
+    assert "range_status" in fragment
+
+
 def test_prompt_receipt_attributes_all_open_origins_from_canonical_workspace():
     workspace = GlobalWorkspace()
     user = workspace.record_uncertainty(

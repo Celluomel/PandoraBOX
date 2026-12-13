@@ -272,6 +272,18 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
     parameter_names = {arg.arg for arg in builder.args.args}
     assert "suppress_focus_dialogue_memory" in parameter_names
     assert "suppress_current_focus_context" in parameter_names
+    prompt_additions_call = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_build_prompt_additions"
+    )
+    assert any(
+        keyword.arg == "suppress_current_workspace_focus"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "suppress_current_focus_context"
+        for keyword in prompt_additions_call.keywords
+    )
     assert any(
         isinstance(node, ast.Assign)
         and any(
@@ -310,6 +322,46 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
         and node.value == "skipped_follow_up_uses_prior_exchange"
         for node in ast.walk(lifecycle)
     )
+
+
+def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link():
+    from cognition.persona_bridge import _prior_focus_answer_cause_evidence
+
+    fingerprint = "a" * 64
+    prior_turn = {
+        "turn_id": "focus-turn-1",
+        "scope": "human",
+        "stages": {
+            "current_focus_answer": {
+                "status": "rendered_from_source",
+                "output": {
+                    "answer_fingerprint": fingerprint,
+                    "source_verified": True,
+                    "source_kind": "global_workspace_state",
+                    "source_origin": "workspace_winner",
+                },
+            },
+        },
+    }
+    trace = {"recent_turns": [prior_turn]}
+
+    linked = _prior_focus_answer_cause_evidence(trace, fingerprint[:20])
+    assert linked["status"] == "linked_focus_answer"
+    assert linked["prior_turn_id"] == "focus-turn-1"
+    assert linked["cause_evidence_available"] is False
+    assert linked["cause_status"] == "not_recorded_in_focus_answer_receipt"
+    safe = audit_safe_turn_summary({
+        "type": "prior_focus_answer_grounding_receipt",
+        **linked,
+        "private_answer": "must stay private",
+    })
+    assert safe["status"] == "linked_focus_answer"
+    assert safe["cause_status"] == "not_recorded_in_focus_answer_receipt"
+    assert safe["prior_turn_id"] == "focus-turn-1"
+    assert "private_answer" not in repr(safe)
+
+    unlinked = _prior_focus_answer_cause_evidence(trace, "b" * 20)
+    assert unlinked == {"status": "unlinked", "cause_status": "unknown"}
 
 
 def test_effect_receipt_summary_preserves_only_bounded_non_text_evidence():

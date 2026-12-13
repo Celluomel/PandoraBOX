@@ -452,6 +452,7 @@ def _workspace_context_payload(
 def _global_workspace_prompt_fragment(
     workspace_state: Any, *, published_focus: str | None = None,
     include_uncertainties: bool = True,
+    include_focus: bool = True,
 ) -> str:
     """Render the current Global Workspace focus and supporting context.
 
@@ -460,8 +461,8 @@ def _global_workspace_prompt_fragment(
     """
     if workspace_state is None:
         return ""
-    hypotheses = getattr(workspace_state, "active_hypotheses", None) or []
-    policy = getattr(workspace_state, "executive_policy", None) or {}
+    hypotheses = (getattr(workspace_state, "active_hypotheses", None) or []) if include_focus else []
+    policy = (getattr(workspace_state, "executive_policy", None) or {}) if include_focus else {}
     context_by_source = getattr(workspace_state, "context_by_source", None) or {}
     uncertainty_fragment = (
         _global_workspace_uncertainty_fragment(workspace_state)
@@ -469,11 +470,14 @@ def _global_workspace_prompt_fragment(
     )
     # The post-arbitration winner on the organism is the canonical published
     # focus. The shared WorkspaceState snapshot can lag that publication.
-    focus = published_focus or getattr(workspace_state, "focus", None)
+    focus = (published_focus or getattr(workspace_state, "focus", None)) if include_focus else None
     if not (hypotheses or policy or focus or uncertainty_fragment or context_by_source):
         return ""
 
-    fragment = f"[Global workspace] focus: {focus or 'unset'}"
+    fragment = (
+        f"[Global workspace] focus: {focus or 'unset'}"
+        if include_focus else "[Global workspace]"
+    )
     if uncertainty_fragment:
         fragment += "\n" + uncertainty_fragment
     context_payload = (
@@ -528,6 +532,8 @@ def _global_workspace_prompt_fragment(
         uncertainty_prefix = f"\n{uncertainty_fragment}" if uncertainty_fragment else ""
         fragment = (
             f"[Global workspace] focus: {focus or 'unset'}"
+            if include_focus else "[Global workspace]"
+        ) + (
             f"{uncertainty_prefix}\n{context_marker}{compact_payload}"
         )
         if len(fragment) > max_chars:
@@ -540,6 +546,8 @@ def _global_workspace_prompt_fragment(
             )
             fragment = (
                 f"[Global workspace] focus: {focus or 'unset'}"
+                if include_focus else "[Global workspace]"
+            ) + (
                 f"{uncertainty_prefix}\n{context_marker}{field_inventory}"
             )
         if hint_fragment and len(fragment) + len(hint_fragment) <= max_chars:
@@ -1150,6 +1158,7 @@ class CognitiveOrganism:
         source_receipts: Optional[list[dict[str, Any]]] = None,
         include_workspace_uncertainties: bool = True,
         semantic_self_report: bool = False,
+        suppress_current_workspace_focus: bool = False,
     ) -> str:
         """
         Assemble the cognitive context block to prepend to the system prompt.
@@ -1275,6 +1284,7 @@ class CognitiveOrganism:
                 _gw_frag = _global_workspace_prompt_fragment(
                     _ws_state, published_focus=_published_focus,
                     include_uncertainties=False,
+                    include_focus=not suppress_current_workspace_focus,
                 )
                 if _gw_frag:
                     budget.add("global_workspace_context", "global_workspace", _gw_frag)
@@ -1689,9 +1699,15 @@ class CognitiveOrganism:
             _workspace_selection = budget.selection_receipt(
                 "global_workspace_context", "global_workspace",
             )
-            source_receipts.append(_workspace_context_contribution_receipt(
+            _workspace_contribution_receipt = _workspace_context_contribution_receipt(
                 _workspace_context_by_source, result, _workspace_selection, _gw_frag,
-            ))
+            )
+            if suppress_current_workspace_focus:
+                _workspace_contribution_receipt["focus_suppressed"] = True
+                _workspace_contribution_receipt["scope_reason"] = (
+                    "prior_exchange_is_the_focus_followup_referent"
+                )
+            source_receipts.append(_workspace_contribution_receipt)
             workspace_selection = budget.selection_receipt(
                 "epistemic_context", "global_workspace_uncertainty",
             )

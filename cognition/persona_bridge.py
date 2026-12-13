@@ -2077,6 +2077,46 @@ def _prior_assistant_evidence_detail(summary: dict[str, Any]) -> str:
         f"answer_fingerprint={str(summary.get('fingerprint') or '')[:64]}"
     )
 
+
+def _prior_focus_answer_cause_evidence(
+    trace: Any, assistant_source_ref: Any,
+) -> dict[str, Any]:
+    """Link an adjacent assistant focus answer to its source receipt, without inferring why it won."""
+    source_ref = str(assistant_source_ref or "").strip().casefold()
+    if len(source_ref) < 20 or not isinstance(trace, dict):
+        return {"status": "unlinked", "cause_status": "unknown"}
+    for prior_turn in reversed(trace.get("recent_turns", [])):
+        if not isinstance(prior_turn, dict) or prior_turn.get("scope") != "human":
+            continue
+        stages = prior_turn.get("stages", {})
+        if not isinstance(stages, dict):
+            continue
+        stage = stages.get("current_focus_answer")
+        if not isinstance(stage, dict):
+            continue
+        output = stage.get("output")
+        if not isinstance(output, dict):
+            continue
+        answer_fingerprint = str(output.get("answer_fingerprint") or "").casefold()
+        if not answer_fingerprint.startswith(source_ref):
+            continue
+        source_verified = bool(output.get("source_verified"))
+        cause_ref = str(
+            output.get("cause_evidence_ref") or output.get("causal_source_ref") or ""
+        ).strip()
+        return {
+            "status": "linked_focus_answer" if source_verified else "linked_unverified_focus_answer",
+            "prior_turn_id": str(prior_turn.get("turn_id") or "")[:120],
+            "answer_fingerprint": answer_fingerprint[:64],
+            "source_kind": str(output.get("source_kind") or "")[:64],
+            "source_origin": str(output.get("source_origin") or "")[:96],
+            "source_verified": source_verified,
+            "cause_evidence_available": bool(cause_ref),
+            "cause_status": "linked" if cause_ref else "not_recorded_in_focus_answer_receipt",
+            "cause_evidence_ref": cause_ref[:96],
+        }
+    return {"status": "unlinked", "cause_status": "unknown"}
+
 # Research MCP — lazy-imported after PandoraBOX boots so memory_system is ready
 _research_mcp_instance = None
 
@@ -7732,6 +7772,22 @@ class PersonaBridge:
                 ),
                 turn_id=_audit_turn_id,
             )
+        if _focus_dialogue_generation:
+            _prior_focus_grounding = _prior_focus_answer_cause_evidence(
+                self.get_last_turn_trace(),
+                (_response_revision_exchange or {}).get("assistant_source_ref"),
+            )
+            self._record_turn_stage(
+                "prior_focus_answer_grounding",
+                str(_prior_focus_grounding.get("status") or "unlinked"),
+                "Links the adjacent assistant answer to its prior focus receipt; a selected focus is not treated as its own cause.",
+                output={
+                    "type": "prior_focus_answer_grounding_receipt",
+                    **_prior_focus_grounding,
+                },
+                consumes=("current_focus_dialogue_resolution", "conversation_history"),
+                turn_id=_audit_turn_id,
+            )
         (
             system_prompt, emo_dict, cond_dict, arb_temperature,
             _memory_recall_result, _research_receipt,
@@ -13251,6 +13307,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         source_receipts=_prompt_source_receipts,
                         include_workspace_uncertainties=include_workspace_uncertainties,
                         semantic_self_report=factual_plan_query,
+                        suppress_current_workspace_focus=suppress_current_focus_context,
                     )
                     _workspace_budget_receipt = {}
                     _workspace_context_receipt = {}
@@ -13295,6 +13352,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "[Global workspace]", "[DOMINANT FOCUS]",
                             "[Open uncertainty synthesis]", "[Open Workspace uncertainty:",
                         )
+                    )
+                    _workspace_focus_included = any(
+                        marker in organism_block
+                        for marker in ("[Global workspace] focus:", "[DOMINANT FOCUS]")
                     )
                     _workspace_type = ""
                     _workspace_score = None
@@ -13347,6 +13408,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _to_dict = getattr(_workspace_snapshot, "to_dict", None)
                         _workspace_snapshot = _to_dict() if callable(_to_dict) else {}
                     _workspace_status = (
+                        "failed_focus_suppression" if (
+                            suppress_current_focus_context and _workspace_focus_included
+                        ) else
+                        "context_only_prior_exchange_focus_suppressed" if (
+                            suppress_current_focus_context and _workspace_included
+                        ) else
+                        "focus_suppressed_prior_exchange" if suppress_current_focus_context else
                         "injected" if _workspace_included and _workspace_source_ref
                         else "injected_snapshot_attributed"
                         if _workspace_included and _workspace_state_provenance
@@ -13363,6 +13431,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "focus_score": _workspace_score,
                         "focus_ref": _workspace_focus_ref,
                         "context_included": _workspace_included,
+                        "workspace_focus_included": _workspace_focus_included,
+                        "scope_reason": (
+                            "prior_exchange_focus_followup"
+                            if suppress_current_focus_context else "current_turn_workspace_context"
+                        ),
                         **_uncertainty_receipt,
                         **_workspace_context_receipt,
                         "uncertainty_budget": _workspace_budget_receipt,
@@ -14979,6 +15052,38 @@ Memory honesty — two distinct cases:
                 ),
                 audit_turn_id=audit_turn_id,
             )
+
+            if suppress_current_focus_context and not peer_name:
+                _focus_followup_stage = (
+                    self._last_turn_trace.get("stages", {}).get("prior_focus_answer_grounding", {})
+                    if isinstance(self._last_turn_trace, dict) else {}
+                )
+                _focus_followup_output = (
+                    _focus_followup_stage.get("output", {})
+                    if isinstance(_focus_followup_stage, dict) else {}
+                )
+                if isinstance(_focus_followup_output, dict):
+                    _cause_status = str(
+                        _focus_followup_output.get("cause_status") or "unknown"
+                    )
+                    _focus_grounding = (
+                        "The adjacent assistant answer is linked to a prior current-focus receipt. "
+                        "That receipt records the selected focus, not a causal explanation. The live "
+                        "workspace focus is withheld for this follow-up because it is a different-time "
+                        "state. No causal source is linked in the prior focus receipt. Answer from the "
+                        "adjacent exchange; explain that the selection reason is unrecorded unless a "
+                        "separate source in this prompt explicitly links a cause. Do not invent a "
+                        "psychological event or convert a focus label into a cause."
+                        if _cause_status == "not_recorded_in_focus_answer_receipt" else
+                        "The adjacent exchange is the referent for this follow-up. Keep any explanation "
+                        "within the provenance recorded for that exchange; do not infer a cause from "
+                        "the current workspace state."
+                    )
+                    system_prompt += (
+                        "\n\n<prior_focus_followup_grounding>\n"
+                        + _focus_grounding
+                        + "\n</prior_focus_followup_grounding>"
+                    )
 
             system_prompt += (
                 "\n\n━━ EVIDENCE-GROUNDED RESPONSE POLICY ━━\n"

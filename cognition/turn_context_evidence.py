@@ -1388,6 +1388,33 @@ def audit_safe_turn_summary(
             "max_sentences": max(1, min(2, int(value.get("max_sentences", 2) or 2))),
         }
 
+    if value.get("type") == "prior_focus_answer_grounding_receipt":
+        status = str(value.get("status") or "unlinked")
+        if status not in {
+            "linked_focus_answer", "linked_unverified_focus_answer", "unlinked",
+        }:
+            status = "unlinked"
+        cause_status = str(value.get("cause_status") or "unknown")
+        if cause_status not in {"linked", "not_recorded_in_focus_answer_receipt", "unknown"}:
+            cause_status = "unknown"
+        receipt: dict[str, Any] = {
+            "type": "prior_focus_answer_grounding_receipt",
+            "quality": "present",
+            "status": status,
+            "cause_status": cause_status,
+            "source_verified": value.get("source_verified") is True,
+            "cause_evidence_available": value.get("cause_evidence_available") is True,
+        }
+        for key in ("prior_turn_id", "source_kind", "source_origin"):
+            item = str(value.get(key) or "")[:96]
+            if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
+                receipt[key] = item
+        for key in ("answer_fingerprint", "cause_evidence_ref"):
+            digest = str(value.get(key) or "")
+            if re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+                receipt[key] = digest.lower()
+        return receipt
+
     if value.get("type") == "current_cognitive_focus_prompt_delivery_receipt":
         source_status = str(value.get("source_status") or "unavailable")
         if source_status not in {
