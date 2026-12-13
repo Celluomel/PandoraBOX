@@ -10900,3 +10900,16 @@ Le sujet indépendant « What does focus mean in photography? » répond correct
 **Correctif local suivant :** dans ce seul chemin sémantique de suivi d’un focus, lorsque le reçu du tour précédent est lié, vérifié et sans cause enregistrée, produire une réponse courte à partir du texte assistant adjacent et de `source_origin`, puis enregistrer `prior_focus_cause_answer` et sa dépendance au reçu. Aucun filtre de formulation/dictionnaire, aucun veto de reviewer, aucun appel LLM supplémentaire; un sujet indépendant ou un focus avec cause sourcée conserve la génération normale.
 
 **Validation locale :** quatre suites ciblées, **328 tests** passés, 9 avertissements préexistants; compilation et `git diff --check` passent. Le rendu déterministe ciblé est local uniquement. Prochaine étape: commit/push, un rechargement contrôlé, vérifier réponse exacte et reçus `prior_focus_cause_answer=rendered_unrecorded_cause`, `primary_generation=skipped_deterministic`; puis rejouer un sujet autonome pour confirmer qu’il reste génératif. Continuité toujours ouverte; audit global **3/10 (30 %)**.
+
+### Vérification live du rendu fondé sur la preuve — `cf359d6` — 13 décembre 2026
+
+**Instance :** PID `8448`, SHA chargé et dépôt `cf359d6f123428bfd651abb7db4f449f775084ff`, état ready, `/next/` HTTP 200; Brain Gemma/FAISS, audit actif.
+
+**Séquence live du même client :**
+1. « What is on your mind right now? » → « My current focus is: I confronted a gap. » Tour `e6d31260-bcfa-4bcf-8f36-b2be525c4f43`. Reçu `current_focus_answer=rendered_from_source`, `source_verified=true`, origine `recursive_deliberation`; l’empreinte porte sur la réponse affichée.
+2. « Why is that on your mind? » → « I said “My current focus is: I confronted a gap.” Its record (source: recursive_deliberation) does not say why this focus was selected. I can’t give a specific cause without inventing one. » Tour `271f5343-df8c-49e1-a9eb-a8b442db4583`. `prior_focus_answer_grounding=linked_focus_answer`, lié au tour précédent et vérifié; `cause_status=not_recorded_in_focus_answer_receipt`; `prior_focus_cause_answer=rendered_unrecorded_cause` consomme le reçu, l’historique et l’entrée; `primary_generation=skipped_deterministic`; la réponse finalisée a la même empreinte SHA-256 que le reçu de rendu.
+3. « What does focus mean in photography? » → le chemin de génération principal s’exécute et donne une explication pertinente, longueur 1 048 caractères, terminal `done`; aucune réponse répétée dans cet événement. Le garde-fou de provenance n’a donc pas court-circuité un sujet autonome.
+
+**Critère de ce sous-scénario : atteint.** LLM ne transforme plus le focus sélectionné en cause inventée quand la source est vérifiée et que le motif manque. Cela ne ferme pas la piste multi-tour entière: les relances non causales sur focus, le suivi en français et des scénarios conversationnels à plusieurs échanges restent à évaluer. Progression globale inchangée (**3/10, 30 %**).
+
+**Suite de l’audit :** étendre les tests live au suivi « meaning / tell me more » et au dialogue français, vérifier qu’ils restent conversationnels sans inventer des faits; puis reprendre mémoire/profil, coûts des appels LLM et effets post-réponse selon la matrice. Le sujet d’audit reste le harnais cognitif complet, pas seulement la continuité.
