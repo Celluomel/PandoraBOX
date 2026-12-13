@@ -1414,6 +1414,44 @@ def audit_safe_turn_summary(
             receipt["source_updated_at"] = updated_at
         return receipt
 
+    if value.get("type") in {
+        "current_cognitive_focus_context_receipt",
+        "current_focus_progress_answer_receipt",
+    }:
+        receipt_type = str(value.get("type"))
+        source_verified = value.get("source_verified") is True
+        receipt: dict[str, Any] = {
+            "type": receipt_type,
+            "quality": "present" if source_verified else "unverified",
+            "source_verified": source_verified,
+        }
+        for key in (
+            "source_kind", "source_origin", "source_status", "progress_status",
+            "assessment_status", "goal_outcome_status", "evidence_status",
+            "selected_answer_source",
+        ):
+            item = str(value.get(key) or "")[:96]
+            if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):
+                receipt[key] = item
+        try:
+            source_cycle = int(value.get("source_cycle"))
+        except (TypeError, ValueError, OverflowError):
+            source_cycle = 0
+        if 0 < source_cycle <= 2**63 - 1:
+            receipt["source_cycle"] = source_cycle
+        for key in ("source_age_seconds", "source_updated_at"):
+            try:
+                number = float(value.get(key))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(number) and number >= 0:
+                receipt[key] = number
+        for key in ("answer_fingerprint", "focus_subject_sha256"):
+            digest = str(value.get(key) or "")
+            if re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+                receipt[key] = digest.lower()
+        return receipt
+
     if value.get("type") == "prior_focus_answer_grounding_receipt":
         status = str(value.get("status") or "unlinked")
         if status not in {

@@ -9610,6 +9610,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 "Binds this question to timestamped, cycle-attributed workspace focus; "
                 "the unavailable case explicitly forbids guessing.",
                 output={
+                    "type": "current_cognitive_focus_context_receipt",
                     "source_status": _current_focus_source_status,
                     "source_kind": _current_focus_source_kind,
                     "source_origin": _current_focus_source_origin,
@@ -9703,8 +9704,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _planner_answer_selected else
                     "Rendered focus and outcome status from attributed focus and MTE evidence; no unsupported progress claim is generated.",
                     output={
+                        "type": "current_focus_progress_answer_receipt",
                         "selected_answer_source": _selected_answer_source,
                         "source_verified": _focus_source_verified,
+                        "source_kind": _current_focus_source_kind,
+                        "source_origin": _current_focus_source_origin,
+                        "source_cycle": _current_focus_source_cycle or None,
+                        "source_status": _current_focus_source_status,
                         "progress_status": _progress_status,
                         "assessment_status": _assessment_status,
                         "goal_outcome_status": _mte_outcome_status,
@@ -10612,7 +10618,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) if isinstance(self._last_turn_trace, dict) else {}
                     )
                     _focus_followup_grounding_output = (
-                        _focus_followup_stage.get("output", {})
+                        _focus_followup_stage.get("output")
+                        or _focus_followup_stage.get("output_summary", {})
                         if isinstance(_focus_followup_stage, dict) else {}
                     )
                     if not isinstance(_focus_followup_grounding_output, dict):

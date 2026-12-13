@@ -492,6 +492,43 @@ def test_prior_focus_progress_projection_links_to_visible_focus_answer():
     assert safe["source_status"] == "unverified"
 
 
+def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
+    context = audit_safe_turn_summary({
+        "type": "current_cognitive_focus_context_receipt",
+        "source_verified": True,
+        "source_kind": "dominant_thought_selection",
+        "source_origin": "recursive_deliberation",
+        "source_cycle": 19200,
+        "source_status": "injected",
+        "source_age_seconds": 1.5,
+        "source_updated_at": 1234.5,
+        "private_focus_text": "must stay private",
+    })
+    assert context["source_verified"] is True
+    assert context["source_kind"] == "dominant_thought_selection"
+    assert context["source_origin"] == "recursive_deliberation"
+    assert context["source_cycle"] == 19200
+    assert context["source_status"] == "injected"
+    assert "private_focus_text" not in repr(context)
+
+    answer = audit_safe_turn_summary({
+        "type": "current_focus_progress_answer_receipt",
+        "source_verified": True,
+        "source_kind": "dominant_thought_selection",
+        "source_origin": "recursive_deliberation",
+        "source_cycle": 19200,
+        "source_status": "injected",
+        "progress_status": "unverified",
+        "assessment_status": "skipped_unverified_link",
+        "answer_fingerprint": "a" * 64,
+        "private_answer": "must stay private",
+    })
+    assert answer["source_verified"] is True
+    assert answer["progress_status"] == "unverified"
+    assert answer["answer_fingerprint"] == "a" * 64
+    assert "private_answer" not in repr(answer)
+
+
 def test_provider_history_receipt_limit_is_initialized_for_every_route():
     source = Path("cognition/persona_bridge.py").read_text(encoding="utf-8")
     policy_at = source.index("_history_policy = provider_history_policy(")
