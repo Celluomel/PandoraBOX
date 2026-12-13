@@ -1015,7 +1015,8 @@ def audit_safe_turn_summary(
             **{
                 key: value[key]
                 for key in (
-                    "always_on_affect_state_included",
+                    "semantic_route_required",
+                    "affect_snapshot_included",
                     "scope_suppressed_by_prior_review",
                     "scope_suppressed_by_historical_query",
                     "compact_snapshot_retained",

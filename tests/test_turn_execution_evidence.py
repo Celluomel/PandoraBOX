@@ -1401,7 +1401,7 @@ def test_grounded_affect_self_report_is_a_prompt_assembly_dependency():
     assert dependencies == ("turn_input", "affect_self_report_context")
 
 
-def test_current_affect_answer_guidance_is_injected_without_semantic_route():
+def test_current_affect_answer_guidance_is_protected_but_snapshot_is_route_scoped():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
     builder = next(
@@ -1538,11 +1538,16 @@ def test_compact_affect_snapshot_is_suppressed_for_historical_review_followup_on
     )
 
 
-def test_live_affect_checkin_context_respects_historical_evidence_scope():
-    assert _should_include_live_affect_checkin_snapshot(
+def test_live_affect_checkin_snapshot_requires_semantic_affect_route():
+    assert not _should_include_live_affect_checkin_snapshot(
         peer_dialogue=False,
         prior_affect_review_advisory=False,
         current_affect_route_selected=False,
+    )
+    assert _should_include_live_affect_checkin_snapshot(
+        peer_dialogue=False,
+        prior_affect_review_advisory=False,
+        current_affect_route_selected=True,
     )
     assert not _should_include_live_affect_checkin_snapshot(
         peer_dialogue=False,
@@ -3450,7 +3455,8 @@ def test_historical_affect_followup_contract_prioritizes_source_evidence():
 def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
     current = audit_safe_turn_summary({
         "type": "affect_checkin_prompt_delivery_receipt",
-        "always_on_affect_state_included": False,
+        "semantic_route_required": True,
+        "affect_snapshot_included": False,
         "scope_suppressed_by_prior_review": True,
         "scope_suppressed_by_historical_query": True,
         "compact_snapshot_retained": False,
@@ -3458,7 +3464,8 @@ def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
         "route_selected": False,
         "private_prompt": "must not be copied",
     })
-    assert current["always_on_affect_state_included"] is False
+    assert current["semantic_route_required"] is True
+    assert current["affect_snapshot_included"] is False
     assert current["scope_suppressed_by_prior_review"] is True
     assert current["scope_suppressed_by_historical_query"] is True
     assert current["compact_snapshot_retained"] is False
@@ -3950,7 +3957,7 @@ def test_affect_followup_scope_flag_uses_the_captured_outer_binding():
         value for node in ast.walk(method) if isinstance(node, ast.Dict)
         for key, value in zip(node.keys, node.values)
         if isinstance(key, ast.Constant)
-        and key.value == "always_on_affect_state_included"
+        and key.value == "affect_snapshot_included"
     )
     assert any(
         isinstance(node, ast.Call)

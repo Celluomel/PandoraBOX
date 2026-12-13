@@ -3967,20 +3967,19 @@ def affect_self_report_context(
 
 
 def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None) -> str:
-    """Provide compact live affect evidence without making it an intent gate.
+    """Provide compact live affect evidence after semantic affect routing.
 
-    The context may be available on any human turn so the primary model can
-    interpret a check-in in any language. It must be ignored when unrelated.
-    Channel names and values are read from the active model schema, so newly
-    learned dimensions remain usable.
+    Route selection is language-independent; unrelated turns do not receive
+    this numeric snapshot. Channel names and values are read from the active
+    model schema, so learned dimensions remain usable without a fixed list.
     """
     projection = affect_social_checkin_projection(profile, self_model_snapshot)
     return (
         "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━\n"
         "This is compact evidence about Lumina's current software-modeled affect, not a human bodily feeling "
-        "and not a statement about the user. It is available on this turn regardless of language or "
-        "semantic route. Use it only if the user asks about Lumina's current state or affect; otherwise "
-        "ignore this section and answer the user's actual topic. If asked, answer directly in the user's "
+        "and not a statement about the user. The semantic dialogue router selected this affect-related "
+        "scope independently of language. Use the evidence only to answer the user's current affect-related "
+        "request; do not let it displace the specific question. Answer directly in the user's "
         "language in one or two natural sentences. Use channel names and values as open-ended evidence: "
         "you may describe "
         "coexisting dimensions when the values support them, but do not claim more than the "

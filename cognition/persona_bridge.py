@@ -1276,17 +1276,16 @@ def _should_include_live_affect_checkin_snapshot(
     historical_affect_followup: bool = False,
     current_focus_query: bool = False,
 ) -> bool:
-    """Include present affect only in scopes where it can answer the turn.
+    """Deliver numeric affect evidence only when the semantic route asks for it.
 
-    Ordinary human turns retain the route-independent snapshot so a missed
-    social-intent route does not make check-ins ungrounded. Current-focus
-    questions are a separate evidence scope: their answer must describe the
-    workspace focus, not borrow affect values to embellish it. A semantically
-    selected affect route (including a genuine composite request) still gets
-    the snapshot. Historical follow-ups remain source-bound.
+    Affect continues to shape internal response modifiers on ordinary turns;
+    exposing the channel snapshot to generation on every turn can turn an
+    unrelated request into a self-report. Keep current-focus and historical
+    scopes source-bound, while allowing a selected current-affect route.
     """
     return bool(
         not peer_dialogue
+        and current_affect_route_selected
         and not historical_affect_followup
         and (not current_focus_query or current_affect_route_selected)
         and (not prior_affect_review_advisory or current_affect_route_selected)
@@ -11155,6 +11154,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             or _social_affect_status_query
                         )
                     ) else
+                    "skipped_no_affect_route" if not _current_affect_route_selected else
                     "retained" if (
                         _affect_checkin_guidance_retained
                         and _live_affect_snapshot_retained
@@ -11164,10 +11164,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 self._record_turn_stage(
                     "affect_checkin_prompt_delivery",
                     _affect_checkin_delivery_status,
-                    "Checks that route-independent live affect evidence and language-independent check-in guidance survived the final prompt budget.",
+                    "Checks that language-independent check-in guidance and any route-selected affect snapshot survived the final prompt budget.",
                     output={
                         "type": "affect_checkin_prompt_delivery_receipt",
-                        "semantic_route_required": False,
+                        "semantic_route_required": True,
                         "guidance_retained": _affect_checkin_guidance_retained,
                         "compact_snapshot_retained": _compact_affect_snapshot_retained,
                         "structured_snapshot_retained": _structured_affect_snapshot_retained,
@@ -11181,7 +11181,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "scope_suppressed_by_current_focus": bool(
                             _affect_checkin_delivery_status == "skipped_current_focus_scope"
                         ),
-                        "always_on_affect_state_included": bool(
+                        "affect_snapshot_included": bool(
                             _should_include_live_affect_checkin_snapshot(
                                 peer_dialogue=bool(peer_name),
                                 prior_affect_review_advisory=bool(
@@ -16366,8 +16366,8 @@ Memory honesty — two distinct cases:
                     _affect_profile, _affect_self_model_snapshot,
                 )
                 _affect_context_output.update({
-                    "semantic_route_required": False,
-                    "route_selected": False,
+                    "semantic_route_required": True,
+                    "route_selected": True,
                     "context_chars": len(_affect_prompt_context),
                     "context_sha256": hashlib.sha256(
                         _affect_prompt_context.encode("utf-8", errors="replace")
@@ -16418,6 +16418,20 @@ Memory honesty — two distinct cases:
                         "reason_code": "current_focus_without_affect_intent",
                     },
                     consumes=("turn_evidence_routing", "turn_input"),
+                    turn_id=audit_turn_id,
+                )
+            elif not _include_current_affect_prompt and not peer_name:
+                self._record_turn_stage(
+                    "affect_checkin_context", "skipped_no_affect_route",
+                    "Numeric live affect evidence was withheld because this turn has no semantic current-affect route; affect still participates in internal response modulation.",
+                    output={
+                        "type": "affect_self_report_context_receipt",
+                        "context_mode": "omitted_outside_current_affect_scope",
+                        "semantic_route_required": True,
+                        "route_selected": False,
+                        "reason_code": "semantic_affect_route_not_selected",
+                    },
+                    consumes=("turn_evidence_routing", "affective_state"),
                     turn_id=audit_turn_id,
                 )
 
