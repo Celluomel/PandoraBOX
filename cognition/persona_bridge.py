@@ -7197,6 +7197,7 @@ class PersonaBridge:
         _deterministic_response = ""
         _planner_factual_response = ""
         _prior_focus_grounding: dict[str, Any] = {}
+        _focus_dialogue_grounding_active = False
         _prior_focus_cause_answer_selected = False
         _conversation_recall_delegated = False
         _recall_target_unresolved = False
@@ -7896,23 +7897,37 @@ class PersonaBridge:
                 ),
                 turn_id=_audit_turn_id,
             )
-        if _focus_dialogue_generation:
+        _semantic_dialogue_followup = should_protect_dialogue_claim_modality_contract(
+            _memory_profile_intent.get("semantic_turn_kind"),
+            has_recent_dialogue=bool(_response_revision_exchange),
+        )
+        if _focus_dialogue_generation or _semantic_dialogue_followup:
             _prior_focus_grounding = _prior_focus_answer_cause_evidence(
                 self.get_last_turn_trace(),
                 (_response_revision_exchange or {}).get("assistant_source_ref"),
                 (_response_revision_exchange or {}).get("answer_text"),
             )
-            self._record_turn_stage(
-                "prior_focus_answer_grounding",
-                str(_prior_focus_grounding.get("status") or "unlinked"),
-                "Links the adjacent assistant answer to its prior focus receipt; a selected focus is not treated as its own cause.",
-                output={
-                    "type": "prior_focus_answer_grounding_receipt",
-                    **_prior_focus_grounding,
-                },
-                consumes=("current_focus_dialogue_resolution", "conversation_history"),
-                turn_id=_audit_turn_id,
+            _focus_dialogue_grounding_active = bool(
+                _focus_dialogue_generation
+                or _prior_focus_grounding.get("status") in {
+                    "linked_focus_answer", "linked_unverified_focus_answer",
+                }
             )
+            if _focus_dialogue_grounding_active:
+                _grounding_consumers = ["conversation_history", "turn_input"]
+                if _focus_dialogue_generation:
+                    _grounding_consumers.append("current_focus_dialogue_resolution")
+                self._record_turn_stage(
+                    "prior_focus_answer_grounding",
+                    str(_prior_focus_grounding.get("status") or "unlinked"),
+                    "Links a semantically identified follow-up to the exact preceding focus answer receipt; selection is not treated as its own cause.",
+                    output={
+                        "type": "prior_focus_answer_grounding_receipt",
+                        **_prior_focus_grounding,
+                    },
+                    consumes=tuple(_grounding_consumers),
+                    turn_id=_audit_turn_id,
+                )
         (
             system_prompt, emo_dict, cond_dict, arb_temperature,
             _memory_recall_result, _research_receipt,
@@ -10588,7 +10603,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ))
                 _focus_followup_grounding_block = ""
                 _focus_followup_grounding_output = {}
-                if _suppress_current_focus_context and not peer_name:
+                if (
+                    _focus_dialogue_grounding_active or _suppress_current_focus_context
+                ) and not peer_name:
                     _focus_followup_stage = (
                         self._last_turn_trace.get("stages", {}).get(
                             "prior_focus_answer_grounding", {}
@@ -10665,7 +10682,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("dialogue_claim_modality_contract", "prompt_context_budget"),
                         turn_id=_audit_turn_id,
                     )
-                if _suppress_current_focus_context and not peer_name:
+                if (
+                    _focus_dialogue_grounding_active or _suppress_current_focus_context
+                ) and not peer_name:
                     _grounding_retained = bool(
                         _focus_followup_grounding_block
                         and _focus_followup_grounding_block in system_prompt
@@ -11077,6 +11096,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     },
                     consumes=(
                         "turn_input", "prompt_assembly",
+                        *(("prior_focus_followup_grounding_delivery",)
+                          if _focus_dialogue_grounding_active and not peer_name else ()),
                         *(("dialogue_claim_modality_contract_delivery",)
                           if _dialogue_claim_contract_active and not peer_name else ()),
                         *(("current_focus_dialogue_contract",)
