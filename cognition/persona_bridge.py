@@ -7698,6 +7698,7 @@ class PersonaBridge:
         _focus_dialogue_generation = bool(
             _focus_projection_dialogue_arbitration.get("defer_projection")
         )
+        _suppress_current_focus_context = _focus_dialogue_generation
         _suppress_focus_dialogue_memory = should_suppress_episodic_memory_for_focus_dialogue(
             focus_dialogue_generation=_focus_dialogue_generation,
             explicit_memory_recall=_explicit_memory_recall,
@@ -7767,6 +7768,7 @@ class PersonaBridge:
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
             current_cognitive_focus_query=_current_cognitive_focus_query,
             suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
+            suppress_current_focus_context=_suppress_current_focus_context,
             minimal_current_focus_context=_minimal_current_focus_context,
             include_workspace_uncertainties=_should_include_workspace_uncertainty_context(
                 uncertainty_query=_user_uncertainty_candidate,
@@ -9229,7 +9231,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _current_focus_source_kind = "unavailable"
         _current_focus_source_origin = ""
         _current_focus_source_updated_at = None
-        if _current_cognitive_focus_query:
+        if _current_cognitive_focus_query and not _suppress_current_focus_context:
             from cognition.self_description import (
                 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT,
                 CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT,
@@ -9581,6 +9583,21 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("current_focus_answer",),
                     turn_id=_audit_turn_id,
                 )
+
+        elif _suppress_current_focus_context and _current_cognitive_focus_query and not peer_name:
+            self._record_turn_stage(
+                "current_cognitive_focus_context",
+                "skipped_follow_up_uses_prior_exchange",
+                "A focus follow-up is resolved against the preceding role-tagged exchange; a newer live focus snapshot cannot replace that referent.",
+                output={
+                    "type": "focus_follow_up_context_receipt",
+                    "context_mode": "prior_exchange_referent",
+                    "live_focus_injected": False,
+                    "reason_code": "focus_dialogue_follow_up",
+                },
+                consumes=("current_focus_dialogue_resolution", "conversation_history", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
 
         # Capture prompt assembly only after every context and route-specific
         # contract has been applied. Recording it immediately after the base
@@ -13009,6 +13026,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         semantic_turn_kind: dict[str, Any] | None = None,
         current_cognitive_focus_query: bool = False,
         suppress_focus_dialogue_memory: bool = False,
+        suppress_current_focus_context: bool = False,
         minimal_current_focus_context: bool = False,
         include_workspace_uncertainties: bool = False,
         body_observation_intent: dict[str, Any] | None = None,
@@ -14956,7 +14974,9 @@ Memory honesty — two distinct cases:
             system_prompt = self._append_cognitive_prompt_context(
                 system_prompt, user_id=user_id, peer_name=peer_name,
                 include_are_context=include_are_context,
-                include_dominant_thought=current_cognitive_focus_query,
+                include_dominant_thought=(
+                    current_cognitive_focus_query and not suppress_current_focus_context
+                ),
                 audit_turn_id=audit_turn_id,
             )
 

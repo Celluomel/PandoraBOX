@@ -246,6 +246,23 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
         and keyword.value.id == "_suppress_focus_dialogue_memory"
         for keyword in worker_call.keywords
     )
+    assert any(
+        keyword.arg == "suppress_current_focus_context"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "_suppress_current_focus_context"
+        for keyword in worker_call.keywords
+    )
+    assert any(
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_suppress_current_focus_context"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "_focus_dialogue_generation"
+        for node in ast.walk(lifecycle)
+    )
 
     builder = next(
         node for node in bridge.body
@@ -254,6 +271,7 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
     )
     parameter_names = {arg.arg for arg in builder.args.args}
     assert "suppress_focus_dialogue_memory" in parameter_names
+    assert "suppress_current_focus_context" in parameter_names
     assert any(
         isinstance(node, ast.Assign)
         and any(
@@ -268,6 +286,29 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
         and isinstance(node.value.args[0], ast.Name)
         and node.value.args[0].id == "suppress_focus_dialogue_memory"
         for node in ast.walk(builder)
+    )
+    dominant_context_call = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_append_cognitive_prompt_context"
+    )
+    dominant_argument = next(
+        keyword.value for keyword in dominant_context_call.keywords
+        if keyword.arg == "include_dominant_thought"
+    )
+    assert isinstance(dominant_argument, ast.BoolOp)
+    assert any(
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, ast.Not)
+        and isinstance(node.operand, ast.Name)
+        and node.operand.id == "suppress_current_focus_context"
+        for node in ast.walk(dominant_argument)
+    )
+    assert any(
+        isinstance(node, ast.Constant)
+        and node.value == "skipped_follow_up_uses_prior_exchange"
+        for node in ast.walk(lifecycle)
     )
 
 
