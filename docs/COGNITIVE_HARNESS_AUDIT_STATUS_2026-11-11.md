@@ -10913,3 +10913,13 @@ Le sujet indépendant « What does focus mean in photography? » répond correct
 **Critère de ce sous-scénario : atteint.** LLM ne transforme plus le focus sélectionné en cause inventée quand la source est vérifiée et que le motif manque. Cela ne ferme pas la piste multi-tour entière: les relances non causales sur focus, le suivi en français et des scénarios conversationnels à plusieurs échanges restent à évaluer. Progression globale inchangée (**3/10, 30 %**).
 
 **Suite de l’audit :** étendre les tests live au suivi « meaning / tell me more » et au dialogue français, vérifier qu’ils restent conversationnels sans inventer des faits; puis reprendre mémoire/profil, coûts des appels LLM et effets post-réponse selon la matrice. Le sujet d’audit reste le harnais cognitif complet, pas seulement la continuité.
+
+### Régressions sur les relances ouvertes : échec avant le fournisseur — 13 décembre 2026
+
+Les tests live sans redémarrage après `cf359d6` ont exercé « Tell me more about it », « What does that mean? » et « Pourquoi ? ». Les trois réponses visibles étaient un fallback (« I'm having a moment — give me a second. »), pas une réponse cognitive. Pour « Tell me more about it », le reçu établit que la classification sémantique était `follow_up` via `cross_lingual_semantic_centroid`, que l’historique et `conversation_continuity_context` avaient été assemblés, mais `primary_generation=failed`, type `UnboundLocalError`; aucun output LLM n’existe. Les deux autres relances ont la même erreur.
+
+**Cause racine exacte dans le code :** `_history_message_limit` était affecté uniquement dans la branche qui construit l’historique récent. Le reçu `provider_history_context` le lisait aussi quand la résolution sémantique supprimait l’historique ou fournissait un menu d’options structuré. Le log du processus confirme : `cannot access local variable '_history_message_limit' where it is not associated with a value`. Les tours échouaient avant l’appel Gemma; ce n’était pas un échec du modèle ni une perte FAISS.
+
+**Correctif local :** initialiser la limite à zéro avant l’arbitrage; la remplacer par le nombre de messages si le contexte d’options est fourni, ou par la limite configurée si l’historique récent est conservé. Ajout d’une régression vérifiant l’initialisation et les trois routes.
+
+**Validation locale :** 4 suites ciblées, **329 tests passés**, 9 avertissements préexistants; compilation et `git diff --check` passent. La correction est locale et non chargée. La persistance conversationnelle des relances ouvertes reste à confirmer après ce correctif; pas de progrès global revendiqué avant le rejeu live. Audit **3/10 (30 %)**.

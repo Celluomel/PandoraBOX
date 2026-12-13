@@ -11094,8 +11094,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             if isinstance(_adjacent_user_question_relation, dict) else ""
                         ),
                     )
+                    # The receipt is emitted for every routing branch. Keep
+                    # its limit initialized when semantic scope omits history
+                    # or supplies an option source instead.
+                    _history_message_limit = 0
                     if _selection_turn and isinstance(_dialogue_option_context, dict):
                         _bounded_history = list(_dialogue_option_context.get("messages") or [])
+                        _history_message_limit = len(_bounded_history)
                         _history_stage_status = "bounded_from_structured_option_source"
                         _history_consumes = (
                             "conversation_history", "dialogue_selection_source",

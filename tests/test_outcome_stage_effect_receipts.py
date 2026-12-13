@@ -439,6 +439,16 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert unlinked["link_reason"] == "adjacent_answer_fingerprint_mismatch"
 
 
+def test_provider_history_receipt_limit_is_initialized_for_every_route():
+    source = Path("cognition/persona_bridge.py").read_text(encoding="utf-8")
+    policy_at = source.index("_history_policy = provider_history_policy(")
+    initialized_at = source.index("_history_message_limit = 0", policy_at)
+    selection_at = source.index("if _selection_turn and isinstance(_dialogue_option_context, dict):", policy_at)
+    empty_scope_at = source.index("elif not _history_policy[\"include_recent_history\"]:", selection_at)
+    assert policy_at < initialized_at < selection_at < empty_scope_at
+    assert "_history_message_limit = len(_bounded_history)" in source[selection_at:empty_scope_at]
+
+
 def test_effect_receipt_summary_preserves_only_bounded_non_text_evidence():
     summary = audit_safe_turn_summary({
         "type": "cognitive_effect_receipt",
