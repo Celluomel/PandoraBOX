@@ -322,8 +322,11 @@ def current_turn_scope_instruction(
             "preceding exchange. Answer a self-contained request directly; use the quoted "
             "reply only if the current message refers to or depends on it. Treat that reply "
             "as evidence of what was said, not as verified fact, and do not invent details "
-            "absent from it. Do not resume an older topic or pending option set merely "
-            "because it remains in history."
+            "absent from it. When elaborating a recorded focus or other internal label, "
+            "repeat only the recorded label and selection rationale; distinguish any further "
+            "interpretation as interpretation, and do not infer why the system selected it "
+            "or claim an ongoing mechanism beyond the recorded evidence. Do not resume an "
+            "older topic or pending option set merely because it remains in history."
             + referent
         )
     if status == "classified" and kind == "follow_up" and has_recent_dialogue:

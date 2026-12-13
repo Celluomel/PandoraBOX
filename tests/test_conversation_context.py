@@ -1543,6 +1543,8 @@ def test_classified_topic_answers_current_subject_without_resuming_open_thread()
     assert "Answer a self-contained request directly" in instruction
     assert "only if the current message refers to or depends on it" in instruction
     assert "My current focus is: goal_pressure." in instruction
+    assert "repeat only the recorded label and selection rationale" in instruction
+    assert "do not infer why the system selected it" in instruction
     assert "Do not resume an older topic" in instruction
 
 
