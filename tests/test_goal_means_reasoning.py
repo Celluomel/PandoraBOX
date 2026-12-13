@@ -42,6 +42,41 @@ class GoalMeansReasoningTests(unittest.TestCase):
         )
         assert goal_means_scope_skip_status() == ""
 
+    def test_goal_means_yields_to_semantic_follow_up_when_exchange_exists(self):
+        # A near-tie is explicitly uncertain, but follow_up is still the
+        # leading semantic act. It must not be sent to a concrete-action
+        # analyzer that has no authority over the adjacent conversation.
+        uncertain_follow_up = {
+            "status": "uncertain", "kind": "uncertain", "top_kind": "follow_up",
+            "scores": {"follow_up": 0.7326, "retrieval": 0.7322, "decision": 0.7000},
+        }
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=uncertain_follow_up, has_recent_dialogue=True,
+        ) == "skipped_dialogue_follow_up_scope"
+
+        classified_follow_up = {"status": "classified", "kind": "follow_up"}
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=classified_follow_up, has_recent_dialogue=True,
+        ) == "skipped_dialogue_follow_up_scope"
+
+        # A genuine action decision keeps the Goal-Means safety analysis, even
+        # when dialogue history exists; an uncertain non-follow-up also keeps
+        # the established conservative route.
+        decision = {"status": "classified", "kind": "decision"}
+        uncertain_decision = {
+            "status": "uncertain", "kind": "uncertain", "top_kind": "decision",
+            "scores": {"decision": 0.71, "topic": 0.69},
+        }
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=decision, has_recent_dialogue=True,
+        ) == ""
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=uncertain_decision, has_recent_dialogue=True,
+        ) == ""
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind=classified_follow_up, has_recent_dialogue=False,
+        ) == ""
+
     def test_semantic_router_uses_vector_margin_and_routes_uncertainty_to_analysis(self):
         class FakeEmbedder:
             embedding_space_id = "test-semantic-space"

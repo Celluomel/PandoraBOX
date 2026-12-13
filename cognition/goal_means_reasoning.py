@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 import unicodedata
@@ -63,6 +64,8 @@ def goal_means_scope_skip_status(
     focus_progress: bool = False,
     workspace_state: bool = False,
     active_goal_plan_state: bool = False,
+    semantic_turn_kind: dict | None = None,
+    has_recent_dialogue: bool = False,
 ) -> str:
     """Keep source-backed state reports out of action-planning analysis.
 
@@ -78,6 +81,36 @@ def goal_means_scope_skip_status(
         return "skipped_workspace_state_report_scope"
     if active_goal_plan_state:
         return "skipped_active_goal_plan_report_scope"
+    # Goal-Means analyzes a concrete action choice, not an elliptical act that
+    # continues the preceding exchange. The speech-act classifier is semantic
+    # (Nomic centroids), so this works across languages without phrase rules.
+    # For an uncertain near-tie, its leading follow-up class is enough to keep
+    # the optional analyzer from taking authority; the primary dialogue model
+    # still receives the recent exchange and can ask for clarification.
+    if has_recent_dialogue and isinstance(semantic_turn_kind, dict):
+        status = str(semantic_turn_kind.get("status") or "").casefold()
+        kind = str(semantic_turn_kind.get("kind") or "").casefold()
+        if status == "classified" and kind == "follow_up":
+            return "skipped_dialogue_follow_up_scope"
+        if status == "uncertain":
+            scores = semantic_turn_kind.get("scores")
+            if isinstance(scores, dict) and scores:
+                try:
+                    ranked = sorted(
+                        ((str(name).casefold(), float(score)) for name, score in scores.items()),
+                        key=lambda item: item[1], reverse=True,
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    ranked = []
+                if ranked:
+                    top_kind = str(
+                        semantic_turn_kind.get("top_kind") or ranked[0][0]
+                    ).casefold()
+                    if (
+                        all(math.isfinite(score) for _name, score in ranked)
+                        and top_kind == ranked[0][0] == "follow_up"
+                    ):
+                        return "skipped_dialogue_follow_up_scope"
     return ""
 
 
