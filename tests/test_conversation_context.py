@@ -1061,7 +1061,7 @@ def test_delegated_choice_can_refine_immediate_exchange_without_embedding_match(
         has_recent_dialogue=True,
         previous_assistant_reply=adjacent_exchange["answer_text"],
     )
-    assert "preserve that user-authored aim" in scope
+    assert "preserve the user's aim" in scope
     assert "unverified context" in scope
     assert adjacent_exchange["answer_text"] in scope
 
@@ -1951,18 +1951,14 @@ def test_delegated_conversation_choice_scope_requires_one_topic_and_an_opening()
         {"status": "classified", "kind": "delegated_choice"},
         has_recent_dialogue=False,
     )
-    assert "Choose one concrete subject anchored in" in scope
-    assert "shared external reality or general knowledge" in scope
-    assert "described independently of your own internal state" in scope
-    assert "correct course instead of continuing the previous self-focused theme" in scope
+    assert "Start with an external referent and a factual observation about it" in scope
+    assert "do not preface the answer with your feelings, curiosity, focus" in scope
+    assert "discussable independently of your internal state" in scope
     assert "make an observable real-world object, event, place, or activity the main subject" in scope
-    assert "do not lead with an abstract concept" in scope
-    assert "introduce it with a factual observation" in scope
-    assert "Do not end this opening by asking the user a question" in scope
-    assert "first substantive contribution now" in scope
-    assert "Do not return a menu" in scope
-    assert "ask the user to choose again" in scope
-    assert "selection scores" in scope
+    assert "rather than a broad concept or a side example" in scope
+    assert "if your previous answer missed it, correct course directly" in scope
+    assert "do not defend or grade that answer" in scope
+    assert "Give a short substantive opening without a menu or a question" in scope
 
 
 def test_final_dialogue_scope_is_budgeted_and_preserved_after_late_assembly():
