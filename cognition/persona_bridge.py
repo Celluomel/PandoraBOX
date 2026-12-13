@@ -9385,6 +9385,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _current_focus_source_kind = "unavailable"
         _current_focus_source_origin = ""
         _current_focus_source_updated_at = None
+        _focus_dialogue_contract_active = False
         if _current_cognitive_focus_query and not _suppress_current_focus_context:
             from cognition.self_description import (
                 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT,
@@ -9742,6 +9743,28 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
 
         elif _suppress_current_focus_context and _current_cognitive_focus_query and not peer_name:
+            from cognition.self_description import CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
+
+            system_prompt += "\n\n" + CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
+            _generation_input += (
+                "\n\nThis is a follow-up about the immediately preceding assistant answer. "
+                "Resolve its reference from that exchange, preserve the answer's uncertainty "
+                "and completion status, and do not add a cause or ongoing activity that the "
+                "answer did not state."
+            )
+            _focus_dialogue_contract_active = True
+            self._record_turn_stage(
+                "current_focus_dialogue_contract", "injected_prior_exchange_only",
+                "Adds continuity and epistemic-status guidance without injecting a newer live focus snapshot.",
+                output={
+                    "type": "focus_dialogue_contract_receipt",
+                    "context_mode": "prior_exchange_referent",
+                    "live_focus_injected": False,
+                    "preserves_prior_claim_modality": True,
+                },
+                consumes=("current_focus_dialogue_resolution", "conversation_history", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
             self._record_turn_stage(
                 "current_cognitive_focus_context",
                 "skipped_follow_up_uses_prior_exchange",
@@ -10982,6 +11005,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     },
                     consumes=(
                         "turn_input", "prompt_assembly",
+                        *(("current_focus_dialogue_contract",)
+                          if _focus_dialogue_contract_active else ()),
                         *(("external_research_prompt_delivery",)
                           if _turn_research_context else ()),
                         *( ("conversation_recall_context",)
@@ -11956,6 +11981,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     output={"user_input": _generation_input, "system_prompt": system_prompt},
                     consumes=tuple(
                         ["generation_request", "final_turn_scope_budget"]
+                        + (["current_focus_dialogue_contract"]
+                           if _focus_dialogue_contract_active else [])
                         + (
                             ["provider_history_context"]
                             if _recent_anchor and record_history and not _factual_self_report
