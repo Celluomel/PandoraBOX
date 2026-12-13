@@ -78,6 +78,38 @@ def test_tension_focus_keeps_score_components_and_competition_selection_typed():
     assert components["final_score"] == 0.73 * 1.15
 
 
+def test_thought_focus_publishes_all_score_inputs_without_flattening_them():
+    result = WorkspaceCompetition().compete(
+        goals=[],
+        thoughts=[{
+            "id": "thought-gap", "priority": 0.79,
+            "actionability": 0.5, "content": "gap",
+        }],
+        tensions={}, pressure={"curiosity_drive": 0.48}, context={},
+    )
+    candidate = result["winner"]
+    components = candidate["score_components"]
+    assert components["base_signal"] == {"name": "priority", "value": 0.79}
+    assert {item["name"] for item in components["modifiers"]} == {
+        "curiosity_boost", "actionability_boost", "attention_boost",
+    }
+    assert components["modifiers"][0]["value"] == 0.12
+    assert components["pre_penalty_score"] == sum(
+        [components["base_signal"]["value"]]
+        + [item["value"] for item in components["modifiers"]]
+    )
+    assert components["unscaled_score"] == (
+        components["pre_penalty_score"]
+        - components["stagnation_penalty"]
+        + components["tie_break_noise"]
+    )
+    assert candidate["score"] == min(
+        components["score_cap"],
+        components["unscaled_score"] * components["score_scale"],
+    )
+    assert components["final_score"] == candidate["score"]
+
+
 def test_focus_provenance_survives_more_than_the_bounded_activity_log():
     workspace = GlobalWorkspace()
     workspace.update_state("workspace_competition", focus="social_drive")

@@ -289,7 +289,9 @@ class WorkspaceCompetition:
                     thought.get("source", "thought"), "curiosity_engine"
                 )
                 _thought_attn   = _attn.get(_thought_module, 0.10)
-                raw_score       = base_score + curiosity_boost + (actionability * 0.15) + _thought_attn * _ATTN_SCALE
+                actionability_boost = actionability * 0.15
+                attention_boost = _thought_attn * _ATTN_SCALE
+                raw_score = base_score + curiosity_boost + actionability_boost + attention_boost
 
                 # Stagnation penalty for thoughts — same mechanism as goals
                 thought_id = thought.get('id', 'unknown_thought')
@@ -303,6 +305,7 @@ class WorkspaceCompetition:
                 t_noise = _random.uniform(-0.025, 0.025)
 
                 final_score = raw_score - t_penalty + t_noise
+                score_before_persistence = min(1.5, final_score * 0.75)
 
                 # Build meaningful name from thought content, not 'unknown'
                 _t_type = thought.get('thought_type', thought.get('type', 'reflection'))
@@ -355,7 +358,31 @@ class WorkspaceCompetition:
                     # stated goal of measuring "Flux -> PandoraBOX" causal
                     # attribution.
                     'source': thought.get("source", "thought"),
-                    'score': min(1.5, final_score * 0.75),
+                    'score': score_before_persistence,
+                    'score_components': {
+                        'base_signal': {
+                            'name': 'priority', 'value': float(base_score),
+                        },
+                        'modifiers': [
+                            {'name': 'curiosity_boost', 'value': float(curiosity_boost)},
+                            {'name': 'actionability_boost', 'value': float(actionability_boost)},
+                            {'name': 'attention_boost', 'value': float(attention_boost)},
+                        ],
+                        'pre_penalty_score': float(raw_score),
+                        'stagnation_penalty': float(t_penalty),
+                        'tie_break_noise': float(t_noise),
+                        'unscaled_score': float(final_score),
+                        'score_scale': 0.75,
+                        'score_cap': 1.5,
+                        'score_before_persistence': float(score_before_persistence),
+                        'persistence': {
+                            'applied': False,
+                            'multiplier': 1.0,
+                            'cycle': int(self.cycles_on_current_focus),
+                            'limit': int(self.focus_persistence),
+                        },
+                        'final_score': float(score_before_persistence),
+                    },
                     'source_data': thought,
                     'reason': (
                         f"Thought priority {base_score:.2f} + curiosity {curiosity_boost:.2f}"

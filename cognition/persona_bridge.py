@@ -398,6 +398,11 @@ def _current_focus_response(
         structured = (
             f" Recorded score components: {base.get('name', 'base')}="
             f"{base.get('value', 'n/a')} + modifiers={modifier_text or 'none'}; "
+            f"pre-penalty={score_data.get('pre_penalty_score', 'n/a')}; "
+            f"stagnation deduction={score_data.get('stagnation_penalty', 0.0)}; "
+            f"tie adjustment={score_data.get('tie_break_noise', 0.0)}; "
+            f"unscaled={score_data.get('unscaled_score', score_data.get('uncapped_score', 'n/a'))}; "
+            f"scale={score_data.get('score_scale', 1.0)}; "
             f"uncapped={score_data.get('uncapped_score', 'n/a')}; "
             f"cap={score_data.get('score_cap', 'n/a')}; "
             f"score before persistence={score_data.get('score_before_persistence', 'n/a')}; "
@@ -1877,6 +1882,13 @@ def _safe_workspace_score_evidence(value: Any) -> dict[str, Any]:
     before = finite_number(value.get("score_before_persistence"))
     if before is not None:
         result["score_before_persistence"] = before
+    for key in (
+        "pre_penalty_score", "stagnation_penalty", "tie_break_noise",
+        "unscaled_score", "score_scale",
+    ):
+        number = finite_number(value.get(key))
+        if number is not None:
+            result[key] = number
     persistence = value.get("persistence")
     if isinstance(persistence, dict):
         multiplier = finite_number(persistence.get("multiplier"), minimum=0.0, maximum=10.0)

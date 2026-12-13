@@ -462,6 +462,13 @@ def audit_safe_turn_summary(
             safe["score_cap"] = cap
         if before is not None:
             safe["score_before_persistence"] = before
+        for key in (
+            "pre_penalty_score", "stagnation_penalty", "tie_break_noise",
+            "unscaled_score", "score_scale",
+        ):
+            score = safe_number(raw.get(key))
+            if score is not None:
+                safe[key] = score
         if final is not None:
             safe["final_score"] = final
         persistence = raw.get("persistence")

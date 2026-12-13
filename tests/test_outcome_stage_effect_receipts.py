@@ -515,6 +515,8 @@ def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
         "score_components": {
             "base_signal": {"name": "tension", "value": 0.72},
             "modifiers": [{"name": "identity_boost", "value": 0.0}],
+            "uncapped_score": 0.72,
+            "score_cap": 1.0,
             "score_before_persistence": 0.72,
             "persistence": {
                 "applied": True, "multiplier": 1.15, "cycle": 1, "limit": 3,
@@ -536,6 +538,7 @@ def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
     assert context["candidate_type"] == "tension"
     assert context["selection_reason"] == "Tension 0.72 + identity boost 0.00"
     assert context["score_components"]["final_score"] == 0.828
+    assert context["score_components"]["uncapped_score"] == 0.72
     assert context["selection_evidence"]["runner_up_score"] == 0.7
     assert "private_focus_text" not in repr(context)
 
