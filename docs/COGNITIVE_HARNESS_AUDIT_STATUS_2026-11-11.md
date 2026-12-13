@@ -10817,3 +10817,16 @@ Le rejeu après `ee536b4` a révélé que le message de correction était toujou
 **Validation locale :** suites conversation et reçus : **271 tests passés**, 9 avertissements préexistants; `py_compile` et `git diff --check` réussissent. La régression est couverte par un test de politique : follow-up focus sans rappel explicite → mémoire supprimée; rappel explicite ou tour sans suivi focus → chemin mémoire conservé.
 
 **À faire :** ce nouveau correctif n’est pas encore committé, poussé ou chargé. Après publication et redémarrage PID-safe, rejouer le même scénario; exiger `memory_retrieval` et `memory_prompt_context` à `skipped_focus_dialogue_scope`, conservation de la réponse précédente dans le contexte, réponse qui n’invente pas de cause et contrôle indépendant réussi. Ajouter ensuite un rappel mémoire explicite témoin pour prouver que FAISS reste disponible. Continuité ouverte; global toujours **3/10 (30 %)**.
+
+
+### Réparation de la portée de mémoire du prompt et lancement d’audit hôte — 13 décembre 2026
+
+**Constat live avant correctif :** après `a35c1e2`, le rejeu du focus, du suivi « Why is that on your mind? », du témoin photographie et du rappel explicite a émis `NameError: _suppress_focus_dialogue_memory is not defined` dans `_build_prompt_and_cache`. Le stage `prompt_context_build` est en échec; le flux de secours a parfois produit une réponse visible, mais cette sortie ne prouve pas l’application de la politique mémoire ni le fonctionnement du prompt normal.
+
+**Cause racine et changement local :** le booléen était calculé dans `_stream_with_full_lifecycle`, puis lu dans le worker synchrone `_build_prompt_and_cache` sans traverser sa frontière d’appel `asyncio.to_thread`. Il est désormais passé comme argument nommé, reçu avec une valeur par défaut sûre, puis converti localement en booléen avant les lanes FAISS/personnelle/visuelle/événementielle et les reçus de prompt. Le test AST vérifie la transmission appel → paramètre → variable utilisée; cela évite une régression silencieuse dans cette frontière de thread.
+
+**Validation locale :** `test_conversation_context.py`, `test_turn_execution_evidence.py` et `test_outcome_stage_effect_receipts.py` : **291 tests passés**, 9 avertissements préexistants. `py_compile` et `git diff --check` passent après documentation.
+
+**État live :** l’instance d’audit a été relancée par `restart_lumina_audit.ps1` dans le contexte hôte (le premier essai restreint ne pouvait pas vérifier les ports). PID `9848`, `/status.ready=true`, `/next/` HTTP 200, ports 8080/8765/8786 ouverts, profil d’instrumentation actif. Elle charge encore `a35c1e2`; le correctif ci-dessus n’est donc pas encore live. Pas de preuve de scénario post-correctif revendiquée.
+
+**À faire avant clôture :** compilation, diff-check, commit/push ciblé; redémarrage unique sur le commit publié; rejouer direct focus → suivi, puis photographie indépendante, puis rappel explicite. Exiger sur le suivi: réponse au dernier échange sans cause inventée, aucune erreur du prompt, reçus `memory_retrieval` et `memory_prompt_context` `skipped_focus_dialogue_scope`, et historique adjacent réellement transmis. Exiger sur le rappel explicite une recherche mémoire exécutée et une source utilisateur pertinente dans la réponse. La piste multi-tour demeure ouverte; audit global inchangé **3/10 (30 %)**.

@@ -217,6 +217,60 @@ def test_workspace_uncertainty_scope_crosses_prompt_worker_boundary():
     )
 
 
+def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
+    source = ROOT / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    lifecycle = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    worker_call = next(
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "to_thread"
+        and any(
+            isinstance(arg, ast.Attribute)
+            and arg.attr == "_build_prompt_and_cache"
+            for arg in node.args
+        )
+    )
+    assert any(
+        keyword.arg == "suppress_focus_dialogue_memory"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "_suppress_focus_dialogue_memory"
+        for keyword in worker_call.keywords
+    )
+
+    builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    parameter_names = {arg.arg for arg in builder.args.args}
+    assert "suppress_focus_dialogue_memory" in parameter_names
+    assert any(
+        isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_suppress_focus_dialogue_memory"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "bool"
+        and len(node.value.args) == 1
+        and isinstance(node.value.args[0], ast.Name)
+        and node.value.args[0].id == "suppress_focus_dialogue_memory"
+        for node in ast.walk(builder)
+    )
+
+
 def test_effect_receipt_summary_preserves_only_bounded_non_text_evidence():
     summary = audit_safe_turn_summary({
         "type": "cognitive_effect_receipt",

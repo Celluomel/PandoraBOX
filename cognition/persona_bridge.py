@@ -7766,6 +7766,7 @@ class PersonaBridge:
             historical_affect_followup_query=_affect_historical_followup_query,
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
             current_cognitive_focus_query=_current_cognitive_focus_query,
+            suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
             minimal_current_focus_context=_minimal_current_focus_context,
             include_workspace_uncertainties=_should_include_workspace_uncertainty_context(
                 uncertainty_query=_user_uncertainty_candidate,
@@ -13007,6 +13008,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         historical_affect_followup_query: bool = False,
         semantic_turn_kind: dict[str, Any] | None = None,
         current_cognitive_focus_query: bool = False,
+        suppress_focus_dialogue_memory: bool = False,
         minimal_current_focus_context: bool = False,
         include_workspace_uncertainties: bool = False,
         body_observation_intent: dict[str, Any] | None = None,
@@ -13044,6 +13046,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _explicit_named_profile_query = bool(explicit_named_profile_query)
         _assistant_self_profile_query = bool(assistant_self_profile_query)
         _semantic_explicit_memory_recall = bool(explicit_memory_recall)
+        _suppress_focus_dialogue_memory = bool(suppress_focus_dialogue_memory)
         _body_observations: list[dict[str, Any]] = []
         _body_sensor_scope: dict[str, Any] = {"status": "not_evaluated", "selected": []}
         _body_observation_intent: dict[str, Any] = (
