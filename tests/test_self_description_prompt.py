@@ -1668,6 +1668,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("Relief or satisfaction alone does not establish that circumstances have", context)
         self.assertIn("linked event and its recorded outcome support it", context)
         self.assertIn("Do not invent a surrounding situation from a channel value", context)
+        self.assertIn("treat its value as equal to its baseline", context)
+        self.assertIn("do not include it in a comparison of above/below-baseline channels", context)
         self.assertIn("does not establish the event's external trigger", context)
         self.assertIn("at most three event-appraisal links", context)
         self.assertIn("Bare operation labels and unlinked changes do not support event-linked sentiment", context)

@@ -1955,6 +1955,8 @@ def test_delegated_conversation_choice_scope_requires_one_topic_and_an_opening()
     assert "shared external reality or general knowledge" in scope
     assert "described independently of your own internal state" in scope
     assert "correct course instead of continuing the previous self-focused theme" in scope
+    assert "make an observable real-world object, event, place, or activity the main subject" in scope
+    assert "do not lead with an abstract concept" in scope
     assert "introduce it with a factual observation" in scope
     assert "Do not end this opening by asking the user a question" in scope
     assert "first substantive contribution now" in scope
