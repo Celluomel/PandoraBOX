@@ -512,6 +512,20 @@ def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
         "source_updated_at": 1234.5,
         "candidate_type": "tension",
         "selection_reason": "Tension 0.72 + identity boost 0.00",
+        "score_components": {
+            "base_signal": {"name": "tension", "value": 0.72},
+            "modifiers": [{"name": "identity_boost", "value": 0.0}],
+            "score_before_persistence": 0.72,
+            "persistence": {
+                "applied": True, "multiplier": 1.15, "cycle": 1, "limit": 3,
+            },
+            "final_score": 0.828,
+        },
+        "selection_evidence": {
+            "policy": "maximum_candidate_score", "winner_score": 0.828,
+            "runner_up_score": 0.7, "winning_margin": 0.128,
+            "candidate_count": 2,
+        },
         "private_focus_text": "must stay private",
     })
     assert context["source_verified"] is True
@@ -521,6 +535,8 @@ def test_focus_receipt_sanitization_preserves_provenance_needed_for_followups():
     assert context["source_status"] == "injected"
     assert context["candidate_type"] == "tension"
     assert context["selection_reason"] == "Tension 0.72 + identity boost 0.00"
+    assert context["score_components"]["final_score"] == 0.828
+    assert context["selection_evidence"]["runner_up_score"] == 0.7
     assert "private_focus_text" not in repr(context)
 
     answer = audit_safe_turn_summary({

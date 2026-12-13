@@ -420,6 +420,85 @@ def audit_safe_turn_summary(
     if not isinstance(value, Mapping):
         return None
 
+    def safe_number(item: Any, *, low: float = -10.0, high: float = 10.0):
+        if isinstance(item, bool):
+            return None
+        try:
+            parsed = float(item)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return round(parsed, 6) if math.isfinite(parsed) and low <= parsed <= high else None
+
+    def safe_score_evidence(raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, Mapping):
+            return {}
+
+        safe: dict[str, Any] = {}
+        base = raw.get("base_signal")
+        if isinstance(base, Mapping):
+            name = re.sub(r"[^A-Za-z0-9_.:-]", "", str(base.get("name") or ""))[:48]
+            score = safe_number(base.get("value"))
+            if name and score is not None:
+                safe["base_signal"] = {"name": name, "value": score}
+        modifiers = raw.get("modifiers")
+        if isinstance(modifiers, (list, tuple)):
+            rows = []
+            for item in modifiers[:8]:
+                if not isinstance(item, Mapping):
+                    continue
+                name = re.sub(r"[^A-Za-z0-9_.:-]", "", str(item.get("name") or ""))[:48]
+                score = safe_number(item.get("value"))
+                if name and score is not None:
+                    rows.append({"name": name, "value": score})
+            if rows:
+                safe["modifiers"] = rows
+        before = safe_number(raw.get("score_before_persistence"))
+        uncapped = safe_number(raw.get("uncapped_score"))
+        cap = safe_number(raw.get("score_cap"), low=0.0, high=10.0)
+        final = safe_number(raw.get("final_score"))
+        if uncapped is not None:
+            safe["uncapped_score"] = uncapped
+        if cap is not None:
+            safe["score_cap"] = cap
+        if before is not None:
+            safe["score_before_persistence"] = before
+        if final is not None:
+            safe["final_score"] = final
+        persistence = raw.get("persistence")
+        if isinstance(persistence, Mapping):
+            multiplier = safe_number(persistence.get("multiplier"), low=0.0, high=10.0)
+            if multiplier is not None:
+                try:
+                    cycle = max(0, min(100000, int(persistence.get("cycle", 0))))
+                    limit = max(0, min(100000, int(persistence.get("limit", 0))))
+                except (TypeError, ValueError, OverflowError):
+                    cycle = limit = 0
+                safe["persistence"] = {
+                    "applied": persistence.get("applied") is True,
+                    "multiplier": multiplier,
+                    "cycle": cycle,
+                    "limit": limit,
+                }
+        return safe
+
+    def safe_selection_evidence(raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, Mapping) or raw.get("policy") != "maximum_candidate_score":
+            return {}
+        try:
+            count = max(1, min(10000, int(raw.get("candidate_count"))))
+        except (TypeError, ValueError, OverflowError):
+            return {}
+        safe: dict[str, Any] = {"policy": "maximum_candidate_score", "candidate_count": count}
+        for key in ("winner_score", "runner_up_score", "winning_margin"):
+            if key == "runner_up_score" and raw.get(key) is None:
+                safe[key] = None
+                continue
+            score = safe_number(raw.get(key))
+            if score is None:
+                return {}
+            safe[key] = score
+        return safe
+
     if value.get("type") == "semantic_turn_classification_receipt":
         allowed_statuses = {"classified", "uncertain", "unavailable"}
         status = str(value.get("status") or "unavailable")
@@ -1416,6 +1495,12 @@ def audit_safe_turn_summary(
         )[:240]
         if selection_reason:
             receipt["selection_reason"] = selection_reason
+        components = safe_score_evidence(value.get("score_components"))
+        if components:
+            receipt["score_components"] = components
+        selection = safe_selection_evidence(value.get("selection_evidence"))
+        if selection:
+            receipt["selection_evidence"] = selection
         try:
             updated_at = float(value.get("source_updated_at"))
         except (TypeError, ValueError, OverflowError):
@@ -1448,6 +1533,12 @@ def audit_safe_turn_summary(
         )[:240]
         if selection_reason:
             receipt["selection_reason"] = selection_reason
+        components = safe_score_evidence(value.get("score_components"))
+        if components:
+            receipt["score_components"] = components
+        selection = safe_selection_evidence(value.get("selection_evidence"))
+        if selection:
+            receipt["selection_evidence"] = selection
         try:
             source_cycle = int(value.get("source_cycle"))
         except (TypeError, ValueError, OverflowError):
@@ -1496,6 +1587,12 @@ def audit_safe_turn_summary(
         )[:240]
         if selection_reason:
             receipt["selection_reason"] = selection_reason
+        components = safe_score_evidence(value.get("score_components"))
+        if components:
+            receipt["score_components"] = components
+        selection = safe_selection_evidence(value.get("selection_evidence"))
+        if selection:
+            receipt["selection_evidence"] = selection
         try:
             source_cycle = int(value.get("source_cycle"))
         except (TypeError, ValueError, OverflowError):

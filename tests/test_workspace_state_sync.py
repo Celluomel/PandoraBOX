@@ -38,6 +38,46 @@ def test_workspace_competition_publishes_topic_not_internal_goal_id_as_focus():
     assert workspace.get_state().focus == "knowledge integration"
 
 
+def test_tension_focus_keeps_score_components_and_competition_selection_typed():
+    workspace = GlobalWorkspace()
+    competition = WorkspaceCompetition(global_workspace=workspace)
+
+    first = competition.compete(
+        goals=[], thoughts=[], tensions={"goal_pressure": 0.73},
+        pressure={"identity_stress": 0.0}, context={},
+    )
+    first_winner = first["winner"]
+    assert first_winner["score_components"] == {
+        "base_signal": {"name": "tension", "value": 0.73},
+        "modifiers": [{"name": "identity_boost", "value": 0.0}],
+        "uncapped_score": 0.73,
+        "score_cap": 1.0,
+        "score_before_persistence": 0.73,
+        "persistence": {"applied": False, "multiplier": 1.0, "cycle": 0, "limit": 3},
+        "final_score": 0.73,
+    }
+    assert first_winner["selection_evidence"] == {
+        "policy": "maximum_candidate_score",
+        "winner_score": 0.73,
+        "runner_up_score": None,
+        "winning_margin": 1.0,
+        "candidate_count": 1,
+    }
+    published = workspace.get_state().active_hypotheses[0]
+    assert published["score_components"] == first_winner["score_components"]
+    assert published["selection_evidence"] == first_winner["selection_evidence"]
+
+    second = competition.compete(
+        goals=[], thoughts=[], tensions={"goal_pressure": 0.73},
+        pressure={"identity_stress": 0.0}, context={},
+    )
+    components = second["winner"]["score_components"]
+    assert components["persistence"] == {
+        "applied": True, "multiplier": 1.15, "cycle": 1, "limit": 3,
+    }
+    assert components["final_score"] == 0.73 * 1.15
+
+
 def test_focus_provenance_survives_more_than_the_bounded_activity_log():
     workspace = GlobalWorkspace()
     workspace.update_state("workspace_competition", focus="social_drive")

@@ -371,6 +371,7 @@ def _current_focus_unavailable_response(response_language: str = "en") -> str:
 def _current_focus_response(
     focus: Any, response_language: str = "en", *,
     candidate_type: Any = "", selection_reason: Any = "",
+    score_components: Any = None, selection_evidence: Any = None,
 ) -> str:
     """Render a selected focus and its recorded candidate evidence, if present."""
     subject = " ".join(str(focus or "").split()).strip()[:240]
@@ -378,14 +379,43 @@ def _current_focus_response(
         return _current_focus_unavailable_response(response_language)
     kind = re.sub(r"[^A-Za-z0-9_.:-]", "", str(candidate_type or ""))[:48]
     reason = " ".join(str(selection_reason or "").split()).strip()[:240]
+    score_data = _safe_workspace_score_evidence(score_components)
+    selection_data = _safe_workspace_selection_evidence(selection_evidence)
+    structured = ""
+    if score_data:
+        comparison = (
+            f"selected score {selection_data['winner_score']}; "
+            f"next score {selection_data['runner_up_score']}"
+            if selection_data and selection_data.get("runner_up_score") is not None
+            else "selection score recorded"
+        )
+        base = score_data.get("base_signal", {})
+        modifiers = score_data.get("modifiers", [])
+        modifier_text = ", ".join(
+            f"{item['name']}={item['value']}" for item in modifiers
+        )
+        persistence = score_data.get("persistence", {})
+        structured = (
+            f" Recorded score components: {base.get('name', 'base')}="
+            f"{base.get('value', 'n/a')} + modifiers={modifier_text or 'none'}; "
+            f"uncapped={score_data.get('uncapped_score', 'n/a')}; "
+            f"cap={score_data.get('score_cap', 'n/a')}; "
+            f"score before persistence={score_data.get('score_before_persistence', 'n/a')}; "
+            f"persistence={'applied' if persistence.get('applied') else 'not applied'} "
+            f"(×{persistence.get('multiplier', 1.0)}); {comparison}."
+        )
     language = str(response_language or "en").casefold().strip()
     if language.startswith("fr"):
         evidence = f" La sélection l’enregistre comme candidat « {kind} »." if kind else ""
-        if reason:
+        if structured:
+            evidence += structured
+        elif reason:
             evidence += f" Motif de sélection consigné : {reason}."
         return f"Mon attention porte actuellement sur : {subject}.{evidence}"
     evidence = f" The selection records it as a “{kind}” candidate." if kind else ""
-    if reason:
+    if structured:
+        evidence += structured
+    elif reason:
         evidence += f" Recorded selection rationale: {reason}."
     return f"My current focus is: {subject}.{evidence}"
 
@@ -1803,6 +1833,101 @@ def _workspace_focus_state_provenance(snapshot: Any, *, now: float | None = None
     }
 
 
+def _safe_workspace_score_evidence(value: Any) -> dict[str, Any]:
+    """Project only typed, numeric workspace score evidence for cognitive prompts."""
+    if not isinstance(value, dict):
+        return {}
+
+    def finite_number(raw: Any, *, minimum: float = -10.0, maximum: float = 10.0):
+        if isinstance(raw, bool):
+            return None
+        try:
+            number = float(raw)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return round(number, 6) if math.isfinite(number) and minimum <= number <= maximum else None
+
+    result: dict[str, Any] = {}
+    base = value.get("base_signal")
+    if isinstance(base, dict):
+        name = re.sub(r"[^A-Za-z0-9_.:-]", "", str(base.get("name") or ""))[:48]
+        number = finite_number(base.get("value"))
+        if name and number is not None:
+            result["base_signal"] = {"name": name, "value": number}
+
+    modifiers = value.get("modifiers")
+    if isinstance(modifiers, list):
+        safe_modifiers = []
+        for item in modifiers[:8]:
+            if not isinstance(item, dict):
+                continue
+            name = re.sub(r"[^A-Za-z0-9_.:-]", "", str(item.get("name") or ""))[:48]
+            number = finite_number(item.get("value"))
+            if name and number is not None:
+                safe_modifiers.append({"name": name, "value": number})
+        if safe_modifiers:
+            result["modifiers"] = safe_modifiers
+
+    uncapped = finite_number(value.get("uncapped_score"))
+    score_cap = finite_number(value.get("score_cap"), minimum=0.0, maximum=10.0)
+    if uncapped is not None:
+        result["uncapped_score"] = uncapped
+    if score_cap is not None:
+        result["score_cap"] = score_cap
+    before = finite_number(value.get("score_before_persistence"))
+    if before is not None:
+        result["score_before_persistence"] = before
+    persistence = value.get("persistence")
+    if isinstance(persistence, dict):
+        multiplier = finite_number(persistence.get("multiplier"), minimum=0.0, maximum=10.0)
+        try:
+            cycle = max(0, min(100000, int(persistence.get("cycle", 0))))
+            limit = max(0, min(100000, int(persistence.get("limit", 0))))
+        except (TypeError, ValueError, OverflowError):
+            cycle = limit = 0
+        if multiplier is not None:
+            result["persistence"] = {
+                "applied": persistence.get("applied") is True,
+                "multiplier": multiplier,
+                "cycle": cycle,
+                "limit": limit,
+            }
+    final_score = finite_number(value.get("final_score"))
+    if final_score is not None:
+        result["final_score"] = final_score
+    return result
+
+
+def _safe_workspace_selection_evidence(value: Any) -> dict[str, Any]:
+    """Keep the selection rule and score comparison separate from event causes."""
+    if not isinstance(value, dict) or value.get("policy") != "maximum_candidate_score":
+        return {}
+    try:
+        candidate_count = max(1, min(10000, int(value.get("candidate_count"))))
+    except (TypeError, ValueError, OverflowError):
+        return {}
+    result: dict[str, Any] = {
+        "policy": "maximum_candidate_score",
+        "candidate_count": candidate_count,
+    }
+    for key in ("winner_score", "runner_up_score", "winning_margin"):
+        number = value.get(key)
+        if number is None and key == "runner_up_score":
+            result[key] = None
+            continue
+        safe_number = None
+        try:
+            candidate = float(number)
+            if math.isfinite(candidate) and -10.0 <= candidate <= 10.0:
+                safe_number = round(candidate, 6)
+        except (TypeError, ValueError, OverflowError):
+            pass
+        if safe_number is None:
+            return {}
+        result[key] = safe_number
+    return result
+
+
 def _verified_workspace_focus_candidate(
     organism: Any,
     source_receipt: Any,
@@ -1899,6 +2024,12 @@ def _verified_workspace_focus_candidate(
             selected_candidate = {
                 "candidate_type": candidate_kind,
                 "selection_reason": candidate_reason,
+                "score_components": _safe_workspace_score_evidence(
+                    hypothesis.get("score_components")
+                ),
+                "selection_evidence": _safe_workspace_selection_evidence(
+                    hypothesis.get("selection_evidence")
+                ),
             }
             break
     return {
@@ -2259,6 +2390,14 @@ def _prior_focus_answer_cause_evidence(
                 or focus_context_output.get("selection_reason")
                 or ""
             ).split())[:240],
+            "score_components": _safe_workspace_score_evidence(
+                output.get("score_components")
+                or focus_context_output.get("score_components")
+            ),
+            "selection_evidence": _safe_workspace_selection_evidence(
+                output.get("selection_evidence")
+                or focus_context_output.get("selection_evidence")
+            ),
             "source_stage": stage_name,
             "source_verified": source_verified,
             "link_method": matched_by,
@@ -9499,6 +9638,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _current_focus_source_updated_at = None
         _current_focus_candidate_type = ""
         _current_focus_selection_reason = ""
+        _current_focus_score_components = {}
+        _current_focus_selection_evidence = {}
         _focus_dialogue_contract_active = False
         if _current_cognitive_focus_query and not _suppress_current_focus_context:
             from cognition.self_description import (
@@ -9577,6 +9718,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _current_focus_selection_reason = " ".join(
                         str(_workspace_candidate.get("selection_reason") or "").split()
                     )[:240]
+                    _current_focus_score_components = _safe_workspace_score_evidence(
+                        _workspace_candidate.get("score_components")
+                    )
+                    _current_focus_selection_evidence = _safe_workspace_selection_evidence(
+                        _workspace_candidate.get("selection_evidence")
+                    )
                     _current_focus_source_status = "injected"
                     _current_focus_source_cycle = int(_workspace_candidate.get("source_cycle") or 0)
                     _current_focus_source_age_seconds = float(_workspace_candidate["age_seconds"])
@@ -9590,7 +9737,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "; selected candidate type: "
                             + _current_focus_candidate_type
                         )
-                    if _current_focus_selection_reason:
+                    if _current_focus_score_components:
+                        _current_focus_source_fragment += (
+                            "; typed score components: "
+                            + json.dumps(_current_focus_score_components, sort_keys=True)
+                            + "; selection comparison: "
+                            + json.dumps(_current_focus_selection_evidence, sort_keys=True)
+                            + ". These fields describe score arithmetic and ranking only; "
+                            "they do not identify an external event, feeling cause, or ongoing activity."
+                        )
+                    elif _current_focus_selection_reason:
                         _current_focus_source_fragment += (
                             "; recorded selection rationale: "
                             + _current_focus_selection_reason
@@ -9707,6 +9863,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "source_updated_at": _current_focus_source_updated_at,
                     "candidate_type": _current_focus_candidate_type,
                     "selection_reason": _current_focus_selection_reason,
+                    "score_components": _current_focus_score_components,
+                    "selection_evidence": _current_focus_selection_evidence,
                     "source_verified": _focus_source_verified,
                 },
                 consumes=tuple(_focus_context_dependencies),
@@ -9803,6 +9961,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "source_origin": _current_focus_source_origin,
                         "candidate_type": _current_focus_candidate_type,
                         "selection_reason": _current_focus_selection_reason,
+                        "score_components": _current_focus_score_components,
+                        "selection_evidence": _current_focus_selection_evidence,
                         "source_cycle": _current_focus_source_cycle or None,
                         "source_status": _current_focus_source_status,
                         "progress_status": _progress_status,
@@ -9844,6 +10004,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _current_focus_subject, _focus_response_language,
                         candidate_type=_current_focus_candidate_type,
                         selection_reason=_current_focus_selection_reason,
+                        score_components=_current_focus_score_components,
+                        selection_evidence=_current_focus_selection_evidence,
                     )
                     _answer_status = "rendered_from_source"
                     _answer_type = "current_focus_source_projection_receipt"
@@ -9866,6 +10028,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "source_origin": _current_focus_source_origin,
                         "candidate_type": _current_focus_candidate_type,
                         "selection_reason": _current_focus_selection_reason,
+                        "score_components": _current_focus_score_components,
+                        "selection_evidence": _current_focus_selection_evidence,
                         "source_updated_at": _current_focus_source_updated_at,
                         "focus_subject_sha256": hashlib.sha256(
                             _current_focus_subject.encode("utf-8", errors="replace")
@@ -10732,12 +10896,27 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _recorded_selection_reason = " ".join(str(
                         _focus_followup_grounding_output.get("selection_reason") or ""
                     ).split())[:240]
+                    _recorded_score_components = _safe_workspace_score_evidence(
+                        _focus_followup_grounding_output.get("score_components")
+                    )
+                    _recorded_selection_evidence_data = _safe_workspace_selection_evidence(
+                        _focus_followup_grounding_output.get("selection_evidence")
+                    )
                     _recorded_selection_evidence = ""
-                    if _recorded_candidate_type or _recorded_selection_reason:
+                    if _recorded_candidate_type or _recorded_selection_reason or _recorded_score_components:
                         _recorded_selection_evidence = (
                             "\nRecorded selection evidence: "
                             + (f"candidate type={_recorded_candidate_type}; " if _recorded_candidate_type else "")
-                            + (f"selection rationale={_recorded_selection_reason}. " if _recorded_selection_reason else "")
+                            + (
+                                "typed score components="
+                                + json.dumps(_recorded_score_components, sort_keys=True)
+                                + "; competition="
+                                + json.dumps(_recorded_selection_evidence_data, sort_keys=True)
+                                + ". "
+                                if _recorded_score_components else
+                                f"selection rationale={_recorded_selection_reason}. "
+                                if _recorded_selection_reason else ""
+                            )
                             + "This records how the candidate was represented or scored; it is not, by itself, a definition, a user-visible event, or proof that an operation is underway."
                         )
                     _focus_followup_grounding_block = (

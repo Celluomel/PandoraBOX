@@ -377,12 +377,36 @@ class WorkspaceCompetition:
                         identity_boost = pressure.get('identity_stress', 0.0) * 0.3
                     
                     final_score = tension_value + identity_boost
+                    score_before_persistence = min(1.0, final_score)
                     
                     candidates.append({
                         'type': 'tension',
                         'id': f"tension_{tension_type}",
                         'name': tension_type,
-                        'score': min(1.0, final_score),
+                        'score': score_before_persistence,
+                        # Preserve the numeric causes of the score as data.
+                        # `reason` remains for legacy logs, but consumers that
+                        # explain focus must not parse that prose to infer the
+                        # scoring relationship.
+                        'score_components': {
+                            'base_signal': {
+                                'name': 'tension', 'value': float(tension_value),
+                            },
+                            'modifiers': [{
+                                'name': 'identity_boost',
+                                'value': float(identity_boost),
+                            }],
+                            'uncapped_score': float(final_score),
+                            'score_cap': 1.0,
+                            'score_before_persistence': float(score_before_persistence),
+                            'persistence': {
+                                'applied': False,
+                                'multiplier': 1.0,
+                                'cycle': int(self.cycles_on_current_focus),
+                                'limit': int(self.focus_persistence),
+                            },
+                            'final_score': float(score_before_persistence),
+                        },
                         'source_data': {'type': tension_type, 'value': tension_value},
                         'reason': f"Tension {tension_value:.2f} + identity boost {identity_boost:.2f}"
                     })
@@ -430,6 +454,15 @@ class WorkspaceCompetition:
                 if candidate['id'] == self.current_focus.get('id'):
                     candidate['score'] *= 1.15  # 15% persistence boost
                     candidate['reason'] += f" [+15% persistence, cycle {self.cycles_on_current_focus}/{self.focus_persistence}]"
+                    components = candidate.get('score_components')
+                    if isinstance(components, dict):
+                        components['persistence'] = {
+                            'applied': True,
+                            'multiplier': 1.15,
+                            'cycle': int(self.cycles_on_current_focus),
+                            'limit': int(self.focus_persistence),
+                        }
+                        components['final_score'] = float(candidate['score'])
                     break
         
         # ═══════════════════════════════════════════════════════════════
@@ -449,6 +482,19 @@ class WorkspaceCompetition:
         else:
             # SELECT THE HIGHEST SCORING CANDIDATE
             winner = max(candidates, key=lambda c: c['score'])
+            ranked_candidates = sorted(
+                candidates, key=lambda candidate: candidate['score'], reverse=True,
+            )
+            runner_up_score = (
+                float(ranked_candidates[1]['score']) if len(ranked_candidates) > 1 else None
+            )
+            winner['selection_evidence'] = {
+                'policy': 'maximum_candidate_score',
+                'winner_score': float(winner['score']),
+                'runner_up_score': runner_up_score,
+                'winning_margin': float(self._compute_margin(candidates, winner)),
+                'candidate_count': len(candidates),
+            }
         
         # ═══════════════════════════════════════════════════════════════
         # UPDATE ATTENTION STATE

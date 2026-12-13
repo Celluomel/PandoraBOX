@@ -554,6 +554,20 @@ def test_current_focus_fallback_carries_only_selected_candidate_evidence():
             "type": "tension",
             "name": "goal_pressure",
             "reason": "Tension 0.72 + identity boost 0.00",
+            "score_components": {
+                "base_signal": {"name": "tension", "value": 0.72},
+                "modifiers": [{"name": "identity_boost", "value": 0.0}],
+                "score_before_persistence": 0.72,
+                "persistence": {
+                    "applied": True, "multiplier": 1.15, "cycle": 1, "limit": 3,
+                },
+                "final_score": 0.828,
+            },
+            "selection_evidence": {
+                "policy": "maximum_candidate_score", "winner_score": 0.828,
+                "runner_up_score": 0.7, "winning_margin": 0.128,
+                "candidate_count": 2,
+            },
             "_ws_expires_at": 200.0,
             "source_data": {"private": "do not expose"},
         }],
@@ -579,6 +593,11 @@ def test_current_focus_fallback_carries_only_selected_candidate_evidence():
 
     assert candidate["candidate_type"] == "tension"
     assert candidate["selection_reason"] == "Tension 0.72 + identity boost 0.00"
+    assert candidate["score_components"]["base_signal"] == {
+        "name": "tension", "value": 0.72,
+    }
+    assert candidate["score_components"]["persistence"]["applied"] is True
+    assert candidate["selection_evidence"]["runner_up_score"] == 0.7
     assert "private" not in repr(candidate)
 
 
@@ -635,6 +654,30 @@ def test_current_focus_response_reports_selection_basis_without_defining_the_lab
     assert "tension" in answer
     assert "Recorded selection rationale" in answer
     assert "means" not in answer
+
+
+def test_current_focus_response_uses_typed_score_evidence_instead_of_ambiguous_prose():
+    answer = _current_focus_response(
+        "goal_pressure", "en", candidate_type="tension",
+        selection_reason="Tension 0.72 + identity boost 0.00 [+15% persistence]",
+        score_components={
+            "base_signal": {"name": "tension", "value": 0.72},
+            "modifiers": [{"name": "identity_boost", "value": 0.0}],
+            "score_before_persistence": 0.72,
+            "persistence": {"applied": True, "multiplier": 1.15, "cycle": 1, "limit": 3},
+            "final_score": 0.828,
+        },
+        selection_evidence={
+            "policy": "maximum_candidate_score", "winner_score": 0.828,
+            "runner_up_score": 0.7, "winning_margin": 0.128,
+            "candidate_count": 2,
+        },
+    )
+    assert "tension=0.72" in answer
+    assert "identity_boost=0.0" in answer
+    assert "persistence=applied (×1.15)" in answer
+    assert "next score 0.7" in answer
+    assert "Recorded selection rationale" not in answer
 
 
 def test_current_focus_accepts_fresh_attributed_workspace_snapshot_without_cycle_id():
