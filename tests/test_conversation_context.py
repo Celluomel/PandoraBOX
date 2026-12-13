@@ -836,6 +836,52 @@ def test_classified_follow_up_keeps_adjacent_exchange_when_nomic_finds_no_match(
     assert bounded == exchange
 
 
+def test_classified_follow_up_attaches_immediate_exchange_as_unverified_capsule():
+    adjacent_exchange = {
+        "question_text": "What is on your mind right now?",
+        "answer_text": "My current focus is: goal_pressure.",
+        "user_source_ref": "user-ref",
+        "assistant_source_ref": "assistant-ref",
+    }
+
+    assert should_attach_previous_round_capsule(
+        {"status": "kept"}, adjacent_exchange,
+        semantic_turn_kind={"status": "classified", "kind": "follow_up"},
+        antecedent_resolution_status="no_semantic_match",
+        adjacent_exchange_relation_status="no_semantic_match",
+        is_immediate_exchange=True,
+    )
+    capsule = previous_round_continuity_capsule(adjacent_exchange)
+    assert "User asked: What is on your mind right now?" in capsule
+    assert "Lumina replied: My current focus is: goal_pressure." in capsule
+    assert "assistant claims are unverified" in capsule
+
+
+def test_classified_follow_up_does_not_use_archive_as_adjacent_fallback():
+    archive_exchange = {
+        "source_kind": "archive_summary",
+        "archived_summary": "An older focus discussion.",
+    }
+
+    assert not should_attach_previous_round_capsule(
+        {"status": "kept"}, archive_exchange,
+        semantic_turn_kind={"status": "classified", "kind": "follow_up"},
+        antecedent_resolution_status="no_semantic_match",
+        is_immediate_exchange=True,
+    )
+
+    older_selected_exchange = {
+        "question_text": "What was my earlier focus?",
+        "answer_text": "The earlier topic was certainty.",
+    }
+    assert not should_attach_previous_round_capsule(
+        {"status": "kept"}, older_selected_exchange,
+        semantic_turn_kind={"status": "classified", "kind": "follow_up"},
+        antecedent_resolution_status="no_semantic_match",
+        is_immediate_exchange=False,
+    )
+
+
 def test_uncertain_non_follow_up_keeps_the_existing_multi_turn_window():
     policy = provider_history_policy(
         "no_semantic_match",

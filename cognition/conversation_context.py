@@ -991,13 +991,16 @@ def should_attach_previous_round_capsule(
     antecedent_resolution_status: str = "",
     antecedent_admitted: bool = False,
     adjacent_exchange_relation_status: str = "",
+    is_immediate_exchange: bool = False,
 ) -> bool:
     """Attach prior dialogue only when a source has been admitted for this turn.
 
     A deferred route or uncertain speech act says context may be useful; it does
     not identify which context is relevant. Source selection requires a
     verified adjacent relation, an admitted unique antecedent, or a classified
-    follow-up/selection over an explicitly ranked candidate set.
+    follow-up/selection over an explicitly ranked candidate set. A classified
+    follow-up with no admitted older source may use only the immediately
+    preceding exchange as an explicitly unverified dialogue fallback.
     """
     semantic_status = (
         str(semantic_turn_kind.get("status") or "").casefold()
@@ -1040,7 +1043,20 @@ def should_attach_previous_round_capsule(
         and semantic_status == "classified"
         and semantic_kind in {"follow_up", "selection"}
     )
-    return bool(verified_adjacent or admitted_unique or classified_candidate_set)
+    classified_follow_up_adjacent_fallback = (
+        is_immediate_exchange
+        and not candidate_set_available
+        and source_kind not in {"archive_summary", "semantic_candidate_set"}
+        and semantic_status == "classified"
+        and semantic_kind == "follow_up"
+        and not admitted_unique
+    )
+    return bool(
+        verified_adjacent
+        or admitted_unique
+        or classified_candidate_set
+        or classified_follow_up_adjacent_fallback
+    )
 
 
 def should_use_semantic_candidate_set(

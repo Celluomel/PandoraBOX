@@ -11396,11 +11396,45 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         str(_adjacent_user_question_relation.get("status") or "")
                         if isinstance(_adjacent_user_question_relation, dict) else ""
                     ),
+                    is_immediate_exchange=(
+                        _continuity_exchange is _response_revision_exchange
+                    ),
                 ):
                     _previous_round_capsule = previous_round_continuity_capsule(
                         _continuity_exchange,
                     )
                     if _previous_round_capsule:
+                        _capsule_semantic_kind = _memory_profile_intent.get(
+                            "semantic_turn_kind"
+                        )
+                        _capsule_antecedent_status = (
+                            str(_conversation_antecedent.get("status") or "").casefold()
+                            if isinstance(_conversation_antecedent, dict) else ""
+                        )
+                        _capsule_has_ranked_candidates = bool(
+                            isinstance(_continuity_exchange, dict)
+                            and str(_continuity_exchange.get("source_kind") or "").casefold()
+                            == "semantic_candidate_set"
+                        )
+                        _capsule_admitted_unique = bool(
+                            _capsule_antecedent_status == "selected"
+                            and isinstance(_antecedent_admission, dict)
+                            and _antecedent_admission.get("admitted")
+                        )
+                        _capsule_follow_up_fallback = bool(
+                            isinstance(_capsule_semantic_kind, dict)
+                            and str(_capsule_semantic_kind.get("status") or "").casefold()
+                            == "classified"
+                            and str(_capsule_semantic_kind.get("kind") or "").casefold()
+                            == "follow_up"
+                            and not _capsule_admitted_unique
+                            and not _capsule_has_ranked_candidates
+                            and _continuity_exchange is _response_revision_exchange
+                            and not (
+                                isinstance(_adjacent_user_question_relation, dict)
+                                and _adjacent_user_question_relation.get("status") == "selected"
+                            )
+                        )
                         _turn_scope_note += (
                             ("\n\n" if _turn_scope_note else "")
                             + _previous_round_capsule
@@ -11430,6 +11464,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 ),
                                 "source_answer_ref": _continuity_exchange.get(
                                     "assistant_source_ref", "",
+                                ),
+                                "attachment_policy": (
+                                    "unverified_adjacent_follow_up_fallback"
+                                    if _capsule_follow_up_fallback
+                                    else "verified_or_admitted_dialogue_source"
                                 ),
                                 "summary_mode": (
                                     str(_continuity_exchange.get("source_kind") or "")
