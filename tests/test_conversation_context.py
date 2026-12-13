@@ -423,6 +423,19 @@ def test_classified_semantic_follow_up_resolves_against_recent_exchange():
     assert current_turn_scope_instruction(follow_up, has_recent_dialogue=False) == ""
 
 
+def test_classified_follow_up_without_verified_older_source_prioritizes_immediate_exchange():
+    note = current_turn_scope_instruction(
+        {"status": "classified", "kind": "follow_up"},
+        has_recent_dialogue=True,
+        immediate_follow_up_anchor=True,
+        previous_assistant_reply="My current focus is: goal_pressure.",
+    )
+
+    assert "use the immediately preceding user/assistant exchange" in note
+    assert "do not replace it with an unrelated global workspace goal" in note
+    assert '"My current focus is: goal_pressure."' in note
+
+
 def test_semantic_antecedent_resolver_selects_relevant_older_assistant_passage():
     class FakeEmbedder:
         embedding_space_id = "test-cross-lingual-space"

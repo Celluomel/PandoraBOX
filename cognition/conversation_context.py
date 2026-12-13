@@ -122,6 +122,7 @@ def current_turn_scope_instruction(
     archived_context_passage: str | None = None,
     related_candidates_available: bool = False,
     adjacent_exchange_relation_status: str = "",
+    immediate_follow_up_anchor: bool = False,
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
     if current_focus_query or not isinstance(semantic_turn_kind, dict):
@@ -159,6 +160,19 @@ def current_turn_scope_instruction(
         )
     if status == "uncertain" and not has_recent_dialogue:
         return ""
+
+    if immediate_follow_up_anchor and has_recent_dialogue:
+        return (
+            "CURRENT TURN SCOPE: The semantic turn classifier identifies this as a follow-up. "
+            "No older dialogue source has been established as the user's intended referent, "
+            "so use the immediately preceding user/assistant exchange as the active conversational "
+            "anchor. It is context, not verified evidence. Answer the current follow-up by clarifying "
+            "or extending what that reply actually said; do not replace it with an unrelated global "
+            "workspace goal, affect report, or older archived topic. Do not invent claims or causes "
+            "absent from the reply. If the immediate exchange is insufficient or the user clearly "
+            "meant an older topic, ask one concise clarification."
+            + referent
+        )
 
     if affect_status_query and (kind == "social" or status == "uncertain"):
         return (

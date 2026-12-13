@@ -11206,10 +11206,23 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _scope_semantic_status == "classified"
                     and _scope_semantic_name == "selection"
                 )
+                _classified_follow_up_adjacent_default = bool(
+                    _scope_semantic_status == "classified"
+                    and _scope_semantic_name == "follow_up"
+                    and isinstance(_response_revision_exchange, dict)
+                    and str(_response_revision_exchange.get("question_text") or "").strip()
+                    and str(_response_revision_exchange.get("answer_text") or "").strip()
+                    and not _current_focus_progress_evidence_query
+                    and not (
+                        isinstance(_adjacent_user_question_relation, dict)
+                        and _adjacent_user_question_relation.get("status") == "selected"
+                    )
+                )
                 _archive_antecedent_selected = bool(
                     isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
                     and _conversation_antecedent.get("source_kind") == "archive_summary"
+                    and not _classified_follow_up_adjacent_default
                 )
                 _supporting_candidates = (
                     _conversation_antecedent.get("supporting_candidates", [])
@@ -11217,6 +11230,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 _semantic_candidate_set_selected = bool(
                     not _is_dialogue_selection
+                    and not _classified_follow_up_adjacent_default
                     and should_use_semantic_candidate_set(
                         _conversation_antecedent,
                         _memory_profile_intent.get("semantic_turn_kind"),
@@ -11231,6 +11245,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 if (
                     not _is_dialogue_selection
+                    and not _classified_follow_up_adjacent_default
                     and isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
                 ):
@@ -11298,6 +11313,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         if isinstance(_conversation_antecedent, dict) else ""
                     ),
                     related_candidates_available=_semantic_candidate_set_selected,
+                    immediate_follow_up_anchor=_classified_follow_up_adjacent_default,
                     adjacent_exchange_relation_status=(
                         str(_adjacent_user_question_relation.get("status") or "")
                         if isinstance(_adjacent_user_question_relation, dict) else ""
@@ -11359,6 +11375,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _continuity_from_semantic_antecedent = True
                 elif (
                     not _is_dialogue_selection
+                    and not _classified_follow_up_adjacent_default
                     and isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
                     and str(_conversation_antecedent.get("source_question") or "").strip()
@@ -11379,6 +11396,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ),
                     }
                     _continuity_from_semantic_antecedent = True
+                if _classified_follow_up_adjacent_default:
+                    # The semantic act itself confirms that the user is
+                    # continuing dialogue. An unvalidated archive score must
+                    # not displace the immediate exchange for an elliptical
+                    # follow-up. Keep this source explicitly unverified.
+                    _continuity_exchange = _response_revision_exchange
+                    _continuity_from_semantic_antecedent = False
+                    _scope_reference_passage = str(
+                        _response_revision_exchange.get("answer_text") or ""
+                    ).strip()[:1200]
+                    _scope_reference_source_ref = str(
+                        _response_revision_exchange.get("assistant_source_ref") or ""
+                    )[:24]
+                    _scope_reference_policy = "classified_follow_up_immediate_exchange_unverified"
                 if should_attach_previous_round_capsule(
                     _focus_route_dialogue_arbitration,
                     _continuity_exchange,
@@ -11404,36 +11435,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _continuity_exchange,
                     )
                     if _previous_round_capsule:
-                        _capsule_semantic_kind = _memory_profile_intent.get(
-                            "semantic_turn_kind"
-                        )
-                        _capsule_antecedent_status = (
-                            str(_conversation_antecedent.get("status") or "").casefold()
-                            if isinstance(_conversation_antecedent, dict) else ""
-                        )
-                        _capsule_has_ranked_candidates = bool(
-                            isinstance(_continuity_exchange, dict)
-                            and str(_continuity_exchange.get("source_kind") or "").casefold()
-                            == "semantic_candidate_set"
-                        )
-                        _capsule_admitted_unique = bool(
-                            _capsule_antecedent_status == "selected"
-                            and isinstance(_antecedent_admission, dict)
-                            and _antecedent_admission.get("admitted")
-                        )
-                        _capsule_follow_up_fallback = bool(
-                            isinstance(_capsule_semantic_kind, dict)
-                            and str(_capsule_semantic_kind.get("status") or "").casefold()
-                            == "classified"
-                            and str(_capsule_semantic_kind.get("kind") or "").casefold()
-                            == "follow_up"
-                            and not _capsule_admitted_unique
-                            and not _capsule_has_ranked_candidates
-                            and _continuity_exchange is _response_revision_exchange
-                            and not (
-                                isinstance(_adjacent_user_question_relation, dict)
-                                and _adjacent_user_question_relation.get("status") == "selected"
-                            )
+                        _capsule_follow_up_fallback = (
+                            _classified_follow_up_adjacent_default
                         )
                         _turn_scope_note += (
                             ("\n\n" if _turn_scope_note else "")
@@ -11466,7 +11469,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     "assistant_source_ref", "",
                                 ),
                                 "attachment_policy": (
-                                    "unverified_adjacent_follow_up_fallback"
+                                "classified_follow_up_immediate_exchange_default"
                                     if _capsule_follow_up_fallback
                                     else "verified_or_admitted_dialogue_source"
                                 ),
