@@ -1859,6 +1859,7 @@ def _minimal_current_focus_context_eligible(
     goal_means_analysis: bool = False, quantitative_analysis: bool = False,
     temporal_analysis: bool = False, response_revision: bool = False,
     focus_progress_evidence_query: bool = False,
+    for_dialogue_arbitration: bool = False,
 ) -> bool:
     """Allow a source-only focus answer only when it is the sole selected task.
 
@@ -1874,7 +1875,7 @@ def _minimal_current_focus_context_eligible(
             cognitive_trace_query, runtime_evidence_query, factual_plan_query,
             body_observation_query, affect_query, goal_means_analysis,
             quantitative_analysis, temporal_analysis, response_revision,
-            focus_progress_evidence_query,
+            focus_progress_evidence_query and not for_dialogue_arbitration,
         ))
     )
 
@@ -1888,6 +1889,13 @@ def _current_focus_projection_eligible(
     reach generation so every selected task can be answered.
     """
     return bool(current_focus_query and minimal_focus_only_context)
+
+
+def _current_focus_progress_projection_eligible(
+    *, focus_progress_query: bool, dialogue_follow_up: bool,
+) -> bool:
+    """Keep the deterministic progress report from swallowing a dialogue follow-up."""
+    return bool(focus_progress_query and not dialogue_follow_up)
 
 
 def _verified_current_focus_progress_status(
@@ -7785,34 +7793,41 @@ class PersonaBridge:
             # topics cannot contaminate a new answer through FAISS neighbors.
             max_prior_user_messages=0,
         )
-        _focus_only_context_candidate = _minimal_current_focus_context_eligible(
-            current_focus=_current_cognitive_focus_query,
-            peer_dialogue=bool(peer_name),
-            explicit_memory_recall=_explicit_memory_recall,
-            named_profile_query=_explicit_named_profile_query,
-            workspace_snapshot_query=_global_workspace_state_query,
-            api_route_query=_api_route_query,
-            architecture_query=_architecture_query or _software_architecture_query,
-            cognitive_trace_query=_cognitive_trace_query,
-            runtime_evidence_query=_runtime_execution_query,
-            factual_plan_query=_factual_plan_query,
-            body_observation_query=_body_current_observation_turn,
-            affect_query=(
+        _focus_context_scope = {
+            "current_focus": _current_cognitive_focus_query,
+            "peer_dialogue": bool(peer_name),
+            "explicit_memory_recall": _explicit_memory_recall,
+            "named_profile_query": _explicit_named_profile_query,
+            "workspace_snapshot_query": _global_workspace_state_query,
+            "api_route_query": _api_route_query,
+            "architecture_query": _architecture_query or _software_architecture_query,
+            "cognitive_trace_query": _cognitive_trace_query,
+            "runtime_evidence_query": _runtime_execution_query,
+            "factual_plan_query": _factual_plan_query,
+            "body_observation_query": _body_current_observation_turn,
+            "affect_query": (
                 _affect_self_integration_query
                 or _affect_self_evidence_query
                 or _social_affect_status_query
                 or _affect_self_report_query
             ),
-            goal_means_analysis=_goal_means_analysis is not None,
-            quantitative_analysis=_quantitative_analysis is not None,
-            temporal_analysis=_temporal_analysis is not None,
-            response_revision=_response_format_revision,
-            focus_progress_evidence_query=_current_focus_progress_evidence_query,
+            "goal_means_analysis": _goal_means_analysis is not None,
+            "quantitative_analysis": _quantitative_analysis is not None,
+            "temporal_analysis": _temporal_analysis is not None,
+            "response_revision": _response_format_revision,
+            "focus_progress_evidence_query": _current_focus_progress_evidence_query,
+        }
+        _focus_only_context_candidate = _minimal_current_focus_context_eligible(
+            **_focus_context_scope,
+        )
+        _focus_only_dialogue_context_candidate = _minimal_current_focus_context_eligible(
+            **_focus_context_scope,
+            for_dialogue_arbitration=True,
         )
         _focus_projection_dialogue_arbitration = arbitrate_focus_projection_to_dialogue(
             _memory_profile_intent.get("semantic_turn_kind"),
             has_preceding_exchange=bool(_response_revision_exchange),
-            focus_only_context=_focus_only_context_candidate,
+            focus_only_context=_focus_only_dialogue_context_candidate,
         )
         _focus_dialogue_generation = bool(
             _focus_projection_dialogue_arbitration.get("defer_projection")
@@ -7825,7 +7840,7 @@ class PersonaBridge:
         _minimal_current_focus_context = bool(
             _focus_only_context_candidate and not _focus_dialogue_generation
         )
-        if _focus_only_context_candidate:
+        if _focus_only_context_candidate or _focus_only_dialogue_context_candidate:
             self._record_turn_stage(
                 "current_focus_dialogue_resolution",
                 "deferred_to_primary_dialogue"
@@ -7844,6 +7859,9 @@ class PersonaBridge:
                     ),
                     "history_available": bool(_response_revision_exchange),
                     "focus_source_only_route": True,
+                    "deterministic_projection_eligible": bool(
+                        _focus_only_context_candidate
+                    ),
                 },
                 consumes=(
                     "turn_input", "semantic_turn_classification",
@@ -9508,7 +9526,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 + "\n\n" + _focus_source_note
             )
-            if _current_focus_progress_evidence_query:
+            if _current_focus_progress_projection_eligible(
+                focus_progress_query=_current_focus_progress_evidence_query,
+                dialogue_follow_up=_focus_dialogue_generation,
+            ):
                 _progress_contract = (
                     "\n\nCURRENT-FOCUS PROGRESS EVIDENCE: The user also asks whether this focus "
                     "has made verified progress. Treat selection, attention, a module tick, a "

@@ -38,6 +38,7 @@ from cognition.persona_bridge import (
     _verified_workspace_focus_candidate,
     _minimal_current_focus_context_eligible,
     _current_focus_projection_eligible,
+    _current_focus_progress_projection_eligible,
     _verified_current_focus_progress_status,
     _current_focus_response,
     _current_focus_progress_response,
@@ -123,6 +124,29 @@ def test_deterministic_focus_projection_requires_focus_only_context():
     assert _current_focus_projection_eligible(
         current_focus_query=False, minimal_focus_only_context=True,
     ) is False
+
+
+def test_focus_progress_can_yield_to_dialogue_without_enabling_deterministic_projection():
+    scope = {
+        "current_focus": True,
+        "focus_progress_evidence_query": True,
+    }
+    assert not _minimal_current_focus_context_eligible(**scope)
+    assert _minimal_current_focus_context_eligible(
+        **scope, for_dialogue_arbitration=True,
+    )
+    assert not _minimal_current_focus_context_eligible(
+        **scope, workspace_snapshot_query=True, for_dialogue_arbitration=True,
+    )
+    assert _current_focus_progress_projection_eligible(
+        focus_progress_query=True, dialogue_follow_up=False,
+    )
+    assert not _current_focus_progress_projection_eligible(
+        focus_progress_query=True, dialogue_follow_up=True,
+    )
+    assert not _current_focus_progress_projection_eligible(
+        focus_progress_query=False, dialogue_follow_up=False,
+    )
 
 
 def test_current_focus_progress_response_reports_unverified_without_active_claim():
