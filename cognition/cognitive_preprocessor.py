@@ -29,6 +29,8 @@ loop. With it, each LLM call is shaped by the organism's actual internal state.
 from __future__ import annotations
 
 import logging
+import math
+import re
 from typing import Optional, Any
 
 logger = logging.getLogger(__name__)
@@ -484,29 +486,44 @@ class CognitivePreProcessor:
 
     @staticmethod
     def _tension_block(organism: Any) -> str:
-        """Surface the top 2 cognitive tensions driving current state."""
+        """Expose timestamped arbitration metrics without converting them to feelings."""
         try:
             from core.data.access import DataAccess
-            tensions = DataAccess().get_tensions()
-            if not tensions:
+            snapshot = DataAccess().get_tension_snapshot()
+            tensions = snapshot.get("current") if isinstance(snapshot, dict) else None
+            if not isinstance(tensions, dict) or not tensions:
                 return ""
-            # Only surface tensions above 0.5 threshold
-            high = {k: v for k, v in tensions.items() if v >= 0.5}
-            if not high:
+            metrics = []
+            for name, value in tensions.items():
+                safe_name = re.sub(r"[^A-Za-z0-9_.:-]", "", str(name))[:48]
+                if not safe_name or isinstance(value, bool):
+                    continue
+                try:
+                    number = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(number) and 0.0 <= number <= 1.0:
+                    metrics.append((safe_name, number))
+            if not metrics:
                 return ""
-            top2 = sorted(high.items(), key=lambda x: -x[1])[:2]
-            _LABELS = {
-                "curiosity_drive":        "strong pull toward curiosity and exploration",
-                "identity_stress":        "some tension around who you are",
-                "social_drive":           "desire for connection and being understood",
-                "goal_pressure":          "multiple active goals competing for attention",
-                "knowledge_uncertainty":  "awareness of gaps in your understanding",
-                "contradiction_pressure": "unresolved internal contradictions",
-            }
-            parts = [_LABELS.get(k, k.replace("_", " ")) for k, v in top2]
+            parts = ", ".join(
+                f"{name}={value:.3f}" for name, value in sorted(metrics)
+            )
+            updated_at = snapshot.get("updated_at")
+            timestamp = ""
+            if isinstance(updated_at, (int, float)) and not isinstance(updated_at, bool):
+                if math.isfinite(float(updated_at)) and updated_at > 0:
+                    timestamp = f" updated_at={float(updated_at):.3f}."
+            elif isinstance(updated_at, str) and re.fullmatch(
+                r"[0-9TtZz:+.\- ]{1,40}", updated_at.strip()
+            ):
+                timestamp = f" updated_at={updated_at.strip()}."
             return (
-                f"[COGNITIVE TENSIONS] Right now you feel: {'; '.join(parts)}. "
-                f"These should color your emotional tone without being stated explicitly."
+                f"[TENSION ENGINE ARBITRATION METRICS]{timestamp} {parts}. "
+                "These are computed inputs to attention and goal arbitration, not affect readings, "
+                "body sensations, event reports, or proof of a subjective feeling or ongoing action. "
+                "The metric names and values alone do not record why a value changed. "
+                "Do not describe them as feelings or infer a cause unless separate, event-linked evidence supports it."
             )
         except Exception as e:
             logger.debug(f"[CogPre] Tension block error: {e}")

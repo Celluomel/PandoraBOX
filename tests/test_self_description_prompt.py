@@ -740,6 +740,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "What's on your mind right now?",
             embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
         )
+        topic_choice_not_focus = classify_prompt_source_provenance_intent(
+            "Choose one concrete subject we can discuss together; I do not have a subject in mind.",
+            embedder=FakeEmbedder([0.0] * 10 + [0.02, 0.98]),
+        )
         future_plan_not_focus = classify_prompt_source_provenance_intent(
             "What do you plan to focus on this weekend?",
             embedder=FakeEmbedder([0.0] * 10 + [0.02, 0.98]),
@@ -941,6 +945,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(camera_usage_not_social["social_affect_status_route"])
         self.assertFalse(database_status_not_social["social_affect_status_route"])
         self.assertTrue(current_focus["current_cognitive_focus_route"])
+        self.assertFalse(topic_choice_not_focus["current_cognitive_focus_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_status"],
             "current_cognitive_focus_intent",

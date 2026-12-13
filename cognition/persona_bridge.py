@@ -11781,6 +11781,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     affect_status_query=_social_affect_status_query,
                     has_recent_dialogue=bool(_recent_anchor),
                     antecedent_resolution_status=(
+                        "no_semantic_match"
+                        if (
+                            _scope_semantic_status == "uncertain"
+                            and isinstance(_adjacent_user_question_relation, dict)
+                            and _adjacent_user_question_relation.get("status") == "no_semantic_match"
+                        ) else
                         str(_conversation_antecedent.get("status") or "")
                         if isinstance(_conversation_antecedent, dict) else ""
                     ),

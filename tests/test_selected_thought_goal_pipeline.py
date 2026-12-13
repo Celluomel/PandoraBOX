@@ -11,6 +11,7 @@ from cognition.cognitive_preprocessor import CognitivePreProcessor
 from cognition.simple_thought_evaluator import SimpleThoughtEvaluator
 from cognition.thought_stream import Thought
 from cognition.workspace_competition import WorkspaceCompetition
+from cognition.tension_engine import TensionEngine
 from core.phase1_integration import Phase1Orchestrator
 from core.data.access import DataAccess
 from core.internal_loop import InternalThoughtLoop
@@ -691,4 +692,35 @@ def test_failed_workspace_cycle_publishes_an_explicit_empty_focus():
         "topic": "",
         "score": 0.0,
     }
+
+
+def test_preprocessor_exposes_tension_metrics_without_mapping_them_to_feelings():
+    with patch.object(
+        DataAccess,
+        "get_tension_snapshot",
+        return_value={
+            "current": {"goal_pressure": 0.733, "identity_stress": 0.0, "bad": float("nan")},
+            "updated_at": 1234.5,
+        },
+    ):
+        fragment = CognitivePreProcessor._tension_block(SimpleNamespace())
+
+    assert "goal_pressure=0.733" in fragment
+    assert "identity_stress=0.000" in fragment
+    assert "updated_at=1234.500" in fragment
+    assert "bad=" not in fragment
+    assert "Right now you feel" not in fragment
+    assert "not affect readings" in fragment
+    assert "do not record why a value changed" in fragment
+
+
+def test_tension_engine_prompt_fragment_does_not_narrate_a_feeling(tmp_path):
+    engine = TensionEngine(persistence_path=str(tmp_path / "tensions.json"))
+    engine._current.goal_pressure = 0.8
+    fragment = engine.prompt_fragment()
+
+    assert "goal_pressure=0.800" in fragment
+    assert "not affect readings" in fragment
+    assert "feel driven" not in fragment
+    assert "sense a slight strain" not in fragment
 

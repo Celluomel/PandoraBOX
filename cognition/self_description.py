@@ -225,6 +225,17 @@ _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
     "¿En qué planeas centrarte este fin de semana?",
     "¿Qué tienes previsto hacer la próxima semana?",
     "ما الذي تخطط للتركيز عليه في عطلة نهاية الأسبوع؟",
+    # Selecting a shared conversation subject is an outward-facing dialogue
+    # task, not a report of the system's present internal attention. Keep this
+    # as a multilingual semantic contrast rather than a wording trigger.
+    "Choose one concrete subject we can discuss together; I do not have a subject in mind.",
+    "Suggest a specific topic for our conversation and choose it for me; do not report your internal thoughts.",
+    "Choisis un sujet concret dont nous pourrions parler ensemble ; je n'en ai pas en tête.",
+    "Sugiere un tema concreto del que podamos hablar juntos y elígelo por mí.",
+    "Wähle ein konkretes Thema aus, über das wir gemeinsam sprechen können; mir fällt gerade keines ein.",
+    "Escolha um assunto concreto para conversarmos juntos; não tenho nenhum em mente.",
+    "我們可以一起聊一個具體話題，請替我選一個；我現在沒有想到主題。",
+    "اختر موضوعًا محددًا لنتحدث عنه معًا؛ ليس لدي موضوع في ذهني الآن.",
 )
 _CURRENT_FOCUS_PROGRESS_POSITIVE = (
     "Distinguish recorded activity from verified progress.",

@@ -446,6 +446,18 @@ class DataAccess:
             raw = self._load("tensions.json", {"current": {}})
             return raw.get("current", {})
 
+    def get_tension_snapshot(self) -> Dict[str, Any]:
+        """Return current tension metrics with their persisted update stamp."""
+        with _LOCK:
+            raw = self._load("tensions.json", {"current": {}})
+            current = raw.get("current", {})
+            if not isinstance(current, dict):
+                current = {}
+            return {
+                "current": dict(current),
+                "updated_at": raw.get("last_updated"),
+            }
+
     def save_tensions(self, tensions: Dict[str, float]) -> bool:
         """Update tension values."""
         with _LOCK:

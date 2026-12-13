@@ -146,6 +146,27 @@ def should_attach_conditional_recent_reply(
         return False
     status = str(semantic_turn_kind.get("status") or "").casefold()
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    adjacent_relation = str(adjacent_exchange_relation_status or "").casefold()
+    if adjacent_relation == "no_semantic_match":
+        # A failed relation test is negative scope evidence for a self-contained
+        # turn. Preserve the exchange only when the semantic act model itself
+        # still ranks follow-up highest; otherwise a generic conditional quote
+        # can pull an independent request back into the previous topic.
+        scores = semantic_turn_kind.get("scores")
+        top_kind = ""
+        if isinstance(scores, dict):
+            finite_scores: list[tuple[str, float]] = []
+            for name, value in scores.items():
+                try:
+                    score = float(value)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if math.isfinite(score):
+                    finite_scores.append((str(name).casefold(), score))
+            if finite_scores:
+                top_kind = max(finite_scores, key=lambda item: item[1])[0]
+        if kind != "follow_up" and top_kind != "follow_up":
+            return False
     unresolved = status == "uncertain" or (
         status == "classified" and kind in {"unavailable", "topic"}
     )
@@ -475,6 +496,12 @@ def provider_history_policy(
             if finite_scores:
                 top_kind = max(finite_scores, key=lambda item: item[1])[0]
         immediate_follow_up = top_kind == "follow_up"
+        if adjacent_relation == "no_semantic_match" and not immediate_follow_up:
+            return {
+                "include_recent_history": False,
+                "reason_code": "uncertain_no_adjacent_semantic_match",
+                "antecedent_status": status or "not_attempted",
+            }
         return {
             "include_recent_history": True,
             "reason_code": (
@@ -483,6 +510,12 @@ def provider_history_policy(
             ),
             "antecedent_status": status or "not_attempted",
             "max_history_messages": 2 if immediate_follow_up else 6,
+        }
+    if adjacent_relation == "no_semantic_match":
+        return {
+            "include_recent_history": False,
+            "reason_code": "adjacent_semantic_relation_not_found",
+            "antecedent_status": status or "not_attempted",
         }
     if status in {"selected", "ambiguous", "no_semantic_match", "not_admitted"}:
         return {

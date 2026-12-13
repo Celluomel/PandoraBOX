@@ -374,6 +374,13 @@ def test_uncertain_turn_quotes_recent_reply_conditionally_without_claiming_relat
     assert should_attach_conditional_recent_reply(
         uncertain, exchange, has_recent_dialogue=True,
         adjacent_exchange_relation_status="no_semantic_match",
+    ) is False
+    assert should_attach_conditional_recent_reply(
+        {
+            "status": "uncertain", "kind": "uncertain",
+            "scores": {"follow_up": 0.67, "topic": 0.62},
+        }, exchange, has_recent_dialogue=True,
+        adjacent_exchange_relation_status="no_semantic_match",
     ) is True
     assert should_attach_conditional_recent_reply(
         {"status": "classified", "kind": "independent_topic"}, exchange,
@@ -844,6 +851,16 @@ def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven()
     )
     assert independent["include_recent_history"] is False
 
+    no_match_independent = provider_history_policy(
+        "not_attempted", uncertain,
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert no_match_independent == {
+        "include_recent_history": False,
+        "reason_code": "uncertain_no_adjacent_semantic_match",
+        "antecedent_status": "not_attempted",
+    }
+
 
 def test_uncertain_leading_follow_up_uses_only_the_immediately_preceding_exchange():
     semantic_kind = {
@@ -942,7 +959,7 @@ def test_classified_follow_up_does_not_use_archive_as_adjacent_fallback():
     )
 
 
-def test_uncertain_non_follow_up_keeps_the_existing_multi_turn_window():
+def test_uncertain_non_follow_up_does_not_override_explicit_no_match():
     policy = provider_history_policy(
         "no_semantic_match",
         {
@@ -952,8 +969,11 @@ def test_uncertain_non_follow_up_keeps_the_existing_multi_turn_window():
         },
         adjacent_question_relation_status="no_semantic_match",
     )
-    assert policy["reason_code"] == "uncertain_turn_needs_recent_dialogue"
-    assert policy["max_history_messages"] == 6
+    assert policy == {
+        "include_recent_history": False,
+        "reason_code": "uncertain_no_adjacent_semantic_match",
+        "antecedent_status": "no_semantic_match",
+    }
 
 
 def test_focus_follow_up_suppresses_unrequested_episodic_recall_but_keeps_explicit_recall():

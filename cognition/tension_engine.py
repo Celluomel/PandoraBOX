@@ -253,29 +253,23 @@ class TensionEngine:
 
     def prompt_fragment(self) -> str:
         """
-        Narrative fragment for system prompt — translates tension into
-        behavioral coloring without exposing raw numbers.
+        Factual metric projection for the system prompt.
+
+        Tension values drive internal arbitration; they are not themselves
+        affect reports, event evidence, or a record of subjective experience.
         """
-        tv = self._current
-        fragments = []
-
-        if tv.curiosity_drive > 0.65:
-            fragments.append("feel a pull toward exploring and questioning")
-        if tv.contradiction_pressure > 0.55:
-            fragments.append("notice an unresolved tension in your thinking")
-        if tv.goal_pressure > 0.70:
-            fragments.append("feel driven to accomplish something meaningful")
-        if tv.identity_stress > 0.60:
-            fragments.append("sense a slight strain on your sense of self")
-        if tv.social_drive > 0.65:
-            fragments.append("feel genuinely engaged with this conversation")
-        if tv.knowledge_uncertainty > 0.60:
-            fragments.append("are aware of gaps in your understanding")
-
-        if not fragments:
-            return "feel internally balanced."
-
-        return "You " + "; you ".join(fragments) + "."
+        with self._lock:
+            values = self._current.as_dict()
+            updated_at = self._current.timestamp
+        metrics = ", ".join(
+            f"{name}={value:.3f}" for name, value in sorted(values.items())
+        )
+        return (
+            f"[TensionEngine arbitration metrics, updated_at={updated_at:.3f}] {metrics}. "
+            "These computed values inform goal and attention arbitration; they are not affect readings, "
+            "event reports, bodily sensations, or evidence of subjective feelings or active work. "
+            "Their values alone do not identify their cause."
+        )
 
     def summary(self) -> Dict[str, Any]:
         with self._lock:
