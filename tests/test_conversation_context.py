@@ -815,6 +815,27 @@ def test_uncertain_leading_follow_up_uses_only_the_immediately_preceding_exchang
     assert all("confronted a gap" not in item["content"] for item in bounded)
 
 
+def test_classified_follow_up_keeps_adjacent_exchange_when_nomic_finds_no_match():
+    policy = provider_history_policy(
+        "no_semantic_match",
+        {"status": "classified", "kind": "follow_up"},
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "classified_follow_up_uses_immediate_exchange"
+    assert policy["max_history_messages"] == 2
+
+    exchange = [
+        {"role": "user", "content": "What is on your mind right now?"},
+        {"role": "assistant", "content": "My current focus is goal_pressure."},
+    ]
+    bounded = recent_dialogue_messages(
+        exchange, "Tell me more about it.",
+        max_messages=int(policy["max_history_messages"]),
+    )
+    assert bounded == exchange
+
+
 def test_uncertain_non_follow_up_keeps_the_existing_multi_turn_window():
     policy = provider_history_policy(
         "no_semantic_match",

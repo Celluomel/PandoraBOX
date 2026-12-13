@@ -334,6 +334,8 @@ def provider_history_policy(
     compete with the selected archived passage. A selected/ambiguous/no-match
     result is therefore authoritative for how much dialogue reaches generation:
     the relevant capsule, candidate set, or clarification scope carries it.
+    A classified follow-up with no selected antecedent is a special case: retain
+    only the latest exchange so the provider can resolve its local referent.
     If resolution was unavailable or never attempted, preserve native history as
     a fallback rather than silently discarding context. A classified selection
     always uses the bounded, role-tagged dialogue as its source of truth: an
@@ -356,6 +358,25 @@ def provider_history_policy(
             "include_recent_history": True,
             "reason_code": "selection_uses_role_tagged_dialogue",
             "antecedent_status": status,
+        }
+    if (
+        semantic_status == "classified"
+        and semantic_kind == "follow_up"
+        and adjacent_relation != "selected"
+        and status in {
+            "", "unavailable", "embedding_failed", "not_attempted",
+            "ambiguous", "no_semantic_match", "not_admitted",
+        }
+    ):
+        # A classified follow-up is semantically linked to prior dialogue,
+        # even when Nomic cannot choose among older antecedent candidates.
+        # Preserve only the adjacent exchange so the provider can resolve its
+        # pronouns/ellipsis from the actual conversation instead of losing it.
+        return {
+            "include_recent_history": True,
+            "reason_code": "classified_follow_up_uses_immediate_exchange",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 2,
         }
     if semantic_status == "uncertain" and adjacent_relation != "selected":
         # A failed/ambiguous semantic match must not erase the only context
