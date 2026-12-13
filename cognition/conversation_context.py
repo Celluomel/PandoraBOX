@@ -44,7 +44,9 @@ def should_protect_dialogue_claim_modality_contract(
         return False
     status = str(semantic_turn_kind.get("status") or "").strip().casefold()
     kind = str(semantic_turn_kind.get("kind") or "").strip().casefold()
-    return status == "uncertain" or (status == "classified" and kind == "follow_up")
+    return status == "uncertain" or (
+        status == "classified" and kind in {"follow_up", "topic"}
+    )
 
 
 RECENT_DIALOGUE_INSTRUCTIONS = (

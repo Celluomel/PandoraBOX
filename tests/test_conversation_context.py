@@ -1855,8 +1855,11 @@ def test_dialogue_claim_status_contract_is_protected_for_semantic_followups():
     assert should_protect_dialogue_claim_modality_contract(
         {"status": "classified", "kind": "follow_up"}, has_recent_dialogue=True,
     )
-    assert not should_protect_dialogue_claim_modality_contract(
+    assert should_protect_dialogue_claim_modality_contract(
         {"status": "classified", "kind": "topic"}, has_recent_dialogue=True,
+    )
+    assert not should_protect_dialogue_claim_modality_contract(
+        {"status": "classified", "kind": "independent_topic"}, has_recent_dialogue=True,
     )
     assert not should_protect_dialogue_claim_modality_contract(
         {"status": "uncertain", "kind": "uncertain"}, has_recent_dialogue=False,
