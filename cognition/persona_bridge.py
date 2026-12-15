@@ -12538,7 +12538,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     diagnostic_ref="persona_bridge._stream.llm_stream_fn",
                     turn_id=_audit_turn_id,
                 )
-                logger.error(f"LLM stream error: {e}")
+                logger.exception("LLM stream error in primary-generation path")
                 asyncio.run_coroutine_threadsafe(
                     token_q.put("I'm having a moment — give me a second."), loop
                 )
