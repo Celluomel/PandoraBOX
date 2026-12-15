@@ -3967,23 +3967,51 @@ def affect_self_report_context(
 
 
 def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None) -> str:
-    """Provide compact live affect evidence after semantic affect routing.
+    """Provide a qualitative, baseline-relative affect view for social check-ins.
 
     Route selection is language-independent; unrelated turns do not receive
-    this numeric snapshot. Channel names and values are read from the active
-    model schema, so learned dimensions remain usable without a fixed list.
+    this affect context. The detailed numeric evidence remains in the audit
+    receipt and is available on an explicit evidence request. This prevents a
+    broad social check-in from turning into a telemetry recital while keeping
+    dynamically learned channel names and baseline relationships available to
+    the conversational model.
     """
     projection = affect_social_checkin_projection(profile, self_model_snapshot)
+    relative_channels: dict[str, str] = {}
+    values = projection.get("channel_values", {})
+    baselines = projection.get("channel_baselines", {})
+    if isinstance(values, dict) and isinstance(baselines, dict):
+        for channel, baseline in baselines.items():
+            if channel not in values or not isinstance(baseline, dict):
+                continue
+            try:
+                deviation = float(baseline.get("deviation"))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(deviation) or abs(deviation) < 0.02:
+                continue
+            relative_channels[str(channel)] = (
+                "above_own_baseline" if deviation > 0 else "below_own_baseline"
+            )
+    event_links = projection.get("event_appraisals", [])
+    compact_projection = {
+        "channels_with_meaningful_baseline_deviation": relative_channels,
+        "event_linked_appraisal_available": bool(event_links),
+        "causal_evidence": projection.get("causal_evidence", {}).get("status")
+        if isinstance(projection.get("causal_evidence"), dict) else "unavailable",
+        "temporal_evidence": "latest change receipts only; no full trend",
+    }
     return (
         "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━\n"
         "This is compact evidence about Lumina's current software-modeled affect, not a human bodily feeling "
         "and not a statement about the user. The semantic dialogue router selected this affect-related "
         "scope independently of language. Use the evidence only to answer the user's current affect-related "
         "request; do not let it displace the specific question. Answer directly in the user's "
-        "language in one or two natural sentences. Use channel names and values as open-ended evidence: "
-        "you may describe "
-        "coexisting dimensions when the values support them, but do not claim more than the "
-        "snapshot shows. Relief or satisfaction alone does not establish that circumstances have "
+        "language in one or two natural sentences. Use only the dynamic channel relationships supplied below as open-ended evidence: "
+        "you may describe coexisting dimensions when their recorded relationship to baseline supports them, "
+        "but do not claim more than the snapshot shows. This social scope intentionally omits raw numeric "
+        "levels; use the detailed evidence route only when the user asks for values, sources, or a channel-by-channel account. "
+        "Relief or satisfaction alone does not establish that circumstances have "
         "settled, improved, or been resolved; make such a claim only when a linked event and its "
         "recorded outcome support it. Do not invent a surrounding situation from a channel value. "
         "Do not ask the user a question instead of answering. This block contains one current "
@@ -4006,10 +4034,10 @@ def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None)
         "If a channel has no recorded update receipt, say its older origin is unavailable. Do not claim that "
         "tension eased or that a user event caused the current state without an explicit causal link. "
         "Treat temporal_evidence and causal_evidence as scope limits. "
-        "If the channel set is empty, say the "
+        "If no channel shows a meaningful deviation from baseline, say the modeled state is steady relative to its recorded baseline without inventing a distinct feeling. If the channel set is empty, say the "
         "modeled state is unavailable rather than inventing one.\n"
-        "Current snapshot (0–1 for channels): "
-        + json.dumps(projection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        "Current qualitative relation snapshot: "
+        + json.dumps(compact_projection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     )
 
 
@@ -4211,7 +4239,7 @@ def affect_social_checkin_receipt_from_stages(stages: Any) -> dict[str, Any]:
 
 
 def affect_social_checkin_prompt_retained(prompt: Any, receipt: Any) -> bool:
-    """Verify that the compact prompt contains the exact projected snapshot."""
+    """Verify the prompt contains the receipt-derived qualitative projection."""
     text = str(prompt or "")
     if "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━" not in text:
         return False
@@ -4220,35 +4248,40 @@ def affect_social_checkin_prompt_retained(prompt: Any, receipt: Any) -> bool:
     channel_values = receipt.get("channel_values")
     if not isinstance(channel_values, dict):
         return False
-    projection: dict[str, Any] = {
-        "channel_values": channel_values,
-        "channel_baselines": receipt.get("channel_baselines", {}),
-        "channel_update_receipts": receipt.get("channel_update_receipts", {}),
-        "event_appraisals": receipt.get("event_appraisals", []),
-        "temporal_evidence": receipt.get("temporal_evidence"),
-        "causal_evidence": receipt.get("causal_evidence"),
+    baselines = receipt.get("channel_baselines", {})
+    if not isinstance(baselines, dict):
+        return False
+    relative_channels: dict[str, str] = {}
+    for channel, baseline in baselines.items():
+        if channel not in channel_values or not isinstance(baseline, dict):
+            continue
+        try:
+            deviation = float(baseline.get("deviation"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(deviation) or abs(deviation) < 0.02:
+            continue
+        relative_channels[str(channel)] = (
+            "above_own_baseline" if deviation > 0 else "below_own_baseline"
+        )
+    projection = {
+        "channels_with_meaningful_baseline_deviation": relative_channels,
+        "event_linked_appraisal_available": bool(receipt.get("event_appraisals")),
+        "causal_evidence": (
+            receipt.get("causal_evidence", {}).get("status")
+            if isinstance(receipt.get("causal_evidence"), dict) else "unavailable"
+        ),
+        "temporal_evidence": "latest change receipts only; no full trend",
     }
-    instant = receipt.get("instant_affect")
-    if isinstance(instant, dict) and all(
-        isinstance(instant.get(key), (int, float)) for key in ("valence", "arousal")
-    ):
-        projection["valence"] = round(float(instant["valence"]), 3)
-        projection["arousal"] = round(float(instant["arousal"]), 3)
-    mood = receipt.get("slow_mood")
-    if isinstance(mood, dict) and all(
-        isinstance(mood.get(key), (int, float)) for key in ("valence", "arousal")
-    ):
-        projection["mood_valence"] = round(float(mood["valence"]), 3)
-        projection["mood_arousal"] = round(float(mood["arousal"]), 3)
     expected = json.dumps(projection, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return f"Current snapshot (0–1 for channels): {expected}" in text
+    return f"Current qualitative relation snapshot: {expected}" in text
 
 
 def affect_social_checkin_answer_contract() -> str:
     """Guide current-state replies without making a semantic route authoritative.
 
-    The primary conversation model already receives the live affect channels
-    on every turn. This contract is deliberately safe to include globally:
+    The primary conversation model receives route-scoped affect evidence.
+    This contract is deliberately safe to include globally:
     the model interprets whether the current message asks for a check-in, in
     any language, instead of requiring a finite set of language prototypes.
     """
@@ -4257,7 +4290,8 @@ def affect_social_checkin_answer_contract() -> str:
         "The primary conversation model interprets the user's current intent; a semantic route "
         "or phrase-pattern match is not a prerequisite for answering a present-state question. "
         "When the user asks how you are or about your current modeled state, answer directly from "
-        "the live affect channels, baselines, per-channel update receipts, and any event_appraisals explicitly supplied in this prompt. "
+        "the affect evidence supplied for this route. A broad social check-in receives qualitative baseline-relative channel relations; "
+        "use exact channel values, baselines, per-channel receipts, or event_appraisals only when the user asks for that evidence and it is explicitly supplied. "
         "A producer/operation receipt is not evidence of an external trigger or a complete cause. "
         "Keep the answer scoped to this affect evidence; do not blend in unrelated workspace goals, uncertainty counts, profile facts, or other module state. "
         "Do not assume an event history or trend is available when it is not included. "

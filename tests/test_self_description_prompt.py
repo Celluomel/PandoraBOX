@@ -1649,22 +1649,24 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertTrue(affect["affect_self_evidence_route"])
         self.assertFalse(affect["current_focus_progress_evidence_route"])
 
-    def test_social_checkin_uses_compact_open_ended_live_channels_without_duplicate_advisory(self):
+    def test_social_checkin_uses_dynamic_baseline_relations_without_numeric_telemetry(self):
         context = affect_social_checkin_context(
             {"curiosity": 0.81, "relief": 0.62, "newly_learned_dimension": 0.44},
             {
                 "valence": 0.31,
                 "arousal": 0.56,
                 "channels": {
-                    "curiosity": {"value": 0.84},
-                    "relief": {"value": 0.60},
-                    "newly_learned_dimension": {"value": 0.47},
+                    "curiosity": {"value": 0.84, "baseline": 0.70, "deviation": 0.14},
+                    "relief": {"value": 0.60, "baseline": 0.61, "deviation": -0.01},
+                    "newly_learned_dimension": {"value": 0.47, "baseline": 0.40, "deviation": 0.07},
                 },
             },
         )
-        self.assertIn('"curiosity":0.84', context)
-        self.assertIn('"newly_learned_dimension":0.47', context)
-        self.assertIn('"valence":0.31', context)
+        self.assertIn('"curiosity":"above_own_baseline"', context)
+        self.assertIn('"newly_learned_dimension":"above_own_baseline"', context)
+        self.assertNotIn("relief", context)
+        self.assertNotIn("0.84", context)
+        self.assertNotIn("0.31", context)
         self.assertIn("semantic dialogue router selected this affect-related scope independently of language", context)
         self.assertIn("do not let it displace the specific question", context)
         self.assertIn("Answer directly in the user's language", context)
@@ -1674,10 +1676,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("treat its value as equal to its baseline", context)
         self.assertIn("do not include it in a comparison of above/below-baseline channels", context)
         self.assertIn("does not establish the event's external trigger", context)
-        self.assertIn("at most three event-appraisal links", context)
-        self.assertIn("Bare operation labels and unlinked changes do not support event-linked sentiment", context)
-        self.assertIn('"temporal_evidence":{"scope":"latest_change_receipt_per_channel; no_full_time_series","status":"not_supplied"}', context)
-        self.assertIn('"causal_evidence":{"scope":"producer_and_operation_do_not_establish_external_trigger_or_complete_cause","status":"external_cause_not_established"}', context)
+        self.assertIn("detailed evidence route only when the user asks for values", context)
+        self.assertIn('"event_linked_appraisal_available":false', context)
+        self.assertIn('"temporal_evidence":"latest change receipts only; no full trend"', context)
+        self.assertIn('"causal_evidence":"external_cause_not_established"', context)
         self.assertNotIn("historical", context.casefold())
         self.assertFalse(affect_advisory_route_is_relevant(
             affect_status_query=True, affect_self_report_query=True,
@@ -1817,7 +1819,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "",
         )
 
-    def test_compact_checkin_delivery_receipt_requires_same_snapshot_values(self):
+    def test_compact_checkin_delivery_receipt_requires_same_qualitative_projection(self):
         profile = {"curiosity": 0.81, "relief": 0.62}
         snapshot = {
             "valence": 0.31, "arousal": 0.56,
@@ -1836,16 +1838,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
 
         self.assertTrue(affect_social_checkin_prompt_retained(context, receipt))
         self.assertFalse(affect_social_checkin_prompt_retained(
-            context.replace('"curiosity":0.81', '"curiosity":0.18'), receipt,
+            context.replace('"curiosity":"above_own_baseline"', '"curiosity":"below_own_baseline"'), receipt,
         ))
         self.assertFalse(affect_social_checkin_prompt_retained(
             context.replace("━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━", ""), receipt,
         ))
         self.assertFalse(affect_social_checkin_prompt_retained(
-            context.replace('"baseline":0.42', '"baseline":0.40', 1), receipt,
-        ))
-        self.assertFalse(affect_social_checkin_prompt_retained(
-            context.replace('"source":"pressure_system"', '"source":"other_module"', 1), receipt,
+            context.replace('"causal_evidence":"software_update_provenance_only"', '"causal_evidence":"unavailable"'), receipt,
         ))
 
     def test_compact_checkin_receipt_is_found_for_both_prompt_routes(self):
@@ -1873,7 +1872,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("CURRENT AFFECTIVE STATE RESPONSE GUIDANCE", contract)
         self.assertIn("semantic route or phrase-pattern match is not a prerequisite", contract)
         self.assertIn("primary conversation model interprets the user's current intent", contract)
-        self.assertIn("live affect channels, baselines, per-channel update receipts", contract)
+        self.assertIn("qualitative baseline-relative channel relations", contract)
+        self.assertIn("use exact channel values, baselines, per-channel receipts", contract)
         self.assertIn("do not blend in unrelated workspace goals, uncertainty counts, profile facts", contract)
         self.assertIn("configured response language", contract)
         self.assertIn("do not merely recite telemetry", contract)
