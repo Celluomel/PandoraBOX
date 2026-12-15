@@ -280,11 +280,36 @@ def test_planner_decision_is_preserved_when_competitor_is_not_selected():
     factual_plan, receipt = _arbitrate_factual_plan_with_semantic_competitors(
         True,
         0.83,
-        {"affect_self_integration_query": (False, 0.97)},
+        {"affect_self_integration_query": (False, 0.70)},
     )
 
     assert factual_plan is True
-    assert receipt["status"] == "planner_only_selected_route"
+    assert receipt["status"] == "planner_route_dominant"
+
+
+def test_unclassified_but_stronger_semantic_candidate_defers_plan_answer():
+    factual_plan, receipt = _arbitrate_factual_plan_with_semantic_competitors(
+        True,
+        0.72,
+        {"affect_self_integration_query": (False, 0.80)},
+    )
+
+    assert factual_plan is False
+    assert receipt["status"] == "stronger_semantic_candidate_planner_deferred"
+    assert receipt["selected_route"] == "semantic_generation"
+    assert receipt["competing_route_classified"] is False
+
+
+def test_nearby_unclassified_semantic_candidate_defers_plan_answer():
+    factual_plan, receipt = _arbitrate_factual_plan_with_semantic_competitors(
+        True,
+        0.83,
+        {"affect_self_integration_query": (False, 0.81)},
+    )
+
+    assert factual_plan is False
+    assert receipt["status"] == "ambiguous_semantic_candidate_planner_deferred"
+    assert receipt["selected_route"] == "semantic_generation"
 
 
 def test_incomplete_competitor_scores_defer_deterministic_planner():
@@ -309,10 +334,11 @@ def test_factual_plan_route_arbitration_is_retained_without_query_text():
         "runtime_execution_query": False,
         "explicit_memory_recall": False,
         "factual_plan_route_arbitration": {
-            "status": "clearer_competing_route",
-            "selected_route": "affect_self_integration_query",
+            "status": "stronger_semantic_candidate_planner_deferred",
+            "selected_route": "semantic_generation",
             "factual_plan_similarity": 0.711,
             "competing_route": "affect_self_integration_query",
+            "competing_route_classified": False,
             "competing_similarity": 0.833,
             "route_similarity_delta": 0.122,
             "dominance_margin": 0.05,
@@ -322,8 +348,9 @@ def test_factual_plan_route_arbitration_is_retained_without_query_text():
     })
 
     arbitration = receipt["factual_plan_route_arbitration"]
-    assert arbitration["status"] == "clearer_competing_route"
-    assert arbitration["selected_route"] == "affect_self_integration_query"
+    assert arbitration["status"] == "stronger_semantic_candidate_planner_deferred"
+    assert arbitration["selected_route"] == "semantic_generation"
+    assert arbitration["competing_route_classified"] is False
     assert arbitration["route_similarity_delta"] == 0.122
     assert "private_query" not in repr(receipt)
 

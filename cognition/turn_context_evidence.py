@@ -2784,6 +2784,8 @@ def audit_safe_turn_summary(
             allowed_arbitration_statuses = {
                 "not_compared", "planner_only_selected_route",
                 "clearer_competing_route", "ambiguous_routes_planner_deferred",
+                "ambiguous_semantic_candidate_planner_deferred",
+                "stronger_semantic_candidate_planner_deferred",
                 "planner_route_dominant", "incomplete_scores_planner_deferred",
             }
             allowed_selected_routes = {
@@ -2809,6 +2811,9 @@ def audit_safe_turn_summary(
                         numeric = float(number)
                         if math.isfinite(numeric):
                             safe_arbitration[key] = round(max(-2.0, min(2.0, numeric)), 4)
+                classified = planner_route_arbitration.get("competing_route_classified")
+                if isinstance(classified, bool):
+                    safe_arbitration["competing_route_classified"] = classified
                 competitor = str(planner_route_arbitration.get("competing_route") or "")
                 if competitor in allowed_selected_routes:
                     safe_arbitration["competing_route"] = competitor

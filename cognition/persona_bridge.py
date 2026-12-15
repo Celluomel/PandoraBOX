@@ -589,45 +589,50 @@ def _arbitrate_factual_plan_with_semantic_competitors(
         "factual_plan_similarity": None,
         "competing_route": None,
         "competing_similarity": None,
+        "competing_route_classified": None,
         "dominance_margin": round(float(dominance_margin), 4),
         "score_basis": "same_query_nomic_positive_prototype_similarity",
     }
     if not factual_plan_query:
         return False, receipt
-    selected_competitors = [
-        (str(name), value)
+    semantic_candidates = [
+        (str(name), bool(value[0]), value[1])
         for name, value in competing_routes.items()
-        if isinstance(value, tuple) and len(value) == 2 and bool(value[0])
+        if isinstance(value, tuple) and len(value) == 2
     ]
     try:
         plan_score = float(factual_plan_similarity)
     except (TypeError, ValueError, OverflowError):
         plan_score = float("nan")
     if not math.isfinite(plan_score):
-        if selected_competitors:
+        if any(classified for _, classified, _ in semantic_candidates):
             receipt.update({
                 "status": "incomplete_scores_planner_deferred",
                 "selected_route": "semantic_generation",
-                "competing_route": selected_competitors[0][0],
+                "competing_route": next(
+                    name for name, classified, _ in semantic_candidates if classified
+                ),
             })
             return False, receipt
         return True, receipt
     receipt["factual_plan_similarity"] = round(plan_score, 4)
 
-    candidates: list[tuple[str, float]] = []
-    for route_name, candidate in selected_competitors:
+    candidates: list[tuple[str, float, bool]] = []
+    for route_name, classified, raw_score in semantic_candidates:
         try:
-            score = float(candidate[1])
+            score = float(raw_score)
         except (TypeError, ValueError, OverflowError):
-            receipt.update({
-                "status": "incomplete_scores_planner_deferred",
-                "selected_route": "semantic_generation",
-                "competing_route": route_name,
-            })
-            return False, receipt
+            if classified:
+                receipt.update({
+                    "status": "incomplete_scores_planner_deferred",
+                    "selected_route": "semantic_generation",
+                    "competing_route": route_name,
+                })
+                return False, receipt
+            continue
         if math.isfinite(score):
-            candidates.append((str(route_name), score))
-        else:
+            candidates.append((str(route_name), score, classified))
+        elif classified:
             receipt.update({
                 "status": "incomplete_scores_planner_deferred",
                 "selected_route": "semantic_generation",
@@ -638,20 +643,27 @@ def _arbitrate_factual_plan_with_semantic_competitors(
         receipt["status"] = "planner_only_selected_route"
         return True, receipt
 
-    route_name, route_score = max(candidates, key=lambda row: row[1])
+    route_name, route_score, route_classified = max(candidates, key=lambda row: row[1])
     receipt["competing_route"] = route_name
     receipt["competing_similarity"] = round(route_score, 4)
+    receipt["competing_route_classified"] = route_classified
     delta = route_score - plan_score
     receipt["route_similarity_delta"] = round(delta, 4)
     if delta >= dominance_margin:
         receipt.update({
-            "status": "clearer_competing_route",
-            "selected_route": route_name,
+            "status": (
+                "clearer_competing_route" if route_classified
+                else "stronger_semantic_candidate_planner_deferred"
+            ),
+            "selected_route": route_name if route_classified else "semantic_generation",
         })
         return False, receipt
     if delta > -dominance_margin:
         receipt.update({
-            "status": "ambiguous_routes_planner_deferred",
+            "status": (
+                "ambiguous_routes_planner_deferred" if route_classified
+                else "ambiguous_semantic_candidate_planner_deferred"
+            ),
             "selected_route": "semantic_generation",
         })
         return False, receipt
