@@ -622,6 +622,7 @@ def audit_safe_turn_summary(
         if reason not in {
             "sourced_response_revision_is_more_specific", "no_sourced_response_revision",
             "semantic_antecedent_selected", "ambiguous_turn_defaults_to_adjacent_exchange",
+            "semantic_adjacent_reply_selected",
         }:
             reason = "unavailable"
         receipt: dict[str, Any] = {
@@ -694,7 +695,9 @@ def audit_safe_turn_summary(
             "route": "dialogue_response_revision",
         }
         selection = str(value.get("reference_selection") or "")
-        if selection in {"semantic_antecedent", "adjacent_exchange_default"}:
+        if selection in {
+            "semantic_antecedent", "semantic_adjacent_relation", "adjacent_exchange_default",
+        }:
             receipt["reference_selection"] = selection
         route_reason = str(value.get("route_reason_code") or "")
         if route_reason in {
@@ -2724,11 +2727,20 @@ def audit_safe_turn_summary(
                 numeric = float(number)
                 if math.isfinite(numeric):
                     receipt[key] = round(max(-1.0, min(1.0, numeric)), 4)
-        threshold = value.get("minimum_similarity")
-        if isinstance(threshold, (int, float)) and not isinstance(threshold, bool):
+        for key in (
+            "whole_answer_similarity", "relation_margin", "minimum_similarity",
+            "contextual_min_similarity", "minimum_relation_margin",
+        ):
+            threshold = value.get(key)
+            if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
+                continue
             numeric = float(threshold)
             if math.isfinite(numeric):
-                receipt["minimum_similarity"] = round(max(-1.0, min(1.0, numeric)), 4)
+                receipt[key] = round(max(-1.0, min(1.0, numeric)), 4)
+        for key in ("answer_segment_count", "matched_answer_segment_index"):
+            number = value.get(key)
+            if isinstance(number, int) and not isinstance(number, bool):
+                receipt[key] = max(0, min(12, number))
         source_ref = str(value.get("source_ref") or "")
         if re.fullmatch(r"[a-f0-9]{20}", source_ref):
             receipt["source_ref"] = source_ref

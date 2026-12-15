@@ -731,8 +731,11 @@ def _affect_evidence_output_mode(
     *,
     evidence_route: bool,
     integration_route: bool,
+    dialogue_revision: bool = False,
 ) -> str:
-    """Use direct typed rendering for data requests, preserving synthesis routes."""
+    """Use direct typed rendering only when it does not erase a dialogue task."""
+    if dialogue_revision:
+        return "grounded"
     if evidence_route and not integration_route:
         return "detailed"
     return str(current_mode or "none")
@@ -6394,7 +6397,21 @@ class PersonaBridge:
                 "similarity": _adjacent_user_question_relation.get("similarity"),
                 "question_similarity": _adjacent_user_question_relation.get("question_similarity"),
                 "answer_similarity": _adjacent_user_question_relation.get("answer_similarity"),
+                "whole_answer_similarity": _adjacent_user_question_relation.get("whole_answer_similarity"),
+                "relation_margin": _adjacent_user_question_relation.get("relation_margin"),
                 "minimum_similarity": _adjacent_user_question_relation.get("minimum_similarity", 0.82),
+                "contextual_min_similarity": _adjacent_user_question_relation.get(
+                    "contextual_min_similarity", 0.75,
+                ),
+                "minimum_relation_margin": _adjacent_user_question_relation.get(
+                    "minimum_relation_margin", 0.015,
+                ),
+                "answer_segment_count": _adjacent_user_question_relation.get(
+                    "answer_segment_count", 0,
+                ),
+                "matched_answer_segment_index": _adjacent_user_question_relation.get(
+                    "matched_answer_segment_index",
+                ),
                 "matched_role": _adjacent_user_question_relation.get("matched_role"),
                 "source_ref": _adjacent_user_question_relation.get("source_ref"),
                 "answer_source_ref": _adjacent_user_question_relation.get("answer_source_ref"),
@@ -6648,6 +6665,10 @@ class PersonaBridge:
                     isinstance(_adjacent_user_question_relation, dict)
                     and _adjacent_user_question_relation.get("status") == "selected"
                 )
+            ),
+            verified_adjacent_relation=bool(
+                isinstance(_adjacent_user_question_relation, dict)
+                and _adjacent_user_question_relation.get("status") == "selected"
             ),
         )
         _explicit_memory_recall = bool(
@@ -8194,6 +8215,10 @@ class PersonaBridge:
             _affect_report_mode,
             evidence_route=_affect_self_evidence_query,
             integration_route=_affect_self_integration_query,
+            dialogue_revision=(
+                not peer_name
+                and _dialogue_response_route.get("route") == "dialogue_response_revision"
+            ),
         )
         _structured_affect_status = _affect_report_mode == "detailed"
         _affect_self_report_query = bool(
@@ -8673,7 +8698,15 @@ class PersonaBridge:
             )
         _deterministic_affect_report = False
         _affect_direct_response = ""
-        if _affect_self_report_query and _affect_report_mode != "grounded":
+        _dialogue_revision_owns_affect_delivery = bool(
+            not peer_name
+            and _dialogue_response_route.get("route") == "dialogue_response_revision"
+        )
+        if (
+            _affect_self_report_query
+            and _affect_report_mode != "grounded"
+            and not _dialogue_revision_owns_affect_delivery
+        ):
             try:
                 from cognition.self_description import (
                     render_affect_self_report,
@@ -8719,15 +8752,22 @@ class PersonaBridge:
             _affect_stages = self._last_turn_trace.get("stages", {})
             self._record_turn_stage(
                 "affect_status_report", "grounded_generation",
-                "Semantic affect-evidence route supplied structured sources to primary generation; this is not a deterministic projection.",
+                (
+                    "A sourced dialogue revision takes precedence over deterministic affect projection; "
+                    "the primary generator receives bounded conversation history and the current structured affect sources."
+                    if _dialogue_revision_owns_affect_delivery else
+                    "Semantic affect-evidence route supplied structured sources to primary generation; this is not a deterministic projection."
+                ),
                 output={
                     "source": "AFFECT SELF-REPORT EVIDENCE in assembled prompt",
                     "projection": _affect_report_mode,
                     "deterministic_response": False,
+                    "dialogue_revision_precedence": _dialogue_revision_owns_affect_delivery,
                 },
                 consumes=_affect_status_report_dependencies(
                     _affect_stages if isinstance(_affect_stages, dict) else {}
-                ),
+                ) + (("dialogue_route_arbitration",)
+                     if _dialogue_revision_owns_affect_delivery else ()),
                 turn_id=_audit_turn_id,
             )
         if peer_name:
@@ -11794,6 +11834,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and _conversation_antecedent.get("status") == "selected"
                     and _conversation_antecedent.get("source_kind") == "archive_summary"
                     and not _classified_follow_up_adjacent_default
+                    and not (
+                        isinstance(_adjacent_user_question_relation, dict)
+                        and _adjacent_user_question_relation.get("status") == "selected"
+                    )
                 )
                 _supporting_candidates = (
                     _conversation_antecedent.get("supporting_candidates", [])
@@ -11817,6 +11861,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 if (
                     not _is_dialogue_selection
                     and not _classified_follow_up_adjacent_default
+                    and not (
+                        isinstance(_adjacent_user_question_relation, dict)
+                        and _adjacent_user_question_relation.get("status") == "selected"
+                    )
                     and isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
                 ):
@@ -11832,6 +11880,23 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             if _archive_antecedent_selected
                             else "semantically_matched_unverified"
                         )
+                elif (
+                    not _is_dialogue_selection
+                    and isinstance(_adjacent_user_question_relation, dict)
+                    and _adjacent_user_question_relation.get("status") == "selected"
+                    and isinstance(_response_revision_exchange, dict)
+                ):
+                    # The verified adjacent response relation refers to the
+                    # exact latest assistant turn. Prefer that bounded source
+                    # over any older archive candidate returned in parallel.
+                    _scope_reference_passage = str(
+                        _response_revision_exchange.get("answer_text") or ""
+                    ).strip()[:1200]
+                    _scope_reference_source_ref = str(
+                        _response_revision_exchange.get("assistant_source_ref") or ""
+                    )[:24]
+                    if _scope_reference_passage:
+                        _scope_reference_policy = "adjacent_semantic_reply_unverified"
                 elif (
                     not _is_dialogue_selection
                     and should_attach_conditional_recent_reply(
@@ -12183,6 +12248,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "reference_selection": (
                                 "semantic_antecedent"
                                 if _dialogue_response_route.get("antecedent_selected")
+                                else "semantic_adjacent_relation"
+                                if (
+                                    isinstance(_adjacent_user_question_relation, dict)
+                                    and _adjacent_user_question_relation.get("status") == "selected"
+                                )
                                 else "adjacent_exchange_default"
                             ),
                             "route_reason_code": _dialogue_response_route.get("reason_code"),

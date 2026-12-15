@@ -681,6 +681,7 @@ def arbitrate_dialogue_response_route(
     antecedent_selected: bool = False,
     semantic_dialogue_act: str = "",
     adjacent_context_selected: bool = False,
+    verified_adjacent_relation: bool = False,
     immediate_follow_up_preferred: bool = False,
 ) -> dict[str, Any]:
     """Route actual dialogue revisions without treating topical recall as intent.
@@ -708,7 +709,11 @@ def arbitrate_dialogue_response_route(
     if antecedent_revision:
         reason_code = "semantic_antecedent_selected"
     elif adjacent_revision:
-        reason_code = "ambiguous_turn_defaults_to_adjacent_exchange"
+        reason_code = (
+            "semantic_adjacent_reply_selected"
+            if verified_adjacent_relation
+            else "ambiguous_turn_defaults_to_adjacent_exchange"
+        )
     elif immediate_follow_up_preferred and not response_revision:
         reason_code = "classified_follow_up_uses_immediate_exchange"
     elif dialogue_revision:
@@ -1834,13 +1839,19 @@ def resolve_semantic_adjacent_user_question(
     prior_answer: str = "",
     embedder: Any = None,
     min_similarity: float = 0.82,
+    contextual_min_similarity: float = 0.75,
+    minimum_relation_margin: float = 0.015,
 ) -> dict[str, Any]:
     """Detect whether an uncertain turn semantically continues its prior question.
 
     Similarity to the prior user question establishes topic overlap only.
-    A dialogue link requires similarity to the prior assistant answer, since
-    that is the content a follow-up normally depends on. The receipt contains
-    opaque references and numeric evidence; source text is never returned.
+    The assistant answer is scored both as a whole and as bounded sentence
+    segments so a specific claim is not diluted by unrelated prose. A lower
+    Nomic score can establish an adjacent relation when it is clearly more
+    similar to the assistant answer than to the user's prior question. This
+    comparative path is only used in the calibrated Nomic space. The receipt
+    contains opaque references and numeric evidence; source text is never
+    returned.
     """
     current = " ".join(str(current_input or "").split())
     prior = " ".join(str(prior_question or "").split())
@@ -1851,6 +1862,11 @@ def resolve_semantic_adjacent_user_question(
         "question_similarity": None,
         "answer_similarity": None,
         "minimum_similarity": round(float(min_similarity), 4),
+        "contextual_min_similarity": round(float(contextual_min_similarity), 4),
+        "minimum_relation_margin": round(float(minimum_relation_margin), 4),
+        "relation_margin": None,
+        "answer_segment_count": 0,
+        "matched_answer_segment_index": None,
         "matched_role": "",
         "source_ref": "",
         "answer_source_ref": "",
@@ -1881,24 +1897,47 @@ def resolve_semantic_adjacent_user_question(
         if not callable(encoder):
             result["reason_code"] = "quality_embedder_unavailable"
             return result
-        from utils.shared_embedder import observe_interactive_embedding_work
+        from utils.shared_embedder import (
+            is_calibrated_quality_space,
+            observe_interactive_embedding_work,
+        )
+        answer_segments = [
+            segment.strip()
+            for segment in re.split(r"(?<=[.!?…])\s+|\n{2,}", answer)
+            if segment.strip()
+        ][:12]
+        if not answer_segments:
+            answer_segments = [answer]
         with observe_interactive_embedding_work() as work:
-            vectors, embedding_space = encoder([current, prior, answer])
+            vectors, embedding_space = encoder(
+                [current, prior, answer, *answer_segments]
+            )
         result["embedding_work"] = dict(work)
         import numpy as np
         matrix = np.asarray(vectors, dtype="float64")
-        expected_rows = 3
+        expected_rows = 3 + len(answer_segments)
         if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
             result["reason_code"] = "embedding_shape_or_values_invalid"
             return result
         matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
         question_similarity = float(matrix[0] @ matrix[1])
-        answer_similarity = float(matrix[0] @ matrix[2])
-        if not math.isfinite(question_similarity) or not math.isfinite(answer_similarity):
+        whole_answer_similarity = float(matrix[0] @ matrix[2])
+        segment_similarities = matrix[0] @ matrix[3:].T
+        matched_segment_index = int(np.argmax(segment_similarities))
+        answer_similarity = float(segment_similarities[matched_segment_index])
+        relation_margin = answer_similarity - question_similarity
+        if not all(math.isfinite(value) for value in (
+            question_similarity, whole_answer_similarity, answer_similarity,
+            relation_margin,
+        )):
             result["reason_code"] = "similarity_invalid"
             return result
         result["question_similarity"] = round(question_similarity, 4)
         result["answer_similarity"] = round(answer_similarity, 4)
+        result["whole_answer_similarity"] = round(whole_answer_similarity, 4)
+        result["relation_margin"] = round(relation_margin, 4)
+        result["answer_segment_count"] = len(answer_segments)
+        result["matched_answer_segment_index"] = matched_segment_index
         # Keep the legacy field as the relation-bearing score so downstream
         # receipts cannot accidentally promote mere topic overlap.
         result["similarity"] = round(answer_similarity, 4)
@@ -1906,6 +1945,15 @@ def resolve_semantic_adjacent_user_question(
         result["embedding_space"] = str(embedding_space or "")[:160]
         if answer_similarity >= float(min_similarity):
             result.update(status="selected", reason_code="semantic_prior_answer_relation")
+        elif (
+            is_calibrated_quality_space(embedding_space)
+            and answer_similarity >= float(contextual_min_similarity)
+            and relation_margin >= float(minimum_relation_margin)
+        ):
+            result.update(
+                status="selected",
+                reason_code="semantic_prior_answer_relation_by_margin",
+            )
         elif question_similarity >= float(min_similarity):
             result.update(status="related_topic_only", reason_code="topic_overlap_without_answer_relation")
         else:

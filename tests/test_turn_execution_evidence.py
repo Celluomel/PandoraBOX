@@ -1030,6 +1030,10 @@ def test_affect_evidence_route_uses_typed_report_while_integration_keeps_synthes
     assert _affect_evidence_output_mode(
         "detailed", evidence_route=False, integration_route=False,
     ) == "detailed"
+    assert _affect_evidence_output_mode(
+        "detailed", evidence_route=True, integration_route=False,
+        dialogue_revision=True,
+    ) == "grounded"
 
 
 def test_body_source_gate_receipts_are_visible_but_redacted_in_turn_trace():
@@ -3067,7 +3071,13 @@ def test_adjacent_user_question_relation_receipt_is_numeric_and_redacted():
         "similarity": 0.9457,
         "question_similarity": 0.8812,
         "answer_similarity": 0.9457,
+        "whole_answer_similarity": 0.901,
+        "relation_margin": 0.0645,
         "minimum_similarity": 0.82,
+        "contextual_min_similarity": 0.75,
+        "minimum_relation_margin": 0.015,
+        "answer_segment_count": 4,
+        "matched_answer_segment_index": 2,
         "source_ref": "a3c76a667c43b50b5d9e",
         "answer_source_ref": "b4c76a667c43b50b5d9e",
         "matched_role": "assistant_reply",
@@ -3089,6 +3099,12 @@ def test_adjacent_user_question_relation_receipt_is_numeric_and_redacted():
     assert receipt["answer_similarity"] == 0.9457
     assert receipt["matched_role"] == "assistant_reply"
     assert receipt["minimum_similarity"] == 0.82
+    assert receipt["whole_answer_similarity"] == 0.901
+    assert receipt["relation_margin"] == 0.0645
+    assert receipt["contextual_min_similarity"] == 0.75
+    assert receipt["minimum_relation_margin"] == 0.015
+    assert receipt["answer_segment_count"] == 4
+    assert receipt["matched_answer_segment_index"] == 2
     assert receipt["source_ref"] == "a3c76a667c43b50b5d9e"
     assert receipt["answer_source_ref"] == "b4c76a667c43b50b5d9e"
     assert receipt["embedding_space"] == "text-embedding-nomic-embed-text-v1.5"

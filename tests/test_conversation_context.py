@@ -1390,10 +1390,14 @@ def test_selection_resolver_never_uses_compressed_archive_as_option_source():
 def test_adjacent_question_relation_uses_semantic_match_and_keeps_text_private():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):
-            assert len(values) == 3
+            assert len(values) == 4
             if "meaning" in str(values[0]).casefold():
-                return [[1.0, 0.0], [0.94, 0.34], [0.96, 0.28]], "test-cross-lingual-space"
-            return [[1.0, 0.0], [0.39, 0.92], [0.39, 0.92]], "test-cross-lingual-space"
+                return [
+                    [1.0, 0.0], [0.94, 0.34], [0.96, 0.28], [0.96, 0.28],
+                ], "test-cross-lingual-space"
+            return [
+                [1.0, 0.0], [0.39, 0.92], [0.39, 0.92], [0.39, 0.92],
+            ], "test-cross-lingual-space"
 
     related = resolve_semantic_adjacent_user_question(
         "Meaning—what's on your mind?", "What's on your mind?",
@@ -1419,10 +1423,12 @@ def test_adjacent_question_relation_uses_semantic_match_and_keeps_text_private()
 def test_same_domain_independent_question_is_topic_overlap_not_follow_up():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):
-            assert len(values) == 3
+            assert len(values) == 4
             # Two arithmetic questions are close in embedding space, while
             # the previous numerical answer does not support a dependency.
-            return [[1.0, 0.0], [0.88, 0.475], [0.42, 0.907]], "test-space"
+            return [
+                [1.0, 0.0], [0.88, 0.475], [0.42, 0.907], [0.42, 0.907],
+            ], "test-space"
 
     result = resolve_semantic_adjacent_user_question(
         "What is 31 times 17?",
@@ -1462,8 +1468,10 @@ def test_adjacent_topic_similarity_without_prior_answer_cannot_admit_dialogue():
 def test_adjacent_relation_can_match_the_prior_assistant_reply():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):
-            assert len(values) == 3
-            return [[1.0, 0.0], [0.76, 0.65], [0.96, 0.28]], "test-cross-lingual-space"
+            assert len(values) == 4
+            return [
+                [1.0, 0.0], [0.76, 0.65], [0.96, 0.28], [0.96, 0.28],
+            ], "test-cross-lingual-space"
 
     result = resolve_semantic_adjacent_user_question(
         "Where did I say the ceramic whale was?",
@@ -1477,6 +1485,92 @@ def test_adjacent_relation_can_match_the_prior_assistant_reply():
     assert result["similarity"] == 0.96
     assert result["answer_source_ref"]
     assert "ceramic whale" not in repr(result)
+
+
+def test_adjacent_answer_specific_semantic_margin_recovers_link_below_global_threshold():
+    import math
+
+    class NomicLikeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            assert len(values) == 5  # current, prior question, whole reply, two reply sentences
+            current = [1.0, 0.0]
+            q = 0.7503
+            a = 0.7724
+            unrelated_segment = 0.51
+            return [
+                current,
+                [q, math.sqrt(1.0 - q * q)],
+                [0.70, math.sqrt(1.0 - 0.70 * 0.70)],
+                [unrelated_segment, math.sqrt(1.0 - unrelated_segment * unrelated_segment)],
+                [a, math.sqrt(1.0 - a * a)],
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    current = (
+        "Tu viens d’écrire que des événements passés de satisfaction des drives "
+        "influençaient ton état, alors que tu disais qu’aucune cause n’était enregistrée. "
+        "Quelle preuve précise soutient cette attribution, et que peux-tu réellement conclure ?"
+    )
+    result = resolve_semantic_adjacent_user_question(
+        current,
+        "Quelles émotions fonctionnelles sont actives en toi maintenant ?",
+        prior_answer=(
+            "Aucune cause précise n'est enregistrée. Des événements passés de satisfaction "
+            "des drives influençaient peut-être mon état actuel."
+        ),
+        embedder=NomicLikeEmbedder(),
+    )
+
+    assert result["answer_similarity"] == 0.7724
+    assert result["question_similarity"] == 0.7503
+    assert result["relation_margin"] == 0.0221
+    assert result["status"] == "selected"
+    assert result["reason_code"] == "semantic_prior_answer_relation_by_margin"
+    assert result["whole_answer_similarity"] == 0.7
+    assert result["matched_answer_segment_index"] == 1
+
+    admission = admit_semantic_dialogue_antecedent(
+        {"status": "uncertain", "kind": "uncertain"},
+        "selected",
+        adjacent_question_relation_status=result["status"],
+    )
+    route = arbitrate_dialogue_response_route(
+        "uncertain",
+        response_revision=False,
+        has_exchange=True,
+        adjacent_context_selected=(result["status"] == "selected"),
+        verified_adjacent_relation=(result["status"] == "selected"),
+    )
+    assert admission["admitted"] is True
+    assert route["route"] == "dialogue_response_revision"
+    assert route["adjacent_context_selected"] is True
+    assert route["reason_code"] == "semantic_adjacent_reply_selected"
+
+
+def test_adjacent_semantic_margin_rejects_topic_match_that_favors_prior_question():
+    import math
+
+    class NomicLikeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            q = 0.80
+            a = 0.772
+            return [
+                [1.0, 0.0],
+                [q, math.sqrt(1.0 - q * q)],
+                [a, math.sqrt(1.0 - a * a)],
+                [a, math.sqrt(1.0 - a * a)],
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    result = resolve_semantic_adjacent_user_question(
+        "What is 31 times 17?",
+        "What is 17 times 19?",
+        prior_answer="17 times 19 is 323.",
+        embedder=NomicLikeEmbedder(),
+    )
+
+    assert result["question_similarity"] == 0.8
+    assert result["answer_similarity"] == 0.772
+    assert result["status"] == "no_semantic_match"
+    assert result["reason_code"] == "below_similarity_threshold"
 
 
 def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():
