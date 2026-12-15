@@ -223,6 +223,58 @@ def _response_style_measurement(text: str, verbosity: str, word_target: int | No
     }
 
 
+def _normalize_body_prompt_context_bundle(
+    value: Any,
+    *,
+    body_observation_requested: bool,
+    fallback_scope: Any = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Validate prompt-builder output without leaking unscoped Body text."""
+    if isinstance(value, dict):
+        evidence = str(value.get("evidence") or "")
+        normalized = {
+            "current_observation": bool(value.get("current_observation")),
+            "evidence": evidence,
+            "scope": dict(value.get("scope") or {})
+            if isinstance(value.get("scope"), dict) else {},
+        }
+        return normalized, {
+            "status": "valid_bundle",
+            "received_type": "dict",
+            "evidence_chars": len(evidence),
+        }
+
+    if isinstance(value, str):
+        # Older prompt builders returned their Body evidence as a bare string.
+        # Preserve it only for a semantically routed current observation.
+        preserve_evidence = bool(body_observation_requested and value.strip())
+        scope = fallback_scope if isinstance(fallback_scope, dict) else {}
+        normalized = {
+            "current_observation": preserve_evidence,
+            "evidence": value if preserve_evidence else "",
+            "scope": dict(scope) if preserve_evidence else {},
+        }
+        return normalized, {
+            "status": (
+                "legacy_string_scoped_to_current_observation"
+                if preserve_evidence else "unscoped_legacy_string_discarded"
+            ),
+            "received_type": "str",
+            "received_chars": len(value),
+            "evidence_preserved": preserve_evidence,
+        }
+
+    return {
+        "current_observation": False,
+        "evidence": "",
+        "scope": {},
+    }, {
+        "status": "invalid_bundle_discarded",
+        "received_type": type(value).__name__,
+        "evidence_preserved": False,
+    }
+
+
 def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
     """Choose the configured history-free LLM callable for semantic learning."""
     # PersonaBridge receives LLMManager.generate_bare, the same configured
@@ -10668,6 +10720,27 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _turn_research_context_sha256 = (
                     str(_research_receipt.get("source_context_sha256") or "")
                     if isinstance(_research_receipt, dict) else ""
+                )
+                _body_prompt_context, _body_prompt_context_contract = (
+                    _normalize_body_prompt_context_bundle(
+                        _body_prompt_context,
+                        body_observation_requested=bool(
+                            isinstance(_body_observation_intent_preflight, dict)
+                            and _body_observation_intent_preflight.get("route")
+                        ),
+                        fallback_scope=_body_sensor_scope_preflight,
+                    )
+                )
+                self._record_turn_stage(
+                    "body_prompt_context_contract",
+                    str(_body_prompt_context_contract.get("status") or "unavailable"),
+                    "Validates the prompt-builder data shape before the stream consumes Body context; unscoped legacy text is discarded.",
+                    output={
+                        "type": "body_prompt_context_contract_receipt",
+                        **_body_prompt_context_contract,
+                    },
+                    consumes=("prompt_context_build", "turn_evidence_routing"),
+                    turn_id=_audit_turn_id,
                 )
                 _body_current_observation_turn = bool(
                     _body_prompt_context.get("current_observation")
