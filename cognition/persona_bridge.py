@@ -16223,6 +16223,7 @@ Memory honesty — two distinct cases:
                         _affect_report_latest_event,
                         current_turn_id=audit_turn_id,
                         learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
+                        include_learned_patterns=_affect_self_integration_query,
                     )
                     _affect_context_mode = "typed_evidence_snapshot"
                 else:
@@ -16425,6 +16426,7 @@ Memory honesty — two distinct cases:
                         _affect_report_latest_event,
                         current_turn_id=audit_turn_id,
                         learned_channels=_affect_self_model_snapshot.get("learned_channels", {}),
+                        include_learned_patterns=_affect_self_integration_query,
                     )
                 self._record_turn_stage(
                     "affect_self_review_evidence",

@@ -2718,33 +2718,52 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
         == "unavailable_no_complete_event_appraisal"
     ):
         raw_baselines = structured_evidence.get("channel_baselines")
-        values_by_name = dict(channels)
-        deviations = []
-        if isinstance(raw_baselines, dict):
-            for raw_name, raw_baseline in raw_baselines.items():
-                name = str(raw_name).casefold()
-                if not isinstance(raw_baseline, dict) or name not in values_by_name:
-                    continue
+        raw_updates = structured_evidence.get("channel_update_receipts")
+        details: list[str] = []
+        update_details: list[str] = []
+        for name, value in sorted(channels):
+            parts = [f"{name}={value:.2f}"]
+            baseline = raw_baselines.get(name) if isinstance(raw_baselines, dict) else None
+            if isinstance(baseline, dict):
                 try:
-                    baseline = float(raw_baseline.get("baseline"))
-                    deviation = float(raw_baseline.get("deviation"))
+                    base_value = float(baseline.get("baseline"))
+                    deviation = float(baseline.get("deviation"))
                 except (TypeError, ValueError, OverflowError):
-                    continue
-                if math.isfinite(baseline) and math.isfinite(deviation) and abs(deviation) >= 0.02:
-                    deviations.append((name, values_by_name[name], baseline, deviation))
-        deviations.sort(key=lambda item: (-abs(item[3]), item[0]))
-        current_text = "; ".join(
-            f"{name} {value:.3f} (baseline {baseline:.3f}; {deviation:+.3f})"
-            for name, value, baseline, deviation in deviations[:3]
+                    pass
+                else:
+                    if math.isfinite(base_value) and math.isfinite(deviation):
+                        parts[0] = (
+                            f"{name}={value:.2f} "
+                            f"(baseline={base_value:.2f}, deviation={deviation:+.2f})"
+                        )
+            update = raw_updates.get(name) if isinstance(raw_updates, dict) else None
+            if isinstance(update, dict):
+                status = str(update.get("status") or "unavailable")
+                source = str(update.get("source") or "").strip()
+                event_type = str(update.get("event_type") or "").strip()
+                provenance = " from ".join(item for item in (event_type, source) if item)
+                if status in {"recorded", "legacy_backfilled"} and provenance:
+                    try:
+                        age = float(update.get("age_seconds"))
+                    except (TypeError, ValueError, OverflowError):
+                        age = float("nan")
+                    age_text = f", {max(0.0, age):.0f}s ago" if math.isfinite(age) else ""
+                    if status == "legacy_backfilled":
+                        provenance += ", recovered from bounded history"
+                    update_details.append(f"{name}: {provenance}{age_text}")
+                elif status == "baseline_only":
+                    update_details.append(f"{name}: no channel-changing update recorded")
+                elif status == "legacy_unattributed":
+                    update_details.append(f"{name}: older update origin unavailable")
+                else:
+                    update_details.append(f"{name}: update provenance unavailable")
+            details.append("; ".join(parts))
+        channel_details = "; ".join(details)
+        update_text = "; ".join(update_details)
+        value_source = str(
+            structured_evidence.get("source")
+            or "EmotionalStateManager modeled affect snapshot"
         )
-        if not current_text:
-            if isinstance(raw_baselines, dict) and raw_baselines:
-                current_text = "the current channels are near their baselines"
-            else:
-                current_text = ", ".join(
-                    f"{name}={value:.2f}"
-                    for name, value in sorted(channels, key=lambda item: -item[1])[:6]
-                )
         event = next((
             item for item in structured_evidence.get("recorded_events", [])
             if isinstance(item, dict)
@@ -2787,12 +2806,14 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                 )
         if str(language).casefold().startswith("fr"):
             return (
-                f"Les canaux affectifs modélisés les plus éloignés de leur baseline sont : {current_text}. "
-                f"{event_text} Je ne peux donc pas rattacher un sentiment précis ni sa cause à cet événement."
+                f"Source des valeurs actuelles : {value_source}. Tous les canaux disponibles : {channel_details}. "
+                + (f"Provenance des dernières mises à jour logicielles par canal : {update_text}. " if update_text else "")
+                + f"{event_text} Ces reçus ne suffisent pas à rattacher un sentiment précis à une cause."
             )
         return (
-            f"The modeled affect channels furthest from their baselines are: {current_text}. "
-            f"{event_text} I cannot tie a specific sentiment or its cause to that event."
+            f"Current value source: {value_source}. All available channels: {channel_details}. "
+            + (f"Latest per-channel software update provenance: {update_text}. " if update_text else "")
+            + f"{event_text} These receipts do not establish a specific feeling or its cause."
         )
 
     channel_text = ", ".join(
@@ -3066,6 +3087,7 @@ def affect_self_report_value_receipt(
     current_turn_id: str | None = None,
     learned_channels: Any = None,
     include_hypotheses: bool = True,
+    include_learned_patterns: bool = True,
 ) -> dict[str, Any]:
     """Return the exact bounded numeric evidence used by an affect self-report.
 
@@ -3167,15 +3189,17 @@ def affect_self_report_value_receipt(
         ),
         default=None,
     )
-    try:
-        from cognition.affect_concept_learning import format_learned_affect_context
-        learned_text = format_learned_affect_context(
-            learned_channels if isinstance(learned_channels, dict) else {},
-            include_hypotheses=include_hypotheses,
-        )
-        learned_patterns = json.loads(learned_text) if learned_text != "none" else {}
-    except (ImportError, TypeError, ValueError):
-        learned_patterns = {}
+    learned_patterns = {}
+    if include_learned_patterns:
+        try:
+            from cognition.affect_concept_learning import format_learned_affect_context
+            learned_text = format_learned_affect_context(
+                learned_channels if isinstance(learned_channels, dict) else {},
+                include_hypotheses=include_hypotheses,
+            )
+            learned_patterns = json.loads(learned_text) if learned_text != "none" else {}
+        except (ImportError, TypeError, ValueError):
+            learned_patterns = {}
     return {
         "channel_values": dict(sorted(channel_values.items())[:64]),
         "channel_baselines": dict(sorted(baseline_values.items())[:64]),
@@ -3184,7 +3208,7 @@ def affect_self_report_value_receipt(
         "slow_mood": _bounded_pair("mood"),
         "recorded_events": safe_events,
         "latest_recorded_event": dict(freshest_event) if freshest_event else None,
-        "learned_patterns": learned_patterns,
+        "learned_patterns": learned_patterns if include_learned_patterns else {},
     }
 
 
@@ -3198,6 +3222,7 @@ def affect_self_report_review_evidence(
     learned_channels: Any = None,
     max_chars: int = AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS,
     include_hypotheses: bool = True,
+    include_learned_patterns: bool = True,
 ) -> str:
     """Serialize compact, complete affect receipts for post-response review.
 
@@ -3208,6 +3233,7 @@ def affect_self_report_review_evidence(
         profile, self_model_snapshot, recent_events, latest_event,
         current_turn_id=current_turn_id, learned_channels=learned_channels,
         include_hypotheses=include_hypotheses,
+        include_learned_patterns=include_learned_patterns,
     )
     evidence = {
         "source": "EmotionalStateManager modeled affect snapshot",
@@ -3236,6 +3262,10 @@ def affect_self_report_review_evidence(
         },
         **receipt,
     }
+    if not include_learned_patterns:
+        evidence["omitted_sections"] = [
+            "learned_patterns_available_in_dedicated_context"
+        ]
 
     def _compact_event(event: Any) -> Any:
         if not isinstance(event, dict):
@@ -3312,6 +3342,81 @@ def affect_self_report_review_evidence(
         limit = max(256, min(int(max_chars), AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS))
     except (TypeError, ValueError, OverflowError):
         limit = AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
+    if len(serialized) <= limit:
+        return serialized
+
+    # Learned affect patterns are already delivered by the dedicated learned-
+    # affect context in the conversation prompt. They are useful for an
+    # integration question, but duplicate current-channel evidence on a
+    # values/source request can push the complete live snapshot over the
+    # bound. Omit only this separately available section before considering
+    # dropping source-event evidence.
+    if evidence.get("learned_patterns"):
+        evidence["learned_patterns"] = {}
+        omitted = evidence.setdefault("omitted_sections", [])
+        if isinstance(omitted, list):
+            omitted.append("learned_patterns_prompt_budget")
+        serialized = json.dumps(
+            evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        if len(serialized) <= limit:
+            return serialized
+
+    # A bounded recent event window may still exceed the prompt budget. Keep
+    # the newest receipts and the separately retained latest receipt. Current
+    # values, baselines, and per-channel update provenance are never removed.
+    events = evidence.get("recorded_events")
+    if isinstance(events, list) and len(events) > 2:
+        latest_ref = evidence.get("latest_recorded_event_ref")
+        latest_from_window = (
+            events[latest_ref]
+            if isinstance(latest_ref, int)
+            and 0 <= latest_ref < len(events)
+            and isinstance(events[latest_ref], dict)
+            else None
+        )
+        ranked_events = sorted(
+            events,
+            key=lambda event: (
+                not bool(
+                    isinstance(event, dict)
+                    and event.get("source_event_id")
+                    and isinstance(event.get("appraisal"), dict)
+                    and isinstance(event.get("appraisal_measurement_refs"), dict)
+                    and event.get("changes")
+                ),
+                float(event.get("age_seconds", float("inf")))
+                if isinstance(event, dict)
+                and isinstance(event.get("age_seconds"), (int, float))
+                and math.isfinite(float(event.get("age_seconds")))
+                else float("inf"),
+            ),
+        )
+        evidence["recorded_events"] = ranked_events[:2]
+        if latest_from_window is not None:
+            retained_latest_index = next(
+                (
+                    index for index, event in enumerate(evidence["recorded_events"])
+                    if event == latest_from_window
+                ),
+                None,
+            )
+            evidence["latest_recorded_event_ref"] = retained_latest_index
+            evidence["latest_recorded_event"] = (
+                None if retained_latest_index is not None else latest_from_window
+            )
+        evidence["event_coverage"] = {
+            **(evidence.get("event_coverage", {}) if isinstance(evidence.get("event_coverage"), dict) else {}),
+            "available_recent_receipts": len(events),
+            "included_recent_receipts": len(evidence["recorded_events"]),
+            "omission_reason": "prompt_budget_preserved_current_channels_and_provenance",
+        }
+        omitted = evidence.setdefault("omitted_sections", [])
+        if isinstance(omitted, list):
+            omitted.append("older_recorded_events_outside_prompt_budget")
+        serialized = json.dumps(
+            evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
     return serialized if len(serialized) <= limit else ""
 
 
@@ -3323,12 +3428,14 @@ def affect_self_report_prompt_context(
     *,
     current_turn_id: str | None = None,
     learned_channels: Any = None,
+    include_learned_patterns: bool = True,
 ) -> str:
     """Present the current affect snapshot as typed data plus its inference limits."""
     serialized = affect_self_report_review_evidence(
         profile, self_model_snapshot, recent_events, latest_event,
         current_turn_id=current_turn_id, learned_channels=learned_channels,
         include_hypotheses=False,
+        include_learned_patterns=include_learned_patterns,
     )
     try:
         evidence = json.loads(serialized)
@@ -3391,6 +3498,10 @@ def affect_self_report_prompt_context(
         "emotional meaning yet. Do not infer an event, cause, continuous duration, or subjective "
         "human emotion. A flagged review is an unresolved concern, not a source of truth."
     )
+    if not include_learned_patterns:
+        semantics["learned_pattern_policy"] = (
+            "Learned patterns are omitted from this current-state evidence snapshot; use the dedicated learned-affect context when the user asks about recurring patterns."
+        )
 
     def _model_event(event: Any) -> dict[str, Any] | None:
         if not isinstance(event, dict):

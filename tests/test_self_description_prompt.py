@@ -2051,9 +2051,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(data["eligible_event_refs"], [])
         self.assertFalse(affect_event_interpretation_eligible(context))
         response = render_detailed_affect_status(context, language="en")
-        self.assertIn("satisfaction 0.500", response)
+        self.assertIn("satisfaction=0.50", response)
         self.assertIn("no complete measured appraisal", response)
-        self.assertIn("cannot tie a specific sentiment", response)
+        self.assertIn("do not establish a specific feeling or its cause", response)
 
         event.update({
             "appraisal": {"pressure_before": 0.4, "pressure_reduction": 0.1},
@@ -2747,6 +2747,153 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("No appraisal appears in the supplied event window", answer)
         self.assertIn("do not establish an external trigger or complete cause", answer)
         self.assertNotIn("No recent affect-changing appraisal", answer)
+
+    def test_detailed_affect_renderer_reports_every_channel_and_value_source(self):
+        import json
+
+        evidence = json.dumps({
+            "source": "EmotionalStateManager modeled affect snapshot",
+            "channel_values": {
+                "curiosity": 0.47,
+                "warmth": 0.49,
+                "care": 0.50,
+                "new_dimension": 0.63,
+            },
+            "channel_baselines": {
+                "curiosity": {"baseline": 0.45, "deviation": 0.02},
+                "warmth": {"baseline": 0.49, "deviation": 0.0},
+                "care": {"baseline": 0.50, "deviation": 0.0},
+                "new_dimension": {"baseline": 0.60, "deviation": 0.03},
+            },
+            "channel_update_receipts": {
+                "curiosity": {
+                    "status": "recorded", "event_type": "prediction_review",
+                    "source": "prediction_system", "age_seconds": 12,
+                },
+                "warmth": {"status": "legacy_unattributed"},
+                "care": {"status": "baseline_only"},
+                "new_dimension": {"status": "unavailable"},
+            },
+            "event_linked_interpretation_status": "unavailable_no_complete_event_appraisal",
+            "recorded_events": [],
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+        }, ensure_ascii=False)
+
+        answer = render_detailed_affect_status(evidence, language="en")
+        self.assertIn("Current value source: EmotionalStateManager modeled affect snapshot", answer)
+        for channel in ("curiosity", "warmth", "care", "new_dimension"):
+            self.assertIn(f"{channel}=", answer)
+        self.assertIn("curiosity=0.47 (baseline=0.45, deviation=+0.02)", answer)
+        self.assertIn("new_dimension=0.63 (baseline=0.60, deviation=+0.03)", answer)
+        self.assertIn("curiosity: prediction_review from prediction_system, 12s ago", answer)
+        self.assertIn("warmth: older update origin unavailable", answer)
+        self.assertIn("care: no channel-changing update recorded", answer)
+
+    def test_typed_affect_snapshot_survives_oversized_learned_pattern_context(self):
+        import json
+        from cognition.self_description import (
+            affect_self_report_prompt_context,
+            affect_self_report_review_evidence,
+        )
+
+        profile = {f"channel_{index:02d}": 0.5 for index in range(12)}
+        snapshot = {
+            "channels": {
+                name: {
+                    "value": value, "baseline": 0.4, "deviation": 0.1,
+                    "update_receipt": {
+                        "status": "recorded", "age_seconds": 20,
+                        "event_type": "measured_update", "source": "affect_test",
+                    },
+                }
+                for name, value in profile.items()
+            },
+        }
+        learned = {
+            f"affect_{index:04d}": {
+                "status": "consolidated", "episodes": 100 + index,
+                "pattern_strength": 0.2,
+                "dimensions": {
+                    "pressure_before": 0.15 + index / 1000,
+                    "pressure_reduction": 0.05 + index / 1000,
+                },
+                "measurement_refs": {
+                    "pressure_before": f"pressure.{index}.before",
+                    "pressure_reduction": f"pressure.{index}.delta",
+                },
+                "interpretations": [{
+                    "text": "a sustained provisional interpretation " * 8,
+                    "evidence_quote": "the recorded event supports this reading " * 8,
+                    "language": "en", "status": "accepted",
+                    "source_turn_id": f"interpretation-turn-{index}",
+                }],
+            }
+            for index in range(32)
+        }
+        events = [{
+            "timestamp": 1_700_000_000 + index,
+            "event_type": "measured_update",
+            "source": "affect_test",
+            "source_event_id": f"event:{index}",
+            "changes": {"channel_00": 0.01, "channel_01": -0.02},
+            "appraisal": {"pressure_before": 0.7, "pressure_reduction": 0.2},
+            "appraisal_measurement_refs": {
+                "pressure_before": "pressure.level_before",
+                "pressure_reduction": "pressure.level_delta",
+            },
+        } for index in range(5)]
+
+        full = affect_self_report_review_evidence(
+            profile, snapshot, events, learned_channels=learned,
+            include_learned_patterns=True,
+        )
+        bounded = affect_self_report_review_evidence(
+            profile, snapshot, events, learned_channels=learned,
+            include_learned_patterns=False,
+        )
+        self.assertLessEqual(len(bounded), 8000)
+        self.assertTrue(bounded)
+        payload = json.loads(bounded)
+        self.assertEqual(len(payload["channel_values"]), 12)
+        self.assertEqual(len(payload["channel_update_receipts"]), 12)
+        self.assertEqual(payload["channel_values"]["channel_00"], 0.5)
+        self.assertIn(
+            "learned_patterns_available_in_dedicated_context",
+            payload["omitted_sections"],
+        )
+        self.assertLessEqual(len(full), 8000)
+        full_payload = json.loads(full)
+        self.assertIn(
+            "learned_patterns_prompt_budget",
+            full_payload.get("omitted_sections", []),
+        )
+        self.assertEqual(len(full_payload["channel_values"]), 12)
+
+        pruned = affect_self_report_review_evidence(
+            profile, snapshot, events, learned_channels=learned,
+            max_chars=5000, include_learned_patterns=False,
+        )
+        self.assertTrue(pruned)
+        pruned_payload = json.loads(pruned)
+        self.assertEqual(len(pruned_payload["recorded_events"]), 2)
+        latest_ref = pruned_payload["latest_recorded_event_ref"]
+        self.assertIsInstance(latest_ref, int)
+        self.assertEqual(
+            pruned_payload["recorded_events"][latest_ref]["source_event_id"],
+            "event:4",
+        )
+        self.assertIn(
+            "older_recorded_events_outside_prompt_budget",
+            pruned_payload["omitted_sections"],
+        )
+
+        prompt = affect_self_report_prompt_context(
+            profile, snapshot, events, learned_channels=learned,
+            include_learned_patterns=False,
+        )
+        self.assertIn('"channel_00":0.5', prompt)
+        self.assertIn('"status":"recorded"', prompt)
+        self.assertIn("Learned patterns are omitted from this current-state evidence snapshot", prompt)
 
     def test_affect_change_report_uses_recorded_deltas_and_refuses_unproven_attribution(self):
         from time import time
