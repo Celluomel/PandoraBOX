@@ -275,6 +275,21 @@ def _normalize_body_prompt_context_bundle(
     }
 
 
+def _format_current_focus_prompt_evidence(focus: Any) -> str:
+    """Expose the selected focus to generation without leaking ranking telemetry."""
+    subject = " ".join(str(focus or "").split()).strip()[:240]
+    return f"Recorded current cognitive focus: {subject}." if subject else ""
+
+
+def _dominant_thought_prompt_fragment(
+    selection: Any, focus_subject: Any, *, current_focus_query: bool,
+) -> str:
+    if current_focus_query:
+        return _format_current_focus_prompt_evidence(focus_subject)
+    formatter = getattr(selection, "to_prompt_block", None)
+    return str(formatter() or "") if callable(formatter) else ""
+
+
 def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
     """Choose the configured history-free LLM callable for semantic learning."""
     # PersonaBridge receives LLMManager.generate_bare, the same configured
@@ -9723,28 +9738,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _current_focus_source_age_seconds = float(_workspace_candidate["age_seconds"])
                     _current_focus_source_updated_at = float(_workspace_candidate["updated_at"])
                     _current_focus_source_fragment = (
-                        "Recorded Global Workspace focus: "
-                        + str(_workspace_candidate["focus"])
+                        _format_current_focus_prompt_evidence(
+                            _workspace_candidate["focus"]
+                        )
                     )
-                    if _current_focus_candidate_type:
-                        _current_focus_source_fragment += (
-                            "; selected candidate type: "
-                            + _current_focus_candidate_type
-                        )
-                    if _current_focus_score_components:
-                        _current_focus_source_fragment += (
-                            "; typed score components: "
-                            + json.dumps(_current_focus_score_components, sort_keys=True)
-                            + "; selection comparison: "
-                            + json.dumps(_current_focus_selection_evidence, sort_keys=True)
-                            + ". These fields describe score arithmetic and ranking only; "
-                            "they do not identify an external event, feeling cause, or ongoing activity."
-                        )
-                    elif _current_focus_selection_reason:
-                        _current_focus_source_fragment += (
-                            "; recorded selection rationale: "
-                            + _current_focus_selection_reason
-                        )
                     system_prompt += (
                         "\n\n<recorded_current_workspace_focus>\n"
                         + _current_focus_source_fragment
@@ -16596,7 +16593,17 @@ Memory honesty — two distinct cases:
                             turn_id=audit_turn_id,
                         )
                     else:
-                        fragment = selection.to_prompt_block()
+                        focus_subject = str(
+                            getattr(dominant, "topic", "") or ""
+                        ).strip()
+                        # The full selection block contains arbitration scores
+                        # and ranking details. Those belong in the audit
+                        # receipt, not in a conversational answer about focus.
+                        fragment = _dominant_thought_prompt_fragment(
+                            selection,
+                            focus_subject,
+                            current_focus_query=current_cognitive_focus_query,
+                        )
                         if fragment:
                             system_prompt += f"\n\n{fragment}"
                             try:
@@ -16613,9 +16620,7 @@ Memory honesty — two distinct cases:
                                 "dominant_thought_context", "injected",
                                 output={
                                     "prompt_fragment": fragment,
-                                    "focus_subject": str(
-                                        getattr(dominant, "topic", "") or ""
-                                    )[:240],
+                                    "focus_subject": focus_subject[:240],
                                     "source_cycle": selected_cycle,
                                     "source_age_seconds": round(age_seconds, 3),
                                     "thread_id": topic_id,
