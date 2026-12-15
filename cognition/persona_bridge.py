@@ -10721,7 +10721,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     str(_research_receipt.get("source_context_sha256") or "")
                     if isinstance(_research_receipt, dict) else ""
                 )
-                _body_prompt_context, _body_prompt_context_contract = (
+                _body_prompt_context_bundle, _body_prompt_context_contract = (
                     _normalize_body_prompt_context_bundle(
                         _body_prompt_context,
                         body_observation_requested=bool(
@@ -10743,7 +10743,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     turn_id=_audit_turn_id,
                 )
                 _body_current_observation_turn = bool(
-                    _body_prompt_context.get("current_observation")
+                    _body_prompt_context_bundle.get("current_observation")
                 )
                 _observation_output_budget = _current_observation_output_budget(
                     _body_current_observation_turn, _max_tokens,
@@ -10752,8 +10752,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 if _observation_output_budget != _max_tokens:
                     _max_tokens = _observation_output_budget
                     generation_controls_for_recovery["max_tokens"] = _max_tokens
-                _body_context = str(_body_prompt_context.get("evidence") or "")
-                _body_sensor_scope = _body_prompt_context.get("scope") or {}
+                _body_context = str(_body_prompt_context_bundle.get("evidence") or "")
+                _body_sensor_scope = _body_prompt_context_bundle.get("scope") or {}
                 if _body_current_observation_turn and _body_context:
                     _body_protected_prompt = _body_current_observation_answer_contract(
                         _body_context,
