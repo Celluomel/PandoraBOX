@@ -95,7 +95,7 @@ class InteractiveAnalysisTests(unittest.TestCase):
         self.assertEqual(result["status"], "passed")
         self.assertEqual(result["claim_basis"], "factual")
 
-    def test_length_capped_structured_review_retries_with_bounded_budget(self):
+    def test_length_capped_structured_review_is_inconclusive_without_retry(self):
         provider = _LengthCappedStructuredProvider()
         manager = LLMManager.__new__(LLMManager)
         manager.provider = provider
@@ -110,8 +110,8 @@ class InteractiveAnalysisTests(unittest.TestCase):
             context="The arithmetic result is 4.",
         )
 
-        self.assertEqual(result["status"], "passed")
-        self.assertEqual(provider.output_limits, [1536, 2048])
+        self.assertEqual(result["status"], "invalid_review_output")
+        self.assertEqual(provider.output_limits, [2048])
 
     def test_review_starts_at_live_validated_budget_and_avoids_retry(self):
         provider = _SufficientBudgetStructuredProvider()
@@ -129,7 +129,7 @@ class InteractiveAnalysisTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "passed")
-        self.assertEqual(provider.output_limits, [1536])
+        self.assertEqual(provider.output_limits, [2048])
 
 
 if __name__ == "__main__":
