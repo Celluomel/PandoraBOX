@@ -1087,6 +1087,23 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "nearest_positive_prototype_similarity_same_embedding_space",
         )
 
+        # Live Nomic scored the affect-integration prototype at 0.8018 and
+        # the evidence prototype at 0.7627 even though the integration class
+        # itself was uncertain against its broad negative bank. The positive
+        # route comparison is same-space evidence that should supply affect
+        # context to semantic generation rather than leave the LLM unguided.
+        live_borderline_integration = _arbitrate_affect_evidence_and_integration(
+            integration_route=False,
+            integration_score=0.8018,
+            evidence_route=False,
+            evidence_score=0.7627,
+        )
+        self.assertEqual(live_borderline_integration[:2], (True, False))
+        self.assertAlmostEqual(
+            live_borderline_integration[2][0]["positive_score_margin"], 0.0391,
+            places=4,
+        )
+
         evidence_wins = _arbitrate_affect_evidence_and_integration(
             integration_route=False,
             integration_score=0.8427,

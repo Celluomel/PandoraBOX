@@ -500,7 +500,7 @@ def _arbitrate_affect_evidence_and_integration(
     evidence_route: bool,
     evidence_score: float,
     minimum_score: float = 0.72,
-    dominance_margin: float = 0.05,
+    dominance_margin: float = 0.03,
 ) -> tuple[bool, bool, list[dict[str, Any]]]:
     """Resolve competing affect answer surfaces using comparable semantic matches.
 
