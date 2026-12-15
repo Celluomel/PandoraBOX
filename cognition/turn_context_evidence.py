@@ -2779,6 +2779,40 @@ def audit_safe_turn_summary(
             receipt["affect_history_memory_route_overridden"] = value[
                 "affect_history_memory_route_overridden"
             ]
+        planner_route_arbitration = value.get("factual_plan_route_arbitration")
+        if isinstance(planner_route_arbitration, Mapping):
+            allowed_arbitration_statuses = {
+                "not_compared", "planner_only_selected_route",
+                "clearer_competing_route", "ambiguous_routes_planner_deferred",
+                "planner_route_dominant", "incomplete_scores_planner_deferred",
+            }
+            allowed_selected_routes = {
+                "none", "factual_plan_report", "semantic_generation",
+                "affect_self_integration_query", "affect_self_evidence_query",
+                "social_affect_status_query", "current_focus_progress_evidence_query",
+                "current_cognitive_focus_query",
+            }
+            status = str(planner_route_arbitration.get("status") or "")
+            selected_route = str(planner_route_arbitration.get("selected_route") or "")
+            if status in allowed_arbitration_statuses and selected_route in allowed_selected_routes:
+                safe_arbitration = {
+                    "status": status,
+                    "selected_route": selected_route,
+                    "score_basis": "same_query_nomic_positive_prototype_similarity",
+                }
+                for key in (
+                    "factual_plan_similarity", "competing_similarity",
+                    "route_similarity_delta", "dominance_margin",
+                ):
+                    number = planner_route_arbitration.get(key)
+                    if isinstance(number, (int, float)) and not isinstance(number, bool):
+                        numeric = float(number)
+                        if math.isfinite(numeric):
+                            safe_arbitration[key] = round(max(-2.0, min(2.0, numeric)), 4)
+                competitor = str(planner_route_arbitration.get("competing_route") or "")
+                if competitor in allowed_selected_routes:
+                    safe_arbitration["competing_route"] = competitor
+                receipt["factual_plan_route_arbitration"] = safe_arbitration
         history_memory_reason = str(
             value.get("affect_history_memory_route_reason") or ""
         )

@@ -569,6 +569,96 @@ def _factual_plan_route_requested(
     )
 
 
+def _arbitrate_factual_plan_with_semantic_competitors(
+    factual_plan_query: bool,
+    factual_plan_similarity: Any,
+    competing_routes: dict[str, tuple[bool, Any]],
+    *,
+    dominance_margin: float = 0.05,
+) -> tuple[bool, dict[str, Any]]:
+    """Prevent a weak planner match from taking over a clearer semantic route.
+
+    Similarities are Nomic cosine similarities from the same query embedding.
+    Only routes already accepted by their own semantic classifiers compete.
+    If a selected competitor lacks a comparable score, defer the deterministic
+    planner reply to semantic generation instead of claiming route certainty.
+    """
+    receipt: dict[str, Any] = {
+        "status": "not_compared",
+        "selected_route": "factual_plan_report" if factual_plan_query else "none",
+        "factual_plan_similarity": None,
+        "competing_route": None,
+        "competing_similarity": None,
+        "dominance_margin": round(float(dominance_margin), 4),
+        "score_basis": "same_query_nomic_positive_prototype_similarity",
+    }
+    if not factual_plan_query:
+        return False, receipt
+    selected_competitors = [
+        (str(name), value)
+        for name, value in competing_routes.items()
+        if isinstance(value, tuple) and len(value) == 2 and bool(value[0])
+    ]
+    try:
+        plan_score = float(factual_plan_similarity)
+    except (TypeError, ValueError, OverflowError):
+        plan_score = float("nan")
+    if not math.isfinite(plan_score):
+        if selected_competitors:
+            receipt.update({
+                "status": "incomplete_scores_planner_deferred",
+                "selected_route": "semantic_generation",
+                "competing_route": selected_competitors[0][0],
+            })
+            return False, receipt
+        return True, receipt
+    receipt["factual_plan_similarity"] = round(plan_score, 4)
+
+    candidates: list[tuple[str, float]] = []
+    for route_name, candidate in selected_competitors:
+        try:
+            score = float(candidate[1])
+        except (TypeError, ValueError, OverflowError):
+            receipt.update({
+                "status": "incomplete_scores_planner_deferred",
+                "selected_route": "semantic_generation",
+                "competing_route": route_name,
+            })
+            return False, receipt
+        if math.isfinite(score):
+            candidates.append((str(route_name), score))
+        else:
+            receipt.update({
+                "status": "incomplete_scores_planner_deferred",
+                "selected_route": "semantic_generation",
+                "competing_route": route_name,
+            })
+            return False, receipt
+    if not candidates:
+        receipt["status"] = "planner_only_selected_route"
+        return True, receipt
+
+    route_name, route_score = max(candidates, key=lambda row: row[1])
+    receipt["competing_route"] = route_name
+    receipt["competing_similarity"] = round(route_score, 4)
+    delta = route_score - plan_score
+    receipt["route_similarity_delta"] = round(delta, 4)
+    if delta >= dominance_margin:
+        receipt.update({
+            "status": "clearer_competing_route",
+            "selected_route": route_name,
+        })
+        return False, receipt
+    if delta > -dominance_margin:
+        receipt.update({
+            "status": "ambiguous_routes_planner_deferred",
+            "selected_route": "semantic_generation",
+        })
+        return False, receipt
+    receipt["status"] = "planner_route_dominant"
+    return True, receipt
+
+
 def _body_observation_gate_applies(availability: str, intent: dict[str, Any]) -> bool:
     """Require source-backed abstention only for a clear observation-dependent turn."""
     return bool(
@@ -6829,6 +6919,70 @@ class PersonaBridge:
                     ),
                 )
             )
+            _planner_route_scores = []
+            for _planner_route_enabled, _planner_score_key in (
+                (
+                    _active_goal_plan_state_query,
+                    "active_goal_plan_state_positive_similarity",
+                ),
+                (
+                    _active_goal_execution_report_query,
+                    "active_goal_execution_report_positive_similarity",
+                ),
+                (
+                    _active_goal_progress_interpretation_query,
+                    "active_goal_progress_interpretation_positive_similarity",
+                ),
+            ):
+                if _planner_route_enabled:
+                    try:
+                        _planner_route_scores.append(float(
+                            _prompt_source_provenance_intent.get(_planner_score_key)
+                        ))
+                    except (TypeError, ValueError, OverflowError):
+                        pass
+            _factual_plan_similarity = (
+                max(_planner_route_scores) if _planner_route_scores else None
+            )
+            _factual_plan_query, _planner_route_arbitration = (
+                _arbitrate_factual_plan_with_semantic_competitors(
+                    _factual_plan_query,
+                    _factual_plan_similarity,
+                    {
+                        "affect_self_integration_query": (
+                            _affect_self_integration_query,
+                            _prompt_source_provenance_intent.get(
+                                "affect_self_integration_positive_similarity"
+                            ),
+                        ),
+                        "affect_self_evidence_query": (
+                            _affect_self_evidence_query,
+                            _prompt_source_provenance_intent.get(
+                                "affect_self_evidence_positive_similarity"
+                            ),
+                        ),
+                        "social_affect_status_query": (
+                            _social_affect_status_query,
+                            _prompt_source_provenance_intent.get(
+                                "social_affect_status_positive_similarity"
+                            ),
+                        ),
+                        "current_focus_progress_evidence_query": (
+                            _current_focus_progress_evidence_query,
+                            _prompt_source_provenance_intent.get(
+                                "current_focus_progress_positive_similarity"
+                            ),
+                        ),
+                        "current_cognitive_focus_query": (
+                            _current_cognitive_focus_query,
+                            _prompt_source_provenance_intent.get(
+                                "current_cognitive_focus_positive_similarity"
+                            ),
+                        ),
+                    },
+                    dominance_margin=0.05,
+                )
+            )
             _selected_semantic_routes, _preempted_semantic_routes = (
                 _arbitrate_factual_plan_routes(
                     _factual_plan_query,
@@ -6897,6 +7051,7 @@ class PersonaBridge:
                 "turn_evidence_routing", "classified",
                 output={
                     "factual_plan_query": bool(_factual_plan_query),
+                    "factual_plan_route_arbitration": _planner_route_arbitration,
                     "closed_world_report": bool(_closed_world_cognitive_report_query),
                     "architecture_query": bool(_architecture_query),
                     "cognitive_trace_query": bool(_cognitive_trace_query),
@@ -15749,6 +15904,9 @@ Memory honesty — two distinct cases:
                 include_dominant_thought=(
                     current_cognitive_focus_query and not suppress_current_focus_context
                 ),
+                current_cognitive_focus_query=(
+                    current_cognitive_focus_query and not suppress_current_focus_context
+                ),
                 audit_turn_id=audit_turn_id,
             )
 
@@ -16524,6 +16682,7 @@ Memory honesty — two distinct cases:
     def _append_cognitive_prompt_context(
         self, system_prompt: str, *, user_id: str, peer_name: str = "",
         include_are_context: bool = True, include_dominant_thought: bool = True,
+        current_cognitive_focus_query: bool = False,
         audit_turn_id: str = "",
     ) -> str:
         """Inject cognitive modules with interlocutor-appropriate scope.
@@ -16617,7 +16776,7 @@ Memory honesty — two distinct cases:
                         fragment = _dominant_thought_prompt_fragment(
                             selection,
                             focus_subject,
-                            current_focus_query=current_cognitive_focus_query,
+                            current_focus_query=bool(current_cognitive_focus_query),
                         )
                         if fragment:
                             system_prompt += f"\n\n{fragment}"

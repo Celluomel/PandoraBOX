@@ -36,6 +36,11 @@ class SessionContinuityCheckpointTests(unittest.TestCase):
         manager._session = session
         manager._provider_lock = threading.Lock()
         manager._chat_active = threading.Event()
+        # Generate_stream's ownership contract mirrors LLMManager.__init__.
+        # These tests bypass __init__ to keep the provider/session lightweight,
+        # so initialize both sides of the chat-state pair explicitly.
+        manager._chat_inactive = threading.Event()
+        manager._chat_inactive.set()
         manager._trim_history = lambda: None
         return manager
 

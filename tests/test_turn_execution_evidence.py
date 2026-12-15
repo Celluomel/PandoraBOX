@@ -43,6 +43,7 @@ from cognition.persona_bridge import (
     _current_focus_progress_response,
     _select_planner_or_focus_progress_answer,
     _arbitrate_factual_plan_routes,
+    _arbitrate_factual_plan_with_semantic_competitors,
     _factual_plan_route_requested,
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
@@ -233,6 +234,98 @@ def test_factual_plan_turn_activation_uses_resolved_routes_not_text_patterns():
         active_goal_execution_report=False,
         active_goal_progress_interpretation=True,
     )
+
+
+def test_clearer_affect_integration_semantics_prevent_planner_takeover():
+    factual_plan, receipt = _arbitrate_factual_plan_with_semantic_competitors(
+        True,
+        0.711,
+        {
+            "affect_self_integration_query": (True, 0.833),
+            "current_cognitive_focus_query": (False, 0.74),
+        },
+        dominance_margin=0.05,
+    )
+
+    assert factual_plan is False
+    assert receipt["status"] == "clearer_competing_route"
+    assert receipt["selected_route"] == "affect_self_integration_query"
+    assert receipt["route_similarity_delta"] == 0.122
+
+
+def test_planner_keeps_ownership_when_its_semantics_are_clearer():
+    factual_plan, receipt = _arbitrate_factual_plan_with_semantic_competitors(
+        True,
+        0.91,
+        {"affect_self_integration_query": (True, 0.82)},
+    )
+
+    assert factual_plan is True
+    assert receipt["status"] == "planner_route_dominant"
+
+
+def test_ambiguous_plan_and_affect_routes_defer_deterministic_planner():
+    factual_plan, receipt = _arbitrate_factual_plan_with_semantic_competitors(
+        True,
+        0.84,
+        {"affect_self_integration_query": (True, 0.82)},
+    )
+
+    assert factual_plan is False
+    assert receipt["status"] == "ambiguous_routes_planner_deferred"
+    assert receipt["selected_route"] == "semantic_generation"
+
+
+def test_planner_decision_is_preserved_when_competitor_is_not_selected():
+    factual_plan, receipt = _arbitrate_factual_plan_with_semantic_competitors(
+        True,
+        0.83,
+        {"affect_self_integration_query": (False, 0.97)},
+    )
+
+    assert factual_plan is True
+    assert receipt["status"] == "planner_only_selected_route"
+
+
+def test_incomplete_competitor_scores_defer_deterministic_planner():
+    factual_plan, receipt = _arbitrate_factual_plan_with_semantic_competitors(
+        True,
+        None,
+        {"affect_self_integration_query": (True, 0.83)},
+    )
+
+    assert factual_plan is False
+    assert receipt["status"] == "incomplete_scores_planner_deferred"
+    assert receipt["selected_route"] == "semantic_generation"
+
+
+def test_factual_plan_route_arbitration_is_retained_without_query_text():
+    receipt = audit_safe_turn_summary({
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": False,
+        "closed_world_report": False,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": False,
+        "factual_plan_route_arbitration": {
+            "status": "clearer_competing_route",
+            "selected_route": "affect_self_integration_query",
+            "factual_plan_similarity": 0.711,
+            "competing_route": "affect_self_integration_query",
+            "competing_similarity": 0.833,
+            "route_similarity_delta": 0.122,
+            "dominance_margin": 0.05,
+            "score_basis": "same_query_nomic_positive_prototype_similarity",
+            "private_query": "must not survive receipt sanitization",
+        },
+    })
+
+    arbitration = receipt["factual_plan_route_arbitration"]
+    assert arbitration["status"] == "clearer_competing_route"
+    assert arbitration["selected_route"] == "affect_self_integration_query"
+    assert arbitration["route_similarity_delta"] == 0.122
+    assert "private_query" not in repr(receipt)
 
 
 def test_progress_interpretation_route_receipt_keeps_semantic_scores_without_query_text():

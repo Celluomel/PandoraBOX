@@ -89,7 +89,7 @@ def test_curiosity_resolver_uses_cosine_threshold_for_calibrated_nomic(monkeypat
     assert resolver._is_duplicate("robot odometry", ["mechanical walking"]) is True
 
 
-def test_curiosity_resolver_uses_goal_engine_semantics_without_english_word_count_gate(
+def test_curiosity_resolver_does_not_promote_state_without_executable_provenance(
     tmp_path, monkeypatch,
 ):
     engine = GoalEngine(None, persistence_file=str(tmp_path / "goals.json"))
@@ -103,17 +103,31 @@ def test_curiosity_resolver_uses_goal_engine_semantics_without_english_word_coun
     resolver._is_duplicate = lambda _topic, _existing: False
     monkeypatch.setattr(
         goal_semantics,
-        "batch_topic_quality",
+        "batch_topic_quality_diagnostics",
         lambda topics: {
-            topic: (0.72, 0.48, True) for topic in topics
+            topic: {
+                "good_similarity": 0.72,
+                "noise_similarity": 0.48,
+                "good_noise_margin": 0.24,
+                "subject_similarity": 0.72,
+                "command_similarity": 0.20,
+                "subject_command_margin": 0.52,
+                "accepted": True,
+                "score_semantics": "uncalibrated cosine similarities; not probabilities",
+            }
+            for topic in topics
         },
     )
 
     result = resolver._check_and_promote(20)
 
-    assert result["promoted_count"] == 1
-    assert engine._goals
-    assert next(iter(engine._goals.values())).topic == "robot odometry"
+    # A semantically meaningful curiosity topic is not, by itself, authority
+    # to create a durable executable goal. Promotion requires eligible source
+    # provenance (for example, a selected workspace thought or user intent).
+    assert result["promoted_count"] == 0
+    assert result["admission_rejected_count"] == 1
+    assert not engine._goals
+    assert engine._topic_quality_cache["robot odometry"] is True
 
 
 def test_motivational_field_reports_async_scan_and_prevents_overlap(monkeypatch):
