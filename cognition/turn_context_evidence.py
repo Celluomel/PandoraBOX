@@ -2730,6 +2730,7 @@ def audit_safe_turn_summary(
         for key in (
             "whole_answer_similarity", "relation_margin", "minimum_similarity",
             "contextual_min_similarity", "minimum_relation_margin",
+            "strong_margin_min_similarity", "strong_minimum_relation_margin",
         ):
             threshold = value.get(key)
             if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):

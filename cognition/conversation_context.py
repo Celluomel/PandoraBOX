@@ -1841,17 +1841,19 @@ def resolve_semantic_adjacent_user_question(
     min_similarity: float = 0.82,
     contextual_min_similarity: float = 0.75,
     minimum_relation_margin: float = 0.015,
+    strong_margin_min_similarity: float = 0.60,
+    strong_minimum_relation_margin: float = 0.08,
 ) -> dict[str, Any]:
     """Detect whether an uncertain turn semantically continues its prior question.
 
     Similarity to the prior user question establishes topic overlap only.
     The assistant answer is scored both as a whole and as bounded sentence
-    segments so a specific claim is not diluted by unrelated prose. A lower
-    Nomic score can establish an adjacent relation when it is clearly more
-    similar to the assistant answer than to the user's prior question. This
-    comparative path is only used in the calibrated Nomic space. The receipt
-    contains opaque references and numeric evidence; source text is never
-    returned.
+    segments so a specific claim is not diluted by unrelated prose. In the
+    calibrated Nomic space, an answer-specific relative margin can establish a
+    relation at moderate absolute similarity; a smaller margin requires a
+    higher absolute score. Similarity to the prior user question alone remains
+    topic evidence, not a dialogue link. The receipt contains opaque references
+    and numeric evidence; source text is never returned.
     """
     current = " ".join(str(current_input or "").split())
     prior = " ".join(str(prior_question or "").split())
@@ -1864,6 +1866,8 @@ def resolve_semantic_adjacent_user_question(
         "minimum_similarity": round(float(min_similarity), 4),
         "contextual_min_similarity": round(float(contextual_min_similarity), 4),
         "minimum_relation_margin": round(float(minimum_relation_margin), 4),
+        "strong_margin_min_similarity": round(float(strong_margin_min_similarity), 4),
+        "strong_minimum_relation_margin": round(float(strong_minimum_relation_margin), 4),
         "relation_margin": None,
         "answer_segment_count": 0,
         "matched_answer_segment_index": None,
@@ -1947,12 +1951,25 @@ def resolve_semantic_adjacent_user_question(
             result.update(status="selected", reason_code="semantic_prior_answer_relation")
         elif (
             is_calibrated_quality_space(embedding_space)
-            and answer_similarity >= float(contextual_min_similarity)
-            and relation_margin >= float(minimum_relation_margin)
+            and (
+                (
+                    answer_similarity >= float(contextual_min_similarity)
+                    and relation_margin >= float(minimum_relation_margin)
+                )
+                or (
+                    answer_similarity >= float(strong_margin_min_similarity)
+                    and relation_margin >= float(strong_minimum_relation_margin)
+                )
+            )
         ):
             result.update(
                 status="selected",
-                reason_code="semantic_prior_answer_relation_by_margin",
+                reason_code=(
+                    "semantic_prior_answer_relation_by_strong_margin"
+                    if relation_margin >= float(strong_minimum_relation_margin)
+                    and answer_similarity < float(contextual_min_similarity)
+                    else "semantic_prior_answer_relation_by_margin"
+                ),
             )
         elif question_similarity >= float(min_similarity):
             result.update(status="related_topic_only", reason_code="topic_overlap_without_answer_relation")

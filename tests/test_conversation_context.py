@@ -1573,6 +1573,71 @@ def test_adjacent_semantic_margin_rejects_topic_match_that_favors_prior_question
     assert result["reason_code"] == "below_similarity_threshold"
 
 
+def test_adjacent_semantic_strong_margin_recovers_crosslingual_followup_at_lower_similarity():
+    import math
+
+    class NomicLikeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            assert len(values) == 5
+            q = 0.4904
+            whole = 0.659
+            relevant = 0.6637
+            other = 0.51
+            vector = lambda score: [score, math.sqrt(1.0 - score * score)]
+            return [
+                [1.0, 0.0], vector(q), vector(whole), vector(relevant), vector(other),
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    current = (
+        "In your previous answer, you said that past drive-satisfaction events "
+        "influence your current state. Which exact event record supports that claim, "
+        "and what can you conclude if none is present?"
+    )
+    result = resolve_semantic_adjacent_user_question(
+        current,
+        "How do your current affect signals relate to recorded events, if any?",
+        prior_answer=(
+            "Latest software updates include drive_satisfied events for frustration, "
+            "relief, and satisfaction. No appraisal appears in the supplied event window."
+        ),
+        embedder=NomicLikeEmbedder(),
+    )
+
+    assert result["whole_answer_similarity"] == 0.659
+    assert result["answer_similarity"] == 0.6637
+    assert result["question_similarity"] == 0.4904
+    assert result["relation_margin"] == 0.1733
+    assert result["status"] == "selected"
+    assert result["reason_code"] == "semantic_prior_answer_relation_by_strong_margin"
+
+    route = arbitrate_dialogue_response_route(
+        "uncertain",
+        response_revision=False,
+        has_exchange=True,
+        adjacent_context_selected=True,
+        verified_adjacent_relation=True,
+    )
+    assert route["route"] == "dialogue_response_revision"
+    assert route["reason_code"] == "semantic_adjacent_reply_selected"
+
+    class WeakMarginEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            q, answer = 0.62, 0.68
+            vector = lambda score: [score, math.sqrt(1.0 - score * score)]
+            return [
+                [1.0, 0.0], vector(q), vector(answer), vector(answer),
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    weak = resolve_semantic_adjacent_user_question(
+        "A question with moderate similarity to both sides.",
+        "An earlier question about a related idea.",
+        prior_answer="A prior reply about that related idea.",
+        embedder=WeakMarginEmbedder(),
+    )
+    assert weak["relation_margin"] == 0.06
+    assert weak["status"] == "no_semantic_match"
+
+
 def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():
     class FakeEmbedder:
         embedding_space_id = "test-cross-lingual-space"
