@@ -15805,9 +15805,8 @@ Memory honesty — two distinct cases:
                     logger.debug("Web search disabled; skipping search judge.")
                 elif _ws_mode == 'always':
                     # "Always" means every eligible topic, not every utterance.
-                    # Let the semantic judge separate an information topic from
-                    # greetings/social turns instead of searching every new string.
-                    _search_judged = True
+                    # The upstream semantic act route can resolve non-research
+                    # turns without asking a second model to repeat that decision.
                     _do_search = self._llm_should_search(
                         user_input,
                         activity_receipts=_prior_research_receipts,
@@ -15816,14 +15815,19 @@ Memory honesty — two distinct cases:
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
                     )
+                    _search_judged = bool(
+                        _research_decision_details.get("semantic_judge_called")
+                    )
                 else:  # auto
-                    _search_judged = True
                     _do_search = self._llm_should_search(
                         user_input,
                         activity_receipts=_prior_research_receipts,
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
+                    )
+                    _search_judged = bool(
+                        _research_decision_details.get("semantic_judge_called")
                     )
                 logger.info(f"🔍 web search mode={_ws_mode!r} → do_search={_do_search}")
                 self._record_turn_stage(
@@ -20072,6 +20076,7 @@ Memory honesty — two distinct cases:
         keyword fallback. Legacy YES/NO judge outputs remain supported.
         """
         activity_receipts = activity_receipts or []
+        semantic_judge_invoked = False
 
         def _record_decision(raw: Any, *, reason: str) -> str:
             token = str(raw or "").strip().upper().split(maxsplit=1)[0].strip(" .,:;!\"'`") if str(raw or "").strip() else ""
@@ -20107,10 +20112,33 @@ Memory honesty — two distinct cases:
                     "semantic_turn_kind_status": semantic_kind_status,
                     "semantic_turn_kind": semantic_kind_name,
                     "source_requirement_corroborated": requirement_corroborated,
+                    "semantic_judge_called": semantic_judge_invoked,
                     "reason": reason if token else "invalid_or_empty_judge_output",
                 })
             return category
 
+
+        semantic_kind = (
+            semantic_turn_kind if isinstance(semantic_turn_kind, dict) else {}
+        )
+        if (
+            str(semantic_kind.get("status") or "").casefold() == "classified"
+            and str(semantic_kind.get("kind") or "").casefold()
+            in {"social", "retrieval", "self_report"}
+        ):
+            # The cross-lingual semantic act router has already established
+            # that this turn is social, a recall request, or a self-report.
+            # Re-running an LLM search judge on these resolved routes adds a
+            # second authority without new evidence. History/receipts and
+            # current self-state remain available to their own prompt routes.
+            _record_decision(
+                "NO", reason="upstream_semantic_act_no_external_search",
+            )
+            logger.info(
+                "_llm_should_search skipped judge for resolved semantic act '%s'",
+                str(semantic_kind.get("kind") or "")[:40],
+            )
+            return False
 
         # Distinguish a request for new research from a question about the
         # assistant's own search history using meaning and the actual receipts.
@@ -20168,6 +20196,7 @@ Memory honesty — two distinct cases:
                             "the evidence for those turns."
                         )
                     dialogue_context = str(recent_dialogue or "").strip()[-3000:]
+                    semantic_judge_invoked = True
                     raw = llm_fn(
                         f"Current user message: {user_input[:300]}\n\n"
                         f"Recent conversation context (context only; current message controls):\n"
@@ -20233,6 +20262,7 @@ Memory honesty — two distinct cases:
                     "Do not infer search intent from background goals. Reply with exactly one category."
                 )
             dialogue_context = str(recent_dialogue or "").strip()[-3000:]
+            semantic_judge_invoked = True
             raw = llm_fn(
                          f"Current user message: {user_input[:200]}\n\n"
                          f"Recent conversation context (context only; current message controls):\n"

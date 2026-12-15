@@ -118,16 +118,35 @@ def test_required_research_judgment_without_resolved_semantic_act_cannot_veto_an
 
 
 def test_resolved_social_or_history_act_cannot_be_promoted_to_required_sources():
-    for kind in ("social", "retrieval", "self_report", "instruction"):
+    for kind in ("social", "retrieval", "self_report"):
         details = {}
-        bridge = _bridge(lambda *args, **kwargs: "REQUIRED")
+        calls = []
+        bridge = _bridge(
+            lambda *args, **kwargs: calls.append((args, kwargs)) or "REQUIRED"
+        )
         assert bridge._llm_should_search(
             "Please acknowledge this conversation detail.",
+            always_eligible_topics=True,
+            activity_receipts=[{"query": "previous search", "sources": []}],
             decision_details=details,
             semantic_turn_kind={"status": "classified", "kind": kind},
-        ) is True
-        assert details["category"] == "advisory"
+        ) is False
+        assert details["category"] == "none"
         assert details["sources_required"] is False
+        assert details["reason"] == "upstream_semantic_act_no_external_search"
+        assert calls == []
+
+    details = {}
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append(args) or "REQUIRED")
+    assert bridge._llm_should_search(
+        "Please find recent papers.",
+        decision_details=details,
+        semantic_turn_kind={"status": "classified", "kind": "instruction"},
+    ) is True
+    assert details["category"] == "advisory"
+    assert details["semantic_judge_called"] is True
+    assert len(calls) == 1
 
 
 def test_research_judge_receives_recent_dialogue_as_context_not_as_new_request():
@@ -224,6 +243,24 @@ def test_always_mode_semantically_excludes_greetings_but_searches_eligible_topic
     assert all("meaning and dialogue context" in call[1] for call in calls)
     assert all("greetings" in call[1] for call in calls)
     assert all("NO for greetings" in call[1] for call in calls)
+
+
+def test_always_mode_reuses_resolved_social_route_without_auxiliary_llm_call():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append(args) or "YES")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "Hello, how are you?",
+        always_eligible_topics=True,
+        activity_receipts=[{"query": "prior search", "sources": []}],
+        decision_details=details,
+        semantic_turn_kind={"status": "classified", "kind": "social"},
+    ) is False
+    assert details["semantic_judge_called"] is False
+    assert details["category"] == "none"
+    assert details["reason"] == "upstream_semantic_act_no_external_search"
+    assert calls == []
 
 
 def test_classifier_failure_does_not_treat_generic_body_question_as_web_search():

@@ -83,6 +83,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
     def test_current_focus_contract_gives_the_llm_evidence_without_dictating_an_answer(self):
         self.assertIn("Answer the user's actual question in a natural, useful way", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
         self.assertIn("Distinguish the recorded selection from your interpretation", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+        self.assertIn("record supplies only a generic category or label", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+        self.assertIn("too general to identify further", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
+        self.assertIn("do not expand the label into a guessed topic or activity", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
         self.assertIn("do not expose internal score arithmetic", CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT)
 
     def test_competing_prompt_provenance_and_affect_routes_keep_the_clearer_intent(self):
