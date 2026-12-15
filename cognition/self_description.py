@@ -3744,9 +3744,11 @@ def affect_causal_answer_contract(evidence_json: str) -> str:
         return (
             "FINAL AFFECT CAUSAL FACT: status=not_established; causal_edges=0. "
             "No recorded event is established as the cause of this affect state. "
-            "When asked for a cause, say that none is recorded. Do not infer one from "
+            "When asked for a cause, state that none is established in the current evidence. "
+            "Do not add a later sentence claiming the state was influenced by a drive, "
+            "past event, task, conversation, or internal processing. Do not infer a cause from "
             "the current question, conversation timing, an operation label, producer, "
-            "internal drive tag, or channel changes."
+            "internal drive tag, or channel changes. End the causal explanation after this fact."
         )
     if status != "established" or not edges:
         return (

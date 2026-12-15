@@ -2532,7 +2532,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         }))
         assert "status=not_established; causal_edges=0" in no_cause
         assert "No recorded event is established as the cause" in no_cause
+        assert "Do not add a later sentence claiming the state was influenced" in no_cause
         assert "internal drive tag" in no_cause
+        assert "End the causal explanation after this fact" in no_cause
         assert "drive_satisfied" not in no_cause
 
         unavailable = affect_causal_answer_contract("not-json")
