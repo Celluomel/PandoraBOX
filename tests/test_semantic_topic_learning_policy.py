@@ -12,7 +12,10 @@ from cognition.persona_bridge import (
     _resolve_semantic_extractor_llm_fn,
     _semantic_turn_kind_for_route,
 )
-from cognition.semantic_extractor import SemanticExtractor
+from cognition.semantic_extractor import (
+    SemanticExtractor,
+    _decode_semantic_extraction_object,
+)
 from cognition.persona_bridge import PersonaBridge
 from managers.user_manager import UserManager
 from cognition.world_model import WorldModel
@@ -69,6 +72,23 @@ def test_semantic_learning_only_expands_output_budget_for_affect_schema():
     learn("ordinary topic extraction")
     learn('schema contains "affect_interpretations" and provenance fields')
     assert manager.budgets == [400, 640]
+
+
+def test_semantic_extraction_decoder_accepts_contract_json_inside_provider_wrapper():
+    payload = {"turn_kind": "social", "concepts": [], "dominant_topic": ""}
+    wrapped = "Result follows:\n```json\n" + json.dumps(payload) + "\n```\nDone."
+
+    assert _decode_semantic_extraction_object(wrapped) == payload
+    assert _decode_semantic_extraction_object(json.dumps(payload)) == payload
+
+
+def test_semantic_extraction_decoder_rejects_truncated_or_unrelated_json():
+    import pytest
+
+    with pytest.raises(json.JSONDecodeError):
+        _decode_semantic_extraction_object('{"turn_kind":"social","concepts":[')
+    with pytest.raises(json.JSONDecodeError):
+        _decode_semantic_extraction_object('note {"unrelated": true} end')
 
 
 def test_semantic_learning_forwards_current_turn_to_provider_audit():

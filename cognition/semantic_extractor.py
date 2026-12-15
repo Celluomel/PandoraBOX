@@ -95,6 +95,40 @@ Schema: {{"turn_kind":"topic|retrieval|social|instruction|feedback|follow_up|dec
 
 Rules: when the upstream semantic act is a recognized label, copy it exactly to turn_kind; do not reclassify it. Otherwise classify the user's primary act, not the assistant response. A request to explain, investigate, or discuss a subject is topic; an operational command that changes what the assistant/system should do is instruction. A request to recall prior conversation is retrieval; choosing among actions is decision. A continuing commitment must be explicit and its evidence an exact contiguous quote. Mark uncertainty only when the user asks to resolve an unknown, doubt, or conflict, with exact evidence; an ordinary question alone is not uncertainty. Include only source-grounded concepts, relations, and explicit durable first-person profile claims. Limit output to 4 concepts, 2 relations, and 2 profile claims. Do not infer relations from co-occurrence. dominant_topic must be one of concepts. No extra keys."""
 
+
+def _decode_semantic_extraction_object(raw: str) -> dict[str, Any]:
+    """Decode the extraction schema while tolerating harmless provider wrappers.
+
+    A response is accepted only when a top-level object contains a field from
+    this extractor's contract. Truncated or otherwise malformed JSON remains
+    an explicit extraction failure, so this does not turn partial output into
+    learned facts.
+    """
+    text = str(raw or "").strip()
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as strict_error:
+        decoder = json.JSONDecoder()
+        contract_keys = {
+            "turn_kind", "concepts", "relations", "dominant_topic",
+            "profile_claims", "uncertainty_signal", "goal_signal",
+        }
+        for index, char in enumerate(text):
+            if char != "{":
+                continue
+            try:
+                candidate, _end = decoder.raw_decode(text, index)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(candidate, dict) and contract_keys.intersection(candidate):
+                return candidate
+        raise strict_error
+    if not isinstance(value, dict):
+        raise json.JSONDecodeError(
+            "Semantic extraction response must be a JSON object", text, 0,
+        )
+    return value
+
 _RELATION_TYPES = {"leads_to", "related_to", "part_of", "causes", "contradicts", "enables"}
 _TURN_KINDS = {"topic", "retrieval", "social", "self_report", "instruction", "feedback", "follow_up", "decision", "other"}
 _GOAL_SIGNALS = {"continuing_commitment", "topic_only", "none"}
@@ -1065,7 +1099,7 @@ Add keys: \"affect_interpretations\":[{{\"concept_id\":\"\",\"event_id\":\"\",\"
             raw = self._llm(prompt)
             # Strip markdown fences
             raw = re.sub(r"```(?:json)?|```", "", raw).strip()
-            data = json.loads(raw)
+            data = _decode_semantic_extraction_object(raw)
 
             input_source = " ".join((user_input or "").casefold().split())
             input_llm_concepts = self._ground_concepts(data.get("concepts", []), input_source)
