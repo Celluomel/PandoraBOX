@@ -763,6 +763,9 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertEqual(result, {"status": "completed"})
         self.assertIn(evidence, manager.last_prompt)
         self.assertIn("structured affect snapshot supplied to this same turn", manager.last_prompt)
+        self.assertIn("high absolute value at baseline does not support", manager.last_prompt)
+        self.assertIn("raw numbers or a channel-by-channel telemetry list are a response-scope violation", manager.last_prompt)
+        self.assertIn("These findings are advisory and must never retract or replace", manager.last_prompt)
         receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
         self.assertTrue(receipt["output_summary"]["reference_evidence_available"])
         self.assertEqual(receipt["output_summary"]["reference_evidence_chars"], len(evidence))

@@ -4272,6 +4272,7 @@ def affect_social_checkin_answer_contract() -> str:
         "A channel deviation with absolute value below 0.02 is effectively at baseline; do not describe it as a rise, dip, or meaningful change. "
         "Every summary quality word must be supportable from a supplied channel or event appraisal; do not add a general state label absent from the evidence. "
         "Do not infer connection, closeness, or another person's role from care/warmth values alone. "
+        "When the current route is a broad social check-in rather than a request for signal details, do not quote numeric telemetry or list channel names; answer the social question naturally from the modeled state. Reserve values, channel-by-channel comparisons, and source details for a request that asks for that evidence. "
         "If no complete event_appraisal is supplied, state that no specific event-linked appraisal is recorded; do not invent an event-linked sentiment or trend. "
         "Describe the modeled dimensions that are actually present, in the configured response "
         "language. Match the requested level of detail: copy exact supplied values when asked, "
