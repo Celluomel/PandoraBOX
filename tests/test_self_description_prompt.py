@@ -1070,6 +1070,47 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "nearest_semantic_prototype_margin",
         )
 
+    def test_affect_evidence_and_integration_routes_use_same_space_dominance(self):
+        from cognition.self_description import (
+            _arbitrate_affect_evidence_and_integration,
+        )
+
+        integration_wins = _arbitrate_affect_evidence_and_integration(
+            integration_route=False,
+            integration_score=0.9123,
+            evidence_route=True,
+            evidence_score=0.8303,
+        )
+        self.assertEqual(integration_wins[:2], (True, False))
+        self.assertEqual(
+            integration_wins[2][0]["score_basis"],
+            "nearest_positive_prototype_similarity_same_embedding_space",
+        )
+
+        evidence_wins = _arbitrate_affect_evidence_and_integration(
+            integration_route=False,
+            integration_score=0.8427,
+            evidence_route=True,
+            evidence_score=0.9691,
+        )
+        self.assertEqual(evidence_wins[:2], (False, True))
+
+        close = _arbitrate_affect_evidence_and_integration(
+            integration_route=False,
+            integration_score=0.81,
+            evidence_route=False,
+            evidence_score=0.79,
+        )
+        self.assertEqual(close, (False, False, []))
+
+        below_threshold = _arbitrate_affect_evidence_and_integration(
+            integration_route=False,
+            integration_score=0.71,
+            evidence_route=False,
+            evidence_score=0.68,
+        )
+        self.assertEqual(below_threshold, (False, False, []))
+
     def test_compound_affect_check_in_keeps_recorded_evidence_route(self):
         import numpy as np
         from cognition import self_description as sd

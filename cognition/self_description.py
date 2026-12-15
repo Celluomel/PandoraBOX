@@ -35,9 +35,9 @@ AFFECT_SELF_REPORT_PROMPT_MARKER = "━━ AFFECT SELF-REPORT EVIDENCE ━━"
 AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS = 8000
 
 
-# Semantic examples define an intent boundary, not trigger phrases. Nomic's
-# cross-lingual vectors are compared as class centroids so this decision does
-# not depend on the language of the user's message.
+# Semantic examples define intent boundaries, not trigger phrases. Nomic's
+# cross-lingual vectors are compared by nearest prototypes for adjacent affect
+# routes so one broad centroid cannot erase a clear analysis request.
 _RUNTIME_API_ROUTE_POSITIVE = (
     "Which exact HTTP API endpoint and method are registered by this running software service for a given operation?",
     "Find the live REST route in the server registry that handles the user's request.",
@@ -493,6 +493,57 @@ def _mean_top_k_similarity(query: Any, examples: Any, *, k: int = 3) -> float:
     return float(np.sort(flat)[-count:].mean())
 
 
+def _arbitrate_affect_evidence_and_integration(
+    *,
+    integration_route: bool,
+    integration_score: float,
+    evidence_route: bool,
+    evidence_score: float,
+    minimum_score: float = 0.72,
+    dominance_margin: float = 0.05,
+) -> tuple[bool, bool, list[dict[str, Any]]]:
+    """Resolve competing affect answer surfaces using comparable semantic matches.
+
+    Both scores are nearest-positive-prototype cosine similarities from the
+    same Nomic embedding space. A materially stronger integration match must
+    not be forced into a value-only projection, while a clearer evidence match
+    keeps the bounded factual renderer. This is semantic prototype arbitration,
+    not a surface-word rule.
+    """
+    try:
+        integration_score = float(integration_score)
+        evidence_score = float(evidence_score)
+    except (TypeError, ValueError, OverflowError):
+        return bool(integration_route), bool(evidence_route), []
+    if not (math.isfinite(integration_score) and math.isfinite(evidence_score)):
+        return bool(integration_route), bool(evidence_route), []
+    if max(integration_score, evidence_score) < float(minimum_score):
+        return bool(integration_route), bool(evidence_route), []
+
+    difference = integration_score - evidence_score
+    if difference >= float(dominance_margin):
+        return True, False, [{
+            "suppressed_route": "affect_self_evidence",
+            "retained_route": "affect_self_integration",
+            "integration_positive_similarity": round(integration_score, 4),
+            "evidence_positive_similarity": round(evidence_score, 4),
+            "positive_score_margin": round(difference, 4),
+            "score_basis": "nearest_positive_prototype_similarity_same_embedding_space",
+            "reason_code": "clearer_semantic_intent",
+        }]
+    if difference <= -float(dominance_margin) and evidence_route:
+        return False, True, [{
+            "suppressed_route": "affect_self_integration",
+            "retained_route": "affect_self_evidence",
+            "integration_positive_similarity": round(integration_score, 4),
+            "evidence_positive_similarity": round(evidence_score, 4),
+            "positive_score_margin": round(-difference, 4),
+            "score_basis": "nearest_positive_prototype_similarity_same_embedding_space",
+            "reason_code": "clearer_semantic_intent",
+        }]
+    return bool(integration_route), bool(evidence_route), []
+
+
 _AFFECT_SELF_INTEGRATION_POSITIVE = (
     "The emotions and feelings available in your current self-model seem too few to form a rich and differentiated self. Explain how the affective signals and their recorded history actually contribute.",
     "There are only a small number of modeled feelings in your system, and they do not yet make for a rich sense of self.",
@@ -512,6 +563,13 @@ _AFFECT_SELF_INTEGRATION_POSITIVE = (
     "Décris le mélange affectif qui caractérise ton self aujourd'hui. Compare-le aux moments affectifs mémorisés, indique les causes consignées et précise ce qu'elles ne permettent pas de conclure.",
     "Quel fil relie tes états affectifs présents aux profils émotionnels que tu as mémorisés, et quels événements ont réellement modifié tes canaux ?",
     "Explique comment ton humeur persistante et tes états affectifs changeants influencent ta manière de te comprendre.",
+    "Interpret the pattern in your current affect measurements. Explain how the different channels relate to one another and which recorded event changes, if any, are linked to them. Separate evidence-based causes from speculation.",
+    "Do the current affect values move together or differ from their baselines? Explain what that pattern says in your self-model and what event records can or cannot causally explain.",
+    "Interprète les relations entre les canaux affectifs mesurés maintenant et indique quels changements sont reliés par les données à un événement consigné. Dis ce qui est une cause établie, une association ou demeure inconnu.",
+    "Que signifie la combinaison de tes signaux affectifs actuels ? Analyse leurs relations et vérifie quels événements enregistrés sont reliés aux changements, sans inférer de cause absente.",
+    "Explique ce que révèlent ensemble tes signaux affectifs actuels. Indique si les données relient leurs variations à des événements précis, et distingue les causes établies des inconnues.",
+    "Analyse le sens de tes valeurs affectives actuelles prises ensemble. Que montrent leurs écarts et quels changements sont reliés à un événement documenté, plutôt qu’à une interprétation ?",
+    "Explain how your current affect pattern should be interpreted, and distinguish event-linked changes from causes the records do not establish.",
     "¿Cómo contribuyen tus señales afectivas, sus cambios y sus causas registradas a tu sentido continuo de identidad?",
     "Wie prägen deine unterschiedlichen affektiven Signale, ihre Veränderungen und ihre Ursachen dein fortlaufendes Selbstmodell?",
     "Como os diferentes sinais afetivos, suas mudanças e causas registradas contribuem para seu senso contínuo de identidade?",
@@ -1576,8 +1634,16 @@ def classify_prompt_source_provenance_intent(
             workspace_negative_examples = normalized[
                 workspace_positive_end:workspace_negative_end
             ]
-            affect_positive = normalized[workspace_negative_end:affect_positive_end].mean(axis=0)
-            affect_negative = normalized[affect_positive_end:affect_negative_end].mean(axis=0)
+            # Keep per-example affect prototypes. The centroid blended
+            # interpretation requests with current-value reports and diluted
+            # the former even when their nearest integration example was a
+            # materially better semantic match.
+            affect_positive = normalized[
+                workspace_negative_end:affect_positive_end
+            ]
+            affect_negative = normalized[
+                affect_positive_end:affect_negative_end
+            ]
             # Keep each social-intent prototype. The centroid under-scored a
             # clear greeting with an added style request because unrelated
             # negative concepts diluted its positive class.
@@ -1591,8 +1657,6 @@ def classify_prompt_source_provenance_intent(
             negative /= max(float(np.linalg.norm(negative)), 1e-12)
             architecture_positive /= max(float(np.linalg.norm(architecture_positive)), 1e-12)
             architecture_negative /= max(float(np.linalg.norm(architecture_negative)), 1e-12)
-            affect_positive /= max(float(np.linalg.norm(affect_positive)), 1e-12)
-            affect_negative /= max(float(np.linalg.norm(affect_negative)), 1e-12)
             # Keep individual examples for this narrow intent. A centroid
             # blended distinct languages and nearby affect questions together;
             # nearest positive/negative semantic examples preserve that boundary.
@@ -1739,13 +1803,17 @@ def classify_prompt_source_provenance_intent(
             workspace_status, workspace_route = "not_global_workspace_state_intent", False
         else:
             workspace_status, workspace_route = "workspace_state_intent_uncertain", False
-        affect_positive_score = float(query @ affect_positive)
-        affect_negative_score = float(query @ affect_negative)
+        affect_positive_score = max(
+            float(query @ example) for example in affect_positive
+        )
+        affect_negative_score = max(
+            float(query @ example) for example in affect_negative
+        )
         affect_margin = affect_positive_score - affect_negative_score
-        # Nomic v1.5 live examples of integrated affect questions cluster
-        # around a 0.045 margin; direct status, greeting, and general
-        # psychology controls remain below zero. Keep the threshold at 0.04
-        # so a strong positive semantic match is not dropped as uncertain.
+        # This within-class margin is retained as a confidence signal. The
+        # cross-route decision below compares nearest positive prototypes from
+        # both affect intents on the same basis, because their positive/negative
+        # banks overlap around recorded events.
         if affect_positive_score >= 0.72 and affect_margin >= 0.04:
             affect_status, affect_route = "affect_self_integration_intent", True
         elif affect_positive_score < 0.66 or affect_margin < 0.0:
@@ -2091,6 +2159,28 @@ def classify_prompt_source_provenance_intent(
         else:
             affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent_uncertain", False
 
+        # Evidence-only and interpretive requests can share affect vocabulary
+        # and both mention recorded events. Compare their nearest positive
+        # matches directly on the same embedding space before choosing an
+        # incompatible renderer. A materially clearer synthesis match may be
+        # selected even when its broad negative bank is close; a clearer
+        # evidence route retains the bounded factual renderer.
+        affect_route, affect_evidence_route, affect_route_arbitration = (
+            _arbitrate_affect_evidence_and_integration(
+                integration_route=affect_route,
+                integration_score=affect_positive_score,
+                evidence_route=affect_evidence_route,
+                evidence_score=affect_evidence_positive_score,
+            )
+        )
+        if affect_route_arbitration:
+            if affect_route:
+                affect_status = "affect_self_integration_intent"
+            if not affect_evidence_route:
+                affect_evidence_status = "not_affect_self_evidence_intent"
+            elif affect_evidence_route and not affect_route:
+                affect_status = "not_affect_self_integration_intent"
+
         # Current affect evidence and current-focus progress are competing
         # answer surfaces. Both detectors use the maximum cosine similarity
         # over their positive prototypes, so compare those same-basis scores
@@ -2121,8 +2211,16 @@ def classify_prompt_source_provenance_intent(
         workspace_reason_code = "cross_lingual_semantic_prototype_margin"
         current_focus_reason_code = "nearest_semantic_prototype_margin"
         affect_evidence_reason_code = "cross_lingual_semantic_prototype_margin"
-        affect_integration_reason_code = "cross_lingual_semantic_centroid_margin"
+        affect_integration_reason_code = (
+            "cross_affect_intent_positive_dominance"
+            if affect_route_arbitration and affect_route
+            else "semantic_route_arbitration"
+            if affect_route_arbitration
+            else "nearest_semantic_prototype_margin"
+        )
         social_affect_reason_code = "cross_lingual_semantic_centroid_margin"
+        if affect_route_arbitration and not affect_evidence_route:
+            affect_evidence_reason_code = "semantic_route_arbitration"
         if affect_progress_arbitration:
             if not affect_evidence_route:
                 affect_evidence_reason_code = "semantic_route_arbitration"
@@ -2146,6 +2244,7 @@ def classify_prompt_source_provenance_intent(
             },
         )
         semantic_route_arbitration.extend(affect_progress_arbitration)
+        semantic_route_arbitration.extend(affect_route_arbitration)
         semantic_route_arbitration.extend(goal_route_arbitration)
         semantic_route_arbitration.extend(historical_focus_progress_arbitration)
         (
