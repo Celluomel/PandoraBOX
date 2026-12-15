@@ -27,6 +27,7 @@ from cognition.persona_bridge import (
     _deterministic_projection_label,
     _prompt_assembly_dependencies,
     _affect_status_report_dependencies,
+    _affect_evidence_output_mode,
     _prompt_fragment_receipt,
     _turn_data_flow_issues,
     _prompt_source_provenance,
@@ -897,6 +898,18 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         "Je ne peux pas confirmer l’information demandée : aucune observation Body "
         "horodatée n’est disponible pour ce tour."
     )
+
+
+def test_affect_evidence_route_uses_typed_report_while_integration_keeps_synthesis():
+    assert _affect_evidence_output_mode(
+        "grounded", evidence_route=True, integration_route=False,
+    ) == "detailed"
+    assert _affect_evidence_output_mode(
+        "grounded", evidence_route=True, integration_route=True,
+    ) == "grounded"
+    assert _affect_evidence_output_mode(
+        "detailed", evidence_route=False, integration_route=False,
+    ) == "detailed"
 
 
 def test_body_source_gate_receipts_are_visible_but_redacted_in_turn_trace():

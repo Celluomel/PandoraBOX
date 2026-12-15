@@ -624,6 +624,18 @@ def _select_affect_self_evidence_route(
     return True
 
 
+def _affect_evidence_output_mode(
+    current_mode: str,
+    *,
+    evidence_route: bool,
+    integration_route: bool,
+) -> str:
+    """Use direct typed rendering for data requests, preserving synthesis routes."""
+    if evidence_route and not integration_route:
+        return "detailed"
+    return str(current_mode or "none")
+
+
 def _compact_affect_followup_source_evidence(
     raw_evidence: str, source_turn_id: str, scope: str = "affect_self_report",
 ) -> str:
@@ -8011,6 +8023,11 @@ class PersonaBridge:
             semantic_evidence_query=_affect_self_evidence_query,
             semantic_routing_resolved=True,
         )
+        _affect_report_mode = _affect_evidence_output_mode(
+            _affect_report_mode,
+            evidence_route=_affect_self_evidence_query,
+            integration_route=_affect_self_integration_query,
+        )
         _structured_affect_status = _affect_report_mode == "detailed"
         _affect_self_report_query = bool(
             _affect_report_mode != "none"
@@ -8487,20 +8504,6 @@ class PersonaBridge:
                 consumes=("conversation_history",),
                 turn_id=_audit_turn_id,
             )
-        if _affect_self_evidence_query and _affect_report_mode == "grounded":
-            from cognition.self_description import affect_event_interpretation_eligible
-            _evidence_block = system_prompt.rsplit(
-                "━━ AFFECT SELF-REPORT EVIDENCE ━━", 1
-            )[-1]
-            if not affect_event_interpretation_eligible(_evidence_block):
-                # With no measured appraisal, the model has repeatedly turned
-                # software event labels into named feelings. Render the
-                # measured channels and the missing-evidence boundary directly;
-                # use primary synthesis only when a complete event appraisal
-                # actually exists.
-                _affect_report_mode = "detailed"
-                _structured_affect_status = True
-
         _deterministic_affect_report = False
         _affect_direct_response = ""
         if _affect_self_report_query and _affect_report_mode != "grounded":
