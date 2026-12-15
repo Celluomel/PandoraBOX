@@ -11758,7 +11758,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             _history_for_anchor, effective_input,
                             max_chars=4_800 if _uncertain_dialogue_fallback else 12_000,
                             max_messages=_history_message_limit,
-                            max_message_chars=1200 if _uncertain_dialogue_fallback else 1800,
+                            max_message_chars=1800,
                         )
                         _history_stage_status = (
                             "bounded_recent_dialogue_for_uncertain_act"
@@ -11897,7 +11897,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # over any older archive candidate returned in parallel.
                     _scope_reference_passage = str(
                         _response_revision_exchange.get("answer_text") or ""
-                    ).strip()[:1200]
+                    ).strip()[:1800]
                     _scope_reference_source_ref = str(
                         _response_revision_exchange.get("assistant_source_ref") or ""
                     )[:24]
@@ -11923,7 +11923,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # answer a self-contained request independently.
                     _scope_reference_passage = str(
                         _response_revision_exchange.get("answer_text") or ""
-                    ).strip()[:1200]
+                    ).strip()[:1800]
                     _scope_reference_source_ref = str(
                         _response_revision_exchange.get("assistant_source_ref") or ""
                     )[:24]
@@ -11948,7 +11948,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # exchange conditionally and mark its claims unverified.
                     _scope_reference_passage = str(
                         _response_revision_exchange.get("answer_text") or ""
-                    ).strip()[:1200]
+                    ).strip()[:1800]
                     _scope_reference_source_ref = str(
                         _response_revision_exchange.get("assistant_source_ref") or ""
                     )[:24]
@@ -11964,7 +11964,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 ):
                     _scope_reference_passage = str(
                         _response_revision_exchange.get("answer_text") or ""
-                    ).strip()[:1200]
+                    ).strip()[:1800]
                     _scope_reference_source_ref = str(
                         _response_revision_exchange.get("assistant_source_ref") or ""
                     )[:24]

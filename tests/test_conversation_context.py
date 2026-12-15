@@ -2272,3 +2272,34 @@ def test_personal_state_evidence_contract_covers_unrecorded_intentions_without_l
     assert "personality traits" in PERSONAL_STATE_EVIDENCE_CONTRACT
     assert "not an exhaustive registry" in PERSONAL_STATE_EVIDENCE_CONTRACT
     assert "discuss the question analytically without adopting a stance" in PERSONAL_STATE_EVIDENCE_CONTRACT
+
+
+def test_latest_reply_keeps_final_qualification_after_repeated_question():
+    from cognition.conversation_context import previous_assistant_exchange_context
+    answer = "Channel measurements. " * 65 + "No causal event is established."
+    history = [
+        {"role": "user", "content": "Report"},
+        {"role": "assistant", "content": "Older unsupported explanation"},
+        {"role": "user", "content": "Report"},
+        {"role": "assistant", "content": answer},
+    ]
+    exchange = previous_assistant_exchange_context(history, "Evidence?")
+    assert exchange["answer_text"] == answer
+    scope = current_turn_scope_instruction(
+        {"status": "uncertain"}, has_recent_dialogue=True,
+        adjacent_exchange_relation_status="selected",
+        previous_assistant_reply=exchange["answer_text"],
+    )
+    assert answer in scope and "Older unsupported" not in scope
+
+
+def test_whole_answer_match_survives_weaker_sentence_scores():
+    class Encoder:
+        def encode_interactive_with_metadata(self, values):
+            return [[1., 0.], [0., 1.], [1., 0.]] + [[0., 1.]] * (len(values)-3), "test"
+    result = resolve_semantic_adjacent_user_question(
+        "Explain their relationship", "Report",
+        prior_answer="The first event happened. The next one followed.", embedder=Encoder(),
+    )
+    assert result["status"] == "selected"
+    assert result["matched_answer_segment_index"] is None

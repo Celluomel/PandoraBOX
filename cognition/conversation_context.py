@@ -199,7 +199,7 @@ def current_turn_scope_instruction(
 
     status = str(semantic_turn_kind.get("status") or "").casefold()
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
-    prior_reply = str(previous_assistant_reply or "").strip()[:1200]
+    prior_reply = str(previous_assistant_reply or "").strip()[:1800]
     referent = (
         "\n\nRELEVANT PRIOR ASSISTANT PASSAGE TO CLARIFY "
         "(conversation reference, not verified fact):\n"
@@ -285,8 +285,12 @@ def current_turn_scope_instruction(
             "CURRENT TURN SCOPE: The semantic dialogue resolver found no supported relation "
             "between this request and earlier assistant content. Treat a self-contained current "
             "request as its own task; do not carry over an older topic, question, or options. "
-            "If the current message clearly depends on prior dialogue despite the missing match, "
-            "ask one brief clarification instead of guessing its referent."
+            "A missing match does not establish a topic change. If the user refers to your "
+            "previous answer, inspect the latest role-tagged assistant message first. Check "
+            "the premise against its wording, including qualifications at the end. Correct "
+            "misattributions and distinguish recorded evidence from inference. An older reply "
+            "to a repeated question cannot establish what the latest answer said. Ask for "
+            "clarification only if the available dialogue leaves the reference unresolved."
         )
     if status == "uncertain" and antecedent_status == "ambiguous":
         if related_candidates_available:
@@ -1929,6 +1933,9 @@ def resolve_semantic_adjacent_user_question(
         segment_similarities = matrix[0] @ matrix[3:].T
         matched_segment_index = int(np.argmax(segment_similarities))
         answer_similarity = float(segment_similarities[matched_segment_index])
+        if whole_answer_similarity > answer_similarity:
+            answer_similarity = whole_answer_similarity
+            matched_segment_index = None
         relation_margin = answer_similarity - question_similarity
         if not all(math.isfinite(value) for value in (
             question_similarity, whole_answer_similarity, answer_similarity,
@@ -1991,7 +1998,7 @@ def previous_assistant_exchange_context(
     """
     messages = recent_dialogue_messages(
         history, current_input, max_chars=4200, max_messages=max_messages,
-        max_message_chars=1200,
+        max_message_chars=1800,
     )
     if len(messages) < 2 or messages[-1].get("role") != "assistant":
         return None
