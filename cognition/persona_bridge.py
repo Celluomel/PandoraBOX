@@ -5698,6 +5698,8 @@ class PersonaBridge:
                 "constraints": (
                     "This is an asynchronous quality audit after delivery. The linked historical "
                     "source receipt is the only evidence for claims about the earlier answer. "
+                    "When recorded_causal_link_count is zero, flag affirmative causal "
+                    "claims even if the answer also acknowledges that evidence is absent. "
                     "Check event counts and each cause_attribution exactly. A `no_cause_recorded` "
                     "event has no cause attribution in the record; `internal_drive_tag_only` "
                     "supports naming only the recorded drive metadata, not a trigger, external "
@@ -10513,6 +10515,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         # coroutine consumes it only after the worker finishes, when preparing
         # the advisory reviewer context.
         _historical_affect_source_block = ""
+        _delivered_conditional_affect_source = ""
 
         def _take_progressive_chunk() -> str:
             if progressive_gate is None:
@@ -10528,6 +10531,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # stage check below raises UnboundLocalError before generation.
             nonlocal _deterministic_response, progressive_gate, system_prompt, _verbosity_tok, _word_limit, _generation_input
             nonlocal _historical_affect_source_block
+            nonlocal _delivered_conditional_affect_source
             self._chat_stage = 'waiting for provider stream'
             self._record_turn_stage(
                 "primary_generation",
@@ -12666,6 +12670,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     turn_id=_audit_turn_id,
                 )
                 if conditional_source:
+                    if conditional_source in system_prompt:
+                        _delivered_conditional_affect_source = conditional_source
                     self._record_turn_stage(
                         "conditional_prior_affect_prompt_delivery",
                         "retained" if conditional_source in system_prompt else "missing",
@@ -13311,6 +13317,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 peer_name=peer_name,
                 state_signaled_depth_turn=bool(
                     _closed_world_cognitive_report_query
+                    or _affect_historical_followup_query
+                    or bool(_delivered_conditional_affect_source)
                     or _goal_means_followup
                     or displayed_cognitive_trace is not None
                 ),
@@ -13352,12 +13360,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _social_affect_status_query
                     else "affect_self_report"
                 )
-            elif _semantic_review_post_response and _affect_historical_followup_query:
+            elif _semantic_review_post_response and (
+                _delivered_conditional_affect_source or _affect_historical_followup_query
+            ):
                 # The historical answer consumes a source receipt from the
                 # preceding turn, not this turn's live affect snapshot. Pass
                 # that same bounded receipt to the advisory reviewer so it can
                 # check omissions without confusing metadata with causality.
-                _semantic_validation_context = _historical_affect_source_block
+                _semantic_validation_context = (
+                    _delivered_conditional_affect_source or _historical_affect_source_block
+                )
                 _semantic_validation_evidence_scope = "historical_affect_followup"
             elif (
                 _semantic_review_post_response
