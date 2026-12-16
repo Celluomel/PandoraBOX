@@ -1575,6 +1575,8 @@ def _historical_affect_exchange_prompt(
 def _historical_affect_source_evidence(
     prior_exchange: Any,
     prior_trace: Any,
+    *,
+    causal_links_only: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Project only causal-provenance fields from the linked prior affect turn."""
     empty = {
@@ -1758,9 +1760,10 @@ def _historical_affect_source_evidence(
         response_fingerprint = ""
     if not re.fullmatch(r"[a-f0-9]{64}", context_fingerprint):
         context_fingerprint = ""
-    causal_link_count = sum(
-        item.get("current_turn_causal_link") == "established" for item in events
-    )
+    events_with_causal_link = [
+        item for item in events if item.get("current_turn_causal_link") == "established"
+    ]
+    causal_link_count = len(events_with_causal_link)
     projected = {
         "status": "linked_source_record",
         "recorded_causal_link_count": causal_link_count,
@@ -1788,6 +1791,14 @@ def _historical_affect_source_evidence(
         "The following structured evidence was recorded in the exact source turn "
         "that produced the preceding assistant answer. "
     )
+    prompt_record = projected
+    if causal_links_only:
+        prompt_record = {
+            "source_turn_id": projected["source_turn_id"],
+            "recorded_event_count": len(events),
+            "recorded_causal_link_count": causal_link_count,
+            "events_with_established_causal_link": events_with_causal_link,
+        }
     causal_link_summary = (
         "No event in this source window has an established causal link to the "
         "reported affect state. The source window therefore provides no event "
@@ -1796,6 +1807,13 @@ def _historical_affect_source_evidence(
         f"Events with an explicitly established causal link: {causal_link_count}. "
         "Only those events are candidates for the requested causal attribution. "
     )
+    if causal_links_only:
+        return projected, (
+            "LINKED PRIOR AFFECT CAUSAL EVIDENCE\n"
+            + source_link_text
+            + causal_link_summary
+            + json.dumps(prompt_record, ensure_ascii=False, sort_keys=True)
+        )
     block = (
         "━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n"
         + causal_link_summary
@@ -1815,7 +1833,7 @@ def _historical_affect_source_evidence(
         "`not_established`, or an absent event means the record lacks that attribution; "
         "it does not establish that the affect state had no cause. Do not invent "
         "alternative causes, explanations, or a baseline.\n"
-        f"{json.dumps(projected, ensure_ascii=False, sort_keys=True)}"
+        f"{json.dumps(prompt_record, ensure_ascii=False, sort_keys=True)}"
     )
     return projected, block
 
@@ -10866,6 +10884,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         source_receipt, source_block = _historical_affect_source_evidence(
                             prior_exchange,
                             self.get_turn_trace(str(prior_exchange.get("turn_id") or "")),
+                            causal_links_only=True,
                         )
                         if source_block:
                             conditional_source = (
