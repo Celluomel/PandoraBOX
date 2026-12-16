@@ -1816,6 +1816,8 @@ def test_historical_affect_source_evidence_projects_linked_snapshot_and_cause_re
     assert receipt["status"] == "linked_source_record"
     assert receipt["source_turn_id"] == "source-turn-7"
     assert receipt["cause_recording_status"] == "mixed_recorded_attribution"
+    assert receipt["recorded_causal_link_count"] == 0
+    assert "No event in this source window has an established causal link" in block
     snapshot = receipt["modeled_affect_snapshot"]
     assert snapshot["channel_values"] == {
         "relational_curiosity": 0.63,

@@ -1758,8 +1758,12 @@ def _historical_affect_source_evidence(
         response_fingerprint = ""
     if not re.fullmatch(r"[a-f0-9]{64}", context_fingerprint):
         context_fingerprint = ""
+    causal_link_count = sum(
+        item.get("current_turn_causal_link") == "established" for item in events
+    )
     projected = {
         "status": "linked_source_record",
+        "recorded_causal_link_count": causal_link_count,
         "source_turn_id": source_turn_id or None,
         "linked_exchange_turn_id": linked_exchange_turn_id or None,
         "evidence_chain_depth": evidence_chain_depth,
@@ -1784,8 +1788,17 @@ def _historical_affect_source_evidence(
         "The following structured evidence was recorded in the exact source turn "
         "that produced the preceding assistant answer. "
     )
+    causal_link_summary = (
+        "No event in this source window has an established causal link to the "
+        "reported affect state. The source window therefore provides no event "
+        "that supports the requested causal attribution. "
+        if causal_link_count == 0 else
+        f"Events with an explicitly established causal link: {causal_link_count}. "
+        "Only those events are candidates for the requested causal attribution. "
+    )
     block = (
         "━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n"
+        + causal_link_summary
         + source_link_text
         + "Treat these fields as the "
         "source record; the quoted assistant answer only identifies the claim. "
