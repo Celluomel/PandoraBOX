@@ -10828,6 +10828,39 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "prior_exchange_assistant_source_ref": None,
                     "prior_exchange_chars": 0,
                 }
+                if (
+                    not peer_name
+                    and not _affect_historical_followup_query
+                    and not _current_affect_route_selected
+                    and not _explicit_memory_recall
+                    and _scope_semantic_status == "uncertain"
+                ):
+                    prior_exchange = _prior_assistant_trace_evidence(
+                        None, self.get_last_turn_trace(), record_history=False,
+                        conversation_history=_history_for_anchor,
+                    )
+                    if isinstance(prior_exchange, dict) and prior_exchange.get("trace_linked"):
+                        source_receipt, source_block = _historical_affect_source_evidence(
+                            prior_exchange,
+                            self.get_turn_trace(str(prior_exchange.get("turn_id") or "")),
+                        )
+                        if source_block:
+                            conditional_source = (
+                                "Use the following record only if the current request refers to "
+                                "the latest assistant reply. Check what that reply actually said "
+                                "before answering. The event window is bounded. An event tag or "
+                                "software update alone does not establish a cause. Ignore this "
+                                "record for a self-contained request on another subject.\n"
+                                + source_block
+                            )
+                            system_prompt += "\n\n" + conditional_source
+                            _protected_prompt_sections.append(conditional_source)
+                            self._record_turn_stage(
+                                "conditional_prior_affect_source", "injected",
+                                output=source_receipt,
+                                consumes=("conversation_history", "semantic_turn_classification"),
+                                turn_id=_audit_turn_id,
+                            )
                 if _affect_historical_followup_query and not peer_name:
                     _historical_affect_query_scope_contract_text = (
                         _historical_affect_query_scope_contract()
