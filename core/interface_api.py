@@ -102,6 +102,10 @@ def _bounded_post_response_review_context(value: Any, evidence_scope: str = "") 
         from cognition.self_description import AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
         if str(evidence_scope or '') == 'historical_affect_followup':
             marker = '━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n'
+            causal_marker = 'LINKED PRIOR AFFECT CAUSAL EVIDENCE\n'
+            causal_only = text.startswith(causal_marker)
+            if causal_only:
+                marker = causal_marker
             if not text.startswith(marker) or len(text) > AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS:
                 return ''
             json_start = text.find('{', len(marker))
@@ -110,6 +114,28 @@ def _bounded_post_response_review_context(value: Any, evidence_scope: str = "") 
             projected, json_end = json.JSONDecoder().raw_decode(text, json_start)
             if text[json_end:].strip():
                 return ''
+            if causal_only:
+                if not isinstance(projected, dict) or set(projected) != {
+                    'source_turn_id', 'recorded_event_count',
+                    'recorded_causal_link_count', 'events_with_established_causal_link',
+                }:
+                    return ''
+                events = projected['events_with_established_causal_link']
+                total = projected['recorded_event_count']
+                linked = projected['recorded_causal_link_count']
+                if (
+                    not isinstance(projected['source_turn_id'], str)
+                    or not projected['source_turn_id']
+                    or type(total) is not int or type(linked) is not int
+                    or not isinstance(events, list) or not 0 <= linked == len(events) <= total
+                    or any(
+                        not isinstance(event, dict)
+                        or event.get('current_turn_causal_link') != 'established'
+                        for event in events
+                    )
+                ):
+                    return ''
+                return text
             events = projected.get('events') if isinstance(projected, dict) else None
             if (
                 not isinstance(projected, dict)

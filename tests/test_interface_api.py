@@ -472,6 +472,22 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
     def test_post_response_context_handoff_omits_malformed_or_overbound_json(self):
         valid_overbound = json.dumps({'payload': 'x' * 8100}, separators=(',', ':'))
         self.assertEqual(api._bounded_post_response_review_context('{broken'), '')
+        causal_evidence = (
+            'LINKED PRIOR AFFECT CAUSAL EVIDENCE\n'
+            '{"source_turn_id":"turn-1","recorded_event_count":4,'
+            '"recorded_causal_link_count":0,"events_with_established_causal_link":[]}'
+        )
+        self.assertEqual(
+            api._bounded_post_response_review_context(causal_evidence, 'historical_affect_followup'),
+            causal_evidence,
+        )
+        self.assertEqual(
+            api._bounded_post_response_review_context(
+                causal_evidence.replace('"recorded_causal_link_count":0', '"recorded_causal_link_count":1'),
+                'historical_affect_followup',
+            ),
+            '',
+        )
         self.assertEqual(api._bounded_post_response_review_context(valid_overbound), '')
         valid = json.dumps({'payload': 'x' * 5200}, separators=(',', ':'))
         self.assertEqual(api._bounded_post_response_review_context(valid), valid)

@@ -12671,7 +12671,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 if conditional_source:
                     if conditional_source in system_prompt:
-                        _delivered_conditional_affect_source = conditional_source
+                        _delivered_conditional_affect_source = source_block
                     self._record_turn_stage(
                         "conditional_prior_affect_prompt_delivery",
                         "retained" if conditional_source in system_prompt else "missing",
