@@ -10802,6 +10802,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("semantic_turn_classification", "conversation_continuity_context"),
                         turn_id=_audit_turn_id,
                     )
+                _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
+                _scope_semantic_status = (
+                    str(_scope_semantic_kind.get("status") or "").casefold()
+                    if isinstance(_scope_semantic_kind, dict) else ""
+                )
+                _scope_semantic_name = (
+                    str(_scope_semantic_kind.get("kind") or "").casefold()
+                    if isinstance(_scope_semantic_kind, dict) else ""
+                )
                 _current_affect_route_selected = bool(
                     _affect_self_report_query
                     or _affect_self_integration_query
@@ -11825,15 +11834,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=_history_consumes,
                         turn_id=_audit_turn_id,
                     )
-                _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
-                _scope_semantic_status = (
-                    str(_scope_semantic_kind.get("status") or "").casefold()
-                    if isinstance(_scope_semantic_kind, dict) else ""
-                )
-                _scope_semantic_name = (
-                    str(_scope_semantic_kind.get("kind") or "").casefold()
-                    if isinstance(_scope_semantic_kind, dict) else ""
-                )
                 if _recent_anchor:
                     # Keep the current-turn authority near generation without
                     # duplicating prior assistant prose into the system or
