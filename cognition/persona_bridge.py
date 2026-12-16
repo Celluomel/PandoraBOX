@@ -10837,6 +10837,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "prior_exchange_assistant_source_ref": None,
                     "prior_exchange_chars": 0,
                 }
+                conditional_source = ""
                 if (
                     not peer_name
                     and not _affect_historical_followup_query
@@ -10858,7 +10859,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 "Use the following record only if the current request refers to "
                                 "the latest assistant reply. Check what that reply actually said "
                                 "before answering. The event window is bounded. An event tag or "
-                                "software update alone does not establish a cause. Ignore this "
+                                "software update alone does not establish a cause. Only cite an "
+                                "event as causing the reported state if its record explicitly "
+                                "links that event to that state. If there is no such link, say "
+                                "that the record does not support the attribution. Ignore this "
                                 "record for a self-contained request on another subject.\n"
                                 + source_block
                             )
@@ -12629,11 +12633,19 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     turn_id=_audit_turn_id,
                 )
+                if conditional_source:
+                    self._record_turn_stage(
+                        "conditional_prior_affect_prompt_delivery",
+                        "retained" if conditional_source in system_prompt else "missing",
+                        consumes=("conditional_prior_affect_source", "final_turn_scope_budget"),
+                        turn_id=_audit_turn_id,
+                    )
                 self._record_turn_stage(
                     "primary_generation_input", "delivered",
                     output={"user_input": _generation_input, "system_prompt": system_prompt},
                     consumes=tuple(
                         ["generation_request", "final_turn_scope_budget"]
+                        + (["conditional_prior_affect_prompt_delivery"] if conditional_source else [])
                         + (["current_focus_dialogue_contract"]
                            if _focus_dialogue_contract_active else [])
                         + (["dialogue_claim_modality_contract_delivery"]
