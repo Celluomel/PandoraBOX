@@ -2,6 +2,7 @@ from cognition.conversation_context import (
     arbitrate_abstract_reasoning_with_dialogue,
     arbitrate_focus_route_with_dialogue,
     should_resolve_semantic_adjacent_user_question,
+    resolve_contextual_dialogue_selection,
     arbitrate_focus_projection_to_dialogue,
     append_system_scope,
     append_and_fit_final_system_scope,
@@ -916,13 +917,14 @@ def test_unavailable_dialogue_resolution_preserves_native_history():
         assert policy["reason_code"] == "semantic_dialogue_result_unavailable_or_not_attempted"
 
 
-def test_delegated_conversation_choice_retains_bounded_dialogue_context():
+def test_delegated_conversation_choice_is_self_contained():
     policy = provider_history_policy(
         "not_attempted",
         {"status": "classified", "kind": "delegated_choice"},
     )
-    assert policy["include_recent_history"] is True
-    assert policy["reason_code"] == "delegated_choice_uses_role_tagged_dialogue"
+    assert policy["include_recent_history"] is False
+    assert policy["reason_code"] == "delegated_choice_is_self_contained"
+    assert policy["max_history_messages"] == 0
 
 
 def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven():
@@ -1068,7 +1070,7 @@ def test_classified_follow_up_attaches_immediate_exchange_as_unverified_capsule(
     assert "assistant claims are unverified" in capsule
 
 
-def test_delegated_choice_can_refine_immediate_exchange_without_embedding_match():
+def test_delegated_choice_ignores_unrelated_immediate_exchange():
     adjacent_exchange = {
         "question_text": "Decide which subject we can speak about together.",
         "answer_text": "The word subject can mean a grammatical subject or a person under authority.",
@@ -1076,10 +1078,7 @@ def test_delegated_choice_can_refine_immediate_exchange_without_embedding_match(
         "assistant_source_ref": "assistant-ref",
     }
 
-    # A short constraint such as "A concrete topic" need not be similar to
-    # the mistaken assistant reply. The ordered immediate exchange remains
-    # available as conditional context, without claiming semantic verification.
-    assert should_attach_previous_round_capsule(
+    assert not should_attach_previous_round_capsule(
         {"status": "deferred_to_dialogue"}, adjacent_exchange,
         semantic_turn_kind={"status": "classified", "kind": "delegated_choice"},
         antecedent_resolution_status="no_semantic_match",
@@ -1096,7 +1095,7 @@ def test_delegated_choice_can_refine_immediate_exchange_without_embedding_match(
         "no_semantic_match",
         {"status": "classified", "kind": "delegated_choice"},
         adjacent_question_relation_status="no_semantic_match",
-    )["include_recent_history"] is True
+    )["include_recent_history"] is False
 
     scope = current_turn_scope_instruction(
         {"status": "classified", "kind": "delegated_choice"},
@@ -1183,14 +1182,77 @@ def test_classified_selection_always_resolves_from_role_tagged_dialogue():
     )["include_recent_history"] is False
 
 
-def test_classified_delegated_choice_uses_only_the_immediate_exchange():
+def test_classified_delegated_choice_is_self_contained():
     policy = provider_history_policy(
         "not_attempted", {"status": "classified", "kind": "delegated_choice"},
     )
 
-    assert policy["include_recent_history"] is True
-    assert policy["reason_code"] == "delegated_choice_uses_role_tagged_dialogue"
-    assert policy["max_history_messages"] == 2
+    assert policy["include_recent_history"] is False
+    assert policy["reason_code"] == "delegated_choice_is_self_contained"
+    assert policy["max_history_messages"] == 0
+
+
+def test_uncertain_choice_is_resolved_from_strong_prior_request_context():
+    decision = resolve_contextual_dialogue_selection(
+        {
+            "status": "uncertain",
+            "kind": "uncertain",
+            "top_kind": "delegated_choice",
+            "top_similarity": 0.6932,
+            "scores": {"delegated_choice": 0.6932, "selection": 0.6805},
+        },
+        {
+            "status": "no_semantic_match",
+            "question_similarity": 0.7433,
+            "answer_similarity": 0.6267,
+            "answer_segment_count": 3,
+            "source_ref": "a" * 20,
+            "answer_source_ref": "b" * 20,
+        },
+        has_exchange=True,
+    )
+
+    assert decision["status"] == "contextual_selection"
+    assert decision["reason_code"] == "uncertain_choice_candidate_linked_to_active_request"
+    assert decision["candidate_kind"] == "delegated_choice"
+    assert decision["question_answer_gap"] == 0.1166
+
+
+def test_uncertain_choice_context_route_requires_converging_semantic_evidence():
+    semantic = {
+        "status": "uncertain",
+        "kind": "uncertain",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.6932, "selection": 0.6805},
+    }
+    relation = {
+        "status": "no_semantic_match",
+        "question_similarity": 0.7433,
+        "answer_similarity": 0.6267,
+        "answer_segment_count": 3,
+    }
+
+    assert resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=False,
+    )["reason_code"] == "no_preceding_exchange"
+    assert resolve_contextual_dialogue_selection(
+        {**semantic, "top_kind": "topic"}, relation, has_exchange=True,
+    )["reason_code"] == "no_selection_like_semantic_candidate"
+    assert resolve_contextual_dialogue_selection(
+        semantic,
+        {**relation, "question_similarity": 0.69},
+        has_exchange=True,
+    )["reason_code"] == "prior_user_request_relation_below_floor"
+    assert resolve_contextual_dialogue_selection(
+        semantic,
+        {**relation, "answer_similarity": 0.72},
+        has_exchange=True,
+    )["reason_code"] == "prior_request_not_stronger_than_answer_relation"
+    assert resolve_contextual_dialogue_selection(
+        semantic,
+        {**relation, "answer_segment_count": 1},
+        has_exchange=True,
+    )["reason_code"] == "prior_assistant_reply_has_no_multiple_segments"
 
 
 def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
@@ -1808,9 +1870,41 @@ def test_selection_without_linked_source_uses_previous_reply_as_dialogue_context
     )
 
     assert previous_reply in instruction
-    assert "choose one of those exact alternatives" in instruction
-    assert "continue with that subject" in instruction
+    assert "choose one exact alternative" in instruction
+    assert "continue with it" in instruction
     assert "Do not select an older goal, archive topic, internal focus" in instruction
+
+
+def test_unlinked_selection_can_complete_prior_user_request_after_bad_reply():
+    prior_user_request = "Choose one concrete real-world topic and begin with a fact."
+    prior_reply = "I cannot attribute the earlier quotation."
+    instruction = current_turn_scope_instruction(
+        {"status": "classified", "kind": "selection"},
+        has_recent_dialogue=True,
+        previous_user_request=prior_user_request,
+        previous_assistant_reply=prior_reply,
+        selection_without_source=True,
+    )
+
+    assert prior_user_request in instruction
+    assert prior_reply in instruction
+    assert "the assistant did not fulfill" in instruction
+
+
+def test_delegated_choice_does_not_attach_adjacent_previous_round_capsule():
+    from cognition.conversation_context import should_attach_previous_round_capsule
+
+    assert not should_attach_previous_round_capsule(
+        {"status": "deferred_to_dialogue"},
+        {
+            "question_text": "What was the previous quotation?",
+            "answer_text": "I should not attribute a quotation.",
+            "source_kind": "active_dialogue",
+        },
+        semantic_turn_kind={"status": "classified", "kind": "delegated_choice"},
+        adjacent_exchange_relation_status="selected",
+        is_immediate_exchange=True,
+    )
 
 
 def test_structured_option_source_survives_intervening_independent_exchanges():
@@ -2080,6 +2174,21 @@ def test_classified_follow_up_prevents_old_antecedent_from_claiming_revision_rou
         "immediate_follow_up_preferred": True,
         "reason_code": "classified_follow_up_uses_immediate_exchange",
     }
+
+
+def test_self_contained_choice_ignores_semantically_similar_adjacent_exchange():
+    route = arbitrate_dialogue_response_route(
+        "general_chat",
+        response_revision=False,
+        has_exchange=True,
+        semantic_dialogue_act="delegated_choice",
+        adjacent_context_selected=True,
+        verified_adjacent_relation=True,
+    )
+
+    assert route["route"] == "normal_conversation"
+    assert route["adjacent_context_selected"] is False
+    assert route["reason_code"] == "no_sourced_response_revision"
 
 
 def test_ambiguous_act_scores_do_not_forge_an_adjacent_context_link():

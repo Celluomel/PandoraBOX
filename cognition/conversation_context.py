@@ -193,6 +193,7 @@ def current_turn_scope_instruction(
     adjacent_exchange_relation_status: str = "",
     immediate_follow_up_anchor: bool = False,
     selection_without_source: bool = False,
+    previous_user_request: str | None = None,
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
     if current_focus_query or not isinstance(semantic_turn_kind, dict):
@@ -201,11 +202,18 @@ def current_turn_scope_instruction(
     status = str(semantic_turn_kind.get("status") or "").casefold()
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
     prior_reply = str(previous_assistant_reply or "").strip()[:1800]
+    prior_user_request = str(previous_user_request or "").strip()[:1400]
     referent = (
         "\n\nRELEVANT PRIOR ASSISTANT PASSAGE TO CLARIFY "
         "(conversation reference, not verified fact):\n"
         + json.dumps(prior_reply, ensure_ascii=False)
         if prior_reply else ""
+    )
+    prior_request_referent = (
+        "\n\nIMMEDIATELY PRECEDING USER REQUEST "
+        "(conversation intent, not verified evidence):\n"
+        + json.dumps(prior_user_request, ensure_ascii=False)
+        if prior_user_request else ""
     )
     archived_passage = str(archived_context_passage or "").strip()[:1200]
     archived_referent = (
@@ -233,7 +241,9 @@ def current_turn_scope_instruction(
 
     if status == "classified" and kind == "delegated_choice":
         return (
-            "CURRENT TURN SCOPE: Choose one subject and begin the discussion directly. Start "
+            "CURRENT TURN SCOPE: Treat this delegation as self-contained. Do not let an older "
+            "assistant reply, retrieved archive, active goal, or internal workspace topic replace "
+            "the current request. Choose one subject and begin the discussion directly. Start "
             "with an external referent and a factual observation about it; do not preface the "
             "answer with your feelings, curiosity, focus, goals, metrics, or processing. The "
             "referent must be discussable independently of your internal state. If the user "
@@ -255,16 +265,16 @@ def current_turn_scope_instruction(
         and has_recent_dialogue
     ):
         return (
-            "CURRENT TURN SCOPE: This is a choice about the active dialogue, but no older "
-            "option set or passage has been semantically linked to it. Resolve the choice "
-            "from the immediately preceding assistant reply quoted below. If that reply offers "
-            "several alternatives and the user asks you to choose, choose one of those exact "
-            "alternatives and begin it now. If it already proposes one subject, continue with "
-            "that subject rather than introducing another. Do not select an older goal, archive "
-            "topic, internal focus, or a new alternative. If the preceding reply contains no "
-            "usable offer, ask one concise clarification. The prior reply is conversation context, "
-            "not verified external evidence."
-            + referent
+            "CURRENT TURN SCOPE: This selection has no older option set or passage semantically "
+            "linked to it. Resolve it from the immediately preceding user request and assistant "
+            "reply quoted below. If the prior user request contains a usable task or constraints "
+            "that the assistant did not fulfill, fulfill that request now. If the prior assistant "
+            "reply offered several alternatives and the user asks you to choose, choose one exact "
+            "alternative and begin it. If the reply already proposes one subject, continue with it. "
+            "Do not select an older goal, archive topic, internal focus, or unrelated alternative. "
+            "Ask one concise clarification only when neither prior message provides usable intent "
+            "or an offer. These messages are conversation context, not verified external evidence."
+            + prior_request_referent + referent
         )
 
     if immediate_follow_up_anchor and has_recent_dialogue:
@@ -485,8 +495,9 @@ def provider_history_policy(
     A classified follow-up with no selected antecedent is a special case: retain
     only the latest exchange so the provider can resolve its local referent.
     If resolution was unavailable or never attempted, preserve native history as
-    a fallback rather than silently discarding context. An uncertain turn keeps
-    its immediately preceding exchange available even when embedding similarity
+    a fallback rather than silently discarding context. A classified delegated
+    choice is self-contained and does not inherit an older source. An uncertain
+    turn keeps its immediately preceding exchange available even when similarity
     cannot establish a relation; the primary model decides whether that context
     applies. A classified selection
     always uses the bounded, role-tagged dialogue as its source of truth: an
@@ -504,8 +515,17 @@ def provider_history_policy(
         if isinstance(semantic_turn_kind, dict) else ""
     )
     adjacent_relation = str(adjacent_question_relation_status or "").casefold()
+    if semantic_status == "classified" and semantic_kind == "delegated_choice":
+        # A delegated choice is self-contained; retrieval similarity to a prior
+        # reply must not convert it into a follow-up.
+        return {
+            "include_recent_history": False,
+            "reason_code": "delegated_choice_is_self_contained",
+            "antecedent_status": status,
+            "max_history_messages": 0,
+        }
     if semantic_status == "classified" and semantic_kind in {
-        "selection", "delegated_choice",
+        "selection",
     }:
         return {
             "include_recent_history": True,
@@ -736,7 +756,12 @@ def arbitrate_dialogue_response_route(
         and str(semantic_dialogue_act or "").casefold() == "follow_up"
         and not immediate_follow_up_preferred
     )
-    adjacent_revision = bool(adjacent_context_selected and has_exchange)
+    adjacent_revision = bool(
+        adjacent_context_selected
+        and has_exchange
+        and str(semantic_dialogue_act or "").casefold()
+        not in {"delegated_choice", "independent_topic"}
+    )
     dialogue_revision = bool(
         (response_revision or antecedent_revision or adjacent_revision) and has_exchange
     )
@@ -907,6 +932,97 @@ def should_resolve_semantic_adjacent_user_question(
             "independent_topic", "unavailable",
         }
     )
+
+
+def resolve_contextual_dialogue_selection(
+    semantic_turn_kind: Any,
+    adjacent_relation: Any,
+    *,
+    has_exchange: bool,
+    minimum_candidate_similarity: float = 0.62,
+    minimum_question_similarity: float = 0.72,
+    minimum_question_lead: float = 0.05,
+    minimum_answer_segments: int = 2,
+) -> dict[str, Any]:
+    """Resolve an uncertain choice act from converging semantic dialogue evidence.
+
+    The cross-lingual act classifier scores the current utterance on its own.
+    When its leading act is selection-like but below the classification margin,
+    a strong semantic link to the immediately preceding user request can show
+    that this is a choice within the active exchange. Requiring both the prior
+    request match and multiple answer segments prevents generic topic similarity
+    from promoting an unrelated turn. This does not admit an archived source.
+    """
+    result: dict[str, Any] = {
+        "status": "not_resolved",
+        "reason_code": "contextual_selection_evidence_incomplete",
+        "candidate_kind": "",
+        "candidate_similarity": None,
+        "question_similarity": None,
+        "answer_similarity": None,
+        "question_answer_gap": None,
+        "answer_segment_count": 0,
+        "source_ref": "",
+        "answer_source_ref": "",
+    }
+    if not has_exchange:
+        result["reason_code"] = "no_preceding_exchange"
+        return result
+    if not isinstance(semantic_turn_kind, dict):
+        result["reason_code"] = "semantic_act_unavailable"
+        return result
+    if str(semantic_turn_kind.get("status") or "").casefold() != "uncertain":
+        result["reason_code"] = "semantic_act_not_uncertain"
+        return result
+    top_kind = str(semantic_turn_kind.get("top_kind") or "").casefold()
+    scores = semantic_turn_kind.get("scores")
+    if not isinstance(scores, dict) or top_kind not in {"selection", "delegated_choice"}:
+        result["reason_code"] = "no_selection_like_semantic_candidate"
+        return result
+    try:
+        candidate_similarity = float(scores[top_kind])
+        question_similarity = float(adjacent_relation.get("question_similarity"))
+        answer_similarity = float(adjacent_relation.get("answer_similarity"))
+        answer_segment_count = int(adjacent_relation.get("answer_segment_count", 0))
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        result["reason_code"] = "semantic_context_scores_unavailable"
+        return result
+    if not all(math.isfinite(value) for value in (
+        candidate_similarity, question_similarity, answer_similarity,
+    )):
+        result["reason_code"] = "semantic_context_scores_invalid"
+        return result
+    gap = question_similarity - answer_similarity
+    result.update(
+        candidate_kind=top_kind,
+        candidate_similarity=round(candidate_similarity, 4),
+        question_similarity=round(question_similarity, 4),
+        answer_similarity=round(answer_similarity, 4),
+        question_answer_gap=round(gap, 4),
+        answer_segment_count=max(0, min(12, answer_segment_count)),
+        source_ref=str(adjacent_relation.get("source_ref") or "")[:24],
+        answer_source_ref=str(adjacent_relation.get("answer_source_ref") or "")[:24],
+    )
+    if str(adjacent_relation.get("status") or "").casefold() != "no_semantic_match":
+        result["reason_code"] = "adjacent_relation_already_resolved_or_unavailable"
+        return result
+    if candidate_similarity < float(minimum_candidate_similarity):
+        result["reason_code"] = "selection_candidate_below_similarity_floor"
+        return result
+    if question_similarity < float(minimum_question_similarity):
+        result["reason_code"] = "prior_user_request_relation_below_floor"
+        return result
+    if gap < float(minimum_question_lead):
+        result["reason_code"] = "prior_request_not_stronger_than_answer_relation"
+        return result
+    if answer_segment_count < int(minimum_answer_segments):
+        result["reason_code"] = "prior_assistant_reply_has_no_multiple_segments"
+        return result
+    result.update(
+        status="contextual_selection",
+        reason_code="uncertain_choice_candidate_linked_to_active_request",
+    )
+    return result
 
 
 def response_revision_scope_instruction(
@@ -1308,6 +1424,8 @@ def should_attach_previous_round_capsule(
     )
     antecedent_status = str(antecedent_resolution_status or "").casefold()
     adjacent_relation = str(adjacent_exchange_relation_status or "").casefold()
+    if semantic_status == "classified" and semantic_kind == "delegated_choice":
+        return False
     candidate_set_available = bool(
         isinstance(exchange, dict)
         and str(exchange.get("source_kind") or "").casefold() == "semantic_candidate_set"

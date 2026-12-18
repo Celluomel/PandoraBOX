@@ -102,6 +102,7 @@ from cognition.conversation_context import (
     dialogue_source_quote_repair_instruction,
     should_default_uncertain_turn_to_adjacent_exchange,
     should_resolve_semantic_adjacent_user_question,
+    resolve_contextual_dialogue_selection,
     arbitrate_focus_route_with_dialogue,
     arbitrate_focus_projection_to_dialogue,
     previous_round_continuity_capsule,
@@ -6739,6 +6740,40 @@ class PersonaBridge:
             consumes=("turn_input",),
             turn_id=_audit_turn_id,
         )
+        _effective_dialogue_turn_kind = _memory_profile_intent.get("semantic_turn_kind")
+        _contextual_dialogue_selection = resolve_contextual_dialogue_selection(
+            _effective_dialogue_turn_kind,
+            _adjacent_user_question_relation,
+            has_exchange=bool(_response_revision_exchange),
+        )
+        if _contextual_dialogue_selection.get("status") == "contextual_selection":
+            _effective_dialogue_turn_kind = {
+                **_effective_dialogue_turn_kind,
+                "status": "classified",
+                "kind": "selection",
+                "contextual_resolution": "adjacent_request_relation",
+            }
+            _scope_semantic_kind = _effective_dialogue_turn_kind
+            _scope_semantic_status = "classified"
+            _scope_semantic_name = "selection"
+        _contextual_selection_consumes = (
+            "semantic_turn_classification", "conversation_history",
+        ) + (
+            ("adjacent_user_question_relation",)
+            if isinstance(_adjacent_user_question_relation, dict) else ()
+        )
+        self._record_turn_stage(
+            "contextual_dialogue_selection",
+            str(_contextual_dialogue_selection.get("status") or "not_resolved"),
+            "Resolve a low-margin selection-like semantic act only when the immediate user-request link and segmented assistant response independently support the dialogue context.",
+            output={
+                "type": "contextual_dialogue_selection_receipt",
+                **_contextual_dialogue_selection,
+                "semantic_classification_preserved": True,
+            },
+            consumes=_contextual_selection_consumes,
+            turn_id=_audit_turn_id,
+        )
         _antecedent_admission = admit_semantic_dialogue_antecedent(
             _memory_profile_intent.get("semantic_turn_kind"),
             _conversation_antecedent.get("status")
@@ -6768,8 +6803,15 @@ class PersonaBridge:
                     _conversation_antecedent.get("source_kind", "")
                     if isinstance(_conversation_antecedent, dict) else ""
                 ),
-                "semantic_turn_status": _scope_semantic_status,
-                "semantic_turn_kind": _scope_semantic_name,
+                "semantic_turn_status": str(
+                    _semantic_turn_classification.get("status") or "unavailable"
+                ) if isinstance(_semantic_turn_classification, dict) else "unavailable",
+                "semantic_turn_kind": str(
+                    _semantic_turn_classification.get("kind") or "unavailable"
+                ) if isinstance(_semantic_turn_classification, dict) else "unavailable",
+                "contextual_dialogue_selection": str(
+                    _contextual_dialogue_selection.get("status") or "not_resolved"
+                ),
                 "adjacent_question_relation_status": (
                     _adjacent_user_question_relation.get("status")
                     if isinstance(_adjacent_user_question_relation, dict) else "not_checked"
@@ -11118,7 +11160,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("semantic_turn_classification", "conversation_continuity_context"),
                         turn_id=_audit_turn_id,
                     )
-                _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
+                _scope_semantic_kind = _effective_dialogue_turn_kind
                 _scope_semantic_status = (
                     str(_scope_semantic_kind.get("status") or "").casefold()
                     if isinstance(_scope_semantic_kind, dict) else ""
@@ -11985,7 +12027,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         record_history=False,
                     )
                 else:
-                    _selection_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
+                    _selection_semantic_kind = _effective_dialogue_turn_kind
                     _selection_turn = bool(
                         isinstance(_selection_semantic_kind, dict)
                         and _selection_semantic_kind.get("status") == "classified"
@@ -12060,7 +12102,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                     _history_policy = provider_history_policy(
                         _antecedent_status_for_history,
-                        _memory_profile_intent.get("semantic_turn_kind"),
+                        _effective_dialogue_turn_kind,
                         adjacent_question_relation_status=(
                             _adjacent_user_question_relation.get("status")
                             if isinstance(_adjacent_user_question_relation, dict) else ""
@@ -12092,7 +12134,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _bounded_history = []
                         _history_stage_status = "semantic_scope_only_empty_history"
                         _history_consumes = (
-                            "conversation_history", "conversation_antecedent_resolution",
+                            "conversation_history", "turn_evidence_routing",
                         )
                     else:
                         # If semantic resolution is unavailable, preserve the
@@ -12174,6 +12216,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _scope_semantic_status == "classified"
                     and _scope_semantic_name == "selection"
                 )
+                _is_delegated_choice = bool(
+                    _scope_semantic_status == "classified"
+                    and _scope_semantic_name == "delegated_choice"
+                )
+                _selection_without_source = bool(
+                    _is_dialogue_selection
+                    and not isinstance(_dialogue_option_context, dict)
+                    and not (
+                        isinstance(_antecedent_admission, dict)
+                        and _antecedent_admission.get("admitted")
+                    )
+                )
                 _classified_follow_up_adjacent_default = bool(
                     _scope_semantic_status == "classified"
                     and _scope_semantic_name == "follow_up"
@@ -12206,7 +12260,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and not _classified_follow_up_adjacent_default
                     and should_use_semantic_candidate_set(
                         _conversation_antecedent,
-                        _memory_profile_intent.get("semantic_turn_kind"),
+                        _effective_dialogue_turn_kind,
                         antecedent_admitted=bool(
                             _antecedent_admission.get("admitted")
                         ),
@@ -12218,6 +12272,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 if (
                     not _is_dialogue_selection
+                    and not _is_delegated_choice
                     and not _classified_follow_up_adjacent_default
                     and not (
                         isinstance(_adjacent_user_question_relation, dict)
@@ -12240,6 +12295,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                 elif (
                     not _is_dialogue_selection
+                    and not _is_delegated_choice
                     and isinstance(_adjacent_user_question_relation, dict)
                     and _adjacent_user_question_relation.get("status") == "selected"
                     and isinstance(_response_revision_exchange, dict)
@@ -12257,6 +12313,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _scope_reference_policy = "adjacent_semantic_reply_unverified"
                 elif (
                     not _is_dialogue_selection
+                    and not _is_delegated_choice
                     and should_attach_conditional_recent_reply(
                         _scope_semantic_kind,
                         _response_revision_exchange,
@@ -12306,31 +12363,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _scope_reference_policy = "selection_adjacent_conditional"
                 elif (
                     not _is_dialogue_selection
-                    and _scope_semantic_status == "classified"
-                    and _scope_semantic_name == "delegated_choice"
-                    and isinstance(_response_revision_exchange, dict)
-                    and _recent_anchor
-                    and not _archive_antecedent_selected
-                    and not (
-                        isinstance(_adjacent_user_question_relation, dict)
-                        and _adjacent_user_question_relation.get("status") == "selected"
-                    )
-                ):
-                    # A delegated choice can also refine an open conversational
-                    # request. A short refinement need not resemble the prior
-                    # assistant answer closely enough to pass the semantic
-                    # antecedent threshold, so retain the immediately preceding
-                    # exchange conditionally and mark its claims unverified.
-                    _scope_reference_passage = str(
-                        _response_revision_exchange.get("answer_text") or ""
-                    ).strip()[:1800]
-                    _scope_reference_source_ref = str(
-                        _response_revision_exchange.get("assistant_source_ref") or ""
-                    )[:24]
-                    if _scope_reference_passage:
-                        _scope_reference_policy = "delegated_choice_adjacent_conditional"
-                elif (
-                    not _is_dialogue_selection
+                    and not _is_delegated_choice
                     and isinstance(_response_revision_exchange, dict)
                     and _recent_anchor
                     and _focus_route_dialogue_arbitration.get("status")
@@ -12345,8 +12378,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )[:24]
                     if _scope_reference_passage:
                         _scope_reference_policy = "quoted_conditional_not_evidence"
-                _turn_scope_note = current_turn_scope_instruction(
-                    _memory_profile_intent.get("semantic_turn_kind"),
+                    _turn_scope_note = current_turn_scope_instruction(
+                    _effective_dialogue_turn_kind,
                     current_focus_query=_current_cognitive_focus_query,
                     affect_status_query=_social_affect_status_query,
                     has_recent_dialogue=bool(_recent_anchor),
@@ -12379,13 +12412,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     archived_context_passage=(
                         _scope_reference_passage if _archive_antecedent_selected else None
                     ),
-                    selection_without_source=bool(
-                        _is_dialogue_selection
-                        and not isinstance(_dialogue_option_context, dict)
-                        and not (
-                            isinstance(_antecedent_admission, dict)
-                            and _antecedent_admission.get("admitted")
-                        )
+                    selection_without_source=_selection_without_source,
+                    previous_user_request=(
+                        str(_response_revision_exchange.get("question_text") or "")
+                        if (
+                            _selection_without_source
+                            and isinstance(_response_revision_exchange, dict)
+                        ) else None
                     ),
                 )
                 if _is_dialogue_selection and isinstance(_dialogue_option_context, dict):
@@ -12399,10 +12432,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                 _previous_round_capsule = ""
                 _continuity_exchange = (
-                    None if _is_dialogue_selection else _response_revision_exchange
+                    None
+                    if (_is_dialogue_selection or _is_delegated_choice)
+                    else _response_revision_exchange
                 )
                 _continuity_from_semantic_antecedent = False
                 _verified_adjacent_exchange = bool(
+                    not _is_delegated_choice
+                    and
                     isinstance(_response_revision_exchange, dict)
                     and (
                         _adjacent_dialogue_resolution.get("selected")
@@ -12427,7 +12464,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _scope_reference_passage = ""
                     _scope_reference_source_ref = ""
                     _scope_reference_policy = "native_history_only"
-                elif _archive_antecedent_selected and not _is_dialogue_selection:
+                elif (
+                    _archive_antecedent_selected
+                    and not _is_dialogue_selection
+                    and not _is_delegated_choice
+                ):
                     _continuity_exchange = {
                         "source_kind": "archive_summary",
                         "archived_summary": _conversation_antecedent.get("passage"),
@@ -12436,6 +12477,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _continuity_from_semantic_antecedent = True
                 elif (
                     not _is_dialogue_selection
+                    and not _is_delegated_choice
                     and not _classified_follow_up_adjacent_default
                     and isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
@@ -12475,7 +12517,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _focus_route_dialogue_arbitration,
                     _continuity_exchange,
                     focus_progress_route_active=_current_focus_progress_evidence_query,
-                    semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                    semantic_turn_kind=_effective_dialogue_turn_kind,
                     antecedent_resolution_status=(
                         str(_conversation_antecedent.get("status") or "")
                         if isinstance(_conversation_antecedent, dict) else ""
@@ -12699,7 +12741,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _turn_scope_note = ensure_resolved_antecedent_in_scope(
                             _turn_scope_note, _scope_reference_passage,
                         )
-                    _semantic_turn_kind = _memory_profile_intent.get("semantic_turn_kind")
+                    _semantic_turn_kind = _effective_dialogue_turn_kind
                     if (
                         isinstance(_semantic_turn_kind, dict)
                         and (
@@ -12766,8 +12808,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             consumes=("dialogue_selection_source", "turn_input"),
                             turn_id=_audit_turn_id,
                         )
-                    _scope_semantic_kind = _memory_profile_intent.get("semantic_turn_kind")
+                    _scope_semantic_kind = _effective_dialogue_turn_kind
                     _scope_prior_reply = _scope_reference_passage
+                    _scope_prior_user_request = (
+                        str(_response_revision_exchange.get("question_text") or "").strip()[:1400]
+                        if (
+                            _selection_without_source
+                            and isinstance(_response_revision_exchange, dict)
+                        ) else ""
+                    )
                     _scope_archive_candidate = next((
                         item for item in _supporting_candidates
                         if isinstance(item, dict)
@@ -12828,6 +12877,22 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 in _turn_scope_note
                             ),
                             "dialogue_available": bool(_recent_anchor),
+                            "selection_without_linked_source": _selection_without_source,
+                            "prior_user_request_included": bool(
+                                _scope_prior_user_request
+                                and scope_contains_quoted_passage(
+                                    _turn_scope_note, _scope_prior_user_request,
+                                )
+                            ),
+                            "prior_user_request_fingerprint": (
+                                hashlib.sha256(
+                                    _scope_prior_user_request.encode("utf-8")
+                                ).hexdigest()
+                                if _scope_prior_user_request
+                                and scope_contains_quoted_passage(
+                                    _turn_scope_note, _scope_prior_user_request,
+                                ) else ""
+                            ),
                             "adjacent_exchange_relation_status": (
                                 _adjacent_user_question_relation.get("status")
                                 if isinstance(_adjacent_user_question_relation, dict)

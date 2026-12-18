@@ -833,7 +833,8 @@ def audit_safe_turn_summary(
         }
         for key in (
             "dialogue_available", "prior_assistant_reply_included",
-            "archive_summary_included",
+            "archive_summary_included", "selection_without_linked_source",
+            "prior_user_request_included",
         ):
             if isinstance(value.get(key), bool):
                 receipt[key] = value[key]
@@ -901,6 +902,9 @@ def audit_safe_turn_summary(
         fingerprint = str(value.get("prior_assistant_reply_fingerprint") or "")
         if re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
             receipt["prior_assistant_reply_fingerprint"] = fingerprint.lower()
+        request_fingerprint = str(value.get("prior_user_request_fingerprint") or "")
+        if re.fullmatch(r"[a-fA-F0-9]{64}", request_fingerprint):
+            receipt["prior_user_request_fingerprint"] = request_fingerprint.lower()
         chars = value.get("prior_assistant_reply_chars")
         if isinstance(chars, int) and not isinstance(chars, bool):
             receipt["prior_assistant_reply_chars"] = max(0, min(chars, 1200))
@@ -2907,6 +2911,55 @@ def audit_safe_turn_summary(
                     safe_work[key] = max(0, min(100000, count))
             if safe_work:
                 receipt["embedding_work"] = safe_work
+        return receipt
+
+    if value.get("type") == "contextual_dialogue_selection_receipt":
+        status = str(value.get("status") or "not_resolved")
+        if status not in {"contextual_selection", "not_resolved"}:
+            status = "not_resolved"
+        reason = str(value.get("reason_code") or "")
+        allowed_reasons = {
+            "no_preceding_exchange", "semantic_act_unavailable",
+            "semantic_act_not_uncertain", "no_selection_like_semantic_candidate",
+            "semantic_context_scores_unavailable", "semantic_context_scores_invalid",
+            "adjacent_relation_already_resolved_or_unavailable",
+            "selection_candidate_below_similarity_floor",
+            "prior_user_request_relation_below_floor",
+            "prior_request_not_stronger_than_answer_relation",
+            "prior_assistant_reply_has_no_multiple_segments",
+            "uncertain_choice_candidate_linked_to_active_request",
+            "contextual_selection_evidence_incomplete",
+        }
+        if reason not in allowed_reasons:
+            reason = "unavailable"
+        receipt: dict[str, Any] = {
+            "type": "contextual_dialogue_selection_receipt",
+            "quality": "present" if status in {"contextual_selection", "not_resolved"} else "unverified",
+            "status": status,
+            "reason_code": reason,
+            "semantic_classification_preserved": bool(
+                value.get("semantic_classification_preserved")
+            ),
+        }
+        kind = str(value.get("candidate_kind") or "")
+        if kind in {"selection", "delegated_choice"}:
+            receipt["candidate_kind"] = kind
+        for key in (
+            "candidate_similarity", "question_similarity", "answer_similarity",
+            "question_answer_gap",
+        ):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-1.0, min(1.0, numeric)), 4)
+        count = value.get("answer_segment_count")
+        if isinstance(count, int) and not isinstance(count, bool):
+            receipt["answer_segment_count"] = max(0, min(12, count))
+        for key in ("source_ref", "answer_source_ref"):
+            ref = str(value.get(key) or "")
+            if re.fullmatch(r"[a-f0-9]{20}", ref):
+                receipt[key] = ref
         return receipt
 
     routing_fields = (

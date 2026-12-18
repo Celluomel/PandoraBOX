@@ -2320,6 +2320,26 @@ def test_conversation_scope_receipt_preserves_adjacent_exchange_provenance():
     assert "private assistant answer" not in repr(summary)
 
 
+def test_conversation_scope_receipt_proves_unlinked_selection_request_context():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    request_fingerprint = "c" * 64
+    summary = audit_safe_turn_summary({
+        "type": "conversation_turn_scope_receipt",
+        "semantic_status": "classified",
+        "semantic_kind": "selection",
+        "selection_without_linked_source": True,
+        "prior_user_request_included": True,
+        "prior_user_request_fingerprint": request_fingerprint,
+        "prior_user_request": "private request text",
+    })
+
+    assert summary["selection_without_linked_source"] is True
+    assert summary["prior_user_request_included"] is True
+    assert summary["prior_user_request_fingerprint"] == request_fingerprint
+    assert "private request text" not in repr(summary)
+
+
 def test_conversation_antecedent_receipt_is_bounded_and_hides_passage_text():
     from cognition.turn_context_evidence import audit_safe_turn_summary
 
@@ -3694,6 +3714,68 @@ def test_provider_history_receipt_exposes_bounded_policy_without_dialogue_text()
     assert receipt["antecedent_resolution_status"] == "ambiguous"
     assert receipt["durable_history_preserved"] is True
     assert "dialogue_text" not in repr(receipt)
+
+
+def test_contextual_selection_receipt_exposes_semantic_links_without_dialogue_text():
+    receipt = audit_safe_turn_summary({
+        "type": "contextual_dialogue_selection_receipt",
+        "status": "contextual_selection",
+        "reason_code": "uncertain_choice_candidate_linked_to_active_request",
+        "candidate_kind": "delegated_choice",
+        "candidate_similarity": 0.6932,
+        "question_similarity": 0.7433,
+        "answer_similarity": 0.6267,
+        "question_answer_gap": 0.1166,
+        "answer_segment_count": 3,
+        "source_ref": "a" * 20,
+        "answer_source_ref": "b" * 20,
+        "semantic_classification_preserved": True,
+        "dialogue_text": "private assistant and user content",
+    })
+
+    assert receipt["status"] == "contextual_selection"
+    assert receipt["candidate_kind"] == "delegated_choice"
+    assert receipt["question_answer_gap"] == 0.1166
+    assert receipt["semantic_classification_preserved"] is True
+    assert "dialogue_text" not in repr(receipt)
+
+
+def test_explicitly_empty_provider_history_consumes_the_semantic_routing_decision():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    method = next(
+        node for cls in tree.body if isinstance(cls, ast.ClassDef)
+        and cls.name == "PersonaBridge"
+        for node in cls.body if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    empty_history_branch = next(
+        node for node in ast.walk(method) if isinstance(node, ast.If)
+        and any(
+            isinstance(statement, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "_history_stage_status"
+                for target in statement.targets
+            )
+            and isinstance(statement.value, ast.Constant)
+            and statement.value.value == "semantic_scope_only_empty_history"
+            for statement in node.body
+        )
+    )
+    history_dependencies = next(
+        statement.value for statement in empty_history_branch.body
+        if isinstance(statement, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "_history_consumes"
+            for target in statement.targets
+        )
+    )
+
+    assert isinstance(history_dependencies, ast.Tuple)
+    assert [item.value for item in history_dependencies.elts] == [
+        "conversation_history", "turn_evidence_routing",
+    ]
 
 
 def test_prior_affect_preflight_accepts_semantically_classified_followups_only():
