@@ -11875,7 +11875,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             max_message_chars=1800,
                         )
                         _history_stage_status = (
-                            "bounded_recent_dialogue_for_uncertain_act"
+                            "linked_prior_affect_immediate_exchange"
+                            if _history_policy["reason_code"]
+                            == "linked_prior_affect_uses_immediate_exchange"
+                            else "bounded_recent_dialogue_for_uncertain_act"
                             if _bounded_history and _uncertain_dialogue_fallback
                             else "bounded_role_tagged_context" if _bounded_history
                             else "empty_explicit_override"
@@ -11889,6 +11892,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _history_stage_status,
                         "The provider receives only context admitted by semantic dialogue resolution; durable conversation history remains preserved for future turns.",
                         output={
+                            "type": "provider_history_context_receipt",
                             "provider_history_message_count": len(_bounded_history),
                             "dialogue_context_message_count": len(_bounded_history),
                             "provider_history_character_count": sum(

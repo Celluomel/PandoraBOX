@@ -3607,6 +3607,25 @@ def test_conditional_prior_affect_contract_blocks_general_cause_inference():
     assert "the state was uncaused" in contract
 
 
+def test_provider_history_receipt_exposes_bounded_policy_without_dialogue_text():
+    receipt = audit_safe_turn_summary({
+        "type": "provider_history_context_receipt",
+        "provider_history_message_count": 2,
+        "history_message_limit": 2,
+        "provider_history_character_count": 1830,
+        "history_policy_reason": "linked_prior_affect_uses_immediate_exchange",
+        "antecedent_resolution_status": "ambiguous",
+        "durable_history_preserved": True,
+        "dialogue_text": "private conversation content",
+    })
+    assert receipt["provider_history_message_count"] == 2
+    assert receipt["history_message_limit"] == 2
+    assert receipt["history_policy_reason"] == "linked_prior_affect_uses_immediate_exchange"
+    assert receipt["antecedent_resolution_status"] == "ambiguous"
+    assert receipt["durable_history_preserved"] is True
+    assert "dialogue_text" not in repr(receipt)
+
+
 def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
     current = audit_safe_turn_summary({
         "type": "affect_checkin_prompt_delivery_receipt",

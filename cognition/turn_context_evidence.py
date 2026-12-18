@@ -919,6 +919,40 @@ def audit_safe_turn_summary(
             receipt["reference_policy"] = policy
         return receipt
 
+    if value.get("type") == "provider_history_context_receipt":
+        def bounded_count(key: str, *, maximum: int) -> int | None:
+            raw = value.get(key)
+            if isinstance(raw, bool):
+                return None
+            try:
+                parsed = int(raw)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return parsed if 0 <= parsed <= maximum else None
+
+        count = bounded_count("provider_history_message_count", maximum=20)
+        limit = bounded_count("history_message_limit", maximum=20)
+        chars = bounded_count("provider_history_character_count", maximum=12000)
+        reason = str(value.get("history_policy_reason") or "")
+        if not re.fullmatch(r"[a-z0-9_]{1,80}", reason):
+            reason = "unavailable"
+        antecedent = str(value.get("antecedent_resolution_status") or "")
+        if antecedent not in {
+            "selected", "ambiguous", "no_semantic_match", "not_admitted",
+            "unavailable", "embedding_failed", "not_attempted", "",
+        }:
+            antecedent = "unavailable"
+        return {
+            "type": "provider_history_context_receipt",
+            "quality": "present" if count is not None and limit is not None else "unverified",
+            "provider_history_message_count": count,
+            "history_message_limit": limit,
+            "provider_history_character_count": chars,
+            "history_policy_reason": reason,
+            "antecedent_resolution_status": antecedent or "not_attempted",
+            "durable_history_preserved": value.get("durable_history_preserved") is True,
+        }
+
     if value.get("type") == "dialogue_selection_source_receipt":
         receipt: dict[str, Any] = {
             "type": "dialogue_selection_source_receipt",
