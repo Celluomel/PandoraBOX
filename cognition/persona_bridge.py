@@ -6746,7 +6746,10 @@ class PersonaBridge:
             _adjacent_user_question_relation,
             has_exchange=bool(_response_revision_exchange),
         )
-        if _contextual_dialogue_selection.get("status") == "contextual_selection":
+        _contextual_selection_active = (
+            _contextual_dialogue_selection.get("status") == "contextual_selection"
+        )
+        if _contextual_selection_active:
             _effective_dialogue_turn_kind = {
                 **_effective_dialogue_turn_kind,
                 "status": "classified",
@@ -12093,7 +12096,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 ) if isinstance(_dialogue_option_context, dict) else 0,
                                 "raw_dialogue_logged": False,
                             },
-                            consumes=("conversation_history", "memory_profile_intent"),
+                            consumes=("conversation_history", "memory_profile_intent") + (
+                                ("contextual_dialogue_selection",)
+                                if _contextual_selection_active else ()
+                            ),
                             turn_id=_audit_turn_id,
                         )
                     _antecedent_status_for_history = (
@@ -12170,7 +12176,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                         _history_consumes = (
                             "conversation_history", "conversation_continuity_context",
-                        )
+                    ) + (
+                        ("contextual_dialogue_selection",)
+                        if _contextual_selection_active else ()
+                    )
                     _stream_kwargs["history_override"] = _bounded_history
                     self._record_turn_stage(
                         "provider_history_context",
@@ -12805,7 +12814,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     if isinstance(_dialogue_option_context, dict) else ""
                                 ),
                             },
-                            consumes=("dialogue_selection_source", "turn_input"),
+                            consumes=("dialogue_selection_source", "turn_input") + (
+                                ("contextual_dialogue_selection",)
+                                if _contextual_selection_active else ()
+                            ),
                             turn_id=_audit_turn_id,
                         )
                     _scope_semantic_kind = _effective_dialogue_turn_kind
@@ -13018,6 +13030,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) + (
                             ("dialogue_selection_scope",)
                             if isinstance(_dialogue_option_context, dict) else ()
+                        ) + (
+                            ("contextual_dialogue_selection",)
+                            if _contextual_selection_active else ()
                         ) + (
                             ("adjacent_user_question_relation",)
                             if _verified_adjacent_exchange else ()

@@ -6678,3 +6678,59 @@ def test_turn_scope_instruction_is_initialized_for_all_reference_routes():
     )
     assert assignment_index < later_selection_branch
 
+
+def test_contextual_selection_receipt_is_consumed_by_downstream_routing():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    stream = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_stream"
+    )
+    required_consumers = {
+        "dialogue_selection_source",
+        "provider_history_context",
+        "conversation_turn_scope",
+    }
+    found = set()
+    provider_history_uses_contextual_receipt = False
+    for call in ast.walk(stream):
+        if not (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "_record_turn_stage"
+            and call.args
+            and isinstance(call.args[0], ast.Constant)
+            and call.args[0].value in required_consumers
+        ):
+            continue
+        consumes = next(
+            keyword.value for keyword in call.keywords
+            if keyword.arg == "consumes"
+        )
+        if (
+            call.args[0].value == "provider_history_context"
+            and isinstance(consumes, ast.Name)
+            and consumes.id == "_history_consumes"
+        ):
+            provider_history_uses_contextual_receipt = any(
+                isinstance(node, ast.Constant)
+                and node.value == "contextual_dialogue_selection"
+                for assignment in ast.walk(stream)
+                if isinstance(assignment, ast.Assign)
+                and any(
+                    isinstance(target, ast.Name)
+                    and target.id == "_history_consumes"
+                    for target in assignment.targets
+                )
+                for node in ast.walk(assignment.value)
+            )
+        consumed_names = {
+            node.value for node in ast.walk(consumes)
+            if isinstance(node, ast.Constant)
+            and node.value == "contextual_dialogue_selection"
+        }
+        if consumed_names:
+            found.add(call.args[0].value)
+    assert found == required_consumers - {"provider_history_context"}
+    assert provider_history_uses_contextual_receipt
+
