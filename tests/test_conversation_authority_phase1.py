@@ -8,6 +8,7 @@ from unittest.mock import patch
 from cognition.persona_bridge import PersonaBridge
 from cognition.conversation_context import (
     assistant_quote_sources_from_history,
+    matching_assistant_quote_sources,
     quoted_text_source_integrity,
     redact_unsupported_quoted_text,
 )
@@ -157,11 +158,13 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         quoted_follow_up = 'You said "I can access records from last week." Which event did you mean?'
         integrity = quoted_text_source_integrity(quoted_follow_up, sources)
         redacted = redact_unsupported_quoted_text(quoted_follow_up, sources)
+        matched_sources = matching_assistant_quote_sources(quoted_follow_up, history)
 
         self.assertEqual(integrity["status"], "passed")
         self.assertEqual(integrity["unsupported_span_count"], 0)
         self.assertEqual(redacted["redacted_span_count"], 0)
         self.assertEqual(redacted["text"], quoted_follow_up)
+        self.assertEqual(matched_sources, ["I can access records from last week."])
 
     def test_quote_history_excludes_user_messages_and_respects_bounds(self):
         history = [
@@ -179,6 +182,12 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             'The assistant said "user-authored phrase".', sources,
         )
         self.assertEqual(integrity["status"], "unsupported_quote")
+        self.assertEqual(
+            matching_assistant_quote_sources(
+                'The assistant said "user-authored phrase".', history,
+            ),
+            [],
+        )
 
     def test_provider_contention_is_recorded_as_deferred_advisory(self):
         manager = _DeferredReviewManager()

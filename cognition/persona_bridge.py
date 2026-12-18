@@ -116,6 +116,7 @@ from cognition.conversation_context import (
     quoted_text_source_integrity,
     redact_unsupported_quoted_text,
     assistant_quote_sources_from_history,
+    matching_assistant_quote_sources,
 )
 from cognition.profile_flow import (
     classify_memory_profile_intents,
@@ -12621,6 +12622,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _dialogue_reference_revision_note = ""
                 _dialogue_user_quote_integrity = None
                 _dialogue_historical_quote_supported = False
+                _dialogue_historical_quote_passages = []
                 _dialogue_request_for_generation = effective_input
                 _dialogue_quote_sources = assistant_quote_sources_from_history(
                     _history_messages,
@@ -12647,6 +12649,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         and _selected_passage_quote_integrity.get("status") == "unsupported_quote"
                         and int(_dialogue_user_quote_integrity.get("quoted_span_count") or 0) > 0
                     )
+                    if _dialogue_historical_quote_supported:
+                        _dialogue_historical_quote_passages = matching_assistant_quote_sources(
+                            effective_input, _history_messages,
+                        )
                     _dialogue_user_quote_redaction = redact_unsupported_quoted_text(
                         effective_input, _dialogue_quote_sources,
                     )
@@ -12693,6 +12699,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 )
                             ),
                             historical_quote_supported=_dialogue_historical_quote_supported,
+                            historical_quote_passages=_dialogue_historical_quote_passages,
                         )
                     )
                     _turn_scope_note += (

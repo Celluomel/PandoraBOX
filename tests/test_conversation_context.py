@@ -2319,9 +2319,12 @@ def test_semantic_antecedent_revision_scope_requires_source_bounded_explanation(
         'You told me "I can access records from last week." Which event?',
         "Could you clarify which one?",
         historical_quote_supported=True,
+        historical_quote_passages=["I can access records from last week."],
     )
     assert "present verbatim in an earlier assistant-authored message" in historical_scope
     assert "Do not reject or overwrite the user's reference" in historical_scope
+    assert "Exact assistant-authored source passage(s) matched" in historical_scope
+    assert "Do not add a hypothetical event" in historical_scope
     historical_repair = dialogue_source_quote_repair_instruction(
         historical_quote_supported=True,
     )

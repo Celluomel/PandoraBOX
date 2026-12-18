@@ -3552,6 +3552,8 @@ def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
         "request_fingerprint": "b" * 64,
         "source_is_unverified_conversation": True,
         "no_reason_in_source_must_be_reported": True,
+        "quote_source_message_count": 4,
+        "historical_quote_supported": True,
         "private_passage": "do not expose",
     })
     adjacent_route = audit_safe_turn_summary({
@@ -3574,6 +3576,9 @@ def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
     assert revision["reference_selection"] == "semantic_antecedent"
     assert revision["source_is_unverified_conversation"] is True
     assert revision["no_reason_in_source_must_be_reported"] is True
+    assert revision["quote_source_message_count"] == 4
+    assert revision["historical_quote_supported"] is True
+    assert "private_passage" not in revision
     assert adjacent_route["reason_code"] == "no_sourced_response_revision"
     assert adjacent_route["adjacent_context_selected"] is False
     assert adjacent_route["adjacent_context_reason_code"] == (

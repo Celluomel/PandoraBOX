@@ -767,6 +767,46 @@ def assistant_quote_sources_from_history(
     return list(reversed(selected_reversed))
 
 
+def matching_assistant_quote_sources(
+    text: str,
+    history: Any,
+    *,
+    max_messages: int = DIALOGUE_CONTEXT_MAX_MESSAGES,
+    max_characters: int = DIALOGUE_CONTEXT_MAX_CHARS,
+) -> list[str]:
+    """Resolve exact quoted spans to assistant-authored messages in history.
+
+    Return no source unless every quoted span is found verbatim in at least one
+    bounded assistant message. This supplies a precise passage for follow-up
+    scope without using lexical or language-specific intent rules.
+    """
+    spans = _quoted_text_matches(str(text or ""))
+    if not spans:
+        return []
+    quotes = [next((part for part in match.groups() if part), "") for match in spans]
+    sources = assistant_quote_sources_from_history(
+        history, max_messages=max_messages, max_characters=max_characters,
+    )
+
+    def normalize(value: str) -> str:
+        value = re.sub(r"[*_~]", "", str(value or ""))
+        return " ".join(value.casefold().split())
+
+    normalized_sources = [normalize(source) for source in sources]
+    matched_indices: list[int] = []
+    for quote in quotes:
+        normalized_quote = normalize(quote)
+        index = next(
+            (idx for idx, source in enumerate(normalized_sources) if normalized_quote in source),
+            None,
+        )
+        if index is None:
+            return []
+        if index not in matched_indices:
+            matched_indices.append(index)
+    return [sources[index] for index in matched_indices]
+
+
 def arbitrate_dialogue_response_route(
     memory_intent: Any,
     *,
@@ -1098,6 +1138,7 @@ def semantic_antecedent_revision_scope_instruction(
     *,
     unsupported_user_quote_count: int = 0,
     historical_quote_supported: bool = False,
+    historical_quote_passages: Any = None,
 ) -> str:
     """Make a semantically resolved follow-up an explicit, source-bounded task."""
     request = str(current_request or "").strip()[:1000]
@@ -1140,6 +1181,18 @@ def semantic_antecedent_revision_scope_instruction(
             "assistant statement as evidence of what was said, not proof that its factual claim "
             "was true."
         )
+        passages = [
+            str(item or "").strip()[:1200]
+            for item in (historical_quote_passages or ())
+            if str(item or "").strip()
+        ]
+        if passages:
+            scope += (
+                "\nExact assistant-authored source passage(s) matched by the user's quote:\n"
+                + json.dumps(passages[:4], ensure_ascii=True)
+                + "\nExplain only what these source passage(s) state. Do not add a hypothetical "
+                "event, schedule, cause, or example as if it were recorded."
+            )
     return scope
 
 

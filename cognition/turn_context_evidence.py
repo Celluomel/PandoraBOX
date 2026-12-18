@@ -716,9 +716,13 @@ def audit_safe_turn_summary(
         for key in (
             "source_is_unverified_conversation",
             "no_reason_in_source_must_be_reported",
+            "historical_quote_supported",
         ):
             if isinstance(value.get(key), bool):
                 receipt[key] = value[key]
+        source_count = value.get("quote_source_message_count")
+        if isinstance(source_count, int) and not isinstance(source_count, bool):
+            receipt["quote_source_message_count"] = max(0, min(source_count, 20))
         return receipt
 
     if value.get("type") == "session_archive_context_receipt":
