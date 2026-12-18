@@ -581,7 +581,9 @@ class IdentityGrounding:
                 context = (
                     "[Recorded autobiographical events]\n"
                     "No timestamped internal event record is currently available. "
-                    "Do not invent a specific past event or claim that one was retrieved."
+                    "A present focus, aspiration, drive, goal, plan, memory-store count, or prior assistant claim "
+                    "does not establish that a related dated event occurred. Do not invent a specific past event "
+                    "or claim that one was retrieved."
                 )
                 return context, {
                     **empty_receipt, "status": "empty",
@@ -590,7 +592,7 @@ class IdentityGrounding:
                 }
             lines = [
                 "[Recorded autobiographical events]",
-                "These are timestamped internal event records. The timestamp is when the system recorded the event, not necessarily when a user-described external event occurred. Use an entry only when it answers the current question. Do not treat an earlier assistant claim as an event record.",
+                "These are timestamped internal event records. The timestamp is when the system recorded the event, not necessarily when a user-described external event occurred. A present focus, aspiration, drive, goal, or plan is not an event record. Use an entry only when its recorded time and details answer the current question. Do not treat an earlier assistant claim as an event record.",
             ]
             refs = []
             source_turn_ids_present = 0

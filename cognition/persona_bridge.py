@@ -2750,7 +2750,9 @@ def _build_self_model_block(
         "specific past conversation or event was retrieved. For a historical claim, "
         "use a matching source in the current retrieved-memory context, visible "
         "conversation, or a structured timestamped event record supplied for this turn. "
-        "If no such source is present, say that the detail cannot be verified."
+        "A current focus, aspiration, drive, goal, or plan describes present orientation; "
+        "it does not establish that a related event happened in the past or on a stated date. "
+        "If no matching historical source is present, say that the detail cannot be verified."
     )
     if session_visuals > 0:
         lines.append(
@@ -2797,7 +2799,8 @@ def _build_self_model_block(
         asp = aspirations[0]
         lines.append(
             f"Your deepest current aspiration: to {asp.get('domain','grow')} "
-            f"(tension {asp.get('tension',0):.0%}, felt as {asp.get('quality','direction')})."
+            f"(tension {asp.get('tension',0):.0%}, system quality label: {asp.get('quality','direction')}). "
+            "This is a present motivational state, not a dated autobiographical event."
         )
 
     # Meta-question instruction

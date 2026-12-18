@@ -2579,6 +2579,37 @@ def test_latest_reply_keeps_final_qualification_after_repeated_question():
     assert answer in scope and "Older unsupported" not in scope
 
 
+def test_unrecorded_self_correction_story_is_corrected_on_which_follow_up():
+    from cognition.conversation_context import (
+        assistant_claim_provenance_for_passage,
+        previous_assistant_exchange_context,
+        semantic_antecedent_revision_scope_instruction,
+    )
+
+    prior_answer = (
+        "For instance, there was a notable period where my internal tension seemed "
+        "to be actively driving the process toward self-correction."
+    )
+    history = [
+        {"role": "user", "content": "Do you recall a specific event from last week?"},
+        {"role": "assistant", "content": prior_answer},
+    ]
+    exchange = previous_assistant_exchange_context(history, "Which self-correction?")
+    provenance = assistant_claim_provenance_for_passage(
+        history, exchange["answer_text"],
+        source_ref=exchange["assistant_source_ref"],
+    )
+    scope = semantic_antecedent_revision_scope_instruction(
+        "Which self-correction?", exchange["answer_text"],
+        prior_claim_provenance=provenance,
+    )
+
+    assert provenance["status"] == "not_recorded"
+    assert "not enough to establish the event" in scope
+    assert "say that the earlier answer is not enough" in scope
+    assert "never as proof that its claim is true" in scope
+
+
 def test_legacy_assistant_message_without_receipt_is_not_recorded_not_verified():
     import hashlib
     from cognition.conversation_context import assistant_claim_provenance_for_passage

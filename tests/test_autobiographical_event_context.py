@@ -42,6 +42,8 @@ def test_empty_self_event_ledger_is_explicitly_empty(tmp_path):
     assert receipt["status"] == "empty"
     assert receipt["record_count"] == 0
     assert "No timestamped internal event record is currently available" in context
+    assert "A present focus, aspiration, drive, goal, plan" in context
+    assert "does not establish that a related dated event occurred" in context
     assert receipt["context_sha256"] == hashlib.sha256(context.encode("utf-8")).hexdigest()
 
 
