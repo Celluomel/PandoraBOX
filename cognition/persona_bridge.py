@@ -5668,7 +5668,9 @@ class PersonaBridge:
         try:
             from cognition.semantic_response_validation import review_response
             historical_affect_evidence_review = (
-                str(evidence_scope or "") == "historical_affect_followup"
+                str(evidence_scope or "") in {
+                    "historical_affect_followup", "conditional_prior_affect",
+                }
             )
             affect_evidence_review = str(evidence_scope or "") in {
                 "affect_social_checkin", "affect_self_report",
@@ -5819,6 +5821,17 @@ class PersonaBridge:
                 "contract_compliant": review.get("contract_compliant"),
                 "material_issue_count": min(8, len(review.get("material_issues") or [])),
             }
+            historical_source_stage_names = (
+                (
+                    "conditional_prior_affect_source",
+                    "conditional_prior_affect_prompt_delivery",
+                )
+                if str(evidence_scope or "") == "conditional_prior_affect" else
+                (
+                    "historical_affect_source_evidence",
+                    "historical_affect_followup_prompt_delivery",
+                )
+            )
             self._record_turn_stage(
                 "semantic_answer_validation",
                 advisory_status,
@@ -5827,8 +5840,7 @@ class PersonaBridge:
                 consumes=(
                     (
                         "response_finalization", "turn_input",
-                        "historical_affect_source_evidence",
-                        "historical_affect_followup_prompt_delivery",
+                        *historical_source_stage_names,
                     )
                     if historical_affect_evidence_review else
                     (
@@ -12670,11 +12682,25 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     turn_id=_audit_turn_id,
                 )
                 if conditional_source:
-                    if conditional_source in system_prompt:
+                    _conditional_source_retained = conditional_source in system_prompt
+                    if _conditional_source_retained:
                         _delivered_conditional_affect_source = source_block
                     self._record_turn_stage(
                         "conditional_prior_affect_prompt_delivery",
-                        "retained" if conditional_source in system_prompt else "missing",
+                        "retained" if _conditional_source_retained else "missing",
+                        output={
+                            "type": "conditional_prior_affect_prompt_delivery_receipt",
+                            "status": "retained" if _conditional_source_retained else "missing",
+                            "source_turn_id": source_receipt.get("source_turn_id"),
+                            "recorded_event_count": source_receipt.get("recorded_event_count"),
+                            "recorded_causal_link_count": source_receipt.get(
+                                "recorded_causal_link_count"
+                            ),
+                            "prompt_block_retained": _conditional_source_retained,
+                            "protected_tail_preserved": bool(
+                                _prompt_budget_receipt.get("protected_tail_preserved")
+                            ),
+                        },
                         consumes=("conditional_prior_affect_source", "final_turn_scope_budget"),
                         turn_id=_audit_turn_id,
                     )
@@ -13370,7 +13396,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _semantic_validation_context = (
                     _delivered_conditional_affect_source or _historical_affect_source_block
                 )
-                _semantic_validation_evidence_scope = "historical_affect_followup"
+                _semantic_validation_evidence_scope = (
+                    "conditional_prior_affect"
+                    if _delivered_conditional_affect_source
+                    else "historical_affect_followup"
+                )
             elif (
                 _semantic_review_post_response
                 and isinstance(_research_receipt, dict)

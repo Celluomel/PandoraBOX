@@ -482,9 +482,13 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             causal_evidence,
         )
         self.assertEqual(
+            api._bounded_post_response_review_context(causal_evidence, 'conditional_prior_affect'),
+            causal_evidence,
+        )
+        self.assertEqual(
             api._bounded_post_response_review_context(
                 causal_evidence.replace('"recorded_causal_link_count":0', '"recorded_causal_link_count":1'),
-                'historical_affect_followup',
+                'conditional_prior_affect',
             ),
             '',
         )

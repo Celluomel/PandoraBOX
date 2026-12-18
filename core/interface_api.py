@@ -100,7 +100,9 @@ def _bounded_post_response_review_context(value: Any, evidence_scope: str = "") 
         return text if text and len(text) <= 8000 else ''
     try:
         from cognition.self_description import AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS
-        if str(evidence_scope or '') == 'historical_affect_followup':
+        if str(evidence_scope or '') in {
+            'historical_affect_followup', 'conditional_prior_affect',
+        }:
             marker = '━━ LINKED PRIOR AFFECT SOURCE RECORD ━━\n'
             causal_marker = 'LINKED PRIOR AFFECT CAUSAL EVIDENCE\n'
             causal_only = text.startswith(causal_marker)

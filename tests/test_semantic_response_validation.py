@@ -306,6 +306,34 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertIn("causal_claim_assessment", captured["schema"]["schema"]["required"])
         self.assertIn("not_established", captured["prompt"])
 
+    def test_historical_compact_zero_link_receipt_constrains_advisory_verdict(self):
+        context = "LINKED PRIOR AFFECT CAUSAL EVIDENCE\n" + json.dumps({
+            "source_turn_id": "turn-1",
+            "recorded_event_count": 5,
+            "recorded_causal_link_count": 0,
+            "events_with_established_causal_link": [],
+        })
+        verdict = {
+            "relevant": True,
+            "claim_basis": "factual",
+            "evidence_support": "supported",
+            "contract_compliant": True,
+            "material_issues": [],
+            "causal_claim_assessment": "supported",
+        }
+        result = semantic.review_response(
+            lambda *_args, **_kwargs: json.dumps(verdict),
+            request="What evidence supports that cause?",
+            response="Past drive satisfaction influenced my current state.",
+            context=context,
+            require_evidence_support=True,
+        )
+        self.assertEqual(result["status"], "needs_revision")
+        self.assertEqual(result["causal_claim_assessment"], "unsupported")
+        self.assertEqual(semantic._causal_attribution_status(
+            context.replace('"recorded_causal_link_count": 0', '"recorded_causal_link_count": 1'),
+        ), "")
+
     def test_review_call_exception_is_recorded_without_response_text(self):
         def fail(*_args, **_kwargs):
             raise TimeoutError

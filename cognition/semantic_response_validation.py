@@ -216,8 +216,35 @@ def _review_schema(*, require_evidence_support: bool) -> dict[str, Any]:
 
 def _causal_attribution_status(context: str) -> str:
     """Read typed causal status from the structured evidence receipt."""
+    text = str(context or "")
+    historical_marker = "LINKED PRIOR AFFECT CAUSAL EVIDENCE\n"
     try:
-        value = json.loads(str(context or ""))
+        if text.startswith(historical_marker):
+            start = text.find("{", len(historical_marker))
+            if start < 0:
+                return ""
+            receipt, end = json.JSONDecoder().raw_decode(text, start)
+            if text[end:].strip() or not isinstance(receipt, dict):
+                return ""
+            total = receipt.get("recorded_event_count")
+            linked = receipt.get("recorded_causal_link_count")
+            events = receipt.get("events_with_established_causal_link")
+            if (
+                type(total) is int and type(linked) is int
+                and isinstance(events, list) and 0 <= linked == len(events) <= total
+                and isinstance(receipt.get("source_turn_id"), str)
+                and receipt["source_turn_id"].strip()
+            ):
+                if linked == 0:
+                    return "not_established"
+                if all(
+                    isinstance(event, dict)
+                    and event.get("current_turn_causal_link") == "established"
+                    for event in events
+                ):
+                    return "established"
+            return ""
+        value = json.loads(text)
     except (TypeError, ValueError):
         return ""
     attribution = value.get("causal_attribution") if isinstance(value, dict) else None

@@ -687,6 +687,73 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             ],
         )
 
+    def test_conditional_prior_affect_review_consumes_recorded_source_and_delivery(self):
+        manager = _ReviewManager({
+            "relevant": True,
+            "claim_basis": "factual",
+            "evidence_support": "supported",
+            "causal_claim_assessment": "supported",
+            "contract_compliant": True,
+            "material_issues": [],
+        })
+        bridge = _bridge_for_review(manager)
+        turn_id = "turn-conditional-prior-affect"
+        bridge._last_turn_trace["turn_id"] = turn_id
+        bridge._record_turn_stage("turn_input", "received", output="What caused that state?", turn_id=turn_id)
+        bridge._record_turn_stage("response_finalization", "completed", output="A recorded event caused it.", turn_id=turn_id)
+        bridge._record_turn_stage(
+            "conditional_prior_affect_source", "injected",
+            output={
+                "type": "historical_affect_source_evidence_receipt",
+                "source_turn_id": "turn-affect-source",
+                "recorded_event_count": 4,
+                "recorded_causal_link_count": 0,
+                "events_with_established_causal_link": [],
+            },
+            consumes=("turn_input",), turn_id=turn_id,
+        )
+        bridge._record_turn_stage(
+            "conditional_prior_affect_prompt_delivery", "retained",
+            output={
+                "type": "conditional_prior_affect_prompt_delivery_receipt",
+                "source_turn_id": "turn-affect-source",
+                "prompt_block_retained": True,
+            },
+            consumes=("conditional_prior_affect_source",), turn_id=turn_id,
+        )
+        evidence = (
+            "LINKED PRIOR AFFECT CAUSAL EVIDENCE\n"
+            + json.dumps({
+                "source_turn_id": "turn-affect-source",
+                "recorded_event_count": 4,
+                "recorded_causal_link_count": 0,
+                "events_with_established_causal_link": [],
+            }, separators=(",", ":"))
+        )
+
+        result = bridge.run_deferred_semantic_validation(
+            "What recorded event caused that state?",
+            "A recorded event caused it.", "fred",
+            turn_id=turn_id, reflection_epoch=2,
+            evidence_context=evidence, evidence_scope="conditional_prior_affect",
+        )
+
+        self.assertEqual(result, {"status": "completed"})
+        receipt = bridge._last_turn_trace["stages"]["semantic_answer_validation"]
+        self.assertEqual(receipt["status"], "flagged_advisory")
+        self.assertEqual(
+            [item["stage"] for item in receipt["consumes"]],
+            [
+                "response_finalization", "turn_input",
+                "conditional_prior_affect_source",
+                "conditional_prior_affect_prompt_delivery",
+            ],
+        )
+        self.assertTrue(all(item.get("fingerprint") for item in receipt["consumes"]))
+        self.assertEqual(
+            receipt["output_summary"]["causal_claim_assessment"], "unsupported",
+        )
+
     def test_social_affect_self_report_uses_same_turn_snapshot_advisory_only(self):
         manager = _ReviewManager({
             "relevant": True,
