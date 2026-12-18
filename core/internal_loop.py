@@ -2923,9 +2923,25 @@ class InternalThoughtLoop:
         # injection. Goals form from identity traits × actual topics discussed.
         _ai_sys = getattr(o, 'ai_system', None)
         _ge = getattr(_ai_sys, 'goal_engine', None)
-        if _ge is not None and (not self._governor or self._governor.may_run('GoalEngine')):
+        _goal_engine_allowed = (
+            _ge is not None
+            and (not self._governor or self._governor.may_run('GoalEngine'))
+        )
+        _goal_engine_maintenance_reason = None
+        if _ge is not None and self._governor and not _goal_engine_allowed:
+            _block_reason = getattr(
+                self._governor, "goal_generation_block_reason", None
+            )
+            _goal_engine_maintenance_reason = (
+                _block_reason() if callable(_block_reason) else None
+            )
+
+        if _goal_engine_allowed or _goal_engine_maintenance_reason:
             try:
-                _ge.tick()
+                if _goal_engine_allowed:
+                    _ge.tick()
+                else:
+                    _ge.maintenance_tick(_goal_engine_maintenance_reason)
                 _get_tick_report = getattr(_ge, "get_last_tick_report", None)
                 _goal_engine_report = _get_tick_report() if callable(_get_tick_report) else None
                 _goal_engine_status = (
@@ -2961,8 +2977,18 @@ class InternalThoughtLoop:
                     inputs={"goal_engine_output_ref": _goal_engine_evidence_ref},
                     output=_registry_transition,
                 )
-                if self._governor:
+                if self._governor and _goal_engine_allowed:
                     self._governor.record('GoalEngine', _ge_active)
+                elif (
+                    self._governor
+                    and _goal_engine_status == "maintenance_only"
+                ):
+                    self._governor.record(
+                        'GoalEngineMaintenance',
+                        int(_goal_engine_report.get(
+                            "lifecycle_status_counts_changed", 0
+                        )),
+                    )
 
                 # Inject active goal thoughts into GW for CCS + Observatory
                 if hasattr(o, 'workspace'):

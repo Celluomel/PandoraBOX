@@ -1983,6 +1983,78 @@ class GoalEngine:
             pass
         return pressures
 
+    def maintenance_tick(self, generation_block_reason: str) -> Dict[str, object]:
+        """Advance existing goal lifecycles when generation is governor-blocked.
+
+        This intentionally avoids identity/topic retrieval, embeddings, and
+        candidate generation. It shares the normal tick cooldown so the
+        maintenance path cannot advance goal cycles faster than a full tick.
+        """
+        import time as _t
+
+        now = _t.time()
+        last = getattr(self, "_last_tick_time", 0.0)
+        if now - last < 60.0:
+            report = {
+                "status": "skipped_cooldown",
+                "maintenance_only": True,
+                "generation_block_reason": str(generation_block_reason),
+                "tick_at": now,
+                "cooldown_remaining_seconds": round(max(0.0, 60.0 - (now - last)), 2),
+            }
+            self._set_tick_report(report)
+            return report
+
+        self._last_tick_time = now
+        before = self._goal_status_counts()
+        try:
+            pressures = self.get_current_pressures()
+            self.update_goals(pressures)
+            after = self._goal_status_counts()
+            changed = sum(
+                abs(after.get(key, 0) - before.get(key, 0))
+                for key in set(before) | set(after)
+            )
+            report = {
+                "status": "maintenance_only",
+                "maintenance_only": True,
+                "generation_block_reason": str(generation_block_reason),
+                "generation_blocked": True,
+                "tick_at": now,
+                "active_goal_count": after.get("active", 0),
+                "dormant_goal_count": after.get("dormant", 0),
+                "abandoned_goal_count": after.get("abandoned", 0),
+                "total_goal_count": sum(after.values()),
+                "status_counts_before": before,
+                "status_counts_after": after,
+                "lifecycle_status_counts_changed": changed,
+            }
+            self._set_tick_report(report)
+            logger.info(
+                "[GoalEngine] lifecycle maintenance completed while generation "
+                "was blocked (%s); %d status-count changes",
+                generation_block_reason, changed,
+            )
+            return report
+        except Exception as error:  # noqa: BLE001
+            report = {
+                "status": "failed",
+                "maintenance_only": True,
+                "generation_block_reason": str(generation_block_reason),
+                "tick_at": now,
+                "error_type": type(error).__name__,
+            }
+            self._set_tick_report(report)
+            logger.error("[GoalEngine] lifecycle maintenance failed: %s", error)
+            return report
+
+    def _goal_status_counts(self) -> Dict[str, int]:
+        counts: Dict[str, int] = {}
+        for goal in getattr(self, "_goals", {}).values():
+            status = str(getattr(goal, "status", "other") or "other")
+            counts[status] = counts.get(status, 0) + 1
+        return counts
+
     def tick(self):
         """
         Main autonomous tick — called from internal_loop each slow cycle.

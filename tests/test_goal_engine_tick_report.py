@@ -63,6 +63,79 @@ def test_goal_engine_reports_cooldown_as_skip_not_completion():
     assert report["cooldown_remaining_seconds"] > 0
 
 
+def test_generation_ceiling_maintenance_updates_lifecycles_without_candidate_work():
+    engine = make_engine()
+    engine.get_current_pressures = lambda: {"epistemic": 0.1}
+    updated = []
+    engine.update_goals = lambda pressures: updated.append(pressures)
+    engine.derive_motivations = lambda *_args: (_ for _ in ()).throw(
+        AssertionError("maintenance must not run candidate-generation inputs")
+    )
+    engine.generate_candidates = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        AssertionError("maintenance must not generate candidates")
+    )
+
+    report = engine.maintenance_tick("goal_pool_ceiling")
+
+    assert updated == [{"epistemic": 0.1}]
+    assert report["status"] == "maintenance_only"
+    assert report["generation_blocked"] is True
+    assert report["generation_block_reason"] == "goal_pool_ceiling"
+    assert report["lifecycle_status_counts_changed"] == 0
+    assert engine.get_last_tick_report() == report
+
+
+def test_generation_ceiling_maintenance_respects_normal_tick_cooldown():
+    import time
+
+    engine = make_engine()
+    engine._last_tick_time = time.time()
+    engine.update_goals = lambda *_args: (_ for _ in ()).throw(
+        AssertionError("cooldown should prevent a lifecycle cycle")
+    )
+
+    report = engine.maintenance_tick("pressure_ceiling")
+
+    assert report["status"] == "skipped_cooldown"
+    assert report["maintenance_only"] is True
+    assert report["generation_block_reason"] == "pressure_ceiling"
+    assert report["cooldown_remaining_seconds"] > 0
+
+
+def test_generation_ceiling_maintenance_abandons_and_prunes_expired_dormant_goal():
+    from cognition.goal_engine import Goal
+
+    engine = GoalEngine.__new__(GoalEngine)
+    engine._tick_report_lock = RLock()
+    engine._last_tick_report = {"status": "not_run", "tick_at": None}
+    engine._last_tick_time = 0.0
+    engine._cycle_counter = 10
+    engine._lock = RLock()
+    engine._recently_abandoned = {}
+    engine._economy = lambda: None
+    engine.get_current_pressures = lambda: {}
+    engine._save_goals = lambda: persisted.append(
+        {goal_id: goal.status for goal_id, goal in engine._goals.items()}
+    ) or True
+    persisted = []
+    engine._goals = {
+        "dormant": Goal(
+            id="dormant", topic="test subject", origin="explore",
+            priority=0.4, energy=0.05, created_cycle=0, last_active=0,
+            status="dormant",
+        ),
+    }
+
+    report = engine.maintenance_tick("goal_pool_ceiling")
+
+    assert persisted == [{"dormant": "abandoned"}]
+    assert engine._goals == {}
+    assert report["status"] == "maintenance_only"
+    assert report["status_counts_before"] == {"dormant": 1}
+    assert report["status_counts_after"] == {}
+    assert report["lifecycle_status_counts_changed"] == 1
+
+
 def test_goal_engine_counts_only_successful_persistent_admissions():
     engine = make_engine()
     engine.generate_candidates = lambda _motivations, _topics, limit, **_kwargs: [

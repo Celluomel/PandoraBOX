@@ -292,12 +292,7 @@ class CognitiveGovernor:
 
         # ── Goal generation: explicit safety ceilings, independent of mode ────
         if tier == TIER_GOAL_GEN:
-            if self._pressure >= self.GOAL_GEN_PRESSURE_CEILING:
-                reason = "pressure_ceiling"
-            elif self._goal_count >= self.HIGH_GOAL_COUNT:
-                reason = "goal_pool_ceiling"
-            else:
-                reason = ""
+            reason = self.goal_generation_block_reason() or ""
             if reason:
                 self._this_cycle_blocked.append(f"{subsystem}({reason})")
                 logger.debug(
@@ -363,10 +358,15 @@ class CognitiveGovernor:
         Scheduler mode gates enrichment work; it is not a goal-generation
         safety condition. These explicit ceilings are shared by both paths.
         """
-        return (
-            self._pressure >= self.GOAL_GEN_PRESSURE_CEILING
-            or self._goal_count >= self.HIGH_GOAL_COUNT
-        )
+        return self.goal_generation_block_reason() is not None
+
+    def goal_generation_block_reason(self) -> Optional[str]:
+        """Return the active generation ceiling without disabling maintenance."""
+        if self._pressure >= self.GOAL_GEN_PRESSURE_CEILING:
+            return "pressure_ceiling"
+        if self._goal_count >= self.HIGH_GOAL_COUNT:
+            return "goal_pool_ceiling"
+        return None
 
     def status(self) -> GovernorStatus:
         """Return a snapshot of current governor state (for Observatory/UI)."""

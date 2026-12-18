@@ -1349,6 +1349,43 @@ def test_goal_generation_has_explicit_pressure_and_goal_pool_guards():
     assert governor.may_run("GoalEngine") is False
     assert governor.status().blocked_systems == ["GoalEngine(goal_pool_ceiling)"]
 
+    assert governor.goal_generation_block_reason() == "goal_pool_ceiling"
+
+
+def test_goal_generation_ceiling_can_be_distinguished_from_scheduler_budget():
+    governor = CognitiveGovernor()
+    governor.begin_cycle(total_pressure=0.40, goal_count=15, cycle_number=1)
+    assert governor.may_run("GoalEngine") is False
+    assert governor.goal_generation_block_reason() == "goal_pool_ceiling"
+
+    governor.begin_cycle(total_pressure=0.40, goal_count=4, cycle_number=2)
+    governor._budget_remaining = 0
+    assert governor.may_run("GoalEngine") is False
+    assert governor.goal_generation_block_reason() is None
+
+
+def test_internal_loop_runs_goal_lifecycle_maintenance_when_generation_is_ceiling_blocked():
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path("core/internal_loop.py").read_text(encoding="utf-8"))
+    slow_cycle = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_slow_cycle_impl"
+    )
+    calls = [
+        node.func.attr
+        for node in ast.walk(slow_cycle)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    ]
+    literals = [
+        node.value for node in ast.walk(slow_cycle)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    assert "goal_generation_block_reason" in literals
+    assert "maintenance_tick" in calls
+
 
 def test_governor_cycle_snapshot_is_auditable_without_prose_or_private_state():
     governor = CognitiveGovernor()
