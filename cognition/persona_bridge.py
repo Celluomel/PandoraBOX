@@ -1516,8 +1516,10 @@ def _conditional_prior_affect_source_contract() -> str:
         "fill that gap with a general explanation about baseline state, recent interactions, "
         "conversation themes, goals, internal drives, or typical behavior. If linked events "
         "exist, attribute only what those specific records establish; do not generalize them "
-        "to the whole affect profile. An absent link means the record does not establish a "
-        "cause, not that the state was uncaused.\n"
+        "to the whole affect profile. Channel values describe the state, not its cause; their "
+        "magnitude, stability, or lack of a sharp change cannot identify or rule out a cause. "
+        "An absent link means the record does not establish a cause, not that the state was "
+        "uncaused.\n"
     )
 
 
