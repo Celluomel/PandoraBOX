@@ -3535,13 +3535,14 @@ def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
     route = audit_safe_turn_summary({
         "type": "dialogue_route_arbitration_receipt",
         "route": "dialogue_response_revision",
-        "reason_code": "semantic_antecedent_selected",
+        "reason_code": "verbatim_assistant_quote_matched",
         "overrode_profile_recall": True,
         "response_revision": False,
-        "antecedent_selected": True,
+        "antecedent_selected": False,
         "adjacent_context_selected": False,
         "semantic_memory_intent": "history_recall",
         "private_passage": "do not expose",
+        "historical_quote_supported": True,
     })
     revision = audit_safe_turn_summary({
         "type": "dialogue_reference_revision_receipt",
@@ -3570,8 +3571,9 @@ def test_dialogue_antecedent_route_and_revision_receipts_preserve_safe_cause():
         "topic_follow_up_margin": 0.0011,
     })
 
-    assert route["reason_code"] == "semantic_antecedent_selected"
-    assert route["antecedent_selected"] is True
+    assert route["reason_code"] == "verbatim_assistant_quote_matched"
+    assert route["antecedent_selected"] is False
+    assert route["historical_quote_supported"] is True
     assert revision["source_ref"] == "a1b2c3d4e5f6"
     assert revision["reference_selection"] == "semantic_antecedent"
     assert revision["source_is_unverified_conversation"] is True

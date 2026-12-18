@@ -817,6 +817,7 @@ def arbitrate_dialogue_response_route(
     adjacent_context_selected: bool = False,
     verified_adjacent_relation: bool = False,
     immediate_follow_up_preferred: bool = False,
+    historical_quote_supported: bool = False,
 ) -> dict[str, Any]:
     """Route actual dialogue revisions without treating topical recall as intent.
 
@@ -830,6 +831,17 @@ def arbitrate_dialogue_response_route(
         str(memory_intent or "").casefold() == "history_recall"
         and not immediate_follow_up_preferred
     )
+    if historical_quote_supported:
+        return {
+            "route": "dialogue_response_revision",
+            "explicit_memory_recall": False,
+            "overrode_profile_recall": bool(profile_recall),
+            "antecedent_selected": False,
+            "adjacent_context_selected": False,
+            "immediate_follow_up_preferred": bool(immediate_follow_up_preferred),
+            "historical_quote_supported": True,
+            "reason_code": "verbatim_assistant_quote_matched",
+        }
     antecedent_revision = bool(
         antecedent_selected
         and has_exchange

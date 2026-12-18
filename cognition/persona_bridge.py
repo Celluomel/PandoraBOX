@@ -6360,6 +6360,9 @@ class PersonaBridge:
             and isinstance(item.get("content"), str)
             and item.get("content", "").strip()
         ]
+        _historical_quote_source_passages = matching_assistant_quote_sources(
+            effective_input, _history_messages,
+        )
         _history_role_counts = {
             role: sum(
                 1 for item in _history_messages
@@ -6969,6 +6972,7 @@ class PersonaBridge:
                 isinstance(_adjacent_user_question_relation, dict)
                 and _adjacent_user_question_relation.get("status") == "selected"
             ),
+            historical_quote_supported=bool(_historical_quote_source_passages),
         )
         _explicit_memory_recall = bool(
             _dialogue_response_route.get("explicit_memory_recall")
@@ -6996,6 +7000,9 @@ class PersonaBridge:
                 ),
                 "immediate_follow_up_preferred": _dialogue_response_route.get(
                     "immediate_follow_up_preferred", False,
+                ),
+                "historical_quote_supported": _dialogue_response_route.get(
+                    "historical_quote_supported", False,
                 ),
                 "adjacent_question_relation_status": (
                     _adjacent_user_question_relation.get("status")

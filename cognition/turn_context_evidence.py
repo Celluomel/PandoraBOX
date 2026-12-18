@@ -623,6 +623,7 @@ def audit_safe_turn_summary(
             "sourced_response_revision_is_more_specific", "no_sourced_response_revision",
             "semantic_antecedent_selected", "ambiguous_turn_defaults_to_adjacent_exchange",
             "semantic_adjacent_reply_selected",
+            "verbatim_assistant_quote_matched",
         }:
             reason = "unavailable"
         receipt: dict[str, Any] = {
@@ -634,6 +635,7 @@ def audit_safe_turn_summary(
             "response_revision": value.get("response_revision") is True,
             "antecedent_selected": value.get("antecedent_selected") is True,
             "adjacent_context_selected": value.get("adjacent_context_selected") is True,
+            "historical_quote_supported": value.get("historical_quote_supported") is True,
         }
         adjacent_reason = str(value.get("adjacent_context_reason_code") or "")
         if adjacent_reason in {

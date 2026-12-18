@@ -2117,6 +2117,19 @@ def test_sourced_dialogue_revision_wins_over_competing_profile_recall():
     )["explicit_memory_recall"] is True
 
 
+def test_verbatim_assistant_quote_routes_uncertain_turn_to_its_source():
+    route = arbitrate_dialogue_response_route(
+        "history_recall",
+        response_revision=False,
+        has_exchange=False,
+        historical_quote_supported=True,
+    )
+    assert route["route"] == "dialogue_response_revision"
+    assert route["reason_code"] == "verbatim_assistant_quote_matched"
+    assert route["historical_quote_supported"] is True
+    assert route["explicit_memory_recall"] is False
+
+
 def test_selected_semantic_antecedent_preempts_competing_profile_recall():
     unclassified = arbitrate_dialogue_response_route(
         "history_recall",
