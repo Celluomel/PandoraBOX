@@ -23,6 +23,7 @@ from cognition.persona_bridge import (
     _should_include_live_affect_checkin_snapshot,
     _should_schedule_semantic_review_post_response,
     _should_preflight_prior_affect_scope,
+    _arbitrate_body_observation_with_semantic_routes,
     _prior_assistant_evidence_detail,
     _prior_assistant_evidence_summary,
     _prior_assistant_trace_evidence,
@@ -3658,6 +3659,31 @@ def test_prior_affect_preflight_accepts_semantically_classified_followups_only()
     )
 
 
+def test_semantic_cognitive_route_outranks_broad_body_observation_candidate():
+    body = {
+        "status": "body_observation_intent",
+        "route": True,
+        "positive_similarity": 0.66,
+        "margin": 0.04,
+        "action_intent": {"status": "action_intent_uncertain", "route_to_classifier": True},
+    }
+    intent, receipt = _arbitrate_body_observation_with_semantic_routes(
+        body,
+        {"affect_self_evidence_route": True, "software_architecture_route": False},
+    )
+    assert intent["route"] is False
+    assert intent["status"] == "skipped_competing_non_body_intent"
+    assert intent["action_intent"]["route_to_classifier"] is False
+    assert receipt["status"] == "deferred_to_semantic_route"
+    assert receipt["competing_semantic_routes"] == ["affect_self_evidence"]
+
+    unchanged, receipt = _arbitrate_body_observation_with_semantic_routes(
+        body, {"affect_self_evidence_route": False},
+    )
+    assert unchanged["route"] is True
+    assert receipt["status"] == "body_route_unopposed"
+
+
 def test_affect_scope_preflight_and_pressure_receipts_expose_only_safe_flags():
     preflight = audit_safe_turn_summary({
         "type": "conditional_prior_affect_scope_preflight_receipt",
@@ -3678,6 +3704,40 @@ def test_affect_scope_preflight_and_pressure_receipts_expose_only_safe_flags():
     assert pressure["suppressed"] is True
     assert "private_prompt" not in repr(preflight)
     assert "private_prompt" not in repr(pressure)
+
+
+def test_body_route_arbitration_receipts_are_safe_and_preserve_winner():
+    semantic = audit_safe_turn_summary({
+        "type": "semantic_intent_preflight_receipt",
+        "status": "classified",
+        "embedding_space": "nomic_v1.5",
+        "selected_routes": ["affect_self_evidence"],
+        "selected_route_count": 1,
+        "user_text": "private text",
+    })
+    body = audit_safe_turn_summary({
+        "type": "body_observation_intent_preflight_receipt",
+        "status": "body_observation_intent",
+        "route": True,
+        "reason_code": "cross_lingual_semantic_centroid_margin",
+        "embedding_space": "nomic_v1.5",
+        "positive_similarity": 0.66,
+        "margin": 0.04,
+        "user_text": "private text",
+    })
+    arbitration = audit_safe_turn_summary({
+        "type": "body_observation_route_arbitration_receipt",
+        "status": "deferred_to_semantic_route",
+        "competing_semantic_routes": ["affect_self_evidence"],
+        "competing_semantic_route_count": 1,
+        "body_route_suppressed": True,
+        "user_text": "private text",
+    })
+    assert semantic["selected_routes"] == ["affect_self_evidence"]
+    assert body["route"] is True
+    assert arbitration["body_route_suppressed"] is True
+    assert arbitration["status"] == "deferred_to_semantic_route"
+    assert all("user_text" not in repr(item) for item in (semantic, body, arbitration))
 
 
 def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
@@ -5303,6 +5363,44 @@ def test_final_dialogue_scope_budget_is_a_causal_input_to_generation():
         and node.func.id == "append_and_fit_final_system_scope"
     )
     assert final_fit.lineno < final_budget.lineno < generation_input.lineno
+
+
+def test_body_missing_source_gate_consumes_the_arbitrated_semantic_route():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    stage_calls = {}
+    for node in ast.walk(stream):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_record_turn_stage"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+        ):
+            continue
+        stage_calls.setdefault(node.args[0].value, []).append(node)
+    body_gate = stage_calls["body_source_sufficiency_gate"][0]
+    consumes = next(
+        keyword.value for keyword in body_gate.keywords
+        if keyword.arg == "consumes"
+    )
+    dependencies = set(ast.literal_eval(consumes))
+    assert {
+        "body_observation_context",
+        "body_observation_intent_route",
+        "body_observation_route_arbitration",
+        "turn_evidence_routing",
+        "turn_input",
+    }.issubset(dependencies)
 
 
 def test_linked_affect_pressure_scope_is_an_explicit_generation_input():

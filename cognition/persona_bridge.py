@@ -2434,6 +2434,43 @@ def _should_preflight_prior_affect_scope(
     )
 
 
+def _arbitrate_body_observation_with_semantic_routes(
+    body_intent: Any,
+    semantic_intent: Any,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Keep a broad Body-observation centroid from overriding a selected Brain route."""
+    intent = dict(body_intent) if isinstance(body_intent, dict) else {
+        "status": "router_unavailable", "route": False,
+        "reason_code": "body_intent_unavailable",
+    }
+    selected_routes = sorted(
+        key[:-6]
+        for key, value in (semantic_intent.items() if isinstance(semantic_intent, dict) else [])
+        if key.endswith("_route") and value is True
+    )
+    suppressed = bool(intent.get("route") is True and selected_routes)
+    if suppressed:
+        intent["route"] = False
+        intent["status"] = "skipped_competing_non_body_intent"
+        intent["reason_code"] = "semantic_non_body_route_has_authority"
+        action = intent.get("action_intent")
+        if isinstance(action, dict):
+            intent["action_intent"] = {
+                **action,
+                "status": "non_body_semantic_route_selected",
+                "route_to_classifier": False,
+                "reason_code": "semantic_non_body_route_has_authority",
+            }
+    receipt = {
+        "type": "body_observation_route_arbitration_receipt",
+        "status": "deferred_to_semantic_route" if suppressed else "body_route_unopposed",
+        "competing_semantic_route_count": len(selected_routes),
+        "competing_semantic_routes": selected_routes[:16],
+        "body_route_suppressed": suppressed,
+    }
+    return intent, receipt
+
+
 def _prior_assistant_trace_evidence(
     manager: Any,
     trace: dict[str, Any],
@@ -4886,6 +4923,32 @@ class PersonaBridge:
                 "goal_persistence_write_route": False,
                 "goal_persistence_verification_route": False,
             }
+        _semantic_preflight_routes = sorted(
+            key[:-6]
+            for key, value in _prompt_source_provenance_intent.items()
+            if key.endswith("_route") and value is True
+        )
+        _semantic_preflight_space = str(
+            _prompt_source_provenance_intent.get("embedding_space") or ""
+        )
+        self._record_turn_stage(
+            "semantic_intent_preflight",
+            str(_prompt_source_provenance_intent.get("status") or "unavailable"),
+            output={
+                "type": "semantic_intent_preflight_receipt",
+                "status": str(_prompt_source_provenance_intent.get("status") or "unavailable"),
+                "embedding_space": (
+                    "nomic_v1.5"
+                    if _semantic_preflight_space.endswith(
+                        ":text-embedding-nomic-embed-text-v1.5"
+                    ) else "unavailable"
+                ),
+                "selected_routes": _semantic_preflight_routes[:16],
+                "selected_route_count": len(_semantic_preflight_routes),
+            },
+            consumes=("turn_input",),
+            turn_id=audit_turn_id,
+        )
         _goal_write_intent = bool(
             _prompt_source_provenance_intent.get("goal_persistence_write_route") is True
         )
@@ -5019,17 +5082,89 @@ class PersonaBridge:
         _body_turn = None
         _body_routing_evidence: dict[str, Any] = {}
         _body_observation_intent_preflight: dict[str, Any] | None = None
+        _body_route_arbitration_receipt: dict[str, Any] | None = None
         if not peer_name:
             try:
                 from cognition.self_description import classify_body_observation_intent
-                _body_observation_intent_preflight = classify_body_observation_intent(
+                _body_observation_intent_raw = classify_body_observation_intent(
                     effective_input,
+                )
+                (
+                    _body_observation_intent_preflight,
+                    _body_route_arbitration_receipt,
+                ) = _arbitrate_body_observation_with_semantic_routes(
+                    _body_observation_intent_raw,
+                    _prompt_source_provenance_intent,
+                )
+                self._record_turn_stage(
+                    "body_observation_intent_preflight",
+                    str(_body_observation_intent_raw.get("status") or "unavailable"),
+                    output={
+                        "type": "body_observation_intent_preflight_receipt",
+                        "status": str(_body_observation_intent_raw.get("status") or "unavailable"),
+                        "route": _body_observation_intent_raw.get("route") is True,
+                        "reason_code": str(
+                            _body_observation_intent_raw.get("reason_code") or "unavailable"
+                        ),
+                        "embedding_space": (
+                            "nomic_v1.5"
+                            if str(_body_observation_intent_raw.get("embedding_space") or "").endswith(
+                                ":text-embedding-nomic-embed-text-v1.5"
+                            ) else "unavailable"
+                        ),
+                        "positive_similarity": _body_observation_intent_raw.get(
+                            "positive_similarity"
+                        ),
+                        "margin": _body_observation_intent_raw.get("margin"),
+                    },
+                    consumes=("turn_input",),
+                    turn_id=audit_turn_id,
                 )
             except Exception as _body_preflight_error:
                 _body_observation_intent_preflight = {
                     "status": "router_unavailable", "route": False,
                     "reason_code": type(_body_preflight_error).__name__,
                 }
+                self._record_turn_stage(
+                    "body_observation_intent_preflight", "router_unavailable",
+                    output={
+                        "type": "body_observation_intent_preflight_receipt",
+                        "status": "router_unavailable",
+                        "route": False,
+                        "reason_code": type(_body_preflight_error).__name__,
+                        "embedding_space": "unavailable",
+                        "positive_similarity": None,
+                        "margin": None,
+                    },
+                    consumes=("turn_input",),
+                    turn_id=audit_turn_id,
+                )
+                _body_route_arbitration_receipt = {
+                    "type": "body_observation_route_arbitration_receipt",
+                    "status": "unavailable",
+                    "competing_semantic_route_count": 0,
+                    "competing_semantic_routes": [],
+                    "body_route_suppressed": False,
+                }
+        _body_route_arbitration_receipt = _body_route_arbitration_receipt or {
+            "type": "body_observation_route_arbitration_receipt",
+            "status": "not_applicable_peer_scope",
+            "competing_semantic_route_count": 0,
+            "competing_semantic_routes": [],
+            "body_route_suppressed": False,
+        }
+        self._record_turn_stage(
+            "body_observation_route_arbitration",
+            str(_body_route_arbitration_receipt.get("status") or "unavailable"),
+            output=_body_route_arbitration_receipt,
+            consumes=(
+                "semantic_intent_preflight",
+                "body_observation_intent_preflight",
+            ) if _body_observation_intent_preflight is not None else (
+                "semantic_intent_preflight",
+            ),
+            turn_id=audit_turn_id,
+        )
         if allow_body_actions and not _peer_scoped_turn:
             if bool(
                 isinstance(_body_observation_intent_preflight, dict)
@@ -7549,7 +7684,7 @@ class PersonaBridge:
                     "profile_fact_scope_similarity": _profile_fact_scope.get("top_similarity"),
                     "profile_fact_scope_margin": _profile_fact_scope.get("margin"),
                 },
-                consumes=("turn_input",),
+                consumes=("turn_input", "semantic_intent_preflight"),
                 turn_id=_audit_turn_id,
             )
             if _preempted_semantic_routes:
@@ -7623,7 +7758,7 @@ class PersonaBridge:
             self._record_turn_stage(
                 "turn_evidence_routing", "failed",
                 error_type=type(_architecture_query_error).__name__,
-                consumes=("turn_input",),
+                consumes=("turn_input", "semantic_intent_preflight"),
                 turn_id=_audit_turn_id,
             )
         # A factual self-report will receive a current telemetry snapshot later
@@ -9634,8 +9769,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 "fresh_evidence_not_in_prompt",
             }
         ):
-            from cognition.self_description import classify_body_observation_intent
-            _body_intent = classify_body_observation_intent(effective_input)
+            _body_intent = (
+                dict(_body_observation_intent_preflight)
+                if isinstance(_body_observation_intent_preflight, dict)
+                else {"status": "router_unavailable", "route": False}
+            )
             _body_source_gate_applied = _body_observation_gate_applies(
                 _body_source_status, _body_intent,
             )
@@ -9669,7 +9807,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 "body_source_sufficiency_gate", _gate_status,
                 "Semantic intent routing is applied only when current Body evidence is absent; it cannot infer a measurement.",
                 output=_gate_receipt,
-                consumes=("body_observation_context", "turn_input"),
+                consumes=(
+                    "body_observation_context",
+                    "body_observation_intent_route",
+                    "body_observation_route_arbitration",
+                    "turn_evidence_routing",
+                    "turn_input",
+                ),
                 turn_id=_audit_turn_id,
             )
             if _body_source_gate_applied:
@@ -14360,7 +14504,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             or _body_sensor_scope.get("margin"),
                         "observation_count": len(_body_observations),
                     },
-                    consumes=("turn_input",),
+                    consumes=("turn_input", "body_observation_route_arbitration"),
                     turn_id=audit_turn_id,
                 )
             except Exception as _body_route_error:
@@ -14378,7 +14522,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "memory_suppressed": False,
                         "reason_code": type(_body_route_error).__name__,
                     },
-                    consumes=("turn_input",),
+                    consumes=("turn_input", "body_observation_route_arbitration"),
                     turn_id=audit_turn_id,
                 )
         _api_route_intent = api_route_intent or {"status": "router_unavailable", "route": False}

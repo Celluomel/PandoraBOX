@@ -953,6 +953,90 @@ def audit_safe_turn_summary(
             "durable_history_preserved": value.get("durable_history_preserved") is True,
         }
 
+    if value.get("type") == "semantic_intent_preflight_receipt":
+        status = str(value.get("status") or "unavailable")
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", status):
+            status = "unavailable"
+        routes = []
+        raw_routes = value.get("selected_routes")
+        if isinstance(raw_routes, list):
+            routes = sorted({
+                str(item) for item in raw_routes[:32]
+                if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", str(item or ""))
+            })[:16]
+        try:
+            route_count = int(value.get("selected_route_count"))
+        except (TypeError, ValueError, OverflowError):
+            route_count = -1
+        route_count = route_count if 0 <= route_count <= 64 else None
+        space = str(value.get("embedding_space") or "")
+        if space not in {"nomic_v1.5", "unavailable"}:
+            space = "unavailable"
+        return {
+            "type": "semantic_intent_preflight_receipt",
+            "quality": "present" if status != "unavailable" and route_count is not None else "unverified",
+            "status": status,
+            "embedding_space": space,
+            "selected_routes": routes,
+            "selected_route_count": route_count,
+        }
+
+    if value.get("type") == "body_observation_intent_preflight_receipt":
+        status = str(value.get("status") or "unavailable")
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", status):
+            status = "unavailable"
+        reason = str(value.get("reason_code") or "unavailable")
+        if not re.fullmatch(r"[a-z0-9_]{1,80}", reason):
+            reason = "unavailable"
+        space = str(value.get("embedding_space") or "")
+        if space not in {"nomic_v1.5", "unavailable"}:
+            space = "unavailable"
+        numeric: dict[str, float | None] = {}
+        for key in ("positive_similarity", "margin"):
+            raw = value.get(key)
+            try:
+                number = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                number = float("nan")
+            numeric[key] = round(number, 4) if math.isfinite(number) and -2.0 <= number <= 2.0 else None
+        return {
+            "type": "body_observation_intent_preflight_receipt",
+            "quality": "present" if status != "unavailable" else "unverified",
+            "status": status,
+            "route": value.get("route") is True,
+            "reason_code": reason,
+            "embedding_space": space,
+            **numeric,
+        }
+
+    if value.get("type") == "body_observation_route_arbitration_receipt":
+        status = str(value.get("status") or "unavailable")
+        if status not in {
+            "deferred_to_semantic_route", "body_route_unopposed",
+            "unavailable", "not_applicable_peer_scope",
+        }:
+            status = "unavailable"
+        routes = []
+        raw_routes = value.get("competing_semantic_routes")
+        if isinstance(raw_routes, list):
+            routes = sorted({
+                str(item) for item in raw_routes[:32]
+                if re.fullmatch(r"[a-z][a-z0-9_]{0,63}", str(item or ""))
+            })[:16]
+        try:
+            route_count = int(value.get("competing_semantic_route_count"))
+        except (TypeError, ValueError, OverflowError):
+            route_count = -1
+        route_count = route_count if 0 <= route_count <= 64 else None
+        return {
+            "type": "body_observation_route_arbitration_receipt",
+            "quality": "present" if status != "unavailable" and route_count is not None else "unverified",
+            "status": status,
+            "competing_semantic_routes": routes,
+            "competing_semantic_route_count": route_count,
+            "body_route_suppressed": value.get("body_route_suppressed") is True,
+        }
+
     if value.get("type") == "conditional_prior_affect_scope_preflight_receipt":
         status = str(value.get("status") or "not_selected")
         if status not in {"selected", "not_selected"}:
