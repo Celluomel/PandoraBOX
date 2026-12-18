@@ -871,6 +871,7 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "turn_source_provenance_context", "body_observation_context",
         "external_research_context", "prior_turn_review_advisory_context",
         "prior_assistant_claim_provenance_context",
+        "autobiographical_event_context",
         "personal_state_evidence_contract",
     ):
         stage = stages.get(name)
@@ -2740,17 +2741,23 @@ def _build_self_model_block(
         f"(age {age:.1f}). You have had {interaction_count} interactions in this session."
     )
 
-    # Memory
+    # A store-size count is not evidence that a relevant record was retrieved
+    # for this turn. Do not turn the existence of persistent storage into a
+    # blanket claim of autobiographical recall capability.
     lines.append(
-        f"Your memory system contains {memory_count} indexed memories across sessions "
-        f"via FAISS vector search. You genuinely remember past conversations."
+        f"The persistent memory store currently contains {memory_count} records. "
+        "This is only a store-size count. It does not show that a record about a "
+        "specific past conversation or event was retrieved. For a historical claim, "
+        "use a matching source in the current retrieved-memory context, visible "
+        "conversation, or a structured timestamped event record supplied for this turn. "
+        "If no such source is present, say that the detail cannot be verified."
     )
     if session_visuals > 0:
         lines.append(
-            f"VISUAL MEMORY: This session you have analyzed {session_visuals} visual scene(s). "
-            f"These descriptions are indexed in your persistent FAISS memory — retrievable in future sessions. "
-            f"If asked 'will you remember this?', say YES — it is stored in persistent memory. "
-            f"But if a future retrieval query fails to surface it, say so honestly rather than inventing."
+            f"VISUAL OBSERVATION: This process has analyzed {session_visuals} visual scene(s). "
+            "That count does not establish that a scene description was persisted or can be "
+            "retrieved after restart. Claim future recall only when a matching stored source "
+            "is actually present in the current context."
         )
 
     # Current thought
@@ -16034,6 +16041,52 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     or _explicit_recall_query
                     or _api_route_query
                 )
+                _autobiographical_event_text = ""
+                _autobiographical_event_receipt = {
+                    "status": "not_requested", "record_count": 0,
+                    "record_refs": [], "source_turn_ids_present": 0,
+                }
+                if _internal_cognitive_query:
+                    try:
+                        _identity_grounding = getattr(
+                            self._organism, "identity_grounding", None,
+                        )
+                        _event_context_fn = getattr(
+                            _identity_grounding, "autobiographical_event_context", None,
+                        )
+                        if callable(_event_context_fn):
+                            (
+                                _autobiographical_event_text,
+                                _autobiographical_event_receipt,
+                            ) = _event_context_fn(limit=8)
+                        else:
+                            _autobiographical_event_receipt = {
+                                "status": "unavailable", "record_count": 0,
+                                "record_refs": [], "source_turn_ids_present": 0,
+                            }
+                    except Exception as _event_context_error:
+                        _autobiographical_event_receipt = {
+                            "status": "failed", "record_count": 0,
+                            "record_refs": [], "source_turn_ids_present": 0,
+                            "error_type": type(_event_context_error).__name__,
+                        }
+                    self._record_turn_stage(
+                        "autobiographical_event_context",
+                        (
+                            "injected_empty"
+                            if _autobiographical_event_receipt.get("status") == "empty"
+                            else str(_autobiographical_event_receipt.get("status") or "unavailable")
+                        ),
+                        "Timestamped internal event records are available only as evidence for relevant self-history questions.",
+                        output=_autobiographical_event_receipt,
+                        consumes=("turn_input",),
+                        turn_id=audit_turn_id,
+                    )
+                    if _autobiographical_event_text:
+                        identity_ctx = "\n\n".join(
+                            part for part in (identity_ctx, _autobiographical_event_text)
+                            if str(part or "").strip()
+                        )
                 _module_tick_snapshot = None
                 _module_entries = []
                 if (

@@ -32,6 +32,7 @@ Stores:  data/persona/identity_grounding.json
 from __future__ import annotations
 
 import json
+import hashlib
 import threading
 import time
 from datetime import datetime
@@ -507,6 +508,7 @@ class IdentityGrounding:
         response: str,
         validator_score: Optional[float] = None,
         correction: Optional[Dict[str, Any]] = None,
+        turn_id: str = "",
     ) -> None:
         """Record only consequential self-relevant events, not every chat turn."""
         if not self.enabled:
@@ -517,6 +519,7 @@ class IdentityGrounding:
             event = {
                 "id": f"self_event_{int(now * 1000)}",
                 "observed_at": now,
+                "source_turn_id": str(turn_id or "")[:120],
                 "kind": "self_correction",
                 "cause": "The user supplied corrective evidence.",
                 "effect": f"Behavioral rule {correction.get('id', 'unknown')} entered validation.",
@@ -529,6 +532,7 @@ class IdentityGrounding:
             event = {
                 "id": f"self_event_{int(now * 1000)}",
                 "observed_at": now,
+                "source_turn_id": str(turn_id or "")[:120],
                 "kind": "response_misalignment",
                 "cause": "The response validator detected weak cognition-response alignment.",
                 "effect": "The interaction is evidence of a capability gap, not success.",
@@ -539,6 +543,90 @@ class IdentityGrounding:
             }
         if event is not None:
             self._append_timeline_event(event)
+
+    def autobiographical_event_context(self, limit: int = 8) -> tuple[str, Dict[str, Any]]:
+        """Return timestamped self-event records for an introspection prompt.
+
+        The timeline is read as event evidence, not inferred from memory-store
+        size or from prior assistant prose. The receipt contains only hashes,
+        event kinds, and provenance-presence flags.
+        """
+        empty_receipt = {
+            "status": "unavailable", "record_count": 0, "record_refs": [],
+            "source_turn_ids_present": 0,
+        }
+        if not self.enabled:
+            return "", empty_receipt
+        try:
+            current = json.loads(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
+            timeline = current.get("autobiographical_timeline", [])
+            if not isinstance(timeline, list):
+                timeline = []
+            valid = []
+            for item in timeline:
+                if not isinstance(item, dict):
+                    continue
+                event_id = str(item.get("id") or "").strip()
+                kind = str(item.get("kind") or "").strip()
+                try:
+                    observed_at = float(item.get("observed_at"))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if not event_id or not kind or not (observed_at > 0):
+                    continue
+                valid.append((observed_at, item))
+            valid.sort(key=lambda pair: pair[0], reverse=True)
+            selected = valid[:max(1, min(16, int(limit)))]
+            if not selected:
+                context = (
+                    "[Recorded autobiographical events]\n"
+                    "No timestamped internal event record is currently available. "
+                    "Do not invent a specific past event or claim that one was retrieved."
+                )
+                return context, {
+                    **empty_receipt, "status": "empty",
+                    "context_sha256": hashlib.sha256(context.encode("utf-8")).hexdigest(),
+                    "context_chars": len(context),
+                }
+            lines = [
+                "[Recorded autobiographical events]",
+                "These are timestamped internal event records. The timestamp is when the system recorded the event, not necessarily when a user-described external event occurred. Use an entry only when it answers the current question. Do not treat an earlier assistant claim as an event record.",
+            ]
+            refs = []
+            source_turn_ids_present = 0
+            for observed_at, item in selected:
+                event_id = str(item.get("id") or "")[:80]
+                kind = str(item.get("kind") or "")[:48]
+                timestamp = datetime.fromtimestamp(observed_at).astimezone().isoformat(timespec="seconds")
+                status = str(item.get("status") or "unreported")[:32]
+                cause = str(item.get("cause") or "").strip()[:180]
+                effect = str(item.get("effect") or "").strip()[:180]
+                summary = str(item.get("summary") or "").strip()[:240]
+                source_turn_id = str(item.get("source_turn_id") or "").strip()
+                source_turn_ids_present += int(bool(source_turn_id))
+                ref = hashlib.sha256(event_id.encode("utf-8", errors="replace")).hexdigest()[:20]
+                refs.append({
+                    "ref": ref, "kind": kind,
+                    "source_turn_id_present": bool(source_turn_id),
+                })
+                lines.append(
+                    f"- event_id={event_id} | recorded_at={timestamp} | kind={kind} | status={status} | "
+                    f"cause={cause or 'unrecorded'} | effect={effect or 'unrecorded'} | "
+                    f"summary={summary or 'unrecorded'} | "
+                    f"source_turn_id={source_turn_id or 'not_recorded'}"
+                )
+            context = "\n".join(lines)
+            return context, {
+                "status": "injected", "record_count": len(selected),
+                "record_refs": refs, "source_turn_ids_present": source_turn_ids_present,
+                "context_sha256": hashlib.sha256(context.encode("utf-8")).hexdigest(),
+                "context_chars": len(context),
+            }
+        except Exception as exc:
+            return "", {
+                **empty_receipt, "status": "failed",
+                "error_type": type(exc).__name__,
+            }
 
     def snapshot(self) -> Dict[str, Any]:
         """Return the complete inspectable evidential self-state."""

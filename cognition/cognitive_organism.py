@@ -2502,6 +2502,7 @@ class CognitiveOrganism:
                 response=response,
                 validator_score=_validator_score,
                 correction=_correction_result,
+                turn_id=turn_id,
             )
         except Exception as _ig_err:
             logger.debug("[CognitiveOrganism] identity evidence update failed (non-fatal): %s", _ig_err)
