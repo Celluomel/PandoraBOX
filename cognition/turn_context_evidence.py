@@ -953,6 +953,34 @@ def audit_safe_turn_summary(
             "durable_history_preserved": value.get("durable_history_preserved") is True,
         }
 
+    if value.get("type") == "conditional_prior_affect_scope_preflight_receipt":
+        status = str(value.get("status") or "not_selected")
+        if status not in {"selected", "not_selected"}:
+            status = "unavailable"
+        source_turn_id = str(value.get("source_turn_id") or "")
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", source_turn_id):
+            source_turn_id = ""
+        return {
+            "type": "conditional_prior_affect_scope_preflight_receipt",
+            "quality": "present" if status in {"selected", "not_selected"} else "unverified",
+            "status": status,
+            "source_turn_id": source_turn_id or None,
+            "suppress_unrelated_cognitive_pressure": (
+                value.get("suppress_unrelated_cognitive_pressure") is True
+            ),
+        }
+
+    if value.get("type") == "cognitive_pressure_prompt_context_receipt":
+        status = str(value.get("status") or "unverified")
+        if status not in {"included", "suppressed_linked_prior_affect_scope"}:
+            status = "unavailable"
+        return {
+            "type": "cognitive_pressure_prompt_context_receipt",
+            "quality": "present" if status != "unavailable" else "unverified",
+            "status": status,
+            "suppressed": value.get("suppressed") is True,
+        }
+
     if value.get("type") == "dialogue_selection_source_receipt":
         receipt: dict[str, Any] = {
             "type": "dialogue_selection_source_receipt",

@@ -1159,6 +1159,7 @@ class CognitiveOrganism:
         include_workspace_uncertainties: bool = True,
         semantic_self_report: bool = False,
         suppress_current_workspace_focus: bool = False,
+        suppress_cognitive_pressure: bool = False,
     ) -> str:
         """
         Assemble the cognitive context block to prepend to the system prompt.
@@ -1251,15 +1252,29 @@ class CognitiveOrganism:
             import logging as _log
             _log.getLogger(__name__).debug(f"[CognitiveOrganism] binder error (non-fatal): {_bind_err}")
 
-        # Energy state
-        budget.add("cognitive_pressure", "energy", f"[Cognitive state] {self.energy.prompt_fragment()}")
+        if not suppress_cognitive_pressure:
+            # Energy and arbitration influence the internal decision process.
+            # They are withheld when a narrowly linked cause-evidence scope
+            # has been selected for a prior affect turn, since they are not
+            # evidence about that source turn's cause.
+            budget.add("cognitive_pressure", "energy", f"[Cognitive state] {self.energy.prompt_fragment()}")
 
-        # Tension + motivation
-        arb_block = decision.prompt_injection(
-            ecology_fragment=self.goal_ecology.prompt_fragment(self.energy.level()),
-            tension_fragment=self.tension_engine.prompt_fragment(),
-        )
-        budget.add("cognitive_pressure", "arbitration", arb_block)
+            # Tension + motivation
+            arb_block = decision.prompt_injection(
+                ecology_fragment=self.goal_ecology.prompt_fragment(self.energy.level()),
+                tension_fragment=self.tension_engine.prompt_fragment(),
+            )
+            budget.add("cognitive_pressure", "arbitration", arb_block)
+        if source_receipts is not None:
+            source_receipts.append({
+                "stage": "cognitive_pressure_prompt_context",
+                "type": "cognitive_pressure_prompt_context_receipt",
+                "status": (
+                    "suppressed_linked_prior_affect_scope"
+                    if suppress_cognitive_pressure else "included"
+                ),
+                "suppressed": bool(suppress_cognitive_pressure),
+            })
 
         # ── Phase 4.x: Global Workspace state ──────────────────────────────
         # Read the current shared state: source writers can update it between

@@ -8437,6 +8437,54 @@ class PersonaBridge:
                     consumes=tuple(_grounding_consumers),
                     turn_id=_audit_turn_id,
                 )
+        _conditional_prior_affect_preflight = None
+        _conditional_prior_affect_preflight_status = "not_selected"
+        _current_affect_route_for_preflight = bool(
+            _affect_self_report_query
+            or _affect_self_integration_query
+            or _affect_self_evidence_query
+            or _social_affect_status_query
+        )
+        if (
+            not peer_name
+            and not _affect_historical_followup_query
+            and not _current_affect_route_for_preflight
+            and not _explicit_memory_recall
+            and _scope_semantic_status == "uncertain"
+        ):
+            _preflight_exchange = _prior_assistant_trace_evidence(
+                None, self.get_last_turn_trace(), record_history=False,
+                conversation_history=_history_for_anchor,
+            )
+            if isinstance(_preflight_exchange, dict) and _preflight_exchange.get("trace_linked"):
+                _preflight_turn_id = str(_preflight_exchange.get("turn_id") or "")
+                _preflight_receipt, _preflight_block = _historical_affect_source_evidence(
+                    _preflight_exchange,
+                    self.get_turn_trace(_preflight_turn_id),
+                    causal_links_only=True,
+                )
+                if _preflight_block:
+                    _conditional_prior_affect_preflight = (
+                        _preflight_exchange, _preflight_receipt, _preflight_block,
+                    )
+                    _conditional_prior_affect_preflight_status = "selected"
+        self._record_turn_stage(
+            "conditional_prior_affect_scope_preflight",
+            _conditional_prior_affect_preflight_status,
+            output={
+                "type": "conditional_prior_affect_scope_preflight_receipt",
+                "status": _conditional_prior_affect_preflight_status,
+                "source_turn_id": (
+                    str(_conditional_prior_affect_preflight[1].get("source_turn_id") or "")[:96]
+                    if _conditional_prior_affect_preflight else ""
+                ),
+                "suppress_unrelated_cognitive_pressure": bool(
+                    _conditional_prior_affect_preflight
+                ),
+            },
+            consumes=("conversation_history", "semantic_turn_classification"),
+            turn_id=_audit_turn_id,
+        )
         (
             system_prompt, emo_dict, cond_dict, arb_temperature,
             _memory_recall_result, _research_receipt,
@@ -8475,6 +8523,9 @@ class PersonaBridge:
             suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
             suppress_current_focus_context=_suppress_current_focus_context,
             minimal_current_focus_context=_minimal_current_focus_context,
+            suppress_unrelated_cognitive_pressure=bool(
+                _conditional_prior_affect_preflight
+            ),
             include_workspace_uncertainties=_should_include_workspace_uncertainty_context(
                 uncertainty_query=_user_uncertainty_candidate,
                 workspace_state_query=_global_workspace_state_query,
@@ -10910,40 +10961,29 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "prior_exchange_chars": 0,
                 }
                 conditional_source = ""
-                if (
-                    not peer_name
-                    and not _affect_historical_followup_query
-                    and not _current_affect_route_selected
-                    and not _explicit_memory_recall
-                    and _scope_semantic_status == "uncertain"
-                ):
-                    prior_exchange = _prior_assistant_trace_evidence(
-                        None, self.get_last_turn_trace(), record_history=False,
-                        conversation_history=_history_for_anchor,
+                if _conditional_prior_affect_preflight:
+                    _prior_exchange, source_receipt, source_block = (
+                        _conditional_prior_affect_preflight
                     )
-                    if isinstance(prior_exchange, dict) and prior_exchange.get("trace_linked"):
-                        source_receipt, source_block = _historical_affect_source_evidence(
-                            prior_exchange,
-                            self.get_turn_trace(str(prior_exchange.get("turn_id") or "")),
-                            causal_links_only=True,
-                        )
-                        if source_block:
-                            conditional_source = (
-                                _conditional_prior_affect_source_contract()
-                                + "Check what the immediately preceding answer actually said "
-                                "before answering. The event window is bounded. An event tag "
-                                "or software update alone does not establish a cause. Ignore "
-                                "this record for a self-contained request on another subject.\n"
-                                + source_block
-                            )
-                            system_prompt += "\n\n" + conditional_source
-                            _protected_prompt_sections.append(conditional_source)
-                            self._record_turn_stage(
-                                "conditional_prior_affect_source", "injected",
-                                output=source_receipt,
-                                consumes=("conversation_history", "semantic_turn_classification"),
-                                turn_id=_audit_turn_id,
-                            )
+                    conditional_source = (
+                        _conditional_prior_affect_source_contract()
+                        + "Check what the immediately preceding answer actually said "
+                        "before answering. The event window is bounded. An event tag "
+                        "or software update alone does not establish a cause. Ignore "
+                        "this record for a self-contained request on another subject.\n"
+                        + source_block
+                    )
+                    system_prompt += "\n\n" + conditional_source
+                    _protected_prompt_sections.append(conditional_source)
+                    self._record_turn_stage(
+                        "conditional_prior_affect_source", "injected",
+                        output=source_receipt,
+                        consumes=(
+                            "conversation_history", "semantic_turn_classification",
+                            "conditional_prior_affect_scope_preflight",
+                        ),
+                        turn_id=_audit_turn_id,
+                    )
                 if _affect_historical_followup_query and not peer_name:
                     _historical_affect_query_scope_contract_text = (
                         _historical_affect_query_scope_contract()
@@ -12746,6 +12786,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             if _recent_anchor and record_history and not _factual_self_report
                             else []
                         )
+                        + (
+                            [
+                                "conditional_prior_affect_scope_preflight",
+                                "cognitive_pressure_prompt_context",
+                            ]
+                            if _conditional_prior_affect_preflight else []
+                        )
                         + (["conversation_turn_scope"] if _turn_scope_note else [])
                         + (
                             ["response_format_revision_context"]
@@ -14173,6 +14220,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         suppress_focus_dialogue_memory: bool = False,
         suppress_current_focus_context: bool = False,
         minimal_current_focus_context: bool = False,
+        suppress_unrelated_cognitive_pressure: bool = False,
         include_workspace_uncertainties: bool = False,
         body_observation_intent: dict[str, Any] | None = None,
         body_observation_snapshot_preflight: list[dict[str, Any]] | None = None,
@@ -14397,6 +14445,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         include_workspace_uncertainties=include_workspace_uncertainties,
                         semantic_self_report=factual_plan_query,
                         suppress_current_workspace_focus=suppress_current_focus_context,
+                        suppress_cognitive_pressure=suppress_unrelated_cognitive_pressure,
                     )
                     _workspace_budget_receipt = {}
                     _workspace_context_receipt = {}
@@ -14416,6 +14465,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 _source_stage,
                                 str(_source_receipt.get("status") or "unverified"),
                                 output=_source_receipt,
+                                turn_id=audit_turn_id,
+                            )
+                        elif _source_stage == "cognitive_pressure_prompt_context":
+                            self._record_turn_stage(
+                                _source_stage,
+                                str(_source_receipt.get("status") or "unverified"),
+                                output=_source_receipt,
+                                consumes=("conditional_prior_affect_scope_preflight",),
                                 turn_id=audit_turn_id,
                             )
                         if _source_stage in {

@@ -3627,6 +3627,28 @@ def test_provider_history_receipt_exposes_bounded_policy_without_dialogue_text()
     assert "dialogue_text" not in repr(receipt)
 
 
+def test_affect_scope_preflight_and_pressure_receipts_expose_only_safe_flags():
+    preflight = audit_safe_turn_summary({
+        "type": "conditional_prior_affect_scope_preflight_receipt",
+        "status": "selected",
+        "source_turn_id": "source-turn-7",
+        "suppress_unrelated_cognitive_pressure": True,
+        "private_prompt": "must not escape",
+    })
+    pressure = audit_safe_turn_summary({
+        "type": "cognitive_pressure_prompt_context_receipt",
+        "status": "suppressed_linked_prior_affect_scope",
+        "suppressed": True,
+        "private_prompt": "must not escape",
+    })
+    assert preflight["status"] == "selected"
+    assert preflight["suppress_unrelated_cognitive_pressure"] is True
+    assert pressure["status"] == "suppressed_linked_prior_affect_scope"
+    assert pressure["suppressed"] is True
+    assert "private_prompt" not in repr(preflight)
+    assert "private_prompt" not in repr(pressure)
+
+
 def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
     current = audit_safe_turn_summary({
         "type": "affect_checkin_prompt_delivery_receipt",
@@ -5250,6 +5272,37 @@ def test_final_dialogue_scope_budget_is_a_causal_input_to_generation():
         and node.func.id == "append_and_fit_final_system_scope"
     )
     assert final_fit.lineno < final_budget.lineno < generation_input.lineno
+
+
+def test_linked_affect_pressure_scope_is_an_explicit_generation_input():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    generation_input = next(
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "primary_generation_input"
+    )
+    consumes = next(
+        keyword.value for keyword in generation_input.keywords
+        if keyword.arg == "consumes"
+    )
+    consumes_source = ast.unparse(consumes)
+    assert "conditional_prior_affect_scope_preflight" in consumes_source
+    assert "cognitive_pressure_prompt_context" in consumes_source
+    assert "_conditional_prior_affect_preflight" in consumes_source
 
 
 def test_conversation_scope_consumes_an_injected_continuity_capsule():
