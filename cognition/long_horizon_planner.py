@@ -108,6 +108,7 @@ class Plan:
     decision_updated_at:  float = 0.0
     last_outcome:         Dict[str, Any] = field(default_factory=dict)
     unverified_legacy_claims: List[Dict[str, Any]] = field(default_factory=list)
+    superseded_steps: List[Dict[str, Any]] = field(default_factory=list)
 
 
 class LongHorizonPlanner:
@@ -164,7 +165,8 @@ class LongHorizonPlanner:
         # the background planner and use a real chat turn only as additional
         # evidence when one happens to be available.
         autonomous_action = None
-        if slow_cycle % AUTONOMOUS_ACTION_EVERY_N == 0:
+        if (slow_cycle % AUTONOMOUS_ACTION_EVERY_N == 0
+                or self._has_unexecutable_current_aspiration_step()):
             autonomous_action = self._execute_autonomous_social_step(cycle_id=slow_cycle)
         else:
             autonomous_action = {"outcome_status": "cadence_deferred"}
@@ -310,6 +312,13 @@ class LongHorizonPlanner:
             )
             candidates.append((float(getattr(aspiration, "tension", 0.0)), domain, step))
         if not candidates:
+            for domain, plan in self._plans.items():
+                if plan.source != "aspiration" or plan.status != "active":
+                    continue
+                step = self.current_step(domain)
+                if step is None or step.status not in {"unsupported", "unavailable"}:
+                    continue
+                return self._replan_unexecutable_current_step(domain, step, cycle_id)
             return {"outcome_status": "no_pending_step"}
 
         _, domain, step = max(candidates, key=lambda item: item[0])
@@ -383,11 +392,7 @@ class LongHorizonPlanner:
             }
             plan.decision_updated_at = plan.last_outcome["observed_at"]
             self._save()
-            return {
-                "outcome_status": "unsupported_operation",
-                "operation": step.operation,
-                "execution_dispatched": False,
-            }
+            return self._replan_unexecutable_current_step(domain, step, cycle_id)
 
         plan = self._plans[domain]
         step.status = "unavailable"
@@ -406,11 +411,7 @@ class LongHorizonPlanner:
             "effect_measured": False,
         }
         self._save()
-        return {
-            "outcome_status": "unavailable",
-            "operation": step.operation,
-            "execution_dispatched": False,
-        }
+        return self._replan_unexecutable_current_step(domain, step, cycle_id)
 
     def _prepare_goal_plans(
         self, goals: List[Any], planning_cycle_id: Optional[int] = None,
@@ -424,6 +425,139 @@ class LongHorizonPlanner:
                     "[LongHorizonPlanner] could not prepare plan for %s: %s",
                     getattr(goal, "topic", "goal"), exc,
                 )
+
+    def _has_unexecutable_current_aspiration_step(self) -> bool:
+        """Whether a terminally unsupported operator needs immediate replanning."""
+        supported = self._autonomous_plan_operators()
+        with self._lock:
+            for plan in self._plans.values():
+                if plan.source != "aspiration" or plan.status != "active":
+                    continue
+                index = int(plan.steps_completed)
+                if index >= len(plan.steps):
+                    continue
+                step = plan.steps[index]
+                if step.operation == "user_question":
+                    continue
+                if (step.status in {"unsupported", "unavailable"}
+                        or step.operation not in supported):
+                    return True
+        return False
+
+    @staticmethod
+    def _autonomous_plan_operators() -> frozenset[str]:
+        from cognition.goal_action_executor import GoalActionExecutor
+        return GoalActionExecutor.AUTONOMOUS_PLAN_OPERATORS
+
+    def _replan_unexecutable_current_step(
+        self, domain: str, step: PlanStep, cycle_id: Optional[int],
+    ) -> Dict[str, Any]:
+        """Replace an unexecutable plan suffix while preserving it as evidence."""
+        aspiration_self = getattr(self._organism, "aspirational_self", None)
+        aspirations = getattr(aspiration_self, "aspirations", {}) if aspiration_self else {}
+        aspiration = next(
+            (item for item in aspirations.values()
+             if getattr(item, "domain", None) == domain),
+            None,
+        )
+        if aspiration is None:
+            return {
+                "outcome_status": "blocked_unexecutable_step",
+                "reason_code": "aspiration_source_unavailable",
+                "operation": step.operation,
+                "execution_dispatched": False,
+            }
+
+        replacement = self._build_plan(aspiration)
+        if replacement is None or not replacement.steps:
+            return {
+                "outcome_status": "blocked_unexecutable_step",
+                "reason_code": "no_supported_plan_under_current_resources",
+                "operation": step.operation,
+                "execution_dispatched": False,
+            }
+
+        supported = self._autonomous_plan_operators()
+        replacement_steps = [
+            item for item in replacement.steps if item.operation in supported
+        ]
+        if not replacement_steps:
+            return {
+                "outcome_status": "blocked_unexecutable_step",
+                "reason_code": "planner_produced_no_executable_operator",
+                "operation": step.operation,
+                "execution_dispatched": False,
+            }
+
+        now = time.time()
+        with self._lock:
+            plan = self._plans.get(domain)
+            index = int(plan.steps_completed) if plan is not None else -1
+            if (plan is None or plan.source != "aspiration" or plan.status != "active"
+                    or index >= len(plan.steps)
+                    or plan.steps[index] is not step
+                    or step.status not in {"unsupported", "unavailable"}):
+                return {
+                    "outcome_status": "not_dispatched",
+                    "reason_code": "plan_changed_before_replanning",
+                    "execution_dispatched": False,
+                }
+
+            displaced = []
+            for old_step in plan.steps[index:]:
+                record = asdict(old_step)
+                record.update({
+                    "superseded_at": now,
+                    "superseded_cycle_id": cycle_id,
+                    "superseded_reason": "operator_unavailable_to_autonomous_executor",
+                    "effect_measured": False,
+                })
+                displaced.append(record)
+            plan.superseded_steps.extend(displaced)
+
+            remaining_slots = max(1, len(plan.steps) - index)
+            fresh_steps = replacement_steps[:remaining_slots]
+            for offset, fresh_step in enumerate(fresh_steps, start=index):
+                fresh_step.sequence = offset
+            plan.steps = plan.steps[:index] + fresh_steps
+            plan.steps_completed = index
+            plan.horizon = len(plan.steps)
+            plan.last_revised = now
+            plan.decision_revision += 1
+            plan.current_decision = (
+                f"The unexecutable {step.operation} step and its remaining suffix were "
+                "preserved as superseded evidence, not completed. The plan was rebuilt "
+                "from operators supported by the autonomous executor."
+            )
+            plan.last_outcome = {
+                "operation": step.operation,
+                "success": None,
+                "status": "superseded_unexecutable",
+                "result": "No operator executed this step; it was retained in superseded_steps.",
+                "effect_measured": False,
+                "execution_id": step.execution_id or None,
+                "cycle_id": cycle_id,
+                "observed_at": now,
+            }
+            plan.decision_updated_at = now
+            self._save()
+
+        next_operation = fresh_steps[0].operation
+        self._broadcast(
+            "long_horizon_planner.revision",
+            f"[PlanRevised] domain={domain}; unsupported={step.operation}; "
+            f"next={next_operation}; prior_step_completed=false",
+            0.62,
+        )
+        return {
+            "outcome_status": "replanned_unexecutable_step",
+            "superseded_operation": step.operation,
+            "next_operation": next_operation,
+            "superseded_step_count": len(displaced),
+            "steps_completed": plan.steps_completed,
+            "execution_dispatched": False,
+            "effect_measured": False,
+        }
 
     def current_step(self, aspiration_domain: str) -> Optional[PlanStep]:
         """Return the next planned step for a given aspiration."""
@@ -2305,6 +2439,7 @@ class LongHorizonPlanner:
         ctx = wsdm.read_state()
         steps: List[PlanStep] = []
         energy = ctx[0]   # track projected energy through plan
+        supported_operators = self._autonomous_plan_operators()
 
         for seq in range(min(HORIZON, 15)):
             # Select best action given projected state
@@ -2312,6 +2447,8 @@ class LongHorizonPlanner:
 
             for at in ["philosophical","deep_reasoning","analytical",
                        "social","creative","technical","emotional"]:
+                if self._operation_for_style(at) not in supported_operators:
+                    continue
                 # Get predicted costs from WSDM
                 pred = wsdm.predict_from_context(at, ctx)
                 cost = abs(pred.self_deltas.get("cognitive_energy", 0.05)) if pred else 0.05
@@ -2432,6 +2569,7 @@ class LongHorizonPlanner:
                         ),
                         last_outcome=p.get("last_outcome", {}),
                         unverified_legacy_claims=p.get("unverified_legacy_claims", []),
+                        superseded_steps=p.get("superseded_steps", []),
                     )
                     plan = self._plans[d]
                     plan_migrated_unverified = False

@@ -215,6 +215,10 @@ class IntentionPlanningTests(unittest.TestCase):
             self.assertTrue(plan.steps)
             self.assertTrue(world_model.contexts)
             self.assertTrue(all(step.operation for step in plan.steps))
+            self.assertTrue(all(
+                step.operation in GoalActionExecutor.AUTONOMOUS_PLAN_OPERATORS
+                for step in plan.steps
+            ))
 
     def test_empty_store_bootstraps_and_persists_aspiration_plan(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1126,7 +1130,7 @@ class IntentionPlanningTests(unittest.TestCase):
             self.assertEqual(plan.last_outcome, {})
             self.assertEqual(plan.steps[0].status, "awaiting_user")
 
-    def test_unimplemented_social_probe_is_not_reported_as_executed_or_successful(self):
+    def test_unimplemented_social_probe_is_preserved_and_replanned_without_progress_claim(self):
         with tempfile.TemporaryDirectory() as folder:
             planner, world_model, aspiration = self._planner(folder)
             legacy_step = PlanStep(
@@ -1143,20 +1147,51 @@ class IntentionPlanningTests(unittest.TestCase):
                 status="active",
             )
             planner._plans["epistemic"] = plan
-            planner._execute_autonomous_social_step()
+            result = planner._execute_autonomous_social_step(cycle_id=43)
 
             self.assertEqual(plan.steps_completed, 0)
-            self.assertEqual(plan.steps[0].status, "unavailable")
-            self.assertEqual(plan.last_outcome["success"], False)
-            self.assertEqual(plan.last_outcome["status"], "unavailable")
+            self.assertEqual(result["outcome_status"], "replanned_unexecutable_step")
+            self.assertIn(result["next_operation"], GoalActionExecutor.AUTONOMOUS_PLAN_OPERATORS)
+            self.assertEqual(plan.last_outcome["success"], None)
+            self.assertEqual(plan.last_outcome["status"], "superseded_unexecutable")
             self.assertEqual(plan.last_outcome["effect_measured"], False)
             self.assertEqual(plan.outcome_deviations, [])
-            self.assertIn("no cognitive operator executed", plan.current_decision)
-            self.assertEqual(planner._organism.workspace.events, [])
+            self.assertIn("not completed", plan.current_decision)
+            self.assertEqual(len(plan.superseded_steps), 1)
+            self.assertEqual(plan.superseded_steps[0]["operation"], "social_probe")
+            self.assertEqual(plan.superseded_steps[0]["effect_measured"], False)
+            planner._save()
+            reloaded = LongHorizonPlanner(
+                planner._organism, NS(), path=str(planner._path),
+            )
+            self.assertEqual(
+                reloaded._plans["epistemic"].superseded_steps[0]["operation"],
+                "social_probe",
+            )
+            self.assertIn("long_horizon_planner.revision", [e["source"] for e in planner._organism.workspace.events])
             snapshot = planner.factual_self_report_snapshot()["dominant_plan"]
-            self.assertEqual(snapshot["next_operation_status"], "unavailable")
-            self.assertIn("No executor is registered", snapshot["next_operation_result"])
-            self.assertEqual(snapshot["last_outcome"]["status"], "unavailable")
+            self.assertEqual(snapshot["next_operation_status"], "pending")
+            self.assertEqual(snapshot["last_outcome"]["status"], "superseded_unexecutable")
+
+    def test_unexecutable_persisted_step_replans_even_when_action_cadence_is_not_due(self):
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, _ = self._planner(folder)
+            step = PlanStep(
+                sequence=0, action_type="social", operation="social_probe",
+                expected_cost=0.02, expected_gain=0.005, recovery_step=True,
+                status="unavailable",
+            )
+            planner._plans["epistemic"] = Plan(
+                aspiration_domain="epistemic", steps=[step], resource_reserve=0.2,
+                revision_trigger=0.25, horizon=1, source="aspiration", status="active",
+            )
+
+            result = planner.tick(21)
+
+            self.assertEqual(result["aspiration_action"]["outcome_status"], "replanned_unexecutable_step")
+            self.assertEqual(result["aspiration_planning"], "cadence_deferred")
+            self.assertEqual(planner._plans["epistemic"].steps_completed, 0)
+            self.assertEqual(planner.current_step("epistemic").operation, result["aspiration_action"]["next_operation"])
 
     def test_low_energy_does_not_invent_social_probe_or_energy_recovery(self):
         with tempfile.TemporaryDirectory() as folder:

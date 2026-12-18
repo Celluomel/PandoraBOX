@@ -68,6 +68,10 @@ ACTION_USER_QUESTION = "user_question"
 ACTION_MEMORY_RECALL = "memory_recall"
 ACTION_SELF_QUESTION = "self_question"
 ACTION_BISOCIATIVE   = "bisociative_hypothesis"   # FIX 6: collision engine
+_AUTONOMOUS_PLAN_OPERATORS = frozenset({
+    ACTION_MEMORY_RECALL,
+    ACTION_SELF_QUESTION,
+})
 _SAFE_ACTION_TYPES = frozenset({
     ACTION_WEB_SEARCH, ACTION_USER_QUESTION, ACTION_MEMORY_RECALL,
     ACTION_SELF_QUESTION, ACTION_BISOCIATIVE,
@@ -235,6 +239,8 @@ class GoalActionExecutor:
       - Search backend (for web_search action)
       - UI delivery queue (for user_question and insight delivery)
     """
+
+    AUTONOMOUS_PLAN_OPERATORS = _AUTONOMOUS_PLAN_OPERATORS
 
     def __init__(self, organism: Any):
         self._o = organism
