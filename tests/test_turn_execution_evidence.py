@@ -3604,6 +3604,7 @@ def test_conditional_prior_affect_contract_blocks_general_cause_inference():
     assert "recent interactions" in contract
     assert "Channel values describe the state, not its cause" in contract
     assert "report only the causal evidence" in contract
+    assert "That distinction request does not ask for a channel interpretation" in contract
     assert "the state was uncaused" in contract
 
 
