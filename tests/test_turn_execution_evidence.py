@@ -1900,6 +1900,23 @@ def test_persona_bridge_passes_archive_candidate_provenance_to_antecedent_admiss
     assert "_conversation_antecedent" in ast.unparse(keywords["candidate_source_kind"])
 
 
+def test_persona_bridge_authorizes_old_option_source_only_from_selected_antecedent():
+    source = inspect.getsource(PersonaBridge._stream_with_full_lifecycle)
+    tree = ast.parse(inspect.cleandoc(source))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "latest_structured_option_set"
+    ]
+    assert len(calls) == 1
+    keywords = {keyword.arg: keyword.value for keyword in calls[0].keywords}
+    assert isinstance(keywords.get("authorized_source_ref"), ast.IfExp)
+    expression = ast.unparse(keywords["authorized_source_ref"])
+    assert "_conversation_antecedent" in expression
+    assert "get('status') == 'selected'" in expression
+
+
 def test_historical_affect_source_evidence_refuses_unlinked_or_wrong_scope_receipts():
     linked = {
         "trace_linked": True,

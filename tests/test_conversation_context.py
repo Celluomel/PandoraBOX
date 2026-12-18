@@ -1175,6 +1175,7 @@ def test_classified_selection_always_resolves_from_role_tagged_dialogue():
         assert policy["include_recent_history"] is True
         assert policy["antecedent_status"] == status
         assert policy["reason_code"] == "selection_uses_role_tagged_dialogue"
+        assert policy["max_history_messages"] == 2
 
     # A clear independent topic still must not inherit stale history.
     assert provider_history_policy(
@@ -1846,6 +1847,39 @@ def test_structured_option_source_does_not_infer_from_unformatted_prose():
     ]
 
     assert latest_structured_option_set(history, "2") is None
+
+
+def test_unlinked_old_option_set_is_not_reused_after_newer_assistant_topic():
+    history = [
+        {"role": "user", "content": "Offer three cognitive directions."},
+        {"role": "assistant", "content": "A. Memory\nB. Attention\nC. Affect"},
+        {"role": "user", "content": "Pick one concrete topic we could discuss."},
+        {"role": "assistant", "content": "Mycorrhizal networks in forests."},
+    ]
+
+    assert latest_structured_option_set(history, "Choose one.") is None
+
+
+def test_immediate_option_set_and_semantically_authorized_older_set_remain_available():
+    immediate_history = [
+        {"role": "user", "content": "Offer two directions."},
+        {"role": "assistant", "content": "A. Memory\nB. Attention"},
+    ]
+    immediate = latest_structured_option_set(immediate_history, "Choose one.")
+    assert immediate is not None
+    assert immediate["passage"] == "A. Memory\nB. Attention"
+
+    delayed_history = immediate_history + [
+        {"role": "user", "content": "What is the capital of Chile?"},
+        {"role": "assistant", "content": "Santiago."},
+    ]
+    explicit = latest_structured_option_set(delayed_history, "I choose B.")
+    assert explicit is not None
+    semantically_linked = latest_structured_option_set(
+        delayed_history, "Choose one.", authorized_source_ref=explicit["source_ref"],
+    )
+    assert semantically_linked is not None
+    assert semantically_linked["source_ref"] == explicit["source_ref"]
 
 
 def test_structured_option_source_does_not_claim_ambiguous_marker_match():

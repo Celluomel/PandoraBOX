@@ -11994,7 +11994,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                     _dialogue_option_context = (
                         latest_structured_option_set(
-                            _history_for_anchor, effective_input,
+                            _history_for_anchor,
+                            effective_input,
+                            authorized_source_ref=(
+                                str(_conversation_antecedent.get("source_ref") or "")
+                                if isinstance(_conversation_antecedent, dict)
+                                and _conversation_antecedent.get("status") == "selected"
+                                else ""
+                            ),
                         )
                         if _selection_turn else None
                     )

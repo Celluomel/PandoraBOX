@@ -495,6 +495,7 @@ def provider_history_policy(
                 else "selection_uses_role_tagged_dialogue"
             ),
             "antecedent_status": status,
+            "max_history_messages": 2 if semantic_kind == "selection" else 20,
         }
     if linked_prior_affect_context:
         # A trace-linked source record was assembled from the immediately
@@ -2073,6 +2074,7 @@ def latest_structured_option_set(
     history: Any,
     current_input: str,
     *,
+    authorized_source_ref: str = "",
     max_chars: int = DIALOGUE_CONTEXT_MAX_CHARS,
     max_messages: int = DIALOGUE_CONTEXT_MAX_MESSAGES,
 ) -> dict[str, Any] | None:
@@ -2080,10 +2082,12 @@ def latest_structured_option_set(
 
     This runs only after the semantic turn classifier has identified a
     selection. It recognizes generic list structure (lettered, numbered, or
-    bulleted), not words or language-specific phrases. The returned history
-    begins at the user turn that elicited the offer and retains intervening
-    role-tagged exchanges so the model can judge whether that offer is still
-    open. The raw text is returned for prompt use but should never be logged.
+    bulleted), not words or language-specific phrases. An older option set is
+    admitted only when the current message explicitly identifies one of its
+    labels or the semantic antecedent resolver independently selected that
+    exact assistant passage. Without either relation, only an option set in
+    the immediately preceding assistant message is eligible. The raw text is
+    returned for prompt use but should never be logged.
     """
     messages = recent_dialogue_messages(
         history,
@@ -2095,6 +2099,8 @@ def latest_structured_option_set(
     if not messages:
         return None
     newest_structured_candidate: dict[str, Any] | None = None
+    immediate_structured_candidate: dict[str, Any] | None = None
+    authorized_ref = str(authorized_source_ref or "").strip()
 
     def marker(line: str) -> tuple[str, str] | None:
         value = re.sub(r"^\s*(?:>\s*)?", "", str(line or ""))
@@ -2192,11 +2198,25 @@ def latest_structured_option_set(
                 len(str(message.get("content") or "")) for message in source_history
             ),
         }
-        if selected_label:
+        candidate_is_immediate = index == len(messages) - 1
+        candidate_is_semantically_selected = bool(
+            authorized_ref and source_ref == authorized_ref
+        )
+        if selected_label or candidate_is_semantically_selected:
             return candidate
+        if candidate_is_immediate and immediate_structured_candidate is None:
+            immediate_structured_candidate = candidate
         if newest_structured_candidate is None:
             newest_structured_candidate = candidate
-    return newest_structured_candidate
+    if immediate_structured_candidate is not None:
+        return immediate_structured_candidate
+    if (
+        isinstance(newest_structured_candidate, dict)
+        and authorized_ref
+        and newest_structured_candidate.get("source_ref") == authorized_ref
+    ):
+        return newest_structured_candidate
+    return None
 
 
 def dialogue_selection_scope_instruction(option_context: Any) -> str:
