@@ -1505,6 +1505,22 @@ def _historical_affect_followup_contract() -> str:
     )
 
 
+def _conditional_prior_affect_source_contract() -> str:
+    """Keep opportunistic prior affect evidence from licensing causal guesses."""
+    return (
+        "CONDITIONAL PRIOR AFFECT EVIDENCE CONTRACT\n"
+        "Use this record only when the current request refers to the immediately preceding "
+        "affect-related answer. The structured `events_with_established_causal_link` list is "
+        "the only causal evidence in this record. If it is empty and "
+        "`recorded_causal_link_count` is zero, the cause is unknown from this receipt. Do not "
+        "fill that gap with a general explanation about baseline state, recent interactions, "
+        "conversation themes, goals, internal drives, or typical behavior. If linked events "
+        "exist, attribute only what those specific records establish; do not generalize them "
+        "to the whole affect profile. An absent link means the record does not establish a "
+        "cause, not that the state was uncaused.\n"
+    )
+
+
 def _historical_affect_query_scope_contract() -> str:
     """Keep a history question from being answered with the present affect state."""
     return (
@@ -10904,14 +10920,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                         if source_block:
                             conditional_source = (
-                                "Use the following record only if the current request refers to "
-                                "the latest assistant reply. Check what that reply actually said "
-                                "before answering. The event window is bounded. An event tag or "
-                                "software update alone does not establish a cause. Only cite an "
-                                "event as causing the reported state if its record explicitly "
-                                "links that event to that state. If there is no such link, say "
-                                "that the record does not support the attribution. Ignore this "
-                                "record for a self-contained request on another subject.\n"
+                                _conditional_prior_affect_source_contract()
+                                + "Check what the immediately preceding answer actually said "
+                                "before answering. The event window is bounded. An event tag "
+                                "or software update alone does not establish a cause. Ignore "
+                                "this record for a self-contained request on another subject.\n"
                                 + source_block
                             )
                             system_prompt += "\n\n" + conditional_source

@@ -10,6 +10,7 @@ from cognition.ai_system import EnhancedAISystem
 from cognition.ai_system import generate_semantic_hash
 from cognition.persona_bridge import (
     PersonaBridge,
+    _conditional_prior_affect_source_contract,
     _affect_state_prompt_values,
     _arbitrate_affect_history_memory_routes,
     _historical_affect_followup_contract,
@@ -3584,6 +3585,14 @@ def test_historical_affect_followup_contract_prioritizes_source_evidence():
     assert "they are not evidence" in contract
     assert "no cause was recorded" in contract
     assert "Current affect values are withheld" in contract
+
+
+def test_conditional_prior_affect_contract_blocks_general_cause_inference():
+    contract = _conditional_prior_affect_source_contract()
+    assert "events_with_established_causal_link" in contract
+    assert "recorded_causal_link_count` is zero" in contract
+    assert "recent interactions" in contract
+    assert "the state was uncaused" in contract
 
 
 def test_affect_delivery_receipts_expose_safe_scope_and_retention_flags():
