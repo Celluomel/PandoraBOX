@@ -2404,6 +2404,36 @@ def _should_include_workspace_uncertainty_context(
     )
 
 
+def _should_preflight_prior_affect_scope(
+    *,
+    peer_name: str,
+    historical_affect_followup: bool,
+    current_affect_route: bool,
+    explicit_memory_recall: bool,
+    semantic_status: str,
+    semantic_kind: str,
+) -> bool:
+    """Use semantic turn scope to consider source-linked affect evidence.
+
+    A classified conversational follow-up may refer to a prior affect report
+    just as an unresolved turn may. The source projection itself still has to
+    pass trace-link and receipt validation before it can enter the prompt.
+    """
+    if (
+        str(peer_name or "").strip()
+        or historical_affect_followup
+        or current_affect_route
+        or explicit_memory_recall
+    ):
+        return False
+    status = str(semantic_status or "").casefold()
+    kind = str(semantic_kind or "").casefold()
+    return bool(
+        status == "uncertain"
+        or (status == "classified" and kind == "follow_up")
+    )
+
+
 def _prior_assistant_trace_evidence(
     manager: Any,
     trace: dict[str, Any],
@@ -8445,12 +8475,13 @@ class PersonaBridge:
             or _affect_self_evidence_query
             or _social_affect_status_query
         )
-        if (
-            not peer_name
-            and not _affect_historical_followup_query
-            and not _current_affect_route_for_preflight
-            and not _explicit_memory_recall
-            and _scope_semantic_status == "uncertain"
+        if _should_preflight_prior_affect_scope(
+            peer_name=peer_name,
+            historical_affect_followup=_affect_historical_followup_query,
+            current_affect_route=_current_affect_route_for_preflight,
+            explicit_memory_recall=_explicit_memory_recall,
+            semantic_status=_scope_semantic_status,
+            semantic_kind=_scope_semantic_name,
         ):
             _preflight_exchange = _prior_assistant_trace_evidence(
                 None, self.get_last_turn_trace(), record_history=False,

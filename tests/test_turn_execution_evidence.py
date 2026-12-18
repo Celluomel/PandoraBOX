@@ -22,6 +22,7 @@ from cognition.persona_bridge import (
     _is_factual_self_report_turn,
     _should_include_live_affect_checkin_snapshot,
     _should_schedule_semantic_review_post_response,
+    _should_preflight_prior_affect_scope,
     _prior_assistant_evidence_detail,
     _prior_assistant_evidence_summary,
     _prior_assistant_trace_evidence,
@@ -3625,6 +3626,36 @@ def test_provider_history_receipt_exposes_bounded_policy_without_dialogue_text()
     assert receipt["antecedent_resolution_status"] == "ambiguous"
     assert receipt["durable_history_preserved"] is True
     assert "dialogue_text" not in repr(receipt)
+
+
+def test_prior_affect_preflight_accepts_semantically_classified_followups_only():
+    base = {
+        "peer_name": "",
+        "historical_affect_followup": False,
+        "current_affect_route": False,
+        "explicit_memory_recall": False,
+    }
+    assert _should_preflight_prior_affect_scope(
+        **base, semantic_status="classified", semantic_kind="follow_up",
+    )
+    assert _should_preflight_prior_affect_scope(
+        **base, semantic_status="uncertain", semantic_kind="uncertain",
+    )
+    assert not _should_preflight_prior_affect_scope(
+        **base, semantic_status="classified", semantic_kind="independent_topic",
+    )
+    assert not _should_preflight_prior_affect_scope(
+        **{**base, "current_affect_route": True},
+        semantic_status="classified", semantic_kind="follow_up",
+    )
+    assert not _should_preflight_prior_affect_scope(
+        **{**base, "explicit_memory_recall": True},
+        semantic_status="classified", semantic_kind="follow_up",
+    )
+    assert not _should_preflight_prior_affect_scope(
+        **{**base, "peer_name": "Flux"},
+        semantic_status="classified", semantic_kind="follow_up",
+    )
 
 
 def test_affect_scope_preflight_and_pressure_receipts_expose_only_safe_flags():
