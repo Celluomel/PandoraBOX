@@ -6633,3 +6633,48 @@ def test_research_requirement_crosses_prompt_builder_boundary_without_free_varia
         for node in ast.walk(builder)
     )
 
+
+def test_turn_scope_instruction_is_initialized_for_all_reference_routes():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    source_text = source.read_text(encoding="utf-8")
+    tree = ast.parse(source_text)
+    stream = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_stream"
+    )
+    assignment = next(
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "_turn_scope_note"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "current_turn_scope_instruction"
+    )
+
+    # Reference selection has several mutually exclusive branches. The scope
+    # instruction must be initialized after that branch chain, before selection
+    # and follow-up consumers read it.
+    containing_statements = next(
+        statements
+        for node in ast.walk(stream)
+        for _, value in ast.iter_fields(node)
+        if isinstance(value, list)
+        and assignment in value
+        for statements in (value,)
+    )
+    assignment_index = containing_statements.index(assignment)
+    later_selection_branch = next(
+        index for index, statement in enumerate(containing_statements)
+        if index > assignment_index
+        and isinstance(statement, ast.If)
+        and any(
+            isinstance(test_node, ast.Name)
+            and test_node.id == "_is_dialogue_selection"
+            for test_node in ast.walk(statement.test)
+        )
+    )
+    assert assignment_index < later_selection_branch
+

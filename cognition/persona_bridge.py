@@ -12378,7 +12378,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )[:24]
                     if _scope_reference_passage:
                         _scope_reference_policy = "quoted_conditional_not_evidence"
-                    _turn_scope_note = current_turn_scope_instruction(
+                _turn_scope_note = current_turn_scope_instruction(
                     _effective_dialogue_turn_kind,
                     current_focus_query=_current_cognitive_focus_query,
                     affect_status_query=_social_affect_status_query,
