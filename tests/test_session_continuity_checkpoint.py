@@ -105,12 +105,22 @@ class SessionContinuityCheckpointTests(unittest.TestCase):
                 session = SessionManager()
                 history = [
                     {"role": "user", "content": "continue audit"},
-                    {"role": "assistant", "content": "verified result"},
+                    {
+                        "role": "assistant", "content": "verified result",
+                        "cognitive_turn_id": "turn-42",
+                        "claim_provenance": {
+                            "turn_id": "turn-42",
+                            "claim_validation": "not_independently_assessed",
+                            "source_contexts": {"retrieved_memory": "not_included"},
+                        },
+                    },
                 ]
                 session.on_exchange_complete(history)
                 persisted = json.loads(raw_path.read_text(encoding="utf-8"))
+                reloaded = session._load_raw()
 
         self.assertEqual(persisted["history"], history)
+        self.assertEqual(reloaded[-1]["claim_provenance"]["turn_id"], "turn-42")
 
     def test_failed_checkpoint_stays_dirty_and_aborts_provider_reload(self):
         with tempfile.TemporaryDirectory() as folder:

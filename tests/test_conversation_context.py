@@ -2534,16 +2534,36 @@ def test_personal_state_evidence_contract_covers_unrecorded_intentions_without_l
 
 
 def test_latest_reply_keeps_final_qualification_after_repeated_question():
-    from cognition.conversation_context import previous_assistant_exchange_context
+    from cognition.conversation_context import (
+        previous_assistant_exchange_context,
+        semantic_antecedent_revision_scope_instruction,
+    )
     answer = "Channel measurements. " * 65 + "No causal event is established."
     history = [
         {"role": "user", "content": "Report"},
         {"role": "assistant", "content": "Older unsupported explanation"},
         {"role": "user", "content": "Report"},
-        {"role": "assistant", "content": answer},
+        {
+            "role": "assistant", "content": answer,
+            "cognitive_turn_id": "turn-42",
+            "claim_provenance": {
+                "turn_id": "turn-42",
+                "claim_validation": "not_independently_assessed",
+                "source_contexts": {"retrieved_memory": "not_included"},
+            },
+        },
     ]
     exchange = previous_assistant_exchange_context(history, "Evidence?")
     assert exchange["answer_text"] == answer
+    assert exchange["assistant_claim_provenance"]["turn_id"] == "turn-42"
+    scope = semantic_antecedent_revision_scope_instruction(
+        "Which event?", answer,
+        prior_claim_provenance=exchange["assistant_claim_provenance"],
+    )
+    assert "not_independently_assessed" in scope
+    assert "Treat the passage only as evidence of" in scope
+    assert "not_included" in scope
+    assert "not enough to establish the event" in scope
     scope = current_turn_scope_instruction(
         {"status": "uncertain"}, has_recent_dialogue=True,
         adjacent_exchange_relation_status="selected",

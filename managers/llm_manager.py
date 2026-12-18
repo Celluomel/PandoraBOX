@@ -44,6 +44,21 @@ current_llm_call_operation: ContextVar[str] = ContextVar(
 )
 
 
+def _provider_history_projection(history: Any) -> list[dict[str, str]]:
+    """Keep persistence/audit metadata out of provider conversation messages."""
+    if not isinstance(history, (list, tuple)):
+        return []
+    projected = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "")
+        content = item.get("content")
+        if role in {"user", "assistant", "system"} and isinstance(content, str):
+            projected.append({"role": role, "content": content})
+    return projected
+
+
 def _llm_call_origin() -> str:
     """Return the first non-LLM-manager call site for provider provenance."""
     import inspect
@@ -142,7 +157,7 @@ class BaseLLMProvider(ABC):
         messages: List[Dict] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
-        messages.extend(history)
+        messages.extend(_provider_history_projection(history))
         messages.append({"role": "user", "content": prompt})
         return self._generate_messages(messages, **kwargs)
 
@@ -171,7 +186,7 @@ class BaseLLMProvider(ABC):
         output_reserve = min(output_reserve, max(256, ctx_limit - 256))
         chars_budget = int((ctx_limit - output_reserve) * 3.5)
         fixed_cost = (len(system_prompt) if system_prompt else 0) + len(prompt)
-        trimmed = list(history)
+        trimmed = _provider_history_projection(history)
         while trimmed and (fixed_cost + sum(len(m.get("content","")) for m in trimmed)) > chars_budget:
             trimmed = trimmed[2:]
         if len(trimmed) < len(history):

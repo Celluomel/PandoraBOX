@@ -84,6 +84,7 @@ from cognition.conversation_context import (
     should_protect_dialogue_claim_modality_contract,
     contextual_memory_query,
     previous_assistant_exchange_context,
+    assistant_claim_provenance_for_passage,
     previous_assistant_exchange_sources,
     latest_structured_option_set,
     dialogue_selection_scope_instruction,
@@ -998,6 +999,7 @@ def _prompt_source_provenance(stages: dict[str, Any]) -> dict[str, Any]:
         "recent_conversation": "conversation_continuity_context",
         "retrieved_memory": "memory_prompt_context",
         "compressed_session_archive": "session_archive_retrieval",
+        "external_research": "external_research_context",
         "named_user_profile": "user_profile_context",
         "cognitive_workspace": "cognitive_prompt_context",
         "self_description": "self_description_context",
@@ -1069,6 +1071,7 @@ def _render_prompt_source_provenance(provenance: dict[str, Any]) -> str:
         "recent_conversation": "recent conversation history",
         "retrieved_memory": "retrieved long-term memory",
         "compressed_session_archive": "compressed session archive",
+        "external_research": "external research results",
         "named_user_profile": "named user profile",
         "cognitive_workspace": "cognitive workspace state",
         "self_description": "self-description context",
@@ -12707,6 +12710,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             ),
                             historical_quote_supported=_dialogue_historical_quote_supported,
                             historical_quote_passages=_dialogue_historical_quote_passages,
+                            prior_claim_provenance=assistant_claim_provenance_for_passage(
+                                _route_history, _scope_reference_passage,
+                                source_ref=_scope_reference_source_ref,
+                            ),
                         )
                     )
                     _turn_scope_note += (
@@ -14129,6 +14136,32 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             consumes=("output_safety",),
             turn_id=_audit_turn_id,
         )
+        # Persist compact provenance beside the exact visible assistant answer.
+        # A prompt source receipt proves availability only, never factual support.
+        try:
+            _llm_manager = getattr(self._llm_stream_fn, "__self__", None)
+            _history = getattr(_llm_manager, "history", None)
+            if record_history and isinstance(_history, list) and _history and _history[-1].get("role") == "assistant":
+                _source_record = locals().get("_source_provenance")
+                _source_statuses = {}
+                if isinstance(_source_record, dict) and isinstance(_source_record.get("sources"), dict):
+                    _source_statuses = {
+                        str(name)[:48]: str(entry.get("status") or "unknown")[:48]
+                        for name, entry in list(_source_record["sources"].items())[:12]
+                        if isinstance(entry, dict)
+                    }
+                _assistant_record = _history[-1]
+                _assistant_record["cognitive_turn_id"] = str(_audit_turn_id or "")[:96]
+                _assistant_record["claim_provenance"] = {
+                    "turn_id": str(_audit_turn_id or "")[:96],
+                    "claim_validation": "not_independently_assessed",
+                    "source_contexts": _source_statuses,
+                }
+                persist_history = getattr(_llm_manager, "_persist_completed_history", None)
+                if callable(persist_history):
+                    persist_history()
+        except Exception:
+            logger.debug("Could not persist assistant claim provenance", exc_info=True)
         _receipt_verbosity = locals().get("_verbosity_tok")
         if not _receipt_verbosity:
             try:

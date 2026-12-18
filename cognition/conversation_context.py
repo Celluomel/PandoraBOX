@@ -1151,6 +1151,7 @@ def semantic_antecedent_revision_scope_instruction(
     unsupported_user_quote_count: int = 0,
     historical_quote_supported: bool = False,
     historical_quote_passages: Any = None,
+    prior_claim_provenance: Any = None,
 ) -> str:
     """Make a semantically resolved follow-up an explicit, source-bounded task."""
     request = str(current_request or "").strip()[:1000]
@@ -1177,6 +1178,28 @@ def semantic_antecedent_revision_scope_instruction(
         + "\nSelected prior assistant passage (conversation reference, unverified):\n"
         + json.dumps(passage, ensure_ascii=True)
     )
+    provenance = prior_claim_provenance if isinstance(prior_claim_provenance, dict) else {}
+    provenance_status = str(provenance.get("status") or "unknown")
+    claim_validation = str(provenance.get("claim_validation") or "unknown")
+    if provenance_status in {"recorded", "not_recorded"}:
+        source_contexts = provenance.get("sources") if isinstance(provenance.get("sources"), dict) else {}
+        source_summary = {
+            str(name): str(status)
+            for name, status in list(source_contexts.items())[:12]
+        }
+        scope += (
+            "\nPrior-answer provenance receipt (metadata about the earlier answer, not evidence that its claims are true):\n"
+            + json.dumps({
+                "status": provenance_status,
+                "turn_id": str(provenance.get("turn_id") or ""),
+                "claim_validation": claim_validation,
+                "source_contexts": source_summary,
+            }, ensure_ascii=True, sort_keys=True)
+            + "\nA source context marked included only means it was available to generation; it does not support a particular assertion. "
+            "If claim validation is not_independently_assessed or unknown, do not describe an earlier concrete event as verified. "
+            "When asked to identify its source, cause, or details, report only what the conversation and a claim-level receipt establish. "
+            "If no claim-level receipt or source event is recorded, say that the earlier answer is not enough to establish the event and correct it plainly."
+        )
     if unsupported_user_quote_count > 0:
         scope += (
             "\nThe current user message contains quoted wording that is absent from the "
@@ -2278,7 +2301,7 @@ def resolve_semantic_adjacent_user_question(
 
 def previous_assistant_exchange_context(
     history: Any, current_input: str, *, max_messages: int = 6,
-) -> dict[str, str] | None:
+) -> dict[str, Any] | None:
     """Return the latest complete user/assistant exchange before this turn.
 
     Content is for internal prompt construction only. Audit receipts must use
@@ -2298,12 +2321,84 @@ def previous_assistant_exchange_context(
     ), "")
     if not question or not answer:
         return None
+    assistant_source_ref = hashlib.sha256(answer.encode("utf-8", errors="replace")).hexdigest()[:20]
+    source_record = assistant_claim_provenance_for_passage(
+        history, answer, source_ref=assistant_source_ref,
+    )
     return {
         "question_text": question,
         "answer_text": answer,
         "user_source_ref": hashlib.sha256(question.encode("utf-8", errors="replace")).hexdigest()[:20],
-        "assistant_source_ref": hashlib.sha256(answer.encode("utf-8", errors="replace")).hexdigest()[:20],
+        "assistant_source_ref": assistant_source_ref,
+        "assistant_claim_provenance": source_record,
     }
+
+
+def assistant_claim_provenance_for_passage(
+    history: Any, passage: Any, *, source_ref: Any = "",
+) -> dict[str, Any]:
+    """Find the persisted provenance receipt for an assistant-authored passage.
+
+    A missing receipt is explicitly unknown. Prompt source availability is
+    never elevated to claim-level support.
+    """
+    text = str(passage or "").strip()
+    expected_ref = str(source_ref or "")
+    if expected_ref and not re.fullmatch(r"[a-f0-9]{20}", expected_ref):
+        expected_ref = ""
+    if not text or not isinstance(history, (list, tuple)):
+        return {"status": "unknown", "turn_id": "", "claim_validation": "unknown", "sources": {}}
+    for item in reversed(history):
+        if not isinstance(item, dict) or str(item.get("role") or "").casefold() != "assistant":
+            continue
+        content = str(item.get("content") or "").strip()
+        if text not in content and content not in text:
+            continue
+        content_ref = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[:20]
+        if expected_ref and content_ref != expected_ref:
+            continue
+        raw = item.get("claim_provenance")
+        if not isinstance(raw, dict):
+            return {
+                "status": "not_recorded",
+                "turn_id": _safe_dialogue_turn_id(item.get("cognitive_turn_id")),
+                "claim_validation": "unknown",
+                "sources": {},
+            }
+        turn_id = _safe_dialogue_turn_id(raw.get("turn_id") or item.get("cognitive_turn_id"))
+        validation = str(raw.get("claim_validation") or "unknown")
+        if validation not in {"not_independently_assessed", "scoped_only", "general_claim_reviewed", "unknown"}:
+            validation = "unknown"
+        raw_sources = raw.get("source_contexts")
+        allowed_sources = {
+            "recent_conversation", "retrieved_memory", "compressed_session_archive",
+            "named_user_profile", "cognitive_workspace", "self_description",
+            "affect_state", "external_research", "live_body_observations",
+        }
+        allowed_statuses = {
+            "included_in_prompt", "not_included", "not_recorded_for_turn",
+            "stale_only", "unavailable", "failed", "no_current_evidence",
+            "fresh_evidence_not_in_prompt", "unknown",
+        }
+        sources = {}
+        if isinstance(raw_sources, dict):
+            for name, status in list(raw_sources.items())[:16]:
+                name = str(name)
+                status = str(status)
+                if name in allowed_sources:
+                    sources[name] = status if status in allowed_statuses else "unknown"
+        return {
+            "status": "recorded",
+            "turn_id": turn_id,
+            "claim_validation": validation,
+            "sources": sources,
+        }
+    return {"status": "unknown", "turn_id": "", "claim_validation": "unknown", "sources": {}}
+
+
+def _safe_dialogue_turn_id(value: Any) -> str:
+    text = str(value or "")
+    return text[:96] if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", text) else ""
 
 
 def latest_prior_user_turn(
