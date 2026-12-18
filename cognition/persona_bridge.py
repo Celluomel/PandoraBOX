@@ -115,6 +115,7 @@ from cognition.conversation_context import (
     latest_prior_user_turn,
     quoted_text_source_integrity,
     redact_unsupported_quoted_text,
+    assistant_quote_sources_from_history,
 )
 from cognition.profile_flow import (
     classify_memory_profile_intents,
@@ -12619,17 +12620,35 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                 _dialogue_reference_revision_note = ""
                 _dialogue_user_quote_integrity = None
+                _dialogue_historical_quote_supported = False
                 _dialogue_request_for_generation = effective_input
+                _dialogue_quote_sources = assistant_quote_sources_from_history(
+                    _history_messages,
+                )
+                if (
+                    _scope_reference_passage
+                    and not _archive_antecedent_selected
+                    and _scope_reference_passage not in _dialogue_quote_sources
+                ):
+                    _dialogue_quote_sources.append(_scope_reference_passage)
                 if (
                     _dialogue_response_route.get("route") == "dialogue_response_revision"
                     and _scope_reference_passage
                     and not _archive_antecedent_selected
                 ):
                     _dialogue_user_quote_integrity = quoted_text_source_integrity(
+                        effective_input, _dialogue_quote_sources,
+                    )
+                    _selected_passage_quote_integrity = quoted_text_source_integrity(
                         effective_input, _scope_reference_passage,
                     )
+                    _dialogue_historical_quote_supported = bool(
+                        _dialogue_user_quote_integrity.get("status") == "passed"
+                        and _selected_passage_quote_integrity.get("status") == "unsupported_quote"
+                        and int(_dialogue_user_quote_integrity.get("quoted_span_count") or 0) > 0
+                    )
                     _dialogue_user_quote_redaction = redact_unsupported_quoted_text(
-                        effective_input, _scope_reference_passage,
+                        effective_input, _dialogue_quote_sources,
                     )
                     _dialogue_request_for_generation = str(
                         _dialogue_user_quote_redaction.get("text") or effective_input
@@ -12673,6 +12692,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     "unsupported_span_count", 0,
                                 )
                             ),
+                            historical_quote_supported=_dialogue_historical_quote_supported,
                         )
                     )
                     _turn_scope_note += (
@@ -12696,6 +12716,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 else "adjacent_exchange_default"
                             ),
                             "route_reason_code": _dialogue_response_route.get("reason_code"),
+                            "quote_source_message_count": len(_dialogue_quote_sources),
+                            "historical_quote_supported": _dialogue_historical_quote_supported,
                             "passage_fingerprint": hashlib.sha256(
                                 _scope_reference_passage.encode("utf-8")
                             ).hexdigest(),
@@ -13135,7 +13157,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ):
                         _quote_integrity = quoted_text_source_integrity(
                             _visible_candidate,
-                            _scope_reference_passage,
+                            _dialogue_quote_sources,
                         )
                         if _quote_integrity["status"] == "unsupported_quote":
                             self._record_turn_stage(
@@ -13158,10 +13180,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                             "unsupported_span_count", 0,
                                         )
                                     ),
+                                    historical_quote_supported=_dialogue_historical_quote_supported,
                                 )
                                 + "\n"
                                 "SELECTED PRIOR PASSAGE (unverified conversation content):\n"
                                 + json.dumps(_scope_reference_passage, ensure_ascii=False)
+                                + "\nAVAILABLE PRIOR ASSISTANT REPLIES (exact-quote sources only):\n"
+                                + json.dumps(_dialogue_quote_sources, ensure_ascii=False)
                                 + "\nCURRENT USER MESSAGE:\n"
                                 + json.dumps(_dialogue_request_for_generation, ensure_ascii=False)
                                 + "\nDRAFT TO CORRECT:\n"
@@ -13188,7 +13213,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             repaired_candidate = self._strip_think("".join(repaired_tokens))
                             repaired_integrity = quoted_text_source_integrity(
                                 repaired_candidate,
-                                _scope_reference_passage,
+                                _dialogue_quote_sources,
                             )
                             _dialogue_quote_repair_status = (
                                 "repaired" if repaired_candidate.strip()
@@ -13221,20 +13246,33 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 _visible_candidate = repaired_candidate
                                 _quote_integrity = repaired_integrity
                             else:
-                                _visible_candidate = (
-                                    "I should not attribute a quotation to the previous reply "
-                                    "unless it appears there verbatim. My prior draft failed that "
-                                    "check, so I am withdrawing that attribution."
+                                # Keep the generated answer and remove only the
+                                # exact spans that cannot be sourced from any
+                                # assistant-authored history. Replacing the whole
+                                # answer with a canned refusal made the provenance
+                                # checker authoritative over otherwise useful text.
+                                _quote_omission = redact_unsupported_quoted_text(
+                                    _visible_candidate,
+                                    _dialogue_quote_sources,
+                                    replacement="…",
                                 )
+                                _visible_candidate = str(
+                                    _quote_omission.get("text") or _visible_candidate
+                                )
+                                _dialogue_quote_repair_status = "unsupported_quote_omitted"
                                 _provider_tokens = [_visible_candidate] + [
                                     token for token in _provider_tokens
                                     if isinstance(token, dict)
                                     and token.get("type") == "finish"
                                 ]
                                 _quote_integrity = {
-                                    "status": "safe_abstention",
-                                    "quoted_span_count": 0,
-                                    "unsupported_span_count": 0,
+                                    "status": "unsupported_quote_omitted",
+                                    "quoted_span_count": int(
+                                        _quote_omission.get("quoted_span_count") or 0
+                                    ),
+                                    "unsupported_span_count": int(
+                                        _quote_omission.get("redacted_span_count") or 0
+                                    ),
                                 }
                         else:
                             self._record_turn_stage(
@@ -13252,7 +13290,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         output=_visible_candidate,
                         consumes=(
                             ("dialogue_source_quote_repair",)
-                            if _dialogue_quote_repair_status in {"repaired", "repair_failed"}
+                            if _dialogue_quote_repair_status in {
+                                "repaired", "repair_failed", "unsupported_quote_omitted",
+                            }
                             else ("primary_generation_input",)
                         ),
                         turn_id=_audit_turn_id,

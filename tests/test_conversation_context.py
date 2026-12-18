@@ -2315,6 +2315,17 @@ def test_semantic_antecedent_revision_scope_requires_source_bounded_explanation(
     repair = dialogue_source_quote_repair_instruction(unsupported_user_quote_count=1)
     assert "checked against the selected passage" in repair
     assert "Do not retain or infer that value as a fact" in repair
+    historical_scope = semantic_antecedent_revision_scope_instruction(
+        'You told me "I can access records from last week." Which event?',
+        "Could you clarify which one?",
+        historical_quote_supported=True,
+    )
+    assert "present verbatim in an earlier assistant-authored message" in historical_scope
+    assert "Do not reject or overwrite the user's reference" in historical_scope
+    historical_repair = dialogue_source_quote_repair_instruction(
+        historical_quote_supported=True,
+    )
+    assert "older assistant-authored history message" in historical_repair
     assert semantic_antecedent_revision_scope_instruction("new request", "") == ""
 
 

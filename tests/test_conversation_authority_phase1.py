@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from cognition.persona_bridge import PersonaBridge
 from cognition.conversation_context import (
+    assistant_quote_sources_from_history,
     quoted_text_source_integrity,
     redact_unsupported_quoted_text,
 )
@@ -145,6 +146,39 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         )
         self.assertEqual(preserved["redacted_span_count"], 0)
         self.assertIn("'The key was placed beside the notebook.'", preserved["text"])
+
+    def test_exact_quote_from_older_assistant_turn_survives_intervening_turns(self):
+        history = [
+            {"role": "assistant", "content": "I can access records from last week."},
+            {"role": "user", "content": "Which event?"},
+            {"role": "assistant", "content": "Could you clarify which one?"},
+        ]
+        sources = assistant_quote_sources_from_history(history)
+        quoted_follow_up = 'You said "I can access records from last week." Which event did you mean?'
+        integrity = quoted_text_source_integrity(quoted_follow_up, sources)
+        redacted = redact_unsupported_quoted_text(quoted_follow_up, sources)
+
+        self.assertEqual(integrity["status"], "passed")
+        self.assertEqual(integrity["unsupported_span_count"], 0)
+        self.assertEqual(redacted["redacted_span_count"], 0)
+        self.assertEqual(redacted["text"], quoted_follow_up)
+
+    def test_quote_history_excludes_user_messages_and_respects_bounds(self):
+        history = [
+            {"role": "user", "content": "I said 'user-authored phrase'."},
+            {"role": "assistant", "content": "A" * 20},
+            {"role": "assistant", "content": "A verified older reply."},
+        ]
+        sources = assistant_quote_sources_from_history(
+            history, max_messages=1, max_characters=10,
+        )
+        self.assertEqual(len(sources), 1)
+        self.assertLessEqual(len(sources[0]), 10)
+        self.assertNotIn("user-authored phrase", repr(sources))
+        integrity = quoted_text_source_integrity(
+            'The assistant said "user-authored phrase".', sources,
+        )
+        self.assertEqual(integrity["status"], "unsupported_quote")
 
     def test_provider_contention_is_recorded_as_deferred_advisory(self):
         manager = _DeferredReviewManager()

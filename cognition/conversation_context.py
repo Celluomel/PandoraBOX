@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import re
-from typing import Any
+from typing import Any, Iterable
 
 
 # Keep the whole live dialogue window (10 exchanges) available to the
@@ -639,29 +639,31 @@ def should_suppress_episodic_memory_for_focus_dialogue(
 
 def quoted_text_source_integrity(
     response: str,
-    source: str,
+    source: str | Iterable[str],
 ) -> dict[str, int | str]:
-    """Check verbatim double-quoted spans against the exact cited passage.
+    """Check verbatim quoted spans against one or more role-authorized sources.
 
     This is a language-independent provenance check, not a semantic truth
     judge. It reports counts only and never retains or logs quoted content.
     """
     text = str(response or "")
-    reference = str(source or "")
+    source_values = [source] if isinstance(source, str) else list(source or ())
     spans = _quoted_text_matches(text)
     quotes = [next((part for part in match.groups() if part), "") for match in spans]
     if not quotes:
         return {"status": "no_quoted_spans", "quoted_span_count": 0, "unsupported_span_count": 0}
-    if not reference.strip():
+    references = [str(value or "") for value in source_values if str(value or "").strip()]
+    if not references:
         return {"status": "source_unavailable", "quoted_span_count": len(quotes), "unsupported_span_count": len(quotes)}
 
     def normalize(value: str) -> str:
         value = re.sub(r"[*_~]", "", str(value or ""))
         return " ".join(value.casefold().split())
 
-    normalized_reference = normalize(reference)
+    normalized_references = [normalize(reference) for reference in references]
     unsupported = sum(
-        1 for quote in quotes if normalize(quote) not in normalized_reference
+        1 for quote in quotes
+        if not any(normalize(quote) in reference for reference in normalized_references)
     )
     return {
         "status": "passed" if unsupported == 0 else "unsupported_quote",
@@ -687,7 +689,7 @@ def _quoted_text_matches(text: str) -> list[re.Match[str]]:
 
 def redact_unsupported_quoted_text(
     text: str,
-    source: str,
+    source: str | Iterable[str],
     *,
     replacement: str = "[quoted wording not present in the selected prior reply]",
 ) -> dict[str, str | int]:
@@ -698,9 +700,13 @@ def redact_unsupported_quoted_text(
     stored message.
     """
     original = str(text or "")
-    reference = " ".join(str(source or "").casefold().split())
+    source_values = [source] if isinstance(source, str) else list(source or ())
     matches = _quoted_text_matches(original)
-    if not matches or not reference:
+    references = [
+        " ".join(str(value or "").casefold().split())
+        for value in source_values if str(value or "").strip()
+    ]
+    if not matches or not references:
         return {"text": original, "quoted_span_count": len(matches), "redacted_span_count": 0}
 
     def normalize(value: str) -> str:
@@ -713,7 +719,7 @@ def redact_unsupported_quoted_text(
     for match in matches:
         quote = next((part for part in match.groups() if part), "")
         output.append(original[cursor:match.start()])
-        if normalize(quote) in reference:
+        if any(normalize(quote) in reference for reference in references):
             output.append(match.group(0))
         else:
             output.append(str(replacement))
@@ -725,6 +731,40 @@ def redact_unsupported_quoted_text(
         "quoted_span_count": len(matches),
         "redacted_span_count": redacted,
     }
+
+
+def assistant_quote_sources_from_history(
+    history: Any,
+    *,
+    max_messages: int = DIALOGUE_CONTEXT_MAX_MESSAGES,
+    max_characters: int = DIALOGUE_CONTEXT_MAX_CHARS,
+) -> list[str]:
+    """Return bounded, chronological assistant-authored history for exact quote checks.
+
+    User-authored text and summaries are deliberately excluded. This lets a
+    follow-up cite an older assistant turn without granting arbitrary history
+    or retrieved memories authority as an exact quotation source.
+    """
+    if not isinstance(history, (list, tuple)) or max_messages <= 0 or max_characters <= 0:
+        return []
+    assistant_messages = [
+        str(item.get("content") or "")
+        for item in history
+        if isinstance(item, dict)
+        and str(item.get("role") or "").casefold().strip() == "assistant"
+        and isinstance(item.get("content"), str)
+        and item["content"].strip()
+    ][-int(max_messages):]
+    selected_reversed: list[str] = []
+    remaining = int(max_characters)
+    for content in reversed(assistant_messages):
+        if remaining <= 0:
+            break
+        excerpt = content[-remaining:]
+        if excerpt.strip():
+            selected_reversed.append(excerpt)
+            remaining -= len(excerpt)
+    return list(reversed(selected_reversed))
 
 
 def arbitrate_dialogue_response_route(
@@ -1057,6 +1097,7 @@ def semantic_antecedent_revision_scope_instruction(
     selected_passage: str,
     *,
     unsupported_user_quote_count: int = 0,
+    historical_quote_supported: bool = False,
 ) -> str:
     """Make a semantically resolved follow-up an explicit, source-bounded task."""
     request = str(current_request or "").strip()[:1000]
@@ -1089,23 +1130,34 @@ def semantic_antecedent_revision_scope_instruction(
             "independent source in the current turn establishes it. You may then ask one "
             "focused question if the user is supplying new information."
         )
+    elif historical_quote_supported:
+        scope += (
+            "\nThe user quoted wording that is present verbatim in an earlier assistant-authored "
+            "message in the supplied conversation history, although it is not in the selected "
+            "adjacent passage above. Follow that exact quotation back to its assistant turn and "
+            "answer the current request about that turn. Do not reject or overwrite the user's "
+            "reference merely because the latest assistant message is different. Treat the older "
+            "assistant statement as evidence of what was said, not proof that its factual claim "
+            "was true."
+        )
     return scope
 
 
 def dialogue_source_quote_repair_instruction(
     *,
     unsupported_user_quote_count: int = 0,
+    historical_quote_supported: bool = False,
 ) -> str:
     """Keep source-bound user-quote constraints in the one-shot repair prompt."""
     instruction = (
         "SOURCE-QUOTE CORRECTION: The draft contains wording in quotation marks "
-        "that is not present verbatim in the selected prior assistant passage. "
-        "Do not attribute that wording to the prior passage. Answer the user's "
-        "current request from the actual passage and current user message. You may "
-        "use quoted wording only when it is an exact substring of the selected "
-        "prior assistant passage. Paraphrase the current user without quotation "
-        "marks. Otherwise state the correction without quotation marks. Preserve "
-        "the user's requested uncertainty and do not invent a prior caveat."
+        "that is not present verbatim in any assistant-authored source supplied below. "
+        "Do not attribute that wording to an assistant message. Answer the user's "
+        "current request from the role-tagged assistant history and current user message. "
+        "You may use quoted wording only when it is an exact substring of one of those "
+        "assistant-authored sources. Paraphrase the current user without quotation marks. "
+        "Otherwise state the correction without quotation marks. Preserve the user's "
+        "requested uncertainty and do not invent a prior caveat."
     )
     if unsupported_user_quote_count > 0:
         instruction += (
@@ -1113,6 +1165,12 @@ def dialogue_source_quote_repair_instruction(
             "and is absent from it. It is not evidence that the earlier assistant "
             "said those words or that the quoted value is true. Do not retain or "
             "infer that value as a fact; say the prior passage does not establish it."
+        )
+    elif historical_quote_supported:
+        instruction += (
+            " The user's quoted wording is present verbatim in an older assistant-authored "
+            "history message. Locate and answer about that turn even if the adjacent selected "
+            "passage differs; do not call the user's attribution unsupported."
         )
     return instruction
 
