@@ -1850,6 +1850,56 @@ def test_historical_affect_source_evidence_projects_linked_snapshot_and_cause_re
     assert '"events_with_established_causal_link": []' in causal_block
 
 
+def test_historical_affect_source_evidence_accepts_integrated_affect_context_stage():
+    exchange = {
+        "trace_linked": True,
+        "turn_id": "integrated-source-turn",
+        "fingerprint": "a" * 64,
+    }
+    trace = {
+        "turn_id": "integrated-source-turn",
+        "scope": "human",
+        "status": "completed",
+        "stages": {
+            "affect_self_integration_context": {
+                "status": "injected",
+                "output_fingerprint": "b" * 64,
+                "output_summary": {
+                    "type": "affect_self_report_context_receipt",
+                    "source": "EmotionalStateManager.affective_profile",
+                    "channel_values": {"curiosity": 0.47},
+                    "instant_affect": {"valence": 0.1, "arousal": 0.4},
+                    "slow_mood": {"valence": 0.13, "arousal": 0.45},
+                    "recorded_events": [],
+                },
+            },
+        },
+    }
+
+    receipt, block = _historical_affect_source_evidence(exchange, trace)
+
+    assert receipt["status"] == "linked_source_record"
+    assert receipt["source_turn_id"] == "integrated-source-turn"
+    assert receipt["modeled_affect_snapshot"]["channel_values"] == {"curiosity": 0.47}
+    assert receipt["cause_recording_status"] == "no_event_records"
+    assert "No event in this source window" in block
+
+
+def test_persona_bridge_passes_archive_candidate_provenance_to_antecedent_admission():
+    source = inspect.getsource(PersonaBridge._stream_with_full_lifecycle)
+    tree = ast.parse(inspect.cleandoc(source))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "admit_semantic_dialogue_antecedent"
+    ]
+    assert len(calls) == 1
+    keywords = {keyword.arg: keyword.value for keyword in calls[0].keywords}
+    assert isinstance(keywords.get("candidate_source_kind"), ast.IfExp)
+    assert "_conversation_antecedent" in ast.unparse(keywords["candidate_source_kind"])
+
+
 def test_historical_affect_source_evidence_refuses_unlinked_or_wrong_scope_receipts():
     linked = {
         "trace_linked": True,

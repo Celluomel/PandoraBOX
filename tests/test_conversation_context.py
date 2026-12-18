@@ -1006,6 +1006,18 @@ def test_classified_follow_up_keeps_adjacent_exchange_when_nomic_finds_no_match(
     assert bounded == exchange
 
 
+def test_classified_follow_up_keeps_adjacent_exchange_even_when_archive_candidate_was_selected():
+    policy = provider_history_policy(
+        "selected",
+        {"status": "classified", "kind": "follow_up"},
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "classified_follow_up_uses_immediate_exchange"
+    assert policy["antecedent_status"] == "selected"
+    assert policy["max_history_messages"] == 2
+
+
 def test_trace_linked_prior_affect_context_limits_provider_history_to_its_exchange():
     policy = provider_history_policy(
         "ambiguous",
@@ -2054,6 +2066,24 @@ def test_retrieved_passage_needs_dialogue_relation_before_prompt_admission():
     )
     assert classified_follow_up["admitted"] is True
     assert classified_follow_up["reason_code"] == "classified_follow_up_act"
+
+    unlinked_archive_follow_up = admit_semantic_dialogue_antecedent(
+        {"status": "classified", "kind": "follow_up"}, "selected",
+        candidate_source_kind="archive_summary",
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert unlinked_archive_follow_up == {
+        "admitted": False,
+        "status": "not_admitted",
+        "reason_code": "archive_antecedent_requires_dialogue_relation",
+    }
+    linked_archive_follow_up = admit_semantic_dialogue_antecedent(
+        {"status": "classified", "kind": "follow_up"}, "selected",
+        candidate_source_kind="archive_summary",
+        adjacent_question_relation_status="selected",
+    )
+    assert linked_archive_follow_up["admitted"] is True
+    assert linked_archive_follow_up["reason_code"] == "adjacent_question_relation_verified"
 
     selection = admit_semantic_dialogue_antecedent(
         {"status": "classified", "kind": "selection"}, "selected",

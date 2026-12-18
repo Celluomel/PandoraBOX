@@ -511,15 +511,11 @@ def provider_history_policy(
         semantic_status == "classified"
         and semantic_kind == "follow_up"
         and adjacent_relation != "selected"
-        and status in {
-            "", "unavailable", "embedding_failed", "not_attempted",
-            "ambiguous", "no_semantic_match", "not_admitted",
-        }
     ):
-        # A classified follow-up is semantically linked to prior dialogue,
-        # even when Nomic cannot choose among older antecedent candidates.
-        # Preserve only the adjacent exchange so the provider can resolve its
-        # pronouns/ellipsis from the actual conversation instead of losing it.
+        # A classified follow-up refers to dialogue. A similarity-selected
+        # archive summary is not proof that the summary is the referent, so it
+        # must not evict the immediately preceding exchange. Preserve that
+        # exchange and let the provider resolve the local reference in context.
         return {
             "include_recent_history": True,
             "reason_code": "classified_follow_up_uses_immediate_exchange",
@@ -754,6 +750,7 @@ def admit_semantic_dialogue_antecedent(
     semantic_turn_kind: Any,
     antecedent_status: Any,
     *,
+    candidate_source_kind: Any = "",
     adjacent_question_relation_status: Any = "",
     explicit_response_revision: bool = False,
 ) -> dict[str, Any]:
@@ -773,6 +770,17 @@ def admit_semantic_dialogue_antecedent(
     if status != "selected":
         result["reason_code"] = "antecedent_not_selected"
         return result
+    source_kind = str(candidate_source_kind or "").casefold()
+    adjacent_relation = str(adjacent_question_relation_status or "").casefold()
+    if source_kind == "archive_summary" and adjacent_relation != "selected":
+        # A follow-up act identifies the discourse function, not which old
+        # archived topic it refers to. Require independent relation evidence
+        # before admitting an archive passage into the current prompt.
+        return {
+            "admitted": False,
+            "status": "not_admitted",
+            "reason_code": "archive_antecedent_requires_dialogue_relation",
+        }
     if explicit_response_revision:
         return {
             "admitted": True,

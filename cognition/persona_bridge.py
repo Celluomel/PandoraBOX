@@ -1627,7 +1627,14 @@ def _historical_affect_source_evidence(
     stages = prior_trace.get("stages")
     if not isinstance(stages, dict):
         return empty, ""
-    context_stage = stages.get("affect_self_report_context")
+    context_stage = next((
+        stages.get(stage_name)
+        for stage_name in (
+            "affect_self_report_context",
+            "affect_self_integration_context",
+        )
+        if isinstance(stages.get(stage_name), dict)
+    ), None)
     context_receipt = (
         context_stage.get("output_summary") if isinstance(context_stage, dict) else None
     )
@@ -6736,6 +6743,10 @@ class PersonaBridge:
             _memory_profile_intent.get("semantic_turn_kind"),
             _conversation_antecedent.get("status")
             if isinstance(_conversation_antecedent, dict) else "",
+            candidate_source_kind=(
+                _conversation_antecedent.get("source_kind", "")
+                if isinstance(_conversation_antecedent, dict) else ""
+            ),
             adjacent_question_relation_status=(
                 _adjacent_user_question_relation.get("status")
                 if isinstance(_adjacent_user_question_relation, dict) else ""
