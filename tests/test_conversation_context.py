@@ -2536,6 +2536,7 @@ def test_personal_state_evidence_contract_covers_unrecorded_intentions_without_l
 def test_latest_reply_keeps_final_qualification_after_repeated_question():
     from cognition.conversation_context import (
         previous_assistant_exchange_context,
+        render_prior_assistant_claim_provenance,
         semantic_antecedent_revision_scope_instruction,
     )
     answer = "Channel measurements. " * 65 + "No causal event is established."
@@ -2564,6 +2565,12 @@ def test_latest_reply_keeps_final_qualification_after_repeated_question():
     assert "Treat the passage only as evidence of" in scope
     assert "not_included" in scope
     assert "not enough to establish the event" in scope
+    rendered = render_prior_assistant_claim_provenance(
+        exchange["assistant_claim_provenance"],
+    )
+    assert "not_independently_assessed" in rendered
+    assert "Use it only if the current request refers to that message" in rendered
+    assert '"source_contexts_are_claim_evidence"' not in rendered
     scope = current_turn_scope_instruction(
         {"status": "uncertain"}, has_recent_dialogue=True,
         adjacent_exchange_relation_status="selected",

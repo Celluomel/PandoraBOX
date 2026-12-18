@@ -85,6 +85,7 @@ from cognition.conversation_context import (
     contextual_memory_query,
     previous_assistant_exchange_context,
     assistant_claim_provenance_for_passage,
+    render_prior_assistant_claim_provenance,
     previous_assistant_exchange_sources,
     latest_structured_option_set,
     dialogue_selection_scope_instruction,
@@ -10687,6 +10688,36 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 consumes=("prior_focus_cause_answer",), turn_id=_audit_turn_id,
             )
         else:
+            if not peer_name and isinstance(_response_revision_exchange, dict):
+                _prior_claim_provenance = _response_revision_exchange.get(
+                    "assistant_claim_provenance",
+                )
+                _prior_claim_provenance_text = render_prior_assistant_claim_provenance(
+                    _prior_claim_provenance,
+                )
+                if _prior_claim_provenance_text:
+                    system_prompt += "\n\n" + _prior_claim_provenance_text
+                    _prior_claim_provenance = (
+                        _prior_claim_provenance
+                        if isinstance(_prior_claim_provenance, dict) else {}
+                    )
+                    self._record_turn_stage(
+                        "prior_assistant_claim_provenance_context", "injected",
+                        "Latest prior assistant-message provenance is available as conditional dialogue metadata; source availability is not claim support.",
+                        output={
+                            "type": "prior_assistant_claim_provenance_receipt",
+                            "status": str(_prior_claim_provenance.get("status") or "unknown"),
+                            "source_turn_id": str(_prior_claim_provenance.get("turn_id") or "")[:96],
+                            "claim_validation": str(_prior_claim_provenance.get("claim_validation") or "unknown"),
+                            "source_context_count": len(
+                                _prior_claim_provenance.get("sources")
+                                if isinstance(_prior_claim_provenance.get("sources"), dict) else {}
+                            ),
+                            "source_contexts_are_claim_evidence": False,
+                        },
+                        consumes=("conversation_history",),
+                        turn_id=_audit_turn_id,
+                    )
             _recorded_stage_outputs = self._last_turn_trace.get("stages", {})
             _source_provenance = _prompt_source_provenance(_recorded_stage_outputs)
             _source_provenance_text = _render_prompt_source_provenance(_source_provenance)

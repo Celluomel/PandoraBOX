@@ -2396,6 +2396,45 @@ def assistant_claim_provenance_for_passage(
     return {"status": "unknown", "turn_id": "", "claim_validation": "unknown", "sources": {}}
 
 
+def render_prior_assistant_claim_provenance(provenance: Any) -> str:
+    """Render a neutral, dialogue-scoped receipt for the latest prior answer."""
+    record = provenance if isinstance(provenance, dict) else {}
+    status = str(record.get("status") or "unknown")
+    if status not in {"recorded", "not_recorded", "unknown"}:
+        status = "unknown"
+    validation = str(record.get("claim_validation") or "unknown")
+    if validation not in {
+        "not_independently_assessed", "scoped_only", "general_claim_reviewed", "unknown",
+    }:
+        validation = "unknown"
+    sources = record.get("sources") if isinstance(record.get("sources"), dict) else {}
+    safe_sources = {
+        str(name): str(value)
+        for name, value in list(sources.items())[:12]
+        if str(name) in {
+            "recent_conversation", "retrieved_memory", "compressed_session_archive",
+            "named_user_profile", "cognitive_workspace", "self_description",
+            "affect_state", "external_research", "live_body_observations",
+        }
+    }
+    safe = {
+        "status": status,
+        "turn_id": _safe_dialogue_turn_id(record.get("turn_id")),
+        "claim_validation": validation,
+        "source_contexts": safe_sources,
+    }
+    return (
+        "━━ PRIOR ASSISTANT MESSAGE PROVENANCE ━━\n"
+        "This receipt refers to the latest prior assistant message in the supplied dialogue. "
+        "Use it only if the current request refers to that message. It describes assessment and context availability, "
+        "not whether any statement was true. A source context marked included was available during generation; "
+        "it does not establish support for a particular claim. If asked whether a concrete past event was recorded, "
+        "do not infer that from the previous answer. When claim_validation is not_independently_assessed or unknown, "
+        "say that the dialogue does not verify the event unless a separate recorded source does.\n"
+        + json.dumps(safe, ensure_ascii=True, sort_keys=True)
+    )
+
+
 def _safe_dialogue_turn_id(value: Any) -> str:
     text = str(value or "")
     return text[:96] if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", text) else ""

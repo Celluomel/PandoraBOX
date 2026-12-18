@@ -727,6 +727,30 @@ def audit_safe_turn_summary(
             receipt["quote_source_message_count"] = max(0, min(source_count, 20))
         return receipt
 
+    if value.get("type") == "prior_assistant_claim_provenance_receipt":
+        status = str(value.get("status") or "unknown")
+        if status not in {"recorded", "not_recorded", "unknown"}:
+            status = "unknown"
+        validation = str(value.get("claim_validation") or "unknown")
+        if validation not in {
+            "not_independently_assessed", "scoped_only", "general_claim_reviewed", "unknown",
+        }:
+            validation = "unknown"
+        receipt: dict[str, Any] = {
+            "type": "prior_assistant_claim_provenance_receipt",
+            "quality": "present" if status != "unknown" else "unverified",
+            "status": status,
+            "claim_validation": validation,
+            "source_contexts_are_claim_evidence": False,
+        }
+        source_turn_id = str(value.get("source_turn_id") or "")
+        if re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", source_turn_id):
+            receipt["source_turn_id"] = source_turn_id
+        source_count = value.get("source_context_count")
+        if isinstance(source_count, int) and not isinstance(source_count, bool):
+            receipt["source_context_count"] = max(0, min(source_count, 16))
+        return receipt
+
     if value.get("type") == "session_archive_context_receipt":
         receipt: dict[str, Any] = {
             "type": "session_archive_context_receipt",
