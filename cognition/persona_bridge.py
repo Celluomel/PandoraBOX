@@ -1513,6 +1513,8 @@ def _conditional_prior_affect_source_contract() -> str:
         "affect-related answer. The structured `events_with_established_causal_link` list is "
         "the only causal evidence in this record. If it is empty and "
         "`recorded_causal_link_count` is zero, the cause is unknown from this receipt. Do not "
+        "treat the overall event count or concurrent occurrence as evidence that one or many "
+        "events influenced the state; event counts establish recorded occurrences only. Do not "
         "fill that gap with a general explanation about baseline state, recent interactions, "
         "conversation themes, goals, internal drives, or typical behavior. If linked events "
         "exist, attribute only what those specific records establish; do not generalize them "
