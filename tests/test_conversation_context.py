@@ -2579,6 +2579,29 @@ def test_latest_reply_keeps_final_qualification_after_repeated_question():
     assert answer in scope and "Older unsupported" not in scope
 
 
+def test_legacy_assistant_message_without_receipt_is_not_recorded_not_verified():
+    import hashlib
+    from cognition.conversation_context import assistant_claim_provenance_for_passage
+
+    old_answer = "I remember a self-correction last week."
+    history = [
+        {"role": "user", "content": "Do you remember something?"},
+        {"role": "assistant", "content": old_answer},
+    ]
+
+    provenance = assistant_claim_provenance_for_passage(
+        history, old_answer,
+        source_ref=hashlib.sha256(old_answer.encode()).hexdigest()[:20],
+    )
+
+    assert provenance == {
+        "status": "not_recorded",
+        "turn_id": "",
+        "claim_validation": "unknown",
+        "sources": {},
+    }
+
+
 def test_whole_answer_match_survives_weaker_sentence_scores():
     class Encoder:
         def encode_interactive_with_metadata(self, values):
