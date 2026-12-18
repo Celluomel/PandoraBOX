@@ -1183,6 +1183,16 @@ def test_classified_selection_always_resolves_from_role_tagged_dialogue():
     )["include_recent_history"] is False
 
 
+def test_classified_delegated_choice_uses_only_the_immediate_exchange():
+    policy = provider_history_policy(
+        "not_attempted", {"status": "classified", "kind": "delegated_choice"},
+    )
+
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "delegated_choice_uses_role_tagged_dialogue"
+    assert policy["max_history_messages"] == 2
+
+
 def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):
@@ -1783,6 +1793,24 @@ def test_semantic_selection_scope_uses_open_option_set_from_history():
         {"status": "classified", "kind": "selection"},
         has_recent_dialogue=False,
     ) == ""
+
+
+def test_selection_without_linked_source_uses_previous_reply_as_dialogue_context():
+    previous_reply = (
+        "We could explore integrated information theory or qualia. "
+        "Which sounds more interesting?"
+    )
+    instruction = current_turn_scope_instruction(
+        {"status": "classified", "kind": "selection"},
+        has_recent_dialogue=True,
+        previous_assistant_reply=previous_reply,
+        selection_without_source=True,
+    )
+
+    assert previous_reply in instruction
+    assert "choose one of those exact alternatives" in instruction
+    assert "continue with that subject" in instruction
+    assert "Do not select an older goal, archive topic, internal focus" in instruction
 
 
 def test_structured_option_source_survives_intervening_independent_exchanges():

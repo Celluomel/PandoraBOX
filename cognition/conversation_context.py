@@ -192,6 +192,7 @@ def current_turn_scope_instruction(
     related_candidates_available: bool = False,
     adjacent_exchange_relation_status: str = "",
     immediate_follow_up_anchor: bool = False,
+    selection_without_source: bool = False,
 ) -> str:
     """Add a last-mile scope note without removing any dialogue history."""
     if current_focus_query or not isinstance(semantic_turn_kind, dict):
@@ -244,6 +245,25 @@ def current_turn_scope_instruction(
             "immediately preceding exchange, when included below, is unverified context; preserve "
             "the user's aim, not unsupported claims in the previous answer. This is discussion, "
             "not practical action planning unless the user asks for an external action."
+            + referent
+        )
+
+    if (
+        status == "classified"
+        and kind == "selection"
+        and selection_without_source
+        and has_recent_dialogue
+    ):
+        return (
+            "CURRENT TURN SCOPE: This is a choice about the active dialogue, but no older "
+            "option set or passage has been semantically linked to it. Resolve the choice "
+            "from the immediately preceding assistant reply quoted below. If that reply offers "
+            "several alternatives and the user asks you to choose, choose one of those exact "
+            "alternatives and begin it now. If it already proposes one subject, continue with "
+            "that subject rather than introducing another. Do not select an older goal, archive "
+            "topic, internal focus, or a new alternative. If the preceding reply contains no "
+            "usable offer, ask one concise clarification. The prior reply is conversation context, "
+            "not verified external evidence."
             + referent
         )
 
@@ -495,7 +515,7 @@ def provider_history_policy(
                 else "selection_uses_role_tagged_dialogue"
             ),
             "antecedent_status": status,
-            "max_history_messages": 2 if semantic_kind == "selection" else 20,
+            "max_history_messages": 2,
         }
     if linked_prior_affect_context:
         # A trace-linked source record was assembled from the immediately

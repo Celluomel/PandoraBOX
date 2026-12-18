@@ -12282,6 +12282,29 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _scope_reference_passage:
                         _scope_reference_policy = "quoted_conditional_not_evidence"
                 elif (
+                    _is_dialogue_selection
+                    and not isinstance(_dialogue_option_context, dict)
+                    and not bool(
+                        isinstance(_antecedent_admission, dict)
+                        and _antecedent_admission.get("admitted")
+                    )
+                    and isinstance(_response_revision_exchange, dict)
+                    and _recent_anchor
+                ):
+                    # The semantic act itself says this turn selects from the
+                    # conversation. With no authorized menu or antecedent, keep
+                    # the immediately preceding assistant reply as contextual
+                    # material so the model can resolve "choose one" locally.
+                    # It remains unverified and cannot supply external facts.
+                    _scope_reference_passage = str(
+                        _response_revision_exchange.get("answer_text") or ""
+                    ).strip()[:1800]
+                    _scope_reference_source_ref = str(
+                        _response_revision_exchange.get("assistant_source_ref") or ""
+                    )[:24]
+                    if _scope_reference_passage:
+                        _scope_reference_policy = "selection_adjacent_conditional"
+                elif (
                     not _is_dialogue_selection
                     and _scope_semantic_status == "classified"
                     and _scope_semantic_name == "delegated_choice"
@@ -12355,6 +12378,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     archived_context_passage=(
                         _scope_reference_passage if _archive_antecedent_selected else None
+                    ),
+                    selection_without_source=bool(
+                        _is_dialogue_selection
+                        and not isinstance(_dialogue_option_context, dict)
+                        and not (
+                            isinstance(_antecedent_admission, dict)
+                            and _antecedent_admission.get("admitted")
+                        )
                     ),
                 )
                 if _is_dialogue_selection and isinstance(_dialogue_option_context, dict):
