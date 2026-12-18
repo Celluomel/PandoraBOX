@@ -1154,7 +1154,12 @@ def semantic_antecedent_revision_scope_instruction(
         "the passage's explicit assertion from any reason it actually gives. If it gives "
         "no reason, say that no reason was provided; do not invent a rationale, examples, "
         "or a new belief. If the passage is too vague to explain further, state what it "
-        "left unspecified and ask at most one focused follow-up.\n"
+        "left unspecified and ask at most one focused follow-up. Concrete dates, schedules, "
+        "people's plans, or events in a prior assistant passage are not real-world evidence "
+        "unless a separate recorded source supports them. When explaining such a passage, "
+        "identify unsupported specifics as illustrations from the earlier reply and do not "
+        "repeat them as actual events or facts. Prefer explaining the underlying idea without "
+        "adding personal or temporal details.\n"
         "Current user request:\n"
         + json.dumps(request, ensure_ascii=True)
         + "\nSelected prior assistant passage (conversation reference, unverified):\n"

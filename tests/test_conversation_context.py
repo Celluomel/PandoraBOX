@@ -2302,6 +2302,8 @@ def test_semantic_antecedent_revision_scope_requires_source_bounded_explanation(
     assert "do not answer the same words as a standalone general topic" in scope
     assert "what Lumina previously said, never as proof" in scope
     assert "If it gives no reason, say that no reason was provided" in scope
+    assert "Concrete dates, schedules, people's plans, or events" in scope
+    assert "not real-world evidence" in scope
     assert '"necessary for understanding?"' in scope
     assert '"My architecture suggests that belief is necessary for understanding."' in scope
     alleged_quote_scope = semantic_antecedent_revision_scope_instruction(
