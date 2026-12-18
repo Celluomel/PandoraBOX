@@ -8651,6 +8651,12 @@ class PersonaBridge:
             consumes=("conversation_history", "semantic_turn_classification"),
             turn_id=_audit_turn_id,
         )
+        _search_suppression_receipt = ""
+        if _conditional_prior_affect_preflight:
+            # A trace-linked affect receipt makes this a closed-world
+            # follow-up. Avoid a second LLM inference to judge web relevance.
+            _suppress_external_search = True
+            _search_suppression_receipt = "conditional_prior_affect_scope_preflight"
         (
             system_prompt, emo_dict, cond_dict, arb_temperature,
             _memory_recall_result, _research_receipt,
@@ -8684,6 +8690,7 @@ class PersonaBridge:
             social_affect_status_query=_social_affect_status_query,
             prior_affect_review_advisory=_prior_affect_review_advisory,
             historical_affect_followup_query=_affect_historical_followup_query,
+            external_search_suppression_receipt=_search_suppression_receipt,
             semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
             current_cognitive_focus_query=_current_cognitive_focus_query,
             suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
@@ -14390,6 +14397,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         social_affect_status_query: bool = False,
         prior_affect_review_advisory: bool = False,
         historical_affect_followup_query: bool = False,
+        external_search_suppression_receipt: str = "",
         semantic_turn_kind: dict[str, Any] | None = None,
         current_cognitive_focus_query: bool = False,
         suppress_focus_dialogue_memory: bool = False,
@@ -16422,7 +16430,12 @@ Memory honesty — two distinct cases:
                     _ws_mode = 'always' if _ws_mode else 'off'
                 _web_search_mode = str(_ws_mode)
                 if suppress_external_search:
-                    _search_skip_status = "skipped_by_policy"
+                    _search_skip_status = (
+                        "skipped_linked_prior_affect_scope"
+                        if external_search_suppression_receipt
+                        == "conditional_prior_affect_scope_preflight"
+                        else "skipped_by_policy"
+                    )
                     logger.debug("Web search suppressed for latency-safe or closed-world turn.")
                 elif self._explicit_search_opt_out(user_input):
                     # A per-turn user instruction takes precedence over the
@@ -16489,9 +16502,15 @@ Memory honesty — two distinct cases:
                             else _search_skip_status or "research_disabled"
                         ),
                     },
-                    consumes=(
-                        ("turn_input", "conversation_history")
-                        if _research_dialogue_context else ("turn_input",)
+                    consumes=tuple(
+                        ["turn_input"]
+                        + (["conversation_history"] if _research_dialogue_context else [])
+                        + (
+                            ["conditional_prior_affect_scope_preflight"]
+                            if external_search_suppression_receipt
+                            == "conditional_prior_affect_scope_preflight"
+                            else []
+                        )
                     ),
                     turn_id=audit_turn_id,
                 )

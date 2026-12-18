@@ -5434,6 +5434,52 @@ def test_linked_affect_pressure_scope_is_an_explicit_generation_input():
     assert "_conditional_prior_affect_preflight" in consumes_source
 
 
+def test_linked_prior_affect_scope_suppresses_search_judge_with_causal_receipt():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    stream_source = ast.get_source_segment(source.read_text(encoding="utf-8"), stream)
+    assert stream_source is not None
+    assert "if _conditional_prior_affect_preflight:" in stream_source
+    assert "_suppress_external_search = True" in stream_source
+    assert (
+        '_search_suppression_receipt = "conditional_prior_affect_scope_preflight"'
+        in stream_source
+    )
+
+    build_prompt = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    assert "external_search_suppression_receipt" in {
+        argument.arg for argument in build_prompt.args.args
+    }
+    research_decision = next(
+        node for node in ast.walk(build_prompt)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "research_decision"
+    )
+    dependencies = ast.unparse(next(
+        keyword.value for keyword in research_decision.keywords
+        if keyword.arg == "consumes"
+    ))
+    assert "conditional_prior_affect_scope_preflight" in dependencies
+    assert "external_search_suppression_receipt" in dependencies
+
+
 def test_conversation_scope_consumes_an_injected_continuity_capsule():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
