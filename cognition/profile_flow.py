@@ -554,6 +554,20 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "¿Qué valor indiqué en mi mensaje anterior?",
         "Was habe ich in meiner vorherigen Nachricht über dieses Feld gesagt?",
     ),
+    "autobiographical_retrieval": (
+        "Do you recall a specific event from last week? Retrieve a dated record of your own past internal activity.",
+        "Which self-correction did you make in a previous interaction, and what event record supports it?",
+        "Find a particular event from your own earlier processing and identify its recorded source.",
+        "What happened in your internal process at a specific earlier time? Use an event record, not your current focus.",
+        "Te souviens-tu d’un événement précis de la semaine dernière ? Retrouve une trace datée de ton activité passée.",
+        "Quelle auto-correction as-tu réellement effectuée lors d’un échange antérieur, et quelle trace l’atteste ?",
+        "Retrouve un événement précis de ton propre fonctionnement passé et indique sa source enregistrée.",
+        "Kannst du ein bestimmtes Ereignis aus der letzten Woche anhand eines datierten Eintrags abrufen?",
+        "Welche Selbstkorrektur hast du in einem früheren Austausch vorgenommen, und welcher Eintrag belegt sie?",
+        "Recupera un acontecimiento concreto de tu actividad interna anterior y señala el registro que lo acredita.",
+        "¿Recuerdas un hecho específico de la semana pasada? Busca el registro fechado de tu propia actividad.",
+        "Você consegue recuperar um acontecimento específico da sua atividade anterior e indicar o registro que o comprova?",
+    ),
     "feedback": (
         "That answer is wrong; check the evidence again.",
         "Je ne suis pas convaincu par ta réponse, vérifie-la.",
@@ -571,6 +585,12 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Quelles émotions sont actives en toi maintenant ?",
         "Wie fühlst du dich gerade?",
         "What are you thinking about?",
+        "What is your current focus right now?",
+        "Describe what is active in your mind at this moment, without recalling a past event.",
+        "What are you attending to in the present conversation?",
+        "Quel est ton focus actuel ? Décris ce qui est actif maintenant, sans rappeler un événement passé.",
+        "Was ist gerade dein aktueller gedanklicher Fokus, ohne ein vergangenes Ereignis abzurufen?",
+        "¿En qué estás concentrada ahora mismo, sin recuperar un acontecimiento pasado?",
         "What does this recurring pattern in your own internal state suggest about what you are experiencing?",
         "Que révèle ce motif récurrent de ton état interne sur ce que tu traverses ?",
         "Was sagt dieses wiederkehrende Muster deines inneren Zustands über dein aktuelles Erleben aus?",
@@ -608,10 +628,23 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
     if len(ranked) < 2:
         return {"status": "unavailable", "kind": "uncertain"}
     top_kind, top_score = ranked[0]
+    retrieval_family = {"retrieval", "autobiographical_retrieval"}
+    runner_up_kind = ranked[1][0]
     margin = top_score - ranked[1][1]
+    if top_kind in retrieval_family:
+        # Both centroids express a retrieval act. Their competition is a
+        # subtype distinction, not evidence against retrieval. Compare the
+        # stronger retrieval subtype with the strongest non-retrieval act.
+        runner_up = next(
+            ((kind, score) for kind, score in ranked if kind not in retrieval_family),
+            None,
+        )
+        if runner_up is not None:
+            runner_up_kind, runner_up_score = runner_up
+            margin = top_score - runner_up_score
     min_margin = (
         _SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN
-        if top_kind in {"retrieval", "selection", "delegated_choice"}
+        if top_kind in {"retrieval", "autobiographical_retrieval", "selection", "delegated_choice"}
         else _SEMANTIC_TOPIC_KIND_MIN_MARGIN
         if top_kind == "topic"
         else _SEMANTIC_TURN_KIND_MIN_MARGIN
@@ -625,9 +658,11 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
         "status": "classified" if classified else "uncertain",
         "kind": top_kind if classified else "uncertain",
         "top_kind": top_kind,
+        "runner_up_kind": runner_up_kind,
         "top_similarity": round(top_score, 4),
         "margin": round(margin, 4),
         "minimum_margin": round(min_margin, 4),
+        "margin_basis": "retrieval_family" if top_kind in retrieval_family else "top_centroid",
         "scores": {kind: round(score, 4) for kind, score in ranked},
         "source": "cross_lingual_semantic_centroid",
         "embedding_space": str(embedding_space or "")[:160],
@@ -663,7 +698,7 @@ def _semantic_retrieval_supports_history_route(
         return False
     classified_retrieval = bool(
         turn_kind.get("status") == "classified"
-        and turn_kind.get("kind") == "retrieval"
+        and turn_kind.get("kind") in {"retrieval", "autobiographical_retrieval"}
     )
     leading_retrieval_candidate = bool(
         turn_kind.get("status") == "uncertain"
@@ -1223,11 +1258,15 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             ):
                 if (
                     semantic_turn_kind.get("status") == "classified"
-                    and semantic_turn_kind.get("kind") != "retrieval"
+                    and semantic_turn_kind.get("kind") not in {
+                        "retrieval", "autobiographical_retrieval",
+                    }
                 ):
                     status, intent = "intent_uncertain", "uncertain"
                     intent_resolution_reason = "rejected_conflicting_semantic_turn_kind"
-                elif semantic_turn_kind.get("kind") != "retrieval":
+                elif semantic_turn_kind.get("kind") not in {
+                    "retrieval", "autobiographical_retrieval",
+                }:
                     status, intent = "intent_uncertain", "uncertain"
                     intent_resolution_reason = "history_recall_requires_classified_retrieval_act"
             if (

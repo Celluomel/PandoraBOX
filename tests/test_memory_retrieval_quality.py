@@ -843,6 +843,28 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             "classified", candidate, 0.605, 0.492, 0.536,
         ))
 
+    def test_autobiographical_event_retrieval_is_a_semantic_history_act(self):
+        assert _semantic_retrieval_supports_history_route(
+            "uncertain",
+            {
+                "status": "classified",
+                "kind": "autobiographical_retrieval",
+                "top_similarity": 0.71,
+                "margin": 0.04,
+            },
+            history_score=0.68,
+            general_score=0.52,
+            current_observation_score=0.55,
+        )
+
+        assert not _semantic_retrieval_supports_history_route(
+            "uncertain",
+            {"status": "classified", "kind": "self_report"},
+            history_score=0.68,
+            general_score=0.52,
+            current_observation_score=0.55,
+        )
+
     def test_semantic_recall_keeps_ambiguous_fact_but_vetoes_history_request(self):
         query = "What exact audit token did I give you for the short-term recall test?"
         source = {
@@ -1539,6 +1561,21 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         }])
         self.assertEqual(result["status"], "abstained_no_source")
         self.assertIsNone(result["source_ref"])
+
+
+def test_retrieval_family_margin_does_not_confuse_autobiographical_and_general_recall():
+    result = _semantic_turn_kind_route({
+        "autobiographical_retrieval": 0.6860,
+        "retrieval": 0.6678,
+        "self_report": 0.6588,
+        "topic": 0.6015,
+    })
+
+    assert result["status"] == "classified"
+    assert result["kind"] == "autobiographical_retrieval"
+    assert result["margin_basis"] == "retrieval_family"
+    assert result["runner_up_kind"] == "self_report"
+    assert result["margin"] == 0.0272
 
 
 if __name__ == "__main__":

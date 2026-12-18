@@ -1380,6 +1380,8 @@ def _semantic_turn_kind_for_route(
                 return "follow_up"
             if kind == "independent_topic":
                 return "topic"
+            if kind == "autobiographical_retrieval":
+                return "retrieval"
             if kind in {"topic", "retrieval", "social", "instruction", "feedback", "decision", "self_report", "follow_up"}:
                 return kind
         if (

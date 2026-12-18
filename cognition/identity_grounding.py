@@ -563,6 +563,8 @@ class IdentityGrounding:
             if not isinstance(timeline, list):
                 timeline = []
             valid = []
+            unprovenanced_count = 0
+            timestamped_count = 0
             for item in timeline:
                 if not isinstance(item, dict):
                     continue
@@ -574,19 +576,25 @@ class IdentityGrounding:
                     continue
                 if not event_id or not kind or not (observed_at > 0):
                     continue
+                timestamped_count += 1
+                if not str(item.get("source_turn_id") or "").strip():
+                    unprovenanced_count += 1
+                    continue
                 valid.append((observed_at, item))
             valid.sort(key=lambda pair: pair[0], reverse=True)
             selected = valid[:max(1, min(16, int(limit)))]
             if not selected:
                 context = (
                     "[Recorded autobiographical events]\n"
-                    "No timestamped internal event record is currently available. "
+                    "No timestamped, source-linked internal event record is currently available. "
                     "A present focus, aspiration, drive, goal, plan, memory-store count, or prior assistant claim "
                     "does not establish that a related dated event occurred. Do not invent a specific past event "
                     "or claim that one was retrieved."
                 )
                 return context, {
                     **empty_receipt, "status": "empty",
+                    "timestamped_record_count": timestamped_count,
+                    "unprovenanced_record_count": unprovenanced_count,
                     "context_sha256": hashlib.sha256(context.encode("utf-8")).hexdigest(),
                     "context_chars": len(context),
                 }
@@ -621,6 +629,8 @@ class IdentityGrounding:
             return context, {
                 "status": "injected", "record_count": len(selected),
                 "record_refs": refs, "source_turn_ids_present": source_turn_ids_present,
+                "timestamped_record_count": timestamped_count,
+                "unprovenanced_record_count": unprovenanced_count,
                 "context_sha256": hashlib.sha256(context.encode("utf-8")).hexdigest(),
                 "context_chars": len(context),
             }

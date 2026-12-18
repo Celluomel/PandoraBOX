@@ -1023,6 +1023,17 @@ def test_closed_world_report_route_is_forwarded_as_non_topic_learning_act():
     ) == "instruction"
 
 
+def test_autobiographical_retrieval_is_forwarded_as_retrieval_for_learning():
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        semantic_turn_kind={
+            "status": "classified", "kind": "autobiographical_retrieval",
+        },
+    ) == "retrieval"
+
+
 def test_adjacent_semantic_follow_up_keeps_its_act_without_becoming_a_topic():
     turn_kind = _semantic_turn_kind_for_route(
         explicit_memory_recall=False,
