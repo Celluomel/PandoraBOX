@@ -819,14 +819,15 @@ class MotivationalField:
             return False
         import uuid
         from cognition.goal_engine import Goal
+        goal_cycle = int(getattr(ge, "_cycle_counter", slow_cycle))
         goal = Goal(
             id            = f"internal_{uuid.uuid4().hex[:8]}",
             topic         = f"resolve understanding of {need.target}",
             origin        = "internal_need",
             priority      = min(1.0, need.urgency + INTERNAL_NEED_PRIORITY_BOOST),
             energy        = need.urgency,
-            created_cycle = slow_cycle,
-            last_active   = slow_cycle,
+            created_cycle = goal_cycle,
+            last_active   = goal_cycle,
         )
         existing = getattr(ge, "_goals", {}).values()
         if any(
@@ -865,14 +866,15 @@ class MotivationalField:
             return False
         import uuid
         from cognition.goal_engine import Goal
+        goal_cycle = int(getattr(ge, "_cycle_counter", slow_cycle))
         goal = Goal(
             id            = f"internal_{uuid.uuid4().hex[:8]}",
             topic         = f"deepen competency in {need.target}",
             origin        = "internal_need",
             priority      = min(1.0, need.urgency + INTERNAL_NEED_PRIORITY_BOOST),
             energy        = need.urgency,
-            created_cycle = slow_cycle,
-            last_active   = slow_cycle,
+            created_cycle = goal_cycle,
+            last_active   = goal_cycle,
         )
         existing = getattr(ge, "_goals", {}).values()
         if any(
@@ -922,14 +924,15 @@ class MotivationalField:
             return False
         import uuid
         from cognition.goal_engine import Goal
+        goal_cycle = int(getattr(ge, "_cycle_counter", slow_cycle))
         goal = Goal(
             id            = f"internal_{uuid.uuid4().hex[:8]}",
             topic         = "share accumulated thought with the world",
             origin        = "internal_need",
             priority      = min(1.0, need.urgency + INTERNAL_NEED_PRIORITY_BOOST * 0.5),
             energy        = need.urgency,
-            created_cycle = slow_cycle,
-            last_active   = slow_cycle,
+            created_cycle = goal_cycle,
+            last_active   = goal_cycle,
         )
         if not ge.add_goal(goal):
             return False

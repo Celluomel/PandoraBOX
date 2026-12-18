@@ -287,6 +287,7 @@ class AutonomousCuriosityResolver:
             from cognition.goal_engine import Goal
             import uuid
             priority = round(min(0.80, GOAL_PRIORITY_BASE + (curiosity - CURIOSITY_THRESHOLD) * 0.3), 3)
+            goal_cycle = int(getattr(goal_engine, "_cycle_counter", slow_cycle))
             goal = Goal(
                 id            = f"curiosity_{uuid.uuid4().hex[:8]}",
                 topic         = topic,
@@ -294,8 +295,8 @@ class AutonomousCuriosityResolver:
                 persistence   = 0,
                 origin        = f"curiosity_autonomous_c{slow_cycle}",
                 energy        = 0.8,
-                created_cycle = slow_cycle,
-                last_active   = slow_cycle,
+                created_cycle = goal_cycle,
+                last_active   = goal_cycle,
             )
             if not goal_engine.add_goal(goal):
                 return False

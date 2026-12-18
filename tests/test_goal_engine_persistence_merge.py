@@ -130,6 +130,27 @@ def test_archived_and_merged_history_does_not_exhaust_live_goal_capacity(tmp_pat
     assert "new-1" in persisted
 
 
+def test_loader_rebases_future_lifecycle_counter_but_preserves_creation_provenance(tmp_path):
+    path = tmp_path / "goals.json"
+    path.write_text(json.dumps({
+        "cycle_counter": 10,
+        "goals": {
+            "legacy-dormant": {
+                "id": "legacy-dormant", "topic": "legacy lifecycle test",
+                "origin": "internal_need", "priority": 0.5, "energy": 0.1,
+                "created_cycle": 5000, "last_active": 5000,
+                "status": "dormant",
+            },
+        },
+    }), encoding="utf-8")
+
+    engine = GoalEngine(None, persistence_file=str(path))
+
+    loaded = engine._goals["legacy-dormant"]
+    assert loaded.last_active == 10
+    assert loaded.created_cycle == 5000
+
+
 def test_legacy_active_goal_without_source_is_preserved_but_deferred(tmp_path):
     path = tmp_path / "goals.json"
     record = {

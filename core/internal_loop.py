@@ -2944,6 +2944,10 @@ class InternalThoughtLoop:
                     _ge.maintenance_tick(_goal_engine_maintenance_reason)
                 _get_tick_report = getattr(_ge, "get_last_tick_report", None)
                 _goal_engine_report = _get_tick_report() if callable(_get_tick_report) else None
+                _goal_engine_inputs = (
+                    self._governor_skip_metrics("GoalEngine")
+                    if not _goal_engine_allowed else {}
+                )
                 _goal_engine_status = (
                     str(_goal_engine_report.get("status", "returned_without_receipt"))
                     if isinstance(_goal_engine_report, dict) else "returned_without_receipt"
@@ -2951,6 +2955,7 @@ class InternalThoughtLoop:
                 _ge_active = len([g for g in _ge._goals.values() if g.status == "active"])
                 _goal_engine_evidence_ref = self._record_cycle_stage(
                     "goal_engine_tick", _goal_engine_status,
+                    inputs=_goal_engine_inputs,
                     output=_goal_engine_report or {"active_goal_count": _ge_active},
                 )
                 _post_goal_status_counts = self._governor_goal_status_counts(_ge)

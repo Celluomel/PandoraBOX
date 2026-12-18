@@ -655,6 +655,7 @@ class GoalEngine:
                         if isinstance(item, dict)
                     }
 
+                rebased_goal_cycles = 0
                 for gid, gdata in goals_data.items():
                     try:
                         # Archived and merged records are durable history, not
@@ -679,6 +680,32 @@ class GoalEngine:
                             history.setdefault("last_active", self._cycle_counter)
                             self._goal_history[gid] = Goal(**history)
                             continue
+                        # Goal lifecycle counters belong to GoalEngine's own
+                        # persisted cycle domain. Older producers stored the
+                        # InternalThoughtLoop slow-cycle number here, which can
+                        # be far ahead of this counter and make dormant ages
+                        # negative forever. Preserve creation provenance, but
+                        # rebase an invalid/future last_active to the current
+                        # GoalEngine cycle so dormancy starts from a known point.
+                        gdata = dict(gdata)
+                        try:
+                            last_active_cycle = int(
+                                gdata.get("last_active", self._cycle_counter)
+                            )
+                        except (TypeError, ValueError):
+                            last_active_cycle = self._cycle_counter
+                        if last_active_cycle < 0 or last_active_cycle > self._cycle_counter:
+                            rebased_goal_cycles += 1
+                            last_active_cycle = max(
+                                0, min(last_active_cycle, self._cycle_counter)
+                            )
+                        gdata["last_active"] = last_active_cycle
+                        try:
+                            gdata["created_cycle"] = int(
+                                gdata.get("created_cycle", self._cycle_counter)
+                            )
+                        except (TypeError, ValueError):
+                            gdata["created_cycle"] = self._cycle_counter
                         self._goals[gid] = Goal(**gdata)
                     except Exception as _ge:
                         # Schema bridge: DAL/GQF goals use "name" not "topic".
@@ -754,6 +781,12 @@ class GoalEngine:
                         except Exception as _be:
                             logger.debug(f"Skipping malformed goal {gid!r}: {_ge} | bridge: {_be}")
 
+                if rebased_goal_cycles:
+                    logger.warning(
+                        "GoalEngine rebased %d live goal last_active counters "
+                        "ahead of its persisted cycle %d",
+                        rebased_goal_cycles, self._cycle_counter,
+                    )
                 logger.info(f"Loaded {len(self._goals)} goals from disk (cycle {self._cycle_counter})")
         except Exception as e:
             logger.error(f"Failed to load goals: {e}")

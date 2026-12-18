@@ -11,6 +11,7 @@ from cognition.motivational_field import FieldState, MotivationalField, Motivati
 class _GoalEngine:
     def __init__(self, accept=True):
         self._goals = {}
+        self._cycle_counter = 7
         self.accept = accept
         self.add_calls = []
 
@@ -39,6 +40,8 @@ def test_internal_need_is_not_marked_acted_when_goal_engine_rejects_it():
     assert need.acted_on is False
     assert len(goal_engine.add_calls) == 1
     assert goal_engine._goals == {}
+    assert goal_engine.add_calls[0].created_cycle == 7
+    assert goal_engine.add_calls[0].last_active == 7
 
 
 def test_curiosity_resolver_only_reports_goal_promotion_after_commit():
@@ -47,6 +50,38 @@ def test_curiosity_resolver_only_reports_goal_promotion_after_commit():
 
     assert resolver._create_goal(goal_engine, "a coherent curiosity topic", 0.8, 20) is False
     assert goal_engine._goals == {}
+    assert goal_engine.add_calls[0].created_cycle == 7
+    assert goal_engine.add_calls[0].last_active == 7
+
+
+def test_motivational_goal_sources_use_goal_engine_cycle_domain():
+    engine = _GoalEngine()
+    field = MotivationalField.__new__(MotivationalField)
+    field._ai = SimpleNamespace(goal_engine=engine)
+    field._organism = SimpleNamespace()
+    field._lock = threading.RLock()
+    field._state = FieldState()
+    need = MotivationalNeed(
+        need_type="concept_accumulation",
+        description="resolve a repeated question",
+        target="causal reasoning",
+        urgency=0.7,
+        cycle=20,
+    )
+
+    assert field._act_concept_accumulation(need, 20) is True
+    assert engine.add_calls[-1].created_cycle == 7
+    assert engine.add_calls[-1].last_active == 7
+    engine._goals.clear()
+
+    assert field._act_skill_stagnation(need, 20) is True
+    assert engine.add_calls[-1].created_cycle == 7
+    assert engine.add_calls[-1].last_active == 7
+    engine._goals.clear()
+
+    assert field._act_expression_accumulation(need, 20) is True
+    assert engine.add_calls[-1].created_cycle == 7
+    assert engine.add_calls[-1].last_active == 7
 
 
 def test_curiosity_resolver_offline_duplicate_fallback_has_no_missing_stopword_name(monkeypatch):
