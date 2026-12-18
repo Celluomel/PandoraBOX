@@ -11822,6 +11822,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             _adjacent_user_question_relation.get("status")
                             if isinstance(_adjacent_user_question_relation, dict) else ""
                         ),
+                        linked_prior_affect_context=bool(conditional_source),
                     )
                     # The receipt is emitted for every routing branch. Keep
                     # its limit initialized when semantic scope omits history

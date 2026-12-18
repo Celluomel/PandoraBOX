@@ -1006,6 +1006,35 @@ def test_classified_follow_up_keeps_adjacent_exchange_when_nomic_finds_no_match(
     assert bounded == exchange
 
 
+def test_trace_linked_prior_affect_context_limits_provider_history_to_its_exchange():
+    policy = provider_history_policy(
+        "ambiguous",
+        {"status": "classified", "kind": "unavailable"},
+        adjacent_question_relation_status="no_semantic_match",
+        linked_prior_affect_context=True,
+    )
+    assert policy == {
+        "include_recent_history": True,
+        "reason_code": "linked_prior_affect_uses_immediate_exchange",
+        "antecedent_status": "ambiguous",
+        "max_history_messages": 2,
+    }
+
+    history = [
+        {"role": "user", "content": "older affect topic"},
+        {"role": "assistant", "content": "older broad interpretation"},
+        {"role": "user", "content": "How are you feeling now?"},
+        {"role": "assistant", "content": "Channels are stable; no cause was linked."},
+    ]
+    bounded = recent_dialogue_messages(
+        history,
+        "What caused the state you just reported?",
+        max_messages=int(policy["max_history_messages"]),
+    )
+    assert bounded == history[-2:]
+    assert all("older broad interpretation" not in item["content"] for item in bounded)
+
+
 def test_classified_follow_up_attaches_immediate_exchange_as_unverified_capsule():
     adjacent_exchange = {
         "question_text": "What is on your mind right now?",

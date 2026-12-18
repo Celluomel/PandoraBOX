@@ -452,6 +452,8 @@ def provider_history_policy(
     antecedent_resolution_status: Any,
     semantic_turn_kind: Any = None,
     adjacent_question_relation_status: Any = "",
+    *,
+    linked_prior_affect_context: bool = False,
 ) -> dict[str, str | bool | int]:
     """Use a semantically resolved capsule instead of replaying every turn.
 
@@ -493,6 +495,17 @@ def provider_history_policy(
                 else "selection_uses_role_tagged_dialogue"
             ),
             "antecedent_status": status,
+        }
+    if linked_prior_affect_context:
+        # A trace-linked source record was assembled from the immediately
+        # preceding affect exchange. Keep that exact exchange available for
+        # the model's conversational check, while excluding older archive
+        # summaries that can compete with or rewrite the linked source.
+        return {
+            "include_recent_history": True,
+            "reason_code": "linked_prior_affect_uses_immediate_exchange",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 2,
         }
     if (
         semantic_status == "classified"
