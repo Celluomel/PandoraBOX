@@ -2374,6 +2374,7 @@ def assistant_claim_provenance_for_passage(
             "recent_conversation", "retrieved_memory", "compressed_session_archive",
             "named_user_profile", "cognitive_workspace", "self_description",
             "affect_state", "external_research", "live_body_observations",
+            "prior_assistant_claim_provenance",
         }
         allowed_statuses = {
             "included_in_prompt", "not_included", "not_recorded_for_turn",
@@ -2415,6 +2416,7 @@ def render_prior_assistant_claim_provenance(provenance: Any) -> str:
             "recent_conversation", "retrieved_memory", "compressed_session_archive",
             "named_user_profile", "cognitive_workspace", "self_description",
             "affect_state", "external_research", "live_body_observations",
+            "prior_assistant_claim_provenance",
         }
     }
     safe = {

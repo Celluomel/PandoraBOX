@@ -870,6 +870,7 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "affect_self_report_context", "session_archive_retrieval",
         "turn_source_provenance_context", "body_observation_context",
         "external_research_context", "prior_turn_review_advisory_context",
+        "prior_assistant_claim_provenance_context",
         "personal_state_evidence_contract",
     ):
         stage = stages.get(name)
@@ -1001,6 +1002,7 @@ def _prompt_source_provenance(stages: dict[str, Any]) -> dict[str, Any]:
         "retrieved_memory": "memory_prompt_context",
         "compressed_session_archive": "session_archive_retrieval",
         "external_research": "external_research_context",
+        "prior_assistant_claim_provenance": "prior_assistant_claim_provenance_context",
         "named_user_profile": "user_profile_context",
         "cognitive_workspace": "cognitive_prompt_context",
         "self_description": "self_description_context",
@@ -1073,6 +1075,7 @@ def _render_prompt_source_provenance(provenance: dict[str, Any]) -> str:
         "retrieved_memory": "retrieved long-term memory",
         "compressed_session_archive": "compressed session archive",
         "external_research": "external research results",
+        "prior_assistant_claim_provenance": "prior assistant claim assessment metadata",
         "named_user_profile": "named user profile",
         "cognitive_workspace": "cognitive workspace state",
         "self_description": "self-description context",

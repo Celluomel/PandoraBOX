@@ -2099,6 +2099,19 @@ def test_self_model_and_personality_contexts_are_prompt_assembly_dependencies():
     )
 
 
+def test_prior_assistant_claim_provenance_is_prompt_assembly_dependency():
+    dependencies = _prompt_assembly_dependencies({
+        "prior_assistant_claim_provenance_context": {
+            "status": "injected", "output_fingerprint": "c" * 64,
+            "output_quality": "present",
+        },
+    })
+
+    assert dependencies == (
+        "turn_input", "prior_assistant_claim_provenance_context",
+    )
+
+
 def test_prompt_fragment_receipt_proves_output_without_exposing_fragment():
     fragment = "private self-model description"
 
