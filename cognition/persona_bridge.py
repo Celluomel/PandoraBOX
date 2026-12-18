@@ -1818,7 +1818,6 @@ def _historical_affect_source_evidence(
     if causal_links_only:
         prompt_record = {
             "source_turn_id": projected["source_turn_id"],
-            "recorded_event_count": len(events),
             "recorded_causal_link_count": causal_link_count,
             "events_with_established_causal_link": events_with_causal_link,
         }

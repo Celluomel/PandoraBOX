@@ -118,18 +118,17 @@ def _bounded_post_response_review_context(value: Any, evidence_scope: str = "") 
                 return ''
             if causal_only:
                 if not isinstance(projected, dict) or set(projected) != {
-                    'source_turn_id', 'recorded_event_count',
+                    'source_turn_id',
                     'recorded_causal_link_count', 'events_with_established_causal_link',
                 }:
                     return ''
                 events = projected['events_with_established_causal_link']
-                total = projected['recorded_event_count']
                 linked = projected['recorded_causal_link_count']
                 if (
                     not isinstance(projected['source_turn_id'], str)
                     or not projected['source_turn_id']
-                    or type(total) is not int or type(linked) is not int
-                    or not isinstance(events, list) or not 0 <= linked == len(events) <= total
+                    or type(linked) is not int
+                    or not isinstance(events, list) or not 0 <= linked == len(events)
                     or any(
                         not isinstance(event, dict)
                         or event.get('current_turn_causal_link') != 'established'

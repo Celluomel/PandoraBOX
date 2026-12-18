@@ -1838,6 +1838,15 @@ def test_historical_affect_source_evidence_projects_linked_snapshot_and_cause_re
     assert "alternative causes" in block
     assert "must not escape" not in block
 
+    causal_receipt, causal_block = _historical_affect_source_evidence(
+        exchange, trace, causal_links_only=True
+    )
+    assert causal_receipt["event_count"] == 2
+    assert "recorded_event_count" not in causal_block
+    assert "modeled_affect_snapshot" not in causal_block
+    assert '"recorded_causal_link_count": 0' in causal_block
+    assert '"events_with_established_causal_link": []' in causal_block
+
 
 def test_historical_affect_source_evidence_refuses_unlinked_or_wrong_scope_receipts():
     linked = {

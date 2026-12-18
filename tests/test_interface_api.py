@@ -474,7 +474,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api._bounded_post_response_review_context('{broken'), '')
         causal_evidence = (
             'LINKED PRIOR AFFECT CAUSAL EVIDENCE\n'
-            '{"source_turn_id":"turn-1","recorded_event_count":4,'
+            '{"source_turn_id":"turn-1",'
             '"recorded_causal_link_count":0,"events_with_established_causal_link":[]}'
         )
         self.assertEqual(
@@ -488,6 +488,14 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             api._bounded_post_response_review_context(
                 causal_evidence.replace('"recorded_causal_link_count":0', '"recorded_causal_link_count":1'),
+                'conditional_prior_affect',
+            ),
+            '',
+        )
+        self.assertEqual(
+            api._bounded_post_response_review_context(
+                causal_evidence.replace('"source_turn_id":"turn-1",',
+                                        '"source_turn_id":"turn-1","recorded_event_count":4,'),
                 'conditional_prior_affect',
             ),
             '',
