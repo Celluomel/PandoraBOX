@@ -3594,6 +3594,7 @@ def test_conditional_prior_affect_contract_blocks_general_cause_inference():
     assert "event counts establish recorded occurrences only" in contract
     assert "recent interactions" in contract
     assert "Channel values describe the state, not its cause" in contract
+    assert "report only the causal evidence" in contract
     assert "the state was uncaused" in contract
 
 

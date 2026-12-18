@@ -1520,6 +1520,9 @@ def _conditional_prior_affect_source_contract() -> str:
         "exist, attribute only what those specific records establish; do not generalize them "
         "to the whole affect profile. Channel values describe the state, not its cause; their "
         "magnitude, stability, or lack of a sharp change cannot identify or rule out a cause. "
+        "For a question asking what caused the state, report only the causal evidence. If no "
+        "link is established, say the cause is unknown from this record; do not add event counts, "
+        "affect labels, interpretations of channel values, or a proposed explanation unless asked. "
         "An absent link means the record does not establish a cause, not that the state was "
         "uncaused.\n"
     )
