@@ -6001,6 +6001,26 @@ def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
         and node.func.id == "recent_dialogue_semantic_recall_source_result"
     ]
     assert len(semantic_source_calls) == 1
+    semantic_source_lookback = next(
+        keyword.value.value
+        for keyword in semantic_source_calls[0].keywords
+        if keyword.arg == "max_messages"
+        and isinstance(keyword.value, ast.Constant)
+    )
+    assert semantic_source_lookback == 48
+    long_history_fallbacks = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "prior_user_dialogue_messages"
+        and any(
+            keyword.arg == "max_messages"
+            and isinstance(keyword.value, ast.Constant)
+            and keyword.value.value == 48
+            for keyword in node.keywords
+        )
+    ]
+    assert long_history_fallbacks
     assert any(
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)

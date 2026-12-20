@@ -12,6 +12,9 @@ $profilePath = Join-Path $repoRoot 'logs\runtime_python_execution.json'
 $stdoutPath = Join-Path $repoRoot 'logs\lumina_audit_launcher.stdout.log'
 $stderrPath = Join-Path $repoRoot 'logs\lumina_audit_launcher.stderr.log'
 $controlTokenPath = Join-Path $repoRoot 'logs\lumina_audit_control.token'
+$frontendRoot = Join-Path $repoRoot 'frontend'
+$frontendDist = Join-Path $frontendRoot 'dist'
+$frontendIndex = Join-Path $frontendDist 'index.html'
 
 if (-not (Test-Path -LiteralPath $configPath)) { throw "Missing config: $configPath" }
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
@@ -120,10 +123,61 @@ function New-AuditControlToken {
     return $token
 }
 
+function Test-FrontendDistribution {
+    if (-not (Test-Path -LiteralPath $frontendIndex -PathType Leaf)) { return $false }
+    try { $html = Get-Content -LiteralPath $frontendIndex -Raw -ErrorAction Stop }
+    catch { return $false }
+    if ($html -notmatch '<div\s+id=["'']root["'']\s*>\s*</div>' -or
+        $html -notmatch 'src=["'']/next/assets/[^"'']+\.js["'']' -or
+        $html -notmatch 'href=["'']/next/assets/[^"'']+\.css["'']') { return $false }
+
+    $assetRefs = [regex]::Matches($html, '(?:src|href)=["''](/next/assets/[^"'']+)["'']')
+    if ($assetRefs.Count -lt 2) { return $false }
+    foreach ($assetRef in $assetRefs) {
+        $relative = $assetRef.Groups[1].Value.Substring('/next/'.Length).Replace('/', '\')
+        $assetPath = Join-Path $frontendDist $relative
+        if (-not (Test-Path -LiteralPath $assetPath -PathType Leaf)) { return $false }
+    }
+    return $true
+}
+
+function Ensure-FrontendDistribution {
+    if (Test-FrontendDistribution) {
+        Write-Output 'React /next/ build is present and its referenced assets exist.'
+        return
+    }
+
+    $npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue
+    if (-not $npmCommand) {
+        throw "The /next/ frontend build is absent or incomplete, and npm.cmd is unavailable. Install Node.js/npm or build $frontendRoot before starting Lumina."
+    }
+
+    Write-Output 'The /next/ frontend build is absent or incomplete. Building it before starting Lumina.'
+    Push-Location $frontendRoot
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $frontendRoot 'node_modules') -PathType Container)) {
+            & $npmCommand.Source install --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE; Lumina was not started." }
+        }
+        & $npmCommand.Source run build
+        if ($LASTEXITCODE -ne 0) { throw "The /next/ frontend build failed with exit code $LASTEXITCODE; Lumina was not started." }
+    } finally {
+        Pop-Location
+    }
+
+    if (-not (Test-FrontendDistribution)) {
+        throw "The frontend build command completed, but $frontendIndex or one of its referenced assets is still missing. Lumina was not started."
+    }
+    Write-Output 'React /next/ build verified after compilation.'
+}
+
 function Test-LuminaReady {
     try {
         $status = Invoke-RestMethod -Uri "http://${apiHost}:${apiPort}/status" -TimeoutSec 4
         $next = Invoke-WebRequest -Uri "http://127.0.0.1:${uiPort}/next/" -TimeoutSec 4 -UseBasicParsing
+        if ($next.Content -notmatch '<div\s+id=["'']root["'']\s*>\s*</div>' -or
+            $next.Content -notmatch 'src=["'']/next/assets/[^"'']+\.js["'']' -or
+            $next.Content -notmatch 'href=["'']/next/assets/[^"'']+\.css["'']') { return $null }
         $network = Get-LuminaListeners
         if ($network.OwnerIds.Count -ne 1) { return $null }
         $serverPid = [int]$network.OwnerIds[0]
@@ -160,6 +214,11 @@ if ($CheckOnly) {
     $ready | ConvertTo-Json -Depth 4
     exit 0
 }
+
+# app.py mounts /next only during import. The distribution must therefore be
+# complete before the server process starts. A 200 from NiceGUI's fallback is
+# not sufficient evidence that the React interface is being served.
+Ensure-FrontendDistribution
 
 # Inspect first. Unknown processes on any configured port are never stopped.
 $instance = Get-VerifiedAuditInstance

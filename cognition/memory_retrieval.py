@@ -1317,6 +1317,63 @@ def recent_dialogue_semantic_recall_source_result(
     }
 
 
+def recent_dialogue_semantic_recall_candidates(
+    query: str, history: Sequence[dict], *, max_messages: int = 48,
+    max_candidates: int = 4, embedder=None,
+) -> list[dict]:
+    """Surface a small ranked set of prior user turns when one source is ambiguous.
+
+    These are evidence candidates for contextual generation, not an answer or
+    truth claims. Assistant turns are excluded so their wording cannot outrank
+    the user's original statement. Candidate order is chronological provenance
+    while relevance is reported separately as an uncalibrated Nomic score.
+    """
+    query_text = str(query or "").strip()
+    if not query_text or not isinstance(history, (list, tuple)):
+        return []
+    recent = _prior_history_without_current_user_turn(
+        history, query_text, max_messages=max_messages,
+    )
+    sources: list[tuple[int, int, str]] = []
+    for history_position, item in enumerate(recent):
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("role") or "").casefold().strip() != "user":
+            continue
+        content = " ".join(str(item.get("content") or "").split()).strip()
+        if content:
+            sources.append((history_position, len(sources), content[:800]))
+    if not sources:
+        return []
+    scores = _semantic_query_source_scores(
+        query_text, [content for _, _, content in sources], embedder=embedder,
+    )
+    if scores is None or len(scores) != len(sources):
+        return []
+    ranked = sorted(
+        ((float(score), history_position, user_position, content)
+         for (history_position, user_position, content), score in zip(sources, scores)
+         if math.isfinite(float(score))),
+        key=lambda item: (-item[0], item[1]),
+    )[:max(1, min(8, int(max_candidates)))]
+    result = []
+    for score, history_position, user_position, content in ranked:
+        source_hash = hashlib.sha256(
+            content.encode("utf-8", errors="replace")
+        ).hexdigest()
+        result.append({
+            "source_ref": hashlib.sha256(
+                f"recent-user-dialogue:{history_position}:{source_hash}".encode("utf-8")
+            ).hexdigest()[:20],
+            "source_type": "recent_user_dialogue_candidate",
+            "conversation_order": user_position,
+            "semantic_similarity": round(score, 4),
+            "score_semantics": "uncalibrated Nomic cosine similarity; not a probability",
+            "content": content,
+        })
+    return result
+
+
 def recent_dialogue_message_source_result(
     query: str, history: Sequence[dict], *, max_messages: int = 12,
 ) -> dict | None:

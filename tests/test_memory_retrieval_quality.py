@@ -20,6 +20,7 @@ from cognition.memory_retrieval import (
     rank_documents,
     recent_dialogue_last_question_source_result,
     recent_dialogue_semantic_recall_source_result,
+    recent_dialogue_semantic_recall_candidates,
     prior_user_dialogue_messages,
     semantic_user_recall_candidates,
     tokenize,
@@ -52,6 +53,7 @@ class _SemanticSourceMatchEmbedder:
                 "ambre-loutre-47" in value or "color words" in value
                 or "marqueur synthétique" in value
                 or "quelles explications" in value
+                or "blue notebook" in value or "qualification did i attach" in value
             ):
                 rows.append([1.0, 0.0])
             elif "merci pour cette synthèse" in value:
@@ -747,6 +749,60 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             exact_value_recall=True,
         )
         self.assertIsNone(absent)
+
+    def test_recent_semantic_recall_keeps_source_after_multiple_follow_up_turns(self):
+        source = (
+            "For this memory continuity test, I left the blue notebook beside the door. "
+            "Treat that only as something I said here, not as a verified fact about the world."
+        )
+        query = "What did I say about the blue notebook, and what qualification did I attach?"
+        history = [{"role": "user", "content": source}]
+        for index in range(6):
+            history.extend([
+                {"role": "assistant", "content": f"Follow-up reply {index} about the test."},
+                {"role": "user", "content": f"Follow-up question {index} about conversation continuity."},
+            ])
+        history.append({"role": "user", "content": query})
+
+        selected = recent_dialogue_semantic_recall_source_result(
+            query,
+            history,
+            max_messages=48,
+            embedder=_SemanticSourceMatchEmbedder(),
+            profile_intent_classifier=lambda texts: [
+                {"status": "intent_uncertain", "intent": "uncertain"}
+                for _ in texts
+            ],
+        )
+
+        self.assertIsNotNone(selected)
+        self.assertIn("blue notebook beside the door", selected["answer"])
+        self.assertIn("not as a verified fact", selected["answer"])
+
+    def test_ambiguous_recall_candidates_keep_older_user_source_and_exclude_assistant(self):
+        source = (
+            "For this memory continuity test, I left the blue notebook beside the door. "
+            "Treat that only as something I said here, not as a verified fact about the world."
+        )
+        query = "What was the example detail I gave earlier, and what qualification did I attach?"
+        history = [{"role": "user", "content": source}]
+        for index in range(6):
+            history.extend([
+                {"role": "assistant", "content": f"Assistant invented detail {index}."},
+                {"role": "user", "content": f"Follow-up question {index} about conversation continuity."},
+            ])
+        history.append({"role": "user", "content": query})
+
+        candidates = recent_dialogue_semantic_recall_candidates(
+            query, history, max_messages=48, max_candidates=4,
+            embedder=_SemanticSourceMatchEmbedder(),
+        )
+
+        self.assertTrue(candidates)
+        self.assertEqual(candidates[0]["content"], source)
+        self.assertTrue(all("Assistant invented detail" not in item["content"] for item in candidates))
+        self.assertEqual(candidates[0]["score_semantics"],
+                         "uncalibrated Nomic cosine similarity; not a probability")
 
     def test_recent_exact_value_recall_ignores_retrieval_questions_and_non_value_neighbors(self):
         query = "Quel était le marqueur synthétique de ce test ?"

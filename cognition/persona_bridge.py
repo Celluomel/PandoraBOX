@@ -44,6 +44,7 @@ from cognition.memory_retrieval import (
     is_exact_value_recall_query,
     recent_dialogue_recall_source_result,
     recent_dialogue_semantic_recall_source_result,
+    recent_dialogue_semantic_recall_candidates,
     recent_dialogue_message_source_result,
     recent_dialogue_last_question_source_result,
     prior_user_dialogue_messages,
@@ -8015,6 +8016,7 @@ class PersonaBridge:
         _focus_dialogue_grounding_active = False
         _prior_focus_cause_answer_selected = False
         _conversation_recall_delegated = False
+        _recent_recall_candidates: list[dict[str, Any]] = []
         _recall_target_unresolved = False
         try:
             from cognition.goal_means_reasoning import goal_means_scope_skip_status
@@ -8922,7 +8924,13 @@ class PersonaBridge:
                             _recent_recall_result = recent_dialogue_semantic_recall_source_result(
                                 effective_input,
                                 _history_for_anchor,
-                                max_messages=8,
+                                # This helper counts role-tagged records, not
+                                # user turns. Eight records cover only four
+                                # exchanges, which drops the source statement
+                                # after a few follow-ups. Search a bounded
+                                # 24-exchange window before delegating recall
+                                # to free generation.
+                                max_messages=48,
                                 embedder=_recall_embedder,
                                 profile_intent_classifier=lambda texts: (
                                     _classify_recent_source_intents(
@@ -8931,6 +8939,20 @@ class PersonaBridge:
                                 ),
                                 exact_value_recall=_exact_value_recall,
                             )
+                            if _recent_recall_result is None:
+                                # A tied or weak single-source score must not
+                                # erase older user turns. Give generation a
+                                # compact Nomic-ranked, user-only evidence set
+                                # instead of the full mixed assistant/user log.
+                                _recent_recall_candidates = (
+                                    recent_dialogue_semantic_recall_candidates(
+                                        effective_input,
+                                        _history_for_anchor,
+                                        max_messages=48,
+                                        max_candidates=4,
+                                        embedder=_recall_embedder,
+                                    )
+                                )
                         else:
                             # An uncertain target cannot promote a nearby
                             # whole user message into the answer. Preserve the
@@ -8990,8 +9012,11 @@ class PersonaBridge:
                 # neighboring conversation turns.
                 _conversation_recall_delegated = False
             elif not is_supported_user_recall_result(_memory_recall_result):
-                _prior_dialogue_sources = prior_user_dialogue_messages(
-                    _history_for_anchor, effective_input, max_messages=8,
+                _prior_dialogue_sources = (
+                    _recent_recall_candidates
+                    or prior_user_dialogue_messages(
+                        _history_for_anchor, effective_input, max_messages=48,
+                    )
                 )
                 if _prior_dialogue_sources:
                     # The semantic router established a history-recall intent,
@@ -9092,25 +9117,36 @@ class PersonaBridge:
                 system_prompt += (
                     "\n\n━━ SOURCE-BOUNDED CONVERSATION RECALL ━━\n"
                     "The current request was semantically classified as a request to recall prior dialogue. "
-                    "No single extractive source was authorized for the current recall target. The bounded JSON data attached to the "
-                    "current request contains prior user-authored statements in chronological order. Identify "
-                    "which statement answers the current recall, then answer that specific request directly. "
-                    "Do not list unrelated remembered concerns, general principles, or assistant-authored claims. "
-                    "Do not substitute the last question unless that is what the user asked to recall. If none "
-                    "of the supplied user statements supports an answer, say so plainly. Reply in the user's "
-                    "current language."
+                    "No single extractive source was authorized for the current recall target. The attached JSON "
+                    "contains prior user-authored passages selected from a bounded conversation history. "
+                    "Nomic relevance scores only rank candidates and are not confidence or truth values. "
+                    "Use the passage wording and chronological relation to identify the source that answers "
+                    "each part of the current request. Keep a user's qualification attached to the statement "
+                    "it qualifies; do not merge it with a later assistant paraphrase or with another user's "
+                    "question. Do not list unrelated concerns or general principles. If the supplied passages "
+                    "do not support an answer, say what remains uncertain. Reply in the user's current language."
                 )
                 _dialogue_recall_input = json.dumps(
-                    [item["content"] for item in _dialogue_recall_sources],
+                    _dialogue_recall_sources,
                     ensure_ascii=False,
                 )
                 self._record_turn_stage(
                     "conversation_recall_context", "injected",
-                    "A semantic history-recall request was handed to primary generation with the existing role-tagged dialogue as its bounded evidence source.",
+                    "A semantic history-recall request was handed to primary generation with a bounded Nomic-ranked set of user-authored source passages when an older source was ambiguous.",
                     output={
                         "source_type": "conversation_history_user_messages",
                         "source_count": len(_dialogue_recall_sources),
                         "memory_index_result": "no_eligible_source",
+                        "candidate_source_refs": [
+                            str(item.get("source_ref") or "")[:20]
+                            for item in _dialogue_recall_sources
+                            if item.get("source_ref")
+                        ],
+                        "candidate_semantic_scores": [
+                            item.get("semantic_similarity")
+                            for item in _dialogue_recall_sources
+                            if item.get("semantic_similarity") is not None
+                        ],
                     },
                     consumes=("memory_recall_answer", "conversation_history", "turn_input"),
                     turn_id=_audit_turn_id,
