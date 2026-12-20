@@ -796,9 +796,18 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         candidates = recent_dialogue_semantic_recall_candidates(
             query, history, max_messages=48, max_candidates=4,
             embedder=_SemanticSourceMatchEmbedder(),
+            profile_intent_classifier=lambda texts: [
+                {
+                    "status": "classified",
+                    "intent": "history_recall"
+                    if text.startswith("Follow-up question") else "uncertain",
+                }
+                for text in texts
+            ],
         )
 
         self.assertTrue(candidates)
+        self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["content"], source)
         self.assertTrue(all("Assistant invented detail" not in item["content"] for item in candidates))
         self.assertEqual(candidates[0]["score_semantics"],

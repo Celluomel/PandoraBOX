@@ -484,6 +484,7 @@ def provider_history_policy(
     adjacent_question_relation_status: Any = "",
     *,
     linked_prior_affect_context: bool = False,
+    source_bounded_recall: bool = False,
 ) -> dict[str, str | bool | int]:
     """Use a semantically resolved capsule instead of replaying every turn.
 
@@ -515,6 +516,13 @@ def provider_history_policy(
         if isinstance(semantic_turn_kind, dict) else ""
     )
     adjacent_relation = str(adjacent_question_relation_status or "").casefold()
+    if source_bounded_recall:
+        return {
+            "include_recent_history": False,
+            "reason_code": "source_bounded_recall_uses_user_candidates",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 0,
+        }
     if semantic_status == "classified" and semantic_kind == "delegated_choice":
         # A delegated choice is self-contained; retrieval similarity to a prior
         # reply must not convert it into a follow-up.

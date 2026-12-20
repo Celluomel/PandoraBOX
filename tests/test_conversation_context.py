@@ -975,6 +975,17 @@ def test_delegated_conversation_choice_is_self_contained():
     assert policy["max_history_messages"] == 0
 
 
+def test_source_bounded_recall_uses_ranked_user_evidence_without_mixed_history():
+    policy = provider_history_policy(
+        "not_attempted",
+        {"status": "uncertain", "kind": "retrieval"},
+        source_bounded_recall=True,
+    )
+    assert policy["include_recent_history"] is False
+    assert policy["reason_code"] == "source_bounded_recall_uses_user_candidates"
+    assert policy["max_history_messages"] == 0
+
+
 def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven():
     uncertain = {"status": "uncertain", "kind": "uncertain"}
     for antecedent_status in ("selected", "ambiguous", "no_semantic_match", "not_admitted"):

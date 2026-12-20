@@ -1319,7 +1319,7 @@ def recent_dialogue_semantic_recall_source_result(
 
 def recent_dialogue_semantic_recall_candidates(
     query: str, history: Sequence[dict], *, max_messages: int = 48,
-    max_candidates: int = 4, embedder=None,
+    max_candidates: int = 4, embedder=None, profile_intent_classifier=None,
 ) -> list[dict]:
     """Surface a small ranked set of prior user turns when one source is ambiguous.
 
@@ -1345,6 +1345,30 @@ def recent_dialogue_semantic_recall_candidates(
             sources.append((history_position, len(sources), content[:800]))
     if not sources:
         return []
+    if profile_intent_classifier is not None:
+        try:
+            intents = profile_intent_classifier([content for _, _, content in sources])
+        except Exception:
+            return []
+        if not isinstance(intents, (list, tuple)) or len(intents) != len(sources):
+            return []
+        if any(
+            not isinstance(intent, dict)
+            or intent.get("status") == "router_unavailable"
+            for intent in intents
+        ):
+            return []
+        # A previous user question about recall can be the best semantic
+        # match while still not being the answer-bearing source. Keep its
+        # earlier user-authored context out of the evidence list only when
+        # the semantic source-role classifier identifies that turn as a
+        # retrieval request. No topic vocabulary is involved.
+        sources = [
+            source for source, intent in zip(sources, intents)
+            if intent.get("intent") != "history_recall"
+        ]
+        if not sources:
+            return []
     scores = _semantic_query_source_scores(
         query_text, [content for _, _, content in sources], embedder=embedder,
     )

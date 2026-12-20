@@ -6008,6 +6008,51 @@ def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
         and isinstance(keyword.value, ast.Constant)
     )
     assert semantic_source_lookback == 48
+    ranked_candidate_calls = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "recent_dialogue_semantic_recall_candidates"
+    ]
+    assert len(ranked_candidate_calls) == 1
+    assert any(
+        keyword.arg == "max_messages"
+        and isinstance(keyword.value, ast.Constant)
+        and keyword.value.value == 48
+        for keyword in ranked_candidate_calls[0].keywords
+    )
+    assert any(
+        keyword.arg == "profile_intent_classifier"
+        for keyword in ranked_candidate_calls[0].keywords
+    )
+    history_policy_calls = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "provider_history_policy"
+    ]
+    assert any(
+        keyword.arg == "source_bounded_recall"
+        for node in history_policy_calls for keyword in node.keywords
+    )
+    delegated_source_assignments = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_dialogue_recall_sources"
+            for target in node.targets
+        )
+        and isinstance(node.value, ast.Call)
+        and isinstance(node.value.func, ast.Name)
+        and node.value.func.id == "list"
+        and len(node.value.args) == 1
+        and isinstance(node.value.args[0], ast.Name)
+        and node.value.args[0].id == "_prior_dialogue_sources"
+    ]
+    assert delegated_source_assignments, (
+        "the ranked recall candidate set must be the one serialized for the provider"
+    )
     long_history_fallbacks = [
         node for node in ast.walk(stream)
         if isinstance(node, ast.Call)
