@@ -3483,6 +3483,7 @@ class PersonaBridge:
 
     def _record_turn_stage(
         self, name: str, status: str, detail: str = "", *, turn_id: str = "",
+        cycle_id: Any = None,
         error_type: str = "", error_symbol: str = "", diagnostic_ref: str = "",
         output: Any = _TURN_OUTPUT_UNSET,
         consumes: tuple[str, ...] | list[str] = (), side_effect_only: bool = False,
@@ -3506,6 +3507,8 @@ class PersonaBridge:
                     # the terminal callback receipt for the same turn.
                     return
             stage = {"status": status, "at": time.time()}
+            if cycle_id is not None and str(cycle_id).strip():
+                stage["cycle_id"] = str(cycle_id)[:96]
             if detail:
                 stage["detail"] = str(detail)[:240]
             if error_type:
@@ -3542,6 +3545,7 @@ class PersonaBridge:
                 "stage": name,
                 "status": status,
                 "at": stage["at"],
+                **({"cycle_id": stage["cycle_id"]} if "cycle_id" in stage else {}),
                 "output_fingerprint": stage.get("output_fingerprint"),
                 "consumes": list(stage.get("consumes", [])),
             })

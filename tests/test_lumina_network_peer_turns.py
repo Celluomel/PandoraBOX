@@ -42,6 +42,8 @@ class PeerHistoryIsolationTests(unittest.TestCase):
         manager.history = [{"role": "user", "content": "human-only prior"}]
         manager._provider_lock = threading.Lock()
         manager._chat_active = threading.Event()
+        manager._chat_inactive = threading.Event()
+        manager._chat_inactive.set()
         manager._trim_history = lambda: None
         return manager, provider
 
@@ -99,7 +101,7 @@ class PeerHistoryIsolationTests(unittest.TestCase):
         provider_source = (source.parents[1] / "managers" / "llm_manager.py").read_text(encoding="utf-8")
 
         self.assertNotIn("ACTIVE DIALOGUE THREAD — SHORT FOLLOW-UP", bridge_source)
-        self.assertIn("messages.extend(history)", provider_source)
+        self.assertIn("messages.extend(_provider_history_projection(history))", provider_source)
 
     def test_peer_post_turn_runs_cognitive_evaluation_without_human_memory_learning(self):
         from cognition.persona_bridge import PersonaBridge
@@ -114,6 +116,7 @@ class PeerHistoryIsolationTests(unittest.TestCase):
         system._interaction_count = 7
         bridge._system = system
         organism = Mock()
+        organism._loop = types.SimpleNamespace(_slow_cycle_count=7)
         organism.goal_ecology.dominant_drive.return_value = types.SimpleNamespace(name="understand")
         organism.energy.level.return_value = 0.8
         organism.energy.temperature_hint.return_value = 0.4
@@ -142,6 +145,10 @@ class PeerHistoryIsolationTests(unittest.TestCase):
         self.assertEqual(
             bridge._last_turn_trace["stages"]["peer_cognitive_evaluation"]["status"],
             "completed",
+        )
+        self.assertEqual(
+            bridge._last_turn_trace["stages"]["semantic_topic_learning_handoff"]["cycle_id"],
+            "7",
         )
         semantic_stage = bridge._last_turn_trace["stages"]["semantic_topic_learning_handoff"]
         self.assertEqual(semantic_stage["status"], "queued")

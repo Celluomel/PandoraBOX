@@ -40,6 +40,9 @@ class _LengthCappedStructuredProvider:
     def __init__(self):
         self.output_limits = []
 
+    def _generate_messages(self, _messages, **_kwargs):
+        return ""
+
     def _generate_messages_stream(self, _messages, **kwargs):
         self.output_limits.append(kwargs["max_tokens"])
         if len(self.output_limits) == 1:
@@ -62,6 +65,9 @@ class _SufficientBudgetStructuredProvider:
 
     def __init__(self):
         self.output_limits = []
+
+    def _generate_messages(self, _messages, **_kwargs):
+        return ""
 
     def _generate_messages_stream(self, _messages, **kwargs):
         self.output_limits.append(kwargs["max_tokens"])
@@ -111,7 +117,7 @@ class InteractiveAnalysisTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "invalid_review_output")
-        self.assertEqual(provider.output_limits, [2048])
+        self.assertEqual(provider.output_limits, [512])
 
     def test_review_starts_at_live_validated_budget_and_avoids_retry(self):
         provider = _SufficientBudgetStructuredProvider()
@@ -129,7 +135,7 @@ class InteractiveAnalysisTests(unittest.TestCase):
         )
 
         self.assertEqual(result["status"], "passed")
-        self.assertEqual(provider.output_limits, [2048])
+        self.assertEqual(provider.output_limits, [512])
 
 
 if __name__ == "__main__":

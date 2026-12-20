@@ -16,7 +16,10 @@ def test_peer_prompt_receives_only_peer_keyed_abstract_reasoning():
     sce = Mock()
     sce.get_strategic_context_fragment.return_value = "shared-strategic-posture"
     are = Mock()
-    are.get_reasoning_fragment.return_value = "peer-scoped-abstract-reasoning"
+    are.get_reasoning_fragment_details.return_value = {
+        "fragment": "peer-scoped-abstract-reasoning",
+        "sources": [],
+    }
     core_state = importlib.import_module("core.state")
     fake_state = SimpleNamespace(acc=acc, empathy_engine=empathy, sce=sce, are=are)
 
@@ -37,7 +40,7 @@ def test_peer_prompt_receives_only_peer_keyed_abstract_reasoning():
     assert "shared-strategic-posture" in prompt
     assert "human-private-context" not in prompt
     assert "human-affect-context" not in prompt
-    are.get_reasoning_fragment.assert_called_once_with("peer:flux")
+    are.get_reasoning_fragment_details.assert_called_once_with("peer:flux")
     acc.get_prompt_fragment.assert_not_called()
     empathy.get_prompt_fragment.assert_not_called()
     assert bridge._last_turn_trace["stages"]["abstract_reasoning_context"]["status"] == "injected"
