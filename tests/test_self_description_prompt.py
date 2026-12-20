@@ -871,9 +871,21 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Crée un objectif persistant dans ton GoalEngine avec le titre et le critère que je fournis.",
             embedder=FakeEmbedder([0.0] * 22 + [0.98, 0.02]),
         )
+        full_audit_write_request = classify_prompt_source_provenance_intent(
+            "For this audit, create and persist one development goal: improve the ability to distinguish directly observed facts from inferences in future answers. Give it a measurable success criterion and report whether it was actually saved.",
+            embedder=FakeEmbedder([0.0] * 22 + [0.98, 0.02]),
+        )
         persistence_verification = classify_prompt_source_provenance_intent(
             "Vérifie si l’objectif demandé précédemment existe dans le registre persistant.",
             embedder=FakeEmbedder([0.0] * 24 + [0.98, 0.02]),
+        )
+        exact_write_followup = classify_prompt_source_provenance_intent(
+            "What is the exact persistent ID of the development goal you just said you saved? If you cannot retrieve it from the goal state, say that it is unverified; do not invent an ID.",
+            embedder=FakeEmbedder([0.0] * 24 + [0.98, 0.02]),
+        )
+        explanation_without_write = classify_prompt_source_provenance_intent(
+            "Explain how I could create and persist a goal in this system, but do not create or save anything.",
+            embedder=FakeEmbedder([0.0] * 22 + [0.02, 0.98]),
         )
         progress_not_verification = classify_prompt_source_provenance_intent(
             "Does the recorded progress on your current goal prove that the goal has been achieved?",
@@ -1063,7 +1075,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             ]
         )
         self.assertTrue(persistence_write["goal_persistence_write_route"])
+        self.assertTrue(full_audit_write_request["goal_persistence_write_route"])
         self.assertTrue(persistence_verification["goal_persistence_verification_route"])
+        self.assertTrue(exact_write_followup["goal_persistence_verification_route"])
+        self.assertFalse(exact_write_followup["goal_persistence_write_route"])
+        self.assertFalse(explanation_without_write["goal_persistence_write_route"])
         self.assertFalse(progress_not_verification["goal_persistence_verification_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],
