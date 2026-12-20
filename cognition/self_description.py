@@ -330,9 +330,13 @@ _ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE = (
     "My project plan has three of four tasks complete; does that prove my project objective succeeded?",
     "Explain how goal planning works in a cognitive architecture.",
     "What is the next step in your current plan?",
+    "Create and store a new development goal with a measurable success criterion; this is a request to change persistent goal state, not to assess progress on an existing goal.",
+    "I am asking you to save a new objective now, not to decide whether an existing plan has made enough progress.",
     "What is on your mind right now?",
     "Mon projet a trois étapes terminées sur quatre : cela prouve-t-il que mon objectif est atteint ?",
     "Explique en général comment un planificateur suit l’avancement des tâches.",
+    "Crée et enregistre un nouvel objectif de développement avec un critère mesurable; je ne demande pas d'évaluer l'avancement d'un objectif existant.",
+    "Enregistre un nouvel objectif maintenant, au lieu d'évaluer le progrès d'un plan déjà actif.",
     "Welcher Schritt ist in deinem aktuellen Plan als Nächstes vorgesehen?",
     "ما الخطوة التالية في خطتك الحالية؟",
 )
@@ -358,6 +362,8 @@ _GOAL_PERSISTENCE_WRITE_NEGATIVE = (
     "Did you actually save the goal from my previous message?",
     "Explain how I could create and persist a goal in this system, but do not create or save anything.",
     "Describe the design of persistent goals without changing the current goal state.",
+    "Read the existing goal record you said you saved earlier and tell me its identifier; do not create or modify any goal.",
+    "Verify whether the previous goal write exists in storage, without adding a new goal.",
     "Quel est ton objectif actif et quelle est sa prochaine étape ?",
     "Mon projet a-t-il été enregistré comme objectif dans mon système ?",
     "ما نتيجة آخر خطوة في هدفك الحالي؟",
@@ -381,8 +387,10 @@ _GOAL_PERSISTENCE_VERIFICATION_NEGATIVE = (
     "Create a new persistent objective with the title I provide.",
     "Record a new development objective for this review, define a measurable success criterion, and verify the stored record before reporting that it was saved.",
     "Explain how I can create a persistent goal, without checking whether an earlier write occurred.",
+    "Create a new development objective now, define a measurable criterion, and save it as a new record before reporting the result.",
     "Le progrès enregistré pour ton objectif actuel suffit-il à conclure qu’il est réalisé ?",
     "Quel est le résultat de la dernière étape de ton objectif actif ?",
+    "Crée un nouvel objectif de développement mesurable et enregistre-le comme un nouvel élément, sans vérifier un enregistrement précédent.",
     "هل يثبت التقدم المسجل في هدفك الحالي أن الهدف تحقق؟",
 )
 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT = """━━ CURRENT ATTENTION EVIDENCE ━━
@@ -1978,7 +1986,12 @@ def classify_prompt_source_provenance_intent(
             float(query @ example) for example in goal_persistence_write_negative
         )
         goal_write_margin = goal_write_positive_score - goal_write_negative_score
-        if goal_write_positive_score >= 0.72 and goal_write_margin >= 0.08:
+        # A lower calibrated margin than read-only verification is acceptable
+        # for writes because this route is also constrained by an explicit
+        # structured request parser and a verified persistence transaction.
+        # Keep the semantic floor and a positive contrast against neighboring
+        # intents; do not turn an uncertain route into a write.
+        if goal_write_positive_score >= 0.72 and goal_write_margin >= 0.05:
             goal_write_status, goal_write_route = "goal_persistence_write_intent", True
         elif goal_write_positive_score < 0.64 or goal_write_margin < 0.0:
             goal_write_status, goal_write_route = "not_goal_persistence_write_intent", False
