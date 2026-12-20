@@ -3026,6 +3026,7 @@ def test_runtime_execution_evidence_snapshot_binds_exact_turn_and_manifest_count
         "stages": {
             "turn_input": {"status": "received", "output_fingerprint": "input-fp"},
             "primary_generation": {"status": "skipped_deterministic"},
+            "primary_output_filter": {"status": "visible_candidate_retained"},
             "private_stage": {"status": "completed", "detail": "private prompt"},
         },
         "context_sources": {
@@ -3043,6 +3044,7 @@ def test_runtime_execution_evidence_snapshot_binds_exact_turn_and_manifest_count
     assert snapshot["stage_statuses"] == {
         "turn_input": "received",
         "primary_generation": "skipped_deterministic",
+        "primary_output_filter": "visible_candidate_retained",
     }
     assert snapshot["module_tick_manifest"] == {
         "status": "injected", "module_count": 43, "observed_count": 32,

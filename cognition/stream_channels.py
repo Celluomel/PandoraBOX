@@ -34,6 +34,54 @@ def strip_private_reasoning(text: str) -> str:
     return value.strip()
 
 
+def primary_output_filter_evidence(
+    provider_content_chars: int,
+    reasoning_channel_chars: int,
+    channel_visible_chars: int,
+    *,
+    inline_reasoning_chars: int = 0,
+    reasoning_only_suppressed: bool = False,
+) -> dict[str, Any]:
+    """Describe why provider output did or did not become a visible candidate.
+
+    Counts are deliberately bounded metadata. The provider text and private
+    reasoning are never copied into this receipt.
+    """
+    def bounded_count(value: Any) -> int:
+        if isinstance(value, bool):
+            return 0
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+        return max(0, min(parsed, 1_000_000))
+
+    provider_chars = bounded_count(provider_content_chars)
+    reasoning_chars = bounded_count(reasoning_channel_chars)
+    visible_chars = bounded_count(channel_visible_chars)
+    inline_chars = bounded_count(inline_reasoning_chars)
+    if reasoning_only_suppressed:
+        reason_code = "reasoning_note_suppressed"
+    elif visible_chars:
+        reason_code = "visible_candidate_retained"
+    elif inline_chars or provider_chars:
+        reason_code = "content_removed_by_channel_filter"
+    elif reasoning_chars:
+        reason_code = "reasoning_channel_only"
+    else:
+        reason_code = "provider_emitted_no_content"
+
+    return {
+        "type": "primary_output_filter_receipt",
+        "reason_code": reason_code,
+        "provider_content_chars": provider_chars,
+        "reasoning_channel_chars": reasoning_chars,
+        "inline_reasoning_chars": inline_chars,
+        "channel_visible_chars": visible_chars,
+        "reasoning_only_suppressed": bool(reasoning_only_suppressed),
+    }
+
+
 class ProgressiveOutputGate:
     """Release complete, currently-safe sentences while preserving final approval.
 

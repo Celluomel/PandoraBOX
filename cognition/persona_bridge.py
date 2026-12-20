@@ -126,7 +126,11 @@ from cognition.profile_flow import (
     is_assistant_self_profile_query,
     render_explicit_profile_facts,
 )
-from cognition.stream_channels import ProgressiveOutputGate, strip_private_reasoning
+from cognition.stream_channels import (
+    ProgressiveOutputGate,
+    primary_output_filter_evidence,
+    strip_private_reasoning,
+)
 from core.turn_execution_context import (
     current_turn_id as _current_audit_turn_id,
     normalize_turn_id as _normalize_audit_turn_id,
@@ -1975,7 +1979,8 @@ def _runtime_execution_evidence_snapshot(trace: Any) -> dict[str, Any]:
         "affect_advisory_context",
         "memory_retrieval", "memory_prompt_context", "prompt_context_build",
         "cognitive_prompt_context", "prompt_assembly",
-        "primary_generation", "provider_completion", "response_finalization",
+        "primary_generation", "primary_output_filter", "provider_completion",
+        "response_finalization",
         "response_learning_and_memory", "organism_post_interaction",
     )
     stage_statuses = {
@@ -10909,6 +10914,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         accumulated = []
         _reasoning_seen = []
         _finish_reason = None
+        _provider_content_chars = 0
+        _reasoning_channel_chars = 0
+        _inline_reasoning_chars = 0
         _think_buf  = []          # buffer tokens while inside a reasoning block
         _in_think   = False       # True while consuming a reasoning block
         # Match any known reasoning/channel open tag
@@ -13525,11 +13533,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             if isinstance(token, dict):
                 if token.get("type") == "reasoning" and token.get("text"):
                     _reasoning_text = str(token["text"])[:4000]
+                    _reasoning_channel_chars += len(str(token.get("text") or ""))
                     _reasoning_seen.append(_reasoning_text)
                     yield {"type": "reasoning", "text": _reasoning_text}
                 elif token.get("type") == "finish":
                     _finish_reason = str(token.get("reason") or "")
                 continue
+
+            _provider_content_chars += len(str(token))
 
             # ── Strip <think>…</think> reasoning blocks ───────────────
             # DeepSeek-R1 and other reasoning models emit these; they must
@@ -13546,6 +13557,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     # reaches the chat bubble/TTS same as before.
                     _in_think     = False
                     _before_close = _think_re_close.split(combined, maxsplit=1)[0]
+                    _after_close = _think_re_close.split(combined, maxsplit=1)[-1]
+                    _inline_reasoning_chars += len(_before_close)
                     try:
                         if hasattr(self, '_inner_monologue') and self._inner_monologue.enabled:
                             self._inner_monologue.capture_reasoning(_before_close)
@@ -13559,9 +13572,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         yield {"type": "reasoning", "text": _before_close.strip()}
                     _think_buf = []
                     # Keep any text AFTER the closing tag
-                    after = _think_re_close.split(combined, maxsplit=1)[-1]
+                    after = _after_close
                     if after.strip():
                         accumulated.append(after)
+                else:
+                    _inline_reasoning_chars += len(str(token))
                 continue  # don't yield think content
 
             # A few local instruction-tuned models omit the opening marker and
@@ -13570,6 +13585,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # is actual answer text after it; otherwise preserve normal text.
             _orphan_close = _think_re_close.search(token)
             if _orphan_close:
+                _inline_reasoning_chars += len(token[:_orphan_close.start()])
                 if progressive_gate is not None:
                     progressive_gate.blocked = True
                 _before_close = token[:_orphan_close.start()]
@@ -13602,6 +13618,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 close_match = _think_re_close.search(remainder)
                 if close_match:
                     reasoning = remainder[:close_match.start()]
+                    _inline_reasoning_chars += len(reasoning)
                     if reasoning.strip():
                         _reasoning_seen.append(reasoning.strip())
                         yield {"type": "reasoning", "text": reasoning.strip()}
@@ -13624,6 +13641,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         # channel and omit the closing tag.  Do not silently turn that into an
         # empty assistant message: recover the buffered text so the UI can
         # complete the turn instead of remaining on "Thinking..." forever.
+        if _think_buf:
+            _inline_reasoning_chars += len("".join(_think_buf))
         if not accumulated and _think_buf:
             recovered = self._strip_think("".join(_think_buf)).strip()
             if recovered:
@@ -13638,7 +13657,27 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         # ── Safety Layer 2: post-LLM output check ────────────────────────────
         # Runs on the full accumulated response BEFORE lifecycle and meta yield.
         # If triggered, replace response with safe fallback and log.
-        raw_response = self._strip_think("".join(accumulated))
+        _pre_filter_response = "".join(accumulated)
+        _channel_visible_response = self._strip_think(_pre_filter_response)
+        _channel_visible_chars = len(_channel_visible_response.strip())
+        _reasoning_only_suppressed = self._is_reasoning_only_response(
+            _channel_visible_response
+        )
+        raw_response = "" if _reasoning_only_suppressed else _channel_visible_response
+        _primary_output_filter = primary_output_filter_evidence(
+            _provider_content_chars,
+            _reasoning_channel_chars,
+            _channel_visible_chars,
+            inline_reasoning_chars=_inline_reasoning_chars,
+            reasoning_only_suppressed=_reasoning_only_suppressed,
+        )
+        self._record_turn_stage(
+            "primary_output_filter",
+            str(_primary_output_filter["reason_code"]),
+            output=_primary_output_filter,
+            consumes=("primary_generation_input",),
+            turn_id=_audit_turn_id,
+        )
         _answer_origin_stage = (
             "fast_direct_answer" if _fast_round_used
             else "deterministic_reasoning" if _deterministic_response
@@ -13696,13 +13735,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 consumes=("primary_generation",),
                 turn_id=_audit_turn_id,
             )
-        _meta_only = self._is_reasoning_only_response(raw_response)
-        if _meta_only:
+        if _reasoning_only_suppressed:
             logger.warning(
                 "[Chat stream] provider returned a reasoning note without a final answer"
             )
-            _reasoning_seen.append(raw_response)
-            yield {"type": "reasoning", "text": raw_response[:4000]}
+            _reasoning_seen.append(_channel_visible_response)
+            yield {"type": "reasoning", "text": _channel_visible_response[:4000]}
             accumulated.clear()
             raw_response = ""
 

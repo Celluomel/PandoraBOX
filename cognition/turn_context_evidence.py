@@ -506,6 +506,30 @@ def audit_safe_turn_summary(
             safe[key] = score
         return safe
 
+    if value.get("type") == "primary_output_filter_receipt":
+        reason_code = str(value.get("reason_code") or "")
+        allowed_reasons = {
+            "reasoning_note_suppressed", "visible_candidate_retained",
+            "content_removed_by_channel_filter", "reasoning_channel_only",
+            "provider_emitted_no_content",
+        }
+        if reason_code not in allowed_reasons:
+            reason_code = "provider_emitted_no_content"
+        receipt: dict[str, Any] = {
+            "type": "primary_output_filter_receipt",
+            "quality": "present",
+            "reason_code": reason_code,
+            "reasoning_only_suppressed": value.get("reasoning_only_suppressed") is True,
+        }
+        for key in (
+            "provider_content_chars", "reasoning_channel_chars", "inline_reasoning_chars",
+            "channel_visible_chars",
+        ):
+            count = value.get(key)
+            if isinstance(count, int) and not isinstance(count, bool):
+                receipt[key] = max(0, min(count, 1_000_000))
+        return receipt
+
     if value.get("type") == "semantic_turn_classification_receipt":
         allowed_statuses = {"classified", "uncertain", "unavailable"}
         status = str(value.get("status") or "unavailable")
