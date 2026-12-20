@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import threading
 import time
@@ -43,6 +44,50 @@ def _turn_id(kwargs: dict[str, Any]) -> str:
         except Exception:
             candidate = ""
     return candidate[:120]
+
+
+def _capture_audit_launch_identity(root: Path = ROOT) -> dict[str, Any]:
+    """Refresh audit identity in the Python process that will run app.py.
+
+    CMD can display a freshly computed revision while a nested launcher still
+    inherits an older value. Capture from the wrapper immediately before
+    `runpy` executes the application so `/status` and the execution profile
+    identify the actual repository launch state.
+    """
+    root = Path(root).resolve()
+    revision: str | None = None
+    brain_dirty: bool | None = None
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            check=True, capture_output=True, text=True, timeout=5,
+        )
+        candidate = result.stdout.strip().lower()
+        if len(candidate) in (40, 64) and all(ch in "0123456789abcdef" for ch in candidate):
+            revision = candidate
+    except Exception:
+        revision = None
+
+    try:
+        result = subprocess.run(
+            [
+                "git", "-C", str(root), "status", "--porcelain", "--",
+                "app.py", "brain.py", "core/", "cognition/", "managers/",
+            ],
+            check=True, capture_output=True, text=True, timeout=5,
+        )
+        brain_dirty = bool(result.stdout.strip())
+    except Exception:
+        brain_dirty = None
+
+    if revision is None:
+        os.environ.pop("LUMINA_AUDIT_GIT_COMMIT", None)
+    else:
+        os.environ["LUMINA_AUDIT_GIT_COMMIT"] = revision
+    os.environ["LUMINA_AUDIT_BRAIN_SOURCE_DIRTY"] = (
+        "1" if brain_dirty is True else "0" if brain_dirty is False else "unknown"
+    )
+    return {"launch_revision": revision, "brain_source_dirty_at_launch": brain_dirty}
 
 
 def _prompt_material(args: tuple[Any, ...]) -> str:
@@ -393,6 +438,12 @@ def main() -> int:
         return 2
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     os.environ.setdefault("LUMINA_MODULE_EXECUTION_AUDIT", "1")
+    identity = _capture_audit_launch_identity(ROOT)
+    print(
+        "[audit] launch identity: "
+        f"revision={identity['launch_revision'] or 'unknown'} "
+        f"brain_sources_dirty={identity['brain_source_dirty_at_launch']}"
+    )
     sys.path.insert(0, str(ROOT))
     _install_executor_provenance()
     _install_provider_instrumentation()

@@ -1,6 +1,8 @@
 import importlib.util
+import os
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 from core.turn_execution_context import current_turn_id, normalize_turn_id
 
@@ -13,6 +15,14 @@ SPEC = importlib.util.spec_from_file_location(
 audit = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = audit
 SPEC.loader.exec_module(audit)
+
+WRAPPER_SPEC = importlib.util.spec_from_file_location(
+    "llm_call_audit_under_test",
+    ROOT / "scripts" / "audit_llm_calls.py",
+)
+wrapper = importlib.util.module_from_spec(WRAPPER_SPEC)
+sys.modules[WRAPPER_SPEC.name] = wrapper
+WRAPPER_SPEC.loader.exec_module(wrapper)
 
 
 def test_active_turn_id_reads_only_safe_contextvar_identity():
@@ -74,3 +84,43 @@ def test_cmd_audit_launcher_binds_profile_to_repository_revision():
     assert "LUMINA_AUDIT_GIT_COMMIT" in audit_branch
     assert "LUMINA_MODULE_AUDIT_OUTPUT" in audit_branch
     assert "scripts\\audit_llm_calls.py app.py" in audit_branch
+
+
+def test_python_audit_wrapper_refreshes_stale_launch_identity(monkeypatch, tmp_path):
+    expected = "b" * 40
+    monkeypatch.setenv("LUMINA_AUDIT_GIT_COMMIT", "c" * 40)
+    calls = []
+
+    def fake_run(command, **_kwargs):
+        calls.append(command)
+        if command[-2:] == ["rev-parse", "HEAD"]:
+            return SimpleNamespace(stdout=f"{expected}\n")
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(wrapper.subprocess, "run", fake_run)
+    identity = wrapper._capture_audit_launch_identity(tmp_path)
+
+    assert identity == {
+        "launch_revision": expected,
+        "brain_source_dirty_at_launch": False,
+    }
+    assert os.environ.get("LUMINA_AUDIT_GIT_COMMIT") == expected
+    assert os.environ.get("LUMINA_AUDIT_BRAIN_SOURCE_DIRTY") == "0"
+    assert len(calls) == 2
+
+
+def test_python_audit_wrapper_clears_stale_revision_when_git_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setenv("LUMINA_AUDIT_GIT_COMMIT", "d" * 40)
+
+    def failed_run(_command, **_kwargs):
+        raise OSError("git unavailable")
+
+    monkeypatch.setattr(wrapper.subprocess, "run", failed_run)
+    identity = wrapper._capture_audit_launch_identity(tmp_path)
+
+    assert identity == {
+        "launch_revision": None,
+        "brain_source_dirty_at_launch": None,
+    }
+    assert os.environ.get("LUMINA_AUDIT_GIT_COMMIT") is None
+    assert os.environ.get("LUMINA_AUDIT_BRAIN_SOURCE_DIRTY") == "unknown"
