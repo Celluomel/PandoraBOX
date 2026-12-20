@@ -1,3 +1,4 @@
+import threading
 from unittest.mock import Mock, patch
 
 import requests
@@ -260,6 +261,54 @@ def test_native_interactive_stream_emits_message_deltas_not_reasoning_or_duplica
     assert post.call_args.kwargs["json"]["stream"] is True
     assert post.call_args.kwargs["json"]["input"] == "Say hello"
     assert post.call_args.kwargs["stream"] is True
+
+
+def test_new_interactive_turn_cancels_active_background_review_stream():
+    class Response:
+        status_code = 200
+
+        def __init__(self):
+            self.started = threading.Event()
+            self.closed = threading.Event()
+
+        def iter_lines(self, chunk_size=512):
+            assert chunk_size == 1
+            self.started.set()
+            self.closed.wait(2.0)
+            return
+            yield b""  # Keep this a generator for requests.iter_lines parity.
+
+        def close(self):
+            self.closed.set()
+
+    response = Response()
+    provider = LMStudioProvider(model="gemma", base_url="http://localhost:1234/v1")
+    manager = LLMManager(provider)
+    result_box = {}
+    with patch("managers.llm_manager.requests.post", return_value=response) as post:
+        worker = threading.Thread(
+            target=lambda: result_box.update(manager.generate_bare_result(
+                "Review the completed response.",
+                max_tokens=512,
+                reasoning_format="none",
+                _cancel_on_interactive_turn=True,
+            )),
+            daemon=True,
+        )
+        worker.start()
+        assert response.started.wait(1.0)
+        manager.begin_interactive_turn()
+        worker.join(1.0)
+
+    assert not worker.is_alive()
+    assert result_box["status"] == "cancelled"
+    assert result_box["reason"] == "interactive_turn_started"
+    assert response.closed.is_set()
+    assert post.call_args.args[0] == "http://localhost:1234/api/v1/chat"
+    assert post.call_args.kwargs["json"]["stream"] is True
+    assert post.call_args.kwargs["json"]["reasoning"] == "off"
+    assert manager._provider_lock.acquire(blocking=False)
+    manager._provider_lock.release()
 
 
 def test_native_chat_404_falls_back_to_compatible_nonstream_endpoint():

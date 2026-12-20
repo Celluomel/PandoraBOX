@@ -355,6 +355,20 @@ class LMStudioProvider(BaseLLMProvider):
     def __init__(self, model: str = "local-model", base_url: str = "http://127.0.0.1:1234/v1", **kwargs):
         super().__init__(model, **kwargs)
         self.base_url = base_url.rstrip('/')
+        self._background_stream_lock = threading.Lock()
+        self._active_background_stream_response = None
+
+    def cancel_active_background(self) -> bool:
+        """Close a cancellable native background stream when chat takes priority."""
+        with self._background_stream_lock:
+            response = self._active_background_stream_response
+        if response is None:
+            return False
+        try:
+            response.close()
+            return True
+        except Exception:
+            return False
 
     def is_available(self) -> bool:
         try:
@@ -571,6 +585,13 @@ class LMStudioProvider(BaseLLMProvider):
         truncated. This prevents autonomous cognitive actions from treating a
         length-capped fragment as a completed hypothesis.
         """
+        cancel_event = kwargs.pop("_cancel_event", None)
+        cancel_on_interactive_turn = bool(kwargs.pop("_cancel_on_interactive_turn", False))
+        if cancel_on_interactive_turn and cancel_event is not None:
+            return self._generate_cancellable_background_result(
+                messages, cancel_event=cancel_event, **kwargs,
+            )
+
         native_base = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
         system_parts = []
         input_messages = []
@@ -638,6 +659,71 @@ class LMStudioProvider(BaseLLMProvider):
             "completion_verified": not truncated,
             "output_tokens": token_count,
             "max_output_tokens": max_output_tokens,
+        }
+
+    def _generate_cancellable_background_result(
+        self,
+        messages: List[Dict],
+        *,
+        cancel_event: threading.Event,
+        **kwargs,
+    ) -> Dict[str, Any]:
+        """Stream advisory work so a foreground turn can close it promptly."""
+        response = self._native_chat_request(
+            messages, _stream_native_chat=True, **kwargs,
+        )
+        if response.status_code != 200:
+            status = response.status_code
+            response.close()
+            return {
+                "text": "",
+                "status": "error",
+                "reason": f"native_status_{status}",
+                "provider_call_count": 1,
+            }
+        with self._background_stream_lock:
+            self._active_background_stream_response = response
+        chunks: List[str] = []
+        finish_reason = ""
+        try:
+            if cancel_event.is_set():
+                response.close()
+            else:
+                for part in self._iter_native_chat_stream(response, "", len(messages)):
+                    if cancel_event.is_set():
+                        break
+                    if isinstance(part, str):
+                        chunks.append(part)
+                    elif isinstance(part, dict) and part.get("type") == "finish":
+                        finish_reason = str(part.get("reason") or "")
+        except Exception as exc:
+            if not cancel_event.is_set():
+                return {
+                    "text": "",
+                    "status": "error",
+                    "reason": type(exc).__name__,
+                    "provider_call_count": 1,
+                }
+        finally:
+            with self._background_stream_lock:
+                if self._active_background_stream_response is response:
+                    self._active_background_stream_response = None
+            response.close()
+        if cancel_event.is_set():
+            return {
+                "text": "",
+                "status": "cancelled",
+                "reason": "interactive_turn_started",
+                "provider_call_count": 1,
+            }
+        text = "".join(chunks)
+        return {
+            "text": text,
+            "status": "ok" if text.strip() else "empty",
+            "reason": "",
+            "completion_reason": finish_reason or "unknown",
+            "completion_verified": bool(finish_reason),
+            "provider_call_count": 1,
         }
 
     def _generate_messages_stream(self, messages: List[Dict], **kwargs) -> Iterator[str]:
@@ -901,6 +987,8 @@ class LLMManager:
         self._chat_active = threading.Event()
         self._chat_inactive = threading.Event()
         self._chat_inactive.set()
+        self._background_cancel_lock = threading.Lock()
+        self._active_background_cancel_event = None
 
         # Attach session manager for persistence + compression
         from managers.session_manager import get_session_manager
@@ -910,6 +998,13 @@ class LLMManager:
         """Reserve the LLM for a user turn, including prompt preparation."""
         self._chat_inactive.clear()
         self._chat_active.set()
+        with self._background_cancel_lock:
+            cancel_event = self._active_background_cancel_event
+        if cancel_event is not None:
+            cancel_event.set()
+            cancel_background = getattr(self.provider, "cancel_active_background", None)
+            if callable(cancel_background):
+                cancel_background()
         try:
             from utils.shared_embedder import set_interactive_priority
             set_interactive_priority(True)
@@ -1074,6 +1169,7 @@ class LLMManager:
         retries internal to an adapter are outside this count.
         """
         allow_interactive_turn = bool(kwargs.pop("_allow_interactive_turn", False))
+        cancel_on_interactive_turn = bool(kwargs.pop("_cancel_on_interactive_turn", False))
         allow_empty_stream_fallback = bool(kwargs.pop("_allow_empty_stream_fallback", True))
         stream_structured_output = bool(kwargs.pop("_stream_structured_output", False))
         retry_structured_on_length = bool(kwargs.pop("_retry_structured_on_length", True))
@@ -1134,6 +1230,14 @@ class LLMManager:
         role_token = current_llm_call_role.set(
             "foreground_auxiliary" if allow_interactive_turn else "background"
         )
+        cancel_event = None
+        if (
+            cancel_on_interactive_turn
+            and callable(getattr(self.provider, "cancel_active_background", None))
+        ):
+            cancel_event = threading.Event()
+            with self._background_cancel_lock:
+                self._active_background_cancel_event = cancel_event
         # Preserve explicit provenance supplied by a cognitive action across
         # asyncio.to_thread(); otherwise use the immediate application caller.
         inherited_origin = current_llm_call_origin.get()
@@ -1219,7 +1323,11 @@ class LLMManager:
             elif callable(background_result) and not structured_requested:
                 try:
                     provider_call_count += 1
-                    completion = background_result(messages, **kwargs)
+                    background_kwargs = dict(kwargs)
+                    if cancel_event is not None:
+                        background_kwargs["_cancel_event"] = cancel_event
+                        background_kwargs["_cancel_on_interactive_turn"] = True
+                    completion = background_result(messages, **background_kwargs)
                     if not isinstance(completion, dict):
                         completion = {"text": str(completion or ""), "status": "unverified"}
                     text = completion.get("text", "") or ""
@@ -1277,6 +1385,10 @@ class LLMManager:
                     "reason": type(connection_failure).__name__,
                     "provider_call_count": provider_call_count,
                 }
+            if isinstance(completion, dict) and completion.get("status") == "cancelled":
+                completion["provider_call_count"] = provider_call_count
+                completion["text"] = ""
+                return completion
             stripped = str(text).strip()
             if not stripped and allow_empty_stream_fallback:
                 # A few local OpenAI-compatible servers/models return an empty
@@ -1353,6 +1465,10 @@ class LLMManager:
                 "provider_call_count": provider_call_count,
             }
         finally:
+            if cancel_event is not None:
+                with self._background_cancel_lock:
+                    if self._active_background_cancel_event is cancel_event:
+                        self._active_background_cancel_event = None
             current_llm_call_operation.reset(operation_token)
             current_llm_call_cycle_id.reset(cycle_token)
             current_llm_call_execution_id.reset(execution_token)

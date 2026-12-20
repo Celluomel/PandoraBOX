@@ -77,10 +77,12 @@ class SemanticResponseValidationTests(unittest.TestCase):
             self.assertIn("REQUEST:", prompt)
             self.assertIn("CANDIDATE ANSWER:", prompt)
             self.assertEqual(kwargs["temperature"], 0.0)
-            self.assertEqual(kwargs["json_schema"], semantic.REVIEW_RESPONSE_SCHEMA)
-            self.assertTrue(kwargs["_stream_structured_output"])
-            self.assertFalse(kwargs["_retry_structured_on_length"])
-            self.assertEqual(kwargs["max_tokens"], 2048)
+            self.assertNotIn("json_schema", kwargs)
+            self.assertNotIn("_stream_structured_output", kwargs)
+            self.assertNotIn("_retry_structured_on_length", kwargs)
+            self.assertEqual(kwargs["max_tokens"], 512)
+            self.assertEqual(kwargs["reasoning_format"], "none")
+            self.assertTrue(kwargs["_cancel_on_interactive_turn"])
             return json.dumps({
                 "relevant": True,
                 "claim_basis": "factual",
@@ -278,7 +280,6 @@ class SemanticResponseValidationTests(unittest.TestCase):
 
         def reviewer(prompt, **kwargs):
             captured["prompt"] = prompt
-            captured["schema"] = kwargs["json_schema"]
             return json.dumps({
                 "relevant": True,
                 "claim_basis": "mixed",
@@ -303,7 +304,7 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertEqual(result["status"], "needs_revision")
         self.assertEqual(result["causal_claim_assessment"], "unsupported")
         self.assertTrue(any("no established causal edge" in item for item in result["material_issues"]))
-        self.assertIn("causal_claim_assessment", captured["schema"]["schema"]["required"])
+        self.assertIn("also return `causal_claim_assessment`", captured["prompt"])
         self.assertIn("not_established", captured["prompt"])
 
     def test_historical_compact_zero_link_receipt_constrains_advisory_verdict(self):

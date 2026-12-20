@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import re
-from copy import deepcopy
 from typing import Any, Callable
 
 
@@ -29,33 +28,6 @@ _REVIEW_STOPWORDS = frozenset((
     "notre", "nous", "on", "ou", "par", "pas", "pour", "que", "qui", "se", "ses", "son",
     "sur", "ta", "te", "tes", "toi", "ton", "tu", "un", "une", "vos", "votre", "vous",
 ))
-
-REVIEW_RESPONSE_SCHEMA = {
-    "name": "semantic_response_review",
-    "strict": True,
-    "schema": {
-        "type": "object",
-        "properties": {
-            "relevant": {"type": "boolean"},
-            "claim_basis": {
-                "type": "string",
-                "enum": ["factual", "subjective_or_creative", "mixed"],
-            },
-            "evidence_support": {
-                "type": "string",
-                "enum": ["supported", "partially_supported", "unsupported", "insufficient_evidence"],
-            },
-            "contract_compliant": {"type": "boolean"},
-            "material_issues": {"type": "array", "items": {"type": "string"}},
-        },
-        "required": [
-            "relevant", "claim_basis", "evidence_support", "contract_compliant",
-            "material_issues",
-        ],
-        "additionalProperties": False,
-    },
-}
-
 
 def _bounded(value: Any, limit: int) -> str:
     text = str(value or "").strip()
@@ -201,19 +173,6 @@ def _invalid_review_output_reason(text: str, parsed: dict[str, Any] | None) -> s
     return "reviewer_output_contract_mismatch"
 
 
-def _review_schema(*, require_evidence_support: bool) -> dict[str, Any]:
-    """Require explicit causal-claim review for structured evidence receipts."""
-    if not require_evidence_support:
-        return REVIEW_RESPONSE_SCHEMA
-    schema = deepcopy(REVIEW_RESPONSE_SCHEMA)
-    schema["schema"]["properties"]["causal_claim_assessment"] = {
-        "type": "string",
-        "enum": ["none", "supported", "unsupported", "unassessed"],
-    }
-    schema["schema"]["required"].append("causal_claim_assessment")
-    return schema
-
-
 def _causal_attribution_status(context: str) -> str:
     """Read typed causal status from the structured evidence receipt."""
     text = str(context or "")
@@ -331,18 +290,20 @@ CANDIDATE ANSWER:
                 "support, and stated constraints. Return valid JSON and never "
                 "claim certainty beyond the evidence."
             ),
-            # A prior live trace showed that 1536 tokens truncated the
-            # review and caused a second, nearly identical provider call at
-            # 2048. Start at the validated ceiling and keep the advisory
-            # single-pass. If it still truncates, the review is inconclusive
-            # and must not delay or alter the delivered response.
-            max_tokens=2048,
+            # This review runs after the visible answer and shares the same
+            # serialized local provider with the next interactive turn. Keep
+            # it on LM Studio's native background endpoint, where reasoning is
+            # explicitly disabled, and bound the output to the compact verdict
+            # contract. A schema-constrained OpenAI-compatible stream can make
+            # Gemma spend most of this budget in hidden reasoning and hold the
+            # provider lock for a minute, delaying the user's next message.
+            # Invalid/truncated JSON remains an advisory result and cannot
+            # change the answer already delivered.
+            max_tokens=512,
             temperature=0.0,
             timeout=20,
             reasoning_format="none",
-            json_schema=_review_schema(require_evidence_support=require_evidence_support),
-            _stream_structured_output=True,
-            _retry_structured_on_length=False,
+            _cancel_on_interactive_turn=True,
             **({"audit_turn_id": str(audit_turn_id)} if audit_turn_id else {}),
             **({"_allow_empty_stream_fallback": False} if not allow_empty_stream_fallback else {}),
         )
@@ -365,7 +326,7 @@ CANDIDATE ANSWER:
             raw_text = raw.get("text", "")
             if raw.get("reason") is not None:
                 provider_metadata["provider_reason"] = str(raw["reason"])[:80]
-            if provider_metadata.get("provider_status") == "deferred" and not str(raw_text or "").strip():
+            if provider_metadata.get("provider_status") in {"deferred", "cancelled"} and not str(raw_text or "").strip():
                 return {
                     "status": "deferred",
                     "scope": "probabilistic_semantic_consistency_not_truth_proof",
