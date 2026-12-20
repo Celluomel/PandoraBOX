@@ -96,6 +96,7 @@ def _get_orchestrator():
 #  3.  BRAIN BOOT
 # ══════════════════════════════════════════════════════════════════════
 from managers.settings_manager import config
+from core.audit_runtime_identity import audit_runtime_identity
 
 # Keep the headless Brain API aligned with the configured network contract.
 # An explicit CLI flag still wins, which is useful when running a second Brain
@@ -186,6 +187,7 @@ async def status():
     orch_status = orchestrator.status() if orchestrator else {}
     uptime = time.time() - getattr(state, "start_time", time.time())
     return {
+        "audit_runtime": audit_runtime_identity(),
         "ready":        state.ready,
         "uptime_secs":  round(uptime, 1),
         "llm":          f"{config.LLM_PROVIDER}/{config.LLM_MODEL}",

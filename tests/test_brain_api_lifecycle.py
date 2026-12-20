@@ -51,6 +51,13 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("stop_brain_api_server", calls)
         self.assertIn("parse_args([])", source)
 
+    def test_audit_launcher_recomputes_revision_at_each_launch(self):
+        source = (ROOT / "start.bat").read_text(encoding="utf-8")
+        self.assertIn('set "LUMINA_AUDIT_GIT_COMMIT="', source)
+        self.assertIn("git rev-parse HEAD", source)
+        self.assertIn("git status --porcelain -- app.py brain.py core/ cognition/ managers/", source)
+        self.assertIn("LUMINA_AUDIT_BRAIN_SOURCE_DIRTY", source)
+
     def test_headless_chat_passes_advisory_review_metadata_to_deferred_scheduler(self):
         tree = ast.parse((ROOT / "brain.py").read_text(encoding="utf-8"))
         chat = next(
@@ -116,6 +123,19 @@ class BrainApiLifecycleTests(unittest.TestCase):
             and node.attr == "orchestrator"
             and isinstance(node.value, ast.Name)
             and node.value.id == "state"
+            for node in ast.walk(status)
+        ))
+
+    def test_headless_status_exposes_audit_launch_identity(self):
+        tree = ast.parse((ROOT / "brain.py").read_text(encoding="utf-8"))
+        status = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "status"
+        )
+        self.assertTrue(any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "audit_runtime_identity"
             for node in ast.walk(status)
         ))
 

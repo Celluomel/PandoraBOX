@@ -192,6 +192,20 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['emotional_state'], 'curiosity is elevated')
         self.assertEqual(calls, ['read'])
 
+    async def test_status_exposes_audit_launch_revision(self):
+        with patch.dict(os.environ, {
+            'LUMINA_MODULE_EXECUTION_AUDIT': '1',
+            'LUMINA_AUDIT_GIT_COMMIT': '1234567890abcdef',
+            'LUMINA_AUDIT_BRAIN_SOURCE_DIRTY': '0',
+        }):
+            result = await api.status()
+
+        self.assertEqual(result['audit_runtime'], {
+            'enabled': True,
+            'launch_revision': '1234567890abcdef',
+            'brain_source_dirty_at_launch': False,
+        })
+
     async def test_cognitive_execution_exposes_passive_tick_and_cycle_receipts(self):
         calls = []
         loop = SimpleNamespace(

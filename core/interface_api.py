@@ -21,6 +21,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from core.body_bridge import body_bridge as _body_bridge_handler
+from core.audit_runtime_identity import audit_runtime_identity
 
 logger = logging.getLogger(__name__)
 _turn_lock = asyncio.Lock()
@@ -521,6 +522,7 @@ async def status():
     )
     return {
         'version': 1,
+        'audit_runtime': audit_runtime_identity(),
         'ready': bool(state.ready and persona and persona.is_ready),
         'busy': _turn_lock.locked(),
         'chat_stage': getattr(persona, '_chat_stage', 'unknown') if _turn_lock.locked() else 'idle',

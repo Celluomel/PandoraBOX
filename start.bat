@@ -228,12 +228,17 @@ echo [*] Press Ctrl+C to stop.
 echo.
 if /I "%LUMINA_MODULE_EXECUTION_AUDIT%"=="1" (
     REM Bind direct CMD audit launches to the exact source revision too.
-    if not defined LUMINA_AUDIT_GIT_COMMIT (
-        for /f %%H in ('git rev-parse HEAD 2^>nul') do set "LUMINA_AUDIT_GIT_COMMIT=%%H"
-    )
+    REM Recompute on every launch so reusing a console cannot report a stale SHA.
+    set "LUMINA_AUDIT_GIT_COMMIT="
+    for /f %%H in ('git rev-parse HEAD 2^>nul') do set "LUMINA_AUDIT_GIT_COMMIT=%%H"
+    set "LUMINA_AUDIT_BRAIN_SOURCE_DIRTY=unknown"
+    git rev-parse --is-inside-work-tree >nul 2>&1
+    if not errorlevel 1 set "LUMINA_AUDIT_BRAIN_SOURCE_DIRTY=0"
+    for /f "delims=" %%S in ('git status --porcelain -- app.py brain.py core/ cognition/ managers/ 2^>nul') do set "LUMINA_AUDIT_BRAIN_SOURCE_DIRTY=1"
     if not defined LUMINA_MODULE_AUDIT_OUTPUT set "LUMINA_MODULE_AUDIT_OUTPUT=%~dp0logs\runtime_python_execution.json"
     echo [AUDIT] Python file execution profiling is enabled for this session.
-    echo [AUDIT] Git revision: %LUMINA_AUDIT_GIT_COMMIT%
+    call echo [AUDIT] Git revision: %%LUMINA_AUDIT_GIT_COMMIT%%
+    call echo [AUDIT] Brain sources dirty at launch: %%LUMINA_AUDIT_BRAIN_SOURCE_DIRTY%%
     echo [AUDIT] It adds overhead and records paths and counts only.
     "%LUMINA_PYTHON%" scripts\audit_llm_calls.py app.py
 ) else (
