@@ -8,6 +8,7 @@ from unittest.mock import patch
 from cognition.persona_bridge import PersonaBridge
 from cognition.conversation_context import (
     assistant_quote_sources_from_history,
+    dialogue_quote_gate_required,
     matching_assistant_quote_sources,
     quoted_text_source_integrity,
     redact_unsupported_quoted_text,
@@ -85,6 +86,21 @@ def _bridge_for_review(manager):
 
 
 class ConversationAuthorityPhase1Tests(unittest.TestCase):
+    def test_only_explicit_user_quotes_require_pre_delivery_quote_gate(self):
+        self.assertFalse(dialogue_quote_gate_required(None))
+        self.assertFalse(dialogue_quote_gate_required({
+            "status": "no_quoted_spans", "quoted_span_count": 0,
+        }))
+        self.assertTrue(dialogue_quote_gate_required({
+            "status": "unsupported_quote", "quoted_span_count": 1,
+        }))
+        self.assertTrue(dialogue_quote_gate_required({
+            "status": "passed", "quoted_span_count": 2,
+        }))
+        self.assertFalse(dialogue_quote_gate_required({
+            "status": "passed", "quoted_span_count": "invalid",
+        }))
+
     def test_dialogue_quote_integrity_is_language_independent_and_returns_counts_only(self):
         source = "La mesure indique une baisse, mais ne prouve pas une satisfaction."
         supported = quoted_text_source_integrity(

@@ -672,6 +672,22 @@ def quoted_text_source_integrity(
     }
 
 
+def dialogue_quote_gate_required(user_quote_integrity: Any) -> bool:
+    """Whether user-supplied quoted wording requires pre-delivery checking.
+
+    A semantic follow-up alone does not make every quoted phrase in the draft a
+    transcript quotation. Keep exact-source checks delivery-blocking only when
+    the current user turn actually supplied quoted wording to verify.
+    """
+    if not isinstance(user_quote_integrity, dict):
+        return False
+    try:
+        quoted_span_count = int(user_quote_integrity.get("quoted_span_count", 0))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return quoted_span_count > 0
+
+
 def _quoted_text_matches(text: str) -> list[re.Match[str]]:
     pattern = re.compile(
         r'"([^"\r\n]{4,})"'

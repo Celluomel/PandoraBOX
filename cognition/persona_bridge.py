@@ -101,6 +101,7 @@ from cognition.conversation_context import (
     arbitrate_dialogue_response_route,
     response_revision_scope_instruction,
     semantic_antecedent_revision_scope_instruction,
+    dialogue_quote_gate_required,
     dialogue_source_quote_repair_instruction,
     should_default_uncertain_turn_to_adjacent_exchange,
     should_resolve_semantic_adjacent_user_question,
@@ -12093,21 +12094,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     turn_id=_audit_turn_id,
                 )
-                _validate_before_display = bool(
-                    _quantitative_analysis is not None
-                    or _architecture_query
-                    or _dialogue_response_route.get("route") == "dialogue_response_revision"
-                    or (
-                        _goal_means_analysis is not None
-                        and _goal_means_analysis.unique_feasible_option() is not None
-                    )
-                )
-                progressive_gate = (
-                    ProgressiveOutputGate(_safety, user_id)
-                    if _safety is not None and not _validate_before_display and not peer_name
-                    else None
-                )
+                # Final delivery authority is resolved after dialogue quote
+                # provenance has been assembled later in this turn.
+                _validate_before_display = False
+                progressive_gate = None
                 _provider_tokens = []
+                _streamed_quote_audit_parts = []
                 _stream_kwargs = {
                     "max_tokens": _max_tokens,
                     "temperature": _temperature,
@@ -12751,6 +12743,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                 _dialogue_reference_revision_note = ""
                 _dialogue_user_quote_integrity = None
+                _dialogue_quote_gate_is_required = False
                 _dialogue_historical_quote_supported = False
                 _dialogue_historical_quote_passages = []
                 _dialogue_request_for_generation = effective_input
@@ -12770,6 +12763,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 ):
                     _dialogue_user_quote_integrity = quoted_text_source_integrity(
                         effective_input, _dialogue_quote_sources,
+                    )
+                    _dialogue_quote_gate_is_required = dialogue_quote_gate_required(
+                        _dialogue_user_quote_integrity,
                     )
                     _selected_passage_quote_integrity = quoted_text_source_integrity(
                         effective_input, _scope_reference_passage,
@@ -12817,6 +12813,25 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             ("conversation_antecedent_resolution",)
                             if _conversation_antecedent is not None else ()
                         ),
+                        turn_id=_audit_turn_id,
+                    )
+                    self._record_turn_stage(
+                        "dialogue_source_quote_gate",
+                        "required_explicit_user_quote" if _dialogue_quote_gate_is_required
+                        else "advisory_only_no_user_quote",
+                        output={
+                            "type": "dialogue_source_quote_gate_receipt",
+                            "required_before_delivery": _dialogue_quote_gate_is_required,
+                            "user_quoted_span_count": int(
+                                _dialogue_user_quote_integrity.get("quoted_span_count") or 0
+                            ),
+                            "reason": (
+                                "user_supplied_verbatim_wording"
+                                if _dialogue_quote_gate_is_required
+                                else "no_user_quoted_wording_to_verify"
+                            ),
+                        },
+                        consumes=("dialogue_user_quote_validation", "turn_input"),
                         turn_id=_audit_turn_id,
                     )
                     _dialogue_reference_revision_note = (
@@ -13245,6 +13260,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("conditional_prior_affect_source", "final_turn_scope_budget"),
                         turn_id=_audit_turn_id,
                     )
+                _validate_before_display = bool(
+                    _quantitative_analysis is not None
+                    or _architecture_query
+                    or _dialogue_quote_gate_is_required
+                    or (
+                        _goal_means_analysis is not None
+                        and _goal_means_analysis.unique_feasible_option() is not None
+                    )
+                )
+                progressive_gate = (
+                    ProgressiveOutputGate(_safety, user_id)
+                    if _safety is not None and not _validate_before_display and not peer_name
+                    else None
+                )
                 self._record_turn_stage(
                     "primary_generation_input", "delivered",
                     output={"user_input": _generation_input, "system_prompt": system_prompt},
@@ -13279,11 +13308,43 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _validate_before_display:
                         _provider_tokens.append(token)
                     else:
+                        if (
+                            isinstance(token, str)
+                            and _dialogue_response_route.get("route") == "dialogue_response_revision"
+                        ):
+                            _streamed_quote_audit_parts.append(token)
                         asyncio.run_coroutine_threadsafe(token_q.put(token), loop)
 
                 if not _deterministic_response and not _fast_round_used:
                     self._record_turn_stage(
                         "primary_generation", "completed", turn_id=_audit_turn_id,
+                    )
+
+                if (
+                    not _validate_before_display
+                    and _dialogue_response_route.get("route") == "dialogue_response_revision"
+                    and _scope_reference_passage
+                ):
+                    _streamed_quote_integrity = quoted_text_source_integrity(
+                        self._strip_think("".join(_streamed_quote_audit_parts)),
+                        _dialogue_quote_sources,
+                    )
+                    _streamed_quote_status = str(
+                        _streamed_quote_integrity.get("status") or "unavailable"
+                    )
+                    self._record_turn_stage(
+                        "dialogue_source_quote_validation",
+                        "advisory_only_unsupported_quote"
+                        if _streamed_quote_status == "unsupported_quote"
+                        else "advisory_only_passed",
+                        output={
+                            "type": "dialogue_source_quote_integrity_receipt",
+                            **_streamed_quote_integrity,
+                            "authority": "advisory_only_after_progressive_delivery",
+                            "response_repaired": False,
+                        },
+                        consumes=("primary_generation_input", "conversation_turn_scope"),
+                        turn_id=_audit_turn_id,
                     )
 
                 if _validate_before_display:
@@ -13293,6 +13354,30 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _visible_candidate = self._strip_think(_candidate)
                     _dialogue_quote_repair_status = "not_applicable"
                     if (
+                        not _dialogue_quote_gate_is_required
+                        and _dialogue_response_route.get("route") == "dialogue_response_revision"
+                        and _scope_reference_passage
+                    ):
+                        _advisory_quote_integrity = quoted_text_source_integrity(
+                            _visible_candidate, _dialogue_quote_sources,
+                        )
+                        self._record_turn_stage(
+                            "dialogue_source_quote_validation",
+                            "advisory_only_unsupported_quote"
+                            if _advisory_quote_integrity.get("status") == "unsupported_quote"
+                            else "advisory_only_passed",
+                            output={
+                                "type": "dialogue_source_quote_integrity_receipt",
+                                **_advisory_quote_integrity,
+                                "authority": "advisory_only_after_generation",
+                                "response_repaired": False,
+                            },
+                            consumes=("primary_generation_input", "conversation_turn_scope"),
+                            turn_id=_audit_turn_id,
+                        )
+                    if (
+                        _dialogue_quote_gate_is_required
+                        and
                         _dialogue_response_route.get("route") == "dialogue_response_revision"
                         and _scope_reference_passage
                     ):
