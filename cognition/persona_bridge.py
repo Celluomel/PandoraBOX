@@ -129,6 +129,7 @@ from cognition.profile_flow import (
 from cognition.stream_channels import (
     ProgressiveOutputGate,
     STREAM_PRIVATE_CLOSE_PATTERN,
+    hold_partial_private_marker_suffix,
     STREAM_PRIVATE_OPEN_PATTERN,
     primary_output_filter_evidence,
     strip_private_reasoning,
@@ -10928,6 +10929,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _provider_content_chars = 0
         _reasoning_channel_chars = 0
         _inline_reasoning_chars = 0
+        _private_marker_carry = ""
         _think_buf  = []          # buffer tokens while inside a reasoning block
         _in_think   = False       # True while consuming a reasoning block
         # Match any known reasoning/channel open tag
@@ -13531,6 +13533,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
 
             self._chat_stage = 'receiving provider tokens'
 
+            if not isinstance(token, dict):
+                _provider_content_chars += len(str(token))
+                if not _in_think and isinstance(token, str):
+                    token, _private_marker_carry = hold_partial_private_marker_suffix(
+                        token, _private_marker_carry,
+                    )
+                    if not token:
+                        continue
+
             # The provider can expose a native reasoning channel separately
             # from the final answer channel. Forward it to the UI as a
             # transient reasoning event; it must never enter chat history,
@@ -13544,8 +13555,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 elif token.get("type") == "finish":
                     _finish_reason = str(token.get("reason") or "")
                 continue
-
-            _provider_content_chars += len(str(token))
 
             # ── Strip <think>…</think> reasoning blocks ───────────────
             # DeepSeek-R1 and other reasoning models emit these; they must
@@ -13641,6 +13650,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _progressive_chunk = _take_progressive_chunk()
             if _progressive_chunk:
                 yield _progressive_chunk
+
+        if _private_marker_carry:
+            accumulated.append(_private_marker_carry)
+            _private_marker_carry = ""
 
         # A few local chat templates place the whole answer in a reasoning
         # channel and omit the closing tag.  Do not silently turn that into an

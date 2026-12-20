@@ -22,6 +22,32 @@ STREAM_PRIVATE_CLOSE_PATTERN = (
     r"\\?</(?:think|analysis)>|\\?<\|/channel\|>|\\?\[/INST\]|"
     r"\\?<</SYS>>|\\?<\|im_end\|>"
 )
+STREAM_PRIVATE_MARKERS = (
+    "<think>", "</think>", "<analysis>", "</analysis>",
+    "<|channel|>", "<|/channel|>", "[INST]", "[/INST]",
+    "<<SYS>>", "<</SYS>>", "<|im_start|>", "<|im_end|>",
+)
+
+
+def hold_partial_private_marker_suffix(
+    text: str, pending: str = "",
+) -> tuple[str, str]:
+    """Keep a possible split marker intact across provider chunk boundaries.
+
+    Only a suffix that is a proper prefix of a known private marker is held.
+    The caller feeds the returned safe prefix into its normal stream parser,
+    then passes the returned suffix back with the next provider chunk.
+    """
+    combined = str(pending or "") + str(text or "")
+    max_prefix = min(
+        len(combined), max((len(marker) for marker in STREAM_PRIVATE_MARKERS), default=1) - 1,
+    )
+    folded = combined.casefold()
+    for suffix_length in range(max_prefix, 0, -1):
+        suffix = folded[-suffix_length:]
+        if any(marker.casefold().startswith(suffix) for marker in STREAM_PRIVATE_MARKERS):
+            return combined[:-suffix_length], combined[-suffix_length:]
+    return combined, ""
 
 
 def strip_private_reasoning(text: str) -> str:

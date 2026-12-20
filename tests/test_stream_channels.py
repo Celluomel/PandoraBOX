@@ -3,7 +3,9 @@ from types import SimpleNamespace
 from cognition.stream_channels import (
     ProgressiveOutputGate,
     STREAM_PRIVATE_CLOSE_PATTERN,
+    STREAM_PRIVATE_MARKERS,
     STREAM_PRIVATE_OPEN_PATTERN,
+    hold_partial_private_marker_suffix,
     primary_output_filter_evidence,
     strip_private_reasoning,
 )
@@ -64,6 +66,22 @@ def test_stream_private_markers_match_the_analysis_tags_removed_by_final_sanitiz
 
     assert re.search(STREAM_PRIVATE_OPEN_PATTERN, "<analysis>private", re.IGNORECASE)
     assert re.search(STREAM_PRIVATE_CLOSE_PATTERN, "private</analysis>", re.IGNORECASE)
+
+
+def test_stream_filter_keeps_private_markers_whole_across_every_chunk_boundary():
+    sample = "prefix<analysis>private reasoning</analysis>visible answer"
+    for marker in STREAM_PRIVATE_MARKERS:
+        start = sample.find(marker)
+        if start < 0:
+            continue
+        end = start + len(marker)
+        for split_at in range(start + 1, end):
+            first, pending = hold_partial_private_marker_suffix(sample[:split_at])
+            second, pending = hold_partial_private_marker_suffix(sample[split_at:], pending)
+            emitted = first + second
+            assert emitted + pending == sample
+            assert marker not in first[-len(marker):] or split_at >= end
+            assert len(pending) < len(marker)
 
 
 def test_strips_orphaned_reasoning_prefix_before_final_answer():
