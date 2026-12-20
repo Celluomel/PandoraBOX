@@ -1006,6 +1006,7 @@ def should_default_uncertain_turn_to_adjacent_exchange(
 
 def should_resolve_semantic_adjacent_user_question(
     semantic_turn_kind: Any, *, has_exchange: bool,
+    include_focus_self_report: bool = False,
 ) -> bool:
     """Whether adjacent relation evidence can resolve an unresolved dialogue act.
 
@@ -1023,6 +1024,10 @@ def should_resolve_semantic_adjacent_user_question(
             "follow_up", "selection", "delegated_choice", "topic",
             "independent_topic", "unavailable",
         }
+    ) or (
+        status == "classified"
+        and kind in {"self_report", "current_focus", "focus_report"}
+        and include_focus_self_report
     )
 
 
@@ -1377,6 +1382,22 @@ def arbitrate_focus_route_with_dialogue(
                 if relation_status == "related_topic_only"
                 else "unavailable_act_prior_answer_relation_selected"
             ),
+        )
+        return result
+
+    if (
+        status == "classified"
+        and kind in {"self_report", "current_focus", "focus_report"}
+        and relation_status == "related_topic_only"
+    ):
+        # A self-report-like focus question that repeats the prior question's
+        # semantic subject may be asking about the answer just given. The
+        # relation is deliberately insufficient to assert what the user means,
+        # but it is enough to defer a changing workspace snapshot to dialogue.
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code="focus_self_report_repeats_prior_question_topic",
         )
         return result
 

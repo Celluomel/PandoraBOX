@@ -6688,7 +6688,16 @@ class PersonaBridge:
             not peer_name
             and _response_revision_exchange
             and should_resolve_semantic_adjacent_user_question(
-                _scope_semantic_kind, has_exchange=True,
+                _scope_semantic_kind,
+                has_exchange=True,
+                include_focus_self_report=bool(
+                    _prompt_source_provenance_intent.get(
+                        "current_cognitive_focus_route"
+                    ) is True
+                    or _prompt_source_provenance_intent.get(
+                        "current_focus_progress_evidence_route"
+                    ) is True
+                ),
             )
         ):
             _adjacent_user_question_relation = resolve_semantic_adjacent_user_question(
