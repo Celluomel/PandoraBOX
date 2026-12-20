@@ -1380,6 +1380,64 @@ def test_classified_delegated_choice_accepts_strong_relation_to_prior_assistant_
     assert policy["max_history_messages"] == 2
 
 
+def test_classified_delegated_choice_accepts_live_moderate_reply_margin():
+    semantic = {
+        "status": "classified",
+        "kind": "delegated_choice",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.8018, "selection": 0.74},
+    }
+    relation = {
+        "status": "no_semantic_match",
+        "question_similarity": 0.5156,
+        "answer_similarity": 0.5692,
+        "relation_margin": 0.0536,
+        "answer_segment_count": 1,
+        "source_ref": "prior-user-offer",
+        "answer_source_ref": "prior-assistant-options",
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "contextual_selection"
+    assert decision["reason_code"] == (
+        "classified_delegated_choice_linked_by_reply_margin"
+    )
+    effective = {**semantic, "status": "classified", "kind": "selection"}
+    policy = provider_history_policy(
+        "no_semantic_match",
+        effective,
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["max_history_messages"] == 2
+
+
+def test_classified_delegated_choice_rejects_moderate_reply_without_margin():
+    semantic = {
+        "status": "classified",
+        "kind": "delegated_choice",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.8018, "selection": 0.74},
+    }
+    relation = {
+        "status": "no_semantic_match",
+        "question_similarity": 0.56,
+        "answer_similarity": 0.5692,
+        "relation_margin": 0.0092,
+        "answer_segment_count": 1,
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "not_resolved"
+    assert decision["reason_code"] == "prior_user_request_relation_below_floor"
+
+
 def test_prose_offer_followup_is_not_lost_when_answer_is_one_sentence():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):

@@ -1138,6 +1138,26 @@ def resolve_contextual_dialogue_selection(
         result["reason_code"] = "selection_candidate_below_similarity_floor"
         return result
     relation_status = str(adjacent_relation.get("status") or "").casefold()
+    if (
+        relation_status == "no_semantic_match"
+        and semantic_status == "classified"
+        and top_kind == "delegated_choice"
+        and answer_similarity >= float(0.55)
+        and gap <= -float(0.015)
+        and answer_segment_count >= 1
+    ):
+        # A low absolute embedding score can leave the adjacent-relation
+        # resolver at `no_semantic_match` even when the answer is the clear
+        # semantic winner over the preceding user question. For an independently
+        # classified delegated choice, preserve that immediate assistant offer
+        # when both signals converge. This is language-independent and keeps
+        # unrelated or weakly linked turns out through the candidate and margin
+        # requirements above.
+        result.update(
+            status="contextual_selection",
+            reason_code="classified_delegated_choice_linked_by_reply_margin",
+        )
+        return result
     if relation_status == "selected":
         # A delegated choice commonly relates more strongly to the assistant's
         # offered alternatives than to the user's earlier request. In that
