@@ -135,6 +135,7 @@ from cognition.stream_channels import (
     hold_partial_private_marker_suffix,
     STREAM_PRIVATE_OPEN_PATTERN,
     primary_output_filter_evidence,
+    primary_output_filter_source_stage,
     strip_private_reasoning,
 )
 from core.turn_execution_context import (
@@ -13864,7 +13865,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             "primary_output_filter",
             str(_primary_output_filter["reason_code"]),
             output=_primary_output_filter,
-            consumes=("primary_generation_input",),
+            consumes=(primary_output_filter_source_stage(
+                fast_round_used=_fast_round_used,
+                deterministic_response=bool(_deterministic_response),
+            ),),
             turn_id=_audit_turn_id,
         )
         _answer_origin_stage = (

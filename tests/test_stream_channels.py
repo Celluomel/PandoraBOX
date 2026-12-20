@@ -8,6 +8,7 @@ from cognition.stream_channels import (
     STREAM_PRIVATE_OPEN_PATTERN,
     hold_partial_private_marker_suffix,
     primary_output_filter_evidence,
+    primary_output_filter_source_stage,
     strip_private_reasoning,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
@@ -55,6 +56,18 @@ def test_primary_output_filter_receipt_is_bounded_and_contains_no_text():
         "channel_visible_chars": 12,
     }
     assert not any("text" in key for key in safe)
+
+
+def test_primary_output_filter_lineage_follows_the_active_response_path():
+    assert primary_output_filter_source_stage(
+        fast_round_used=True, deterministic_response=True,
+    ) == "fast_direct_answer"
+    assert primary_output_filter_source_stage(
+        fast_round_used=False, deterministic_response=True,
+    ) == "deterministic_reasoning"
+    assert primary_output_filter_source_stage(
+        fast_round_used=False, deterministic_response=False,
+    ) == "primary_generation_input"
 
 
 def test_strips_well_formed_reasoning_and_keeps_final_answer():

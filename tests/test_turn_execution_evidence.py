@@ -54,6 +54,7 @@ from cognition.persona_bridge import (
     _response_style_measurement,
 )
 from core.module_tick_log import summarize_output
+from cognition.stream_channels import primary_output_filter_source_stage
 from cognition.turn_context_evidence import (
     affect_learning_evidence,
     audit_safe_turn_summary,
@@ -6396,6 +6397,7 @@ def test_turn_integrity_labels_deterministic_self_report_path():
         "prompt_assembly": {"status": "completed"},
         "deterministic_reasoning": {"status": "selected_direct"},
         "primary_generation": {"status": "skipped_deterministic"},
+        "primary_output_filter": {"status": "visible_candidate_retained"},
         "output_safety": {"status": "passed"},
         "response_finalization": {"status": "completed"},
         "response": {"status": "completed"},
@@ -6408,6 +6410,36 @@ def test_turn_integrity_labels_deterministic_self_report_path():
     assert integrity["execution_path"] == "deterministic_reasoning"
     assert integrity["required_core_stages"] == 7
     assert integrity["missing_core_stages"] == []
+
+
+def test_deterministic_output_filter_records_the_answer_source():
+    bridge = _bridge()
+    turn_id = "turn-deterministic-filter-lineage"
+    bridge._last_turn_trace["turn_id"] = turn_id
+    bridge._record_turn_stage(
+        "turn_input", "received", output={"text": "report current source"}, turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "deterministic_reasoning", "selected_direct", output={"answer": "verified"},
+        consumes=("turn_input",), turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "primary_generation", "skipped_deterministic", turn_id=turn_id,
+    )
+    bridge._record_turn_stage(
+        "primary_output_filter", "visible_candidate_retained",
+        output={"type": "primary_output_filter_receipt", "reason_code": "visible_candidate_retained"},
+        consumes=(primary_output_filter_source_stage(
+            fast_round_used=False, deterministic_response=True,
+        ),),
+        turn_id=turn_id,
+    )
+
+    stage = bridge._last_turn_trace["stages"]["primary_output_filter"]
+    assert stage["consumes"] == [{
+        "stage": "deterministic_reasoning",
+        "fingerprint": bridge._last_turn_trace["stages"]["deterministic_reasoning"]["output_fingerprint"],
+    }]
 
 
 def test_delegated_fast_route_does_not_count_as_primary_generation():

@@ -183,6 +183,17 @@ def primary_output_filter_evidence(
     }
 
 
+def primary_output_filter_source_stage(
+    *, fast_round_used: bool, deterministic_response: bool,
+) -> str:
+    """Return the stage that actually supplied the candidate to the filter."""
+    if fast_round_used:
+        return "fast_direct_answer"
+    if deterministic_response:
+        return "deterministic_reasoning"
+    return "primary_generation_input"
+
+
 class ProgressiveOutputGate:
     """Release complete, currently-safe sentences while preserving final approval.
 
