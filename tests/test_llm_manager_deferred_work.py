@@ -12,6 +12,8 @@ def _manager_for_idle_wait():
     manager._chat_active = threading.Event()
     manager._chat_inactive = threading.Event()
     manager._chat_inactive.set()
+    manager._background_cancel_lock = threading.Lock()
+    manager._active_background_cancel_event = None
     return manager
 
 
