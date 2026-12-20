@@ -124,3 +124,27 @@ def test_python_audit_wrapper_clears_stale_revision_when_git_unavailable(monkeyp
     }
     assert os.environ.get("LUMINA_AUDIT_GIT_COMMIT") is None
     assert os.environ.get("LUMINA_AUDIT_BRAIN_SOURCE_DIRTY") == "unknown"
+
+
+def test_module_execution_profile_is_unique_per_writer_pid(tmp_path):
+    configured = tmp_path / "runtime_python_execution.json"
+
+    first = wrapper._module_execution_profile_path(
+        tmp_path, process_id=101, configured_path=configured,
+    )
+    second = wrapper._module_execution_profile_path(
+        tmp_path, process_id=202, configured_path=configured,
+    )
+
+    assert first == tmp_path / "runtime_python_execution.101.json"
+    assert second == tmp_path / "runtime_python_execution.202.json"
+    assert first != second
+
+
+def test_module_execution_profile_resolves_relative_config_under_repo(tmp_path):
+    profile = wrapper._module_execution_profile_path(
+        tmp_path, process_id=101,
+        configured_path=Path("logs") / "runtime_python_execution.json",
+    )
+
+    assert profile == (tmp_path / "logs" / "runtime_python_execution.101.json").resolve()

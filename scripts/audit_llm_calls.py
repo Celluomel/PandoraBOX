@@ -90,6 +90,24 @@ def _capture_audit_launch_identity(root: Path = ROOT) -> dict[str, Any]:
     return {"launch_revision": revision, "brain_source_dirty_at_launch": brain_dirty}
 
 
+def _module_execution_profile_path(
+    root: Path = ROOT, process_id: int | None = None,
+    configured_path: str | os.PathLike[str] | None = None,
+) -> Path:
+    """Give each audit process a distinct profile path.
+
+    A fixed path lets a failed or concurrent launch overwrite the profile for
+    the listener that is actually serving requests, making PID attribution
+    impossible. Preserve the configured directory and filename while adding
+    the writer PID before the suffix.
+    """
+    base = Path(configured_path) if configured_path else Path(root) / "logs" / "runtime_python_execution.json"
+    if not base.is_absolute():
+        base = Path(root) / base
+    pid = os.getpid() if process_id is None else int(process_id)
+    return base.with_name(f"{base.stem}.{pid}{base.suffix or '.json'}").resolve()
+
+
 def _prompt_material(args: tuple[Any, ...]) -> str:
     if not args:
         return ""
@@ -439,11 +457,17 @@ def main() -> int:
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     os.environ.setdefault("LUMINA_MODULE_EXECUTION_AUDIT", "1")
     identity = _capture_audit_launch_identity(ROOT)
+    profile_path = _module_execution_profile_path(
+        ROOT,
+        configured_path=os.environ.get("LUMINA_MODULE_AUDIT_OUTPUT"),
+    )
+    os.environ["LUMINA_MODULE_AUDIT_OUTPUT"] = str(profile_path)
     print(
         "[audit] launch identity: "
         f"revision={identity['launch_revision'] or 'unknown'} "
         f"brain_sources_dirty={identity['brain_source_dirty_at_launch']}"
     )
+    print(f"[audit] module execution profile: {profile_path}")
     sys.path.insert(0, str(ROOT))
     _install_executor_provenance()
     _install_provider_instrumentation()

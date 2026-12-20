@@ -142,8 +142,14 @@ class BrainApiLifecycleTests(unittest.TestCase):
     def test_audit_restart_requires_status_and_profile_pid_to_match_listener(self):
         source = (ROOT / "scripts" / "restart_lumina_audit.ps1").read_text(encoding="utf-8")
         self.assertIn("$status.audit_runtime.process_id", source)
+        self.assertIn("Get-AuditProfilePath $serverPid", source)
         self.assertIn("[int]$profile.pid -ne $serverPid", source)
         self.assertIn("[int]$status.audit_runtime.process_id -ne $serverPid", source)
+
+    def test_audit_wrapper_uses_process_specific_module_profile(self):
+        source = (ROOT / "scripts" / "audit_llm_calls.py").read_text(encoding="utf-8")
+        self.assertIn("_module_execution_profile_path(", source)
+        self.assertIn('os.environ["LUMINA_MODULE_AUDIT_OUTPUT"] = str(profile_path)', source)
 
     def test_shared_brain_api_contains_health_chat_and_flux_peer_routes(self):
         # Avoid importing brain.py here: it initializes the full cognitive

@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $configPath = Join-Path $repoRoot 'config.json'
-$profilePath = Join-Path $repoRoot 'logs\runtime_python_execution.json'
+$profileBasePath = Join-Path $repoRoot 'logs\runtime_python_execution.json'
 $stdoutPath = Join-Path $repoRoot 'logs\lumina_audit_launcher.stdout.log'
 $stderrPath = Join-Path $repoRoot 'logs\lumina_audit_launcher.stderr.log'
 $controlTokenPath = Join-Path $repoRoot 'logs\lumina_audit_control.token'
@@ -43,6 +43,10 @@ function Get-WinProcess([int]$ProcessId) {
     Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
 }
 
+function Get-AuditProfilePath([int]$ProcessId) {
+    Join-Path (Split-Path -Parent $profileBasePath) "runtime_python_execution.$ProcessId.json"
+}
+
 function Get-VerifiedAuditInstance {
     $network = Get-LuminaListeners
     if ($network.OwnerIds.Count -eq 0) { return $null }
@@ -55,6 +59,7 @@ function Get-VerifiedAuditInstance {
     if (-not $server -or $server.CommandLine -notmatch 'scripts[\\/]audit_llm_calls\.py\s+app\.py') {
         throw "PID $serverPid owns a configured Lumina port but is not positively identified as this audit launcher; refusing to stop it."
     }
+    $profilePath = Get-AuditProfilePath $serverPid
     if (-not (Test-Path -LiteralPath $profilePath)) {
         throw "Audit profile is missing; refusing to infer that PID $serverPid belongs to this project."
     }
@@ -181,6 +186,7 @@ function Test-LuminaReady {
         $network = Get-LuminaListeners
         if ($network.OwnerIds.Count -ne 1) { return $null }
         $serverPid = [int]$network.OwnerIds[0]
+        $profilePath = Get-AuditProfilePath $serverPid
         if (-not (Test-Path -LiteralPath $profilePath)) { return $null }
         $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
         if ([int]$profile.pid -ne $serverPid) { return $null }
@@ -188,6 +194,7 @@ function Test-LuminaReady {
         if (-not $status.ready -or $next.StatusCode -ne 200) { return $null }
         return [pscustomobject]@{
             ProcessId = $serverPid
+            ProfilePath = $profilePath
             Status = $status
             NextHttpStatus = $next.StatusCode
             Ports = @($network.Listeners | Select-Object -ExpandProperty LocalPort -Unique)
@@ -276,7 +283,7 @@ public static class LuminaAuditConsoleControl {
 
 New-Item -ItemType Directory -Force -Path (Join-Path $repoRoot 'logs') | Out-Null
 $env:LUMINA_MODULE_EXECUTION_AUDIT = '1'
-$env:LUMINA_MODULE_AUDIT_OUTPUT = $profilePath
+$env:LUMINA_MODULE_AUDIT_OUTPUT = $profileBasePath
 $env:LUMINA_AUDIT_GIT_COMMIT = $repoCommit
 $env:LUMINA_SKIP_FRONTEND_BUILD = '1'
 $env:PYTHONUTF8 = '1'
