@@ -3811,7 +3811,10 @@ def audit_safe_turn_summary(
         affect_interpretation_status = str(
             value.get("affect_interpretation_status") or ""
         )[:48]
-        if affect_interpretation_status == "skipped_upstream_deterministic_projection":
+        if affect_interpretation_status in {
+            "skipped_upstream_deterministic_projection",
+            "skipped_upstream_affect_policy",
+        }:
             receipt["affect_interpretation_status"] = affect_interpretation_status
         parse_error_type = str(value.get("parse_error_type") or "").rsplit(".", 1)[-1][:48]
         if parse_error_type and parse_error_type.replace("_", "").isalnum():

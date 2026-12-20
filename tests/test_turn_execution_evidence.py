@@ -6226,16 +6226,30 @@ def test_deterministic_affect_eligibility_flows_into_semantic_extraction():
             for argument in node.args
         )
     )
+    affect_eligibility = next(
+        argument for argument in lifecycle_call.args
+        if isinstance(argument, ast.Call)
+        and isinstance(argument.func, ast.Name)
+        and argument.func.id == "_should_run_affect_semantic_learning"
+    )
+    assert {
+        keyword.arg for keyword in affect_eligibility.keywords
+    } == {
+        "human_interaction",
+        "deterministic_affect_report",
+        "affect_self_integration_query",
+        "affect_self_evidence_query",
+        "affect_historical_followup_query",
+    }
     assert any(
-        isinstance(argument, ast.UnaryOp)
-        and isinstance(argument.op, ast.Not)
-        and isinstance(argument.operand, ast.Call)
-        and isinstance(argument.operand.func, ast.Name)
-        and argument.operand.func.id == "bool"
-        and argument.operand.args
-        and isinstance(argument.operand.args[0], ast.Name)
-        and argument.operand.args[0].id == "_deterministic_affect_report"
-        for argument in lifecycle_call.args
+        keyword.arg == "deterministic_affect_report"
+        and isinstance(keyword.value, ast.Call)
+        and isinstance(keyword.value.func, ast.Name)
+        and keyword.value.func.id == "bool"
+        and keyword.value.args
+        and isinstance(keyword.value.args[0], ast.Name)
+        and keyword.value.args[0].id == "_deterministic_affect_report"
+        for keyword in affect_eligibility.keywords
     )
 
     bridge_class = next(

@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 from cognition.cognitive_organism import CognitiveOrganism
 from cognition.persona_bridge import (
     _resolve_semantic_extractor_llm_fn,
+    _should_run_affect_semantic_learning,
     _semantic_turn_kind_for_route,
 )
 from cognition.semantic_extractor import (
@@ -911,36 +912,45 @@ def test_affect_self_report_uses_upstream_act_without_auxiliary_extraction_call(
     assert receipt["concepts_parsed"] == 0
 
 
-def test_deterministic_affect_projection_disables_only_redundant_affect_interpretation():
-    llm_fn = Mock(side_effect=AssertionError("deterministic report needs no affect parse"))
+def test_affect_interpretation_requires_route_even_with_stale_candidates():
+    llm_fn = Mock(side_effect=AssertionError("unrelated follow-up must not trigger affect parse"))
     extractor = SemanticExtractor(semantic_memory=Mock(), llm_fn=llm_fn)
     extractor._affect_interpretation_candidates = Mock(return_value={
         "consolidated": {},
         "uninterpreted": {"learned:test": {"concept_id": "learned:test"}},
-        "pending": {},
-        "revisable": {},
+        # A stale candidate exists, but this turn has no upstream affect route.
+        # Candidate presence alone must not trigger the auxiliary LLM call.
+        "pending": {"learned:pending": {
+            "concept_id": "learned:pending",
+            "interpretation": {"status": "hypothesis", "text": "pending source-bound meaning"},
+        }},
+        "revisable": {"learned:accepted": {
+            "concept_id": "learned:accepted",
+            "interpretation": {"status": "accepted", "text": "accepted source-bound meaning"},
+        }},
+        "event_uninterpreted": {},
+        "event_pending": {"event:old": {"event_id": "event:old"}},
+        "event_revisable": {},
     })
 
     future = extractor.extract_async(
-        "How are you feeling right now?",
-        "The deterministic report contains the modeled values and receipts.",
+        "What do you mean by the concept you just explained?",
+        "Here is a clarification of the immediately previous explanation.",
         workspace=Mock(),
         observation_role="user_topic",
-        turn_id="deterministic-affect-turn",
-        # The production deterministic affect route is classified as social;
-        # the explicit eligibility signal must still reach extraction.
-        turn_kind_hint="social",
+        turn_id="unrelated-follow-up-affect-candidates",
+        turn_kind_hint="follow_up",
         affect_interpretation_allowed=False,
     )
     receipt = future.result(timeout=3)
 
     llm_fn.assert_not_called()
     assert receipt["status"] == "completed"
-    assert receipt["turn_id"] == "deterministic-affect-turn"
-    assert receipt["turn_kind"] == "social"
+    assert receipt["turn_id"] == "unrelated-follow-up-affect-candidates"
+    assert receipt["turn_kind"] == "follow_up"
     assert receipt["parse_status"] == "not_needed_upstream_classification"
     assert receipt["affect_interpretation_status"] == (
-        "skipped_upstream_deterministic_projection"
+        "skipped_upstream_affect_policy"
     )
     assert receipt["learning_status"] == "skipped_non_topic_turn"
 
@@ -1021,6 +1031,88 @@ def test_closed_world_report_route_is_forwarded_as_non_topic_learning_act():
         closed_world_report=False,
         explicit_profile_learning_opt_out=True,
     ) == "instruction"
+
+
+def test_historical_affect_followup_is_preserved_as_affect_related_follow_up():
+    assert _semantic_turn_kind_for_route(
+        explicit_memory_recall=False,
+        deterministic_affect_report=False,
+        closed_world_report=False,
+        affect_historical_followup_query=True,
+    ) == "follow_up"
+
+
+def test_auxiliary_affect_interpretation_requires_an_upstream_semantic_route():
+    base = {
+        "human_interaction": True,
+        "deterministic_affect_report": False,
+        "affect_self_integration_query": False,
+        "affect_self_evidence_query": False,
+        "affect_historical_followup_query": False,
+    }
+    assert _should_run_affect_semantic_learning(**base) is False
+    assert _should_run_affect_semantic_learning(
+        **{**base, "affect_self_integration_query": True}
+    ) is True
+    assert _should_run_affect_semantic_learning(
+        **{**base, "affect_self_evidence_query": True}
+    ) is True
+    assert _should_run_affect_semantic_learning(
+        **{**base, "affect_historical_followup_query": True}
+    ) is True
+    assert _should_run_affect_semantic_learning(
+        **{**base, "deterministic_affect_report": True,
+           "affect_self_integration_query": True}
+    ) is False
+    assert _should_run_affect_semantic_learning(
+        **{**base, "human_interaction": False,
+           "affect_historical_followup_query": True}
+    ) is False
+
+
+def test_post_turn_lifecycle_receives_selected_affect_route_not_global_permission():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "to_thread"
+        and any(
+            isinstance(arg, ast.Attribute)
+            and arg.attr == "_run_full_post_turn_lifecycle"
+            for arg in node.args
+        )
+    ]
+    assert len(calls) == 1
+    call = calls[0]
+    route_kind_call = next(
+        arg for arg in call.args
+        if isinstance(arg, ast.Call)
+        and isinstance(arg.func, ast.Name)
+        and arg.func.id == "_semantic_turn_kind_for_route"
+    )
+    assert any(
+        keyword.arg == "affect_historical_followup_query"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "_affect_historical_followup_query"
+        for keyword in route_kind_call.keywords
+    )
+    permission_call = next(
+        arg for arg in reversed(call.args)
+        if isinstance(arg, ast.Call)
+        and isinstance(arg.func, ast.Name)
+        and arg.func.id == "_should_run_affect_semantic_learning"
+    )
+    assert {
+        keyword.arg for keyword in permission_call.keywords
+    } == {
+        "human_interaction",
+        "deterministic_affect_report",
+        "affect_self_integration_query",
+        "affect_self_evidence_query",
+        "affect_historical_followup_query",
+    }
 
 
 def test_autobiographical_retrieval_is_forwarded_as_retrieval_for_learning():

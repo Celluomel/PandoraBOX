@@ -1342,6 +1342,7 @@ def _semantic_turn_kind_for_route(
     current_cognitive_focus_query: bool = False,
     affect_self_integration_query: bool = False,
     affect_self_evidence_query: bool = False,
+    affect_historical_followup_query: bool = False,
     goal_means_decision: bool = False,
     explicit_profile_learning_opt_out: bool = False,
     explicit_named_profile_query: bool = False,
@@ -1357,6 +1358,12 @@ def _semantic_turn_kind_for_route(
         return "instruction"
     if response_format_revision:
         return "instruction"
+    if affect_historical_followup_query:
+        # This route is selected from semantic evidence that the current turn
+        # refers to a prior affect interpretation. Preserve the relation for
+        # the asynchronous affect learner instead of flattening it to a
+        # generic follow-up.
+        return "follow_up"
     if affect_self_integration_query or affect_self_evidence_query:
         return "self_report"
     if deterministic_affect_report or social_affect_status_query:
@@ -1400,6 +1407,33 @@ def _semantic_turn_kind_for_route(
         # elliptical fragment as a new durable topic and call another LLM.
         return "other"
     return ""
+
+
+def _should_run_affect_semantic_learning(
+    *,
+    human_interaction: bool,
+    deterministic_affect_report: bool,
+    affect_self_integration_query: bool,
+    affect_self_evidence_query: bool,
+    affect_historical_followup_query: bool,
+) -> bool:
+    """Run the auxiliary affect interpreter only for a semantically selected affect route.
+
+    Pending interpretations are durable state, not evidence that the current
+    turn refers to them. Requiring an upstream route prevents an unrelated
+    social/follow-up turn from triggering Gemma merely because old candidates
+    remain pending. The selected routes are semantic, multilingual routes,
+    not phrase or language checks.
+    """
+    return bool(
+        human_interaction
+        and not deterministic_affect_report
+        and (
+            affect_self_integration_query
+            or affect_self_evidence_query
+            or affect_historical_followup_query
+        )
+    )
 
 
 def _should_schedule_semantic_review_post_response(
@@ -14410,6 +14444,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         current_cognitive_focus_query=_current_cognitive_focus_query,
                         affect_self_integration_query=_affect_self_integration_query,
                         affect_self_evidence_query=_affect_self_evidence_query,
+                        affect_historical_followup_query=_affect_historical_followup_query,
                         goal_means_decision=_goal_means_analysis is not None,
                         explicit_profile_learning_opt_out=_explicit_profile_opt_out,
                         explicit_named_profile_query=_explicit_named_profile_query,
@@ -14429,7 +14464,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and not _explicit_named_profile_query,
                     _user_uncertainty_candidate,
                     _user_commitment_candidate,
-                    not bool(_deterministic_affect_report),
+                    _should_run_affect_semantic_learning(
+                        human_interaction=not bool(peer_name),
+                        deterministic_affect_report=bool(_deterministic_affect_report),
+                        affect_self_integration_query=bool(_affect_self_integration_query),
+                        affect_self_evidence_query=bool(_affect_self_evidence_query),
+                        affect_historical_followup_query=bool(_affect_historical_followup_query),
+                    ),
                 )
 
             post_tasks.append(("cognitive_post_turn", _run_cognitive_lifecycle_after_memory()))

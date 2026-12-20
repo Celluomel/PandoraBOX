@@ -430,7 +430,7 @@ class SemanticExtractor:
             )
             if not affect_interpretation_allowed and observation_role == "user_topic":
                 receipt["affect_interpretation_status"] = (
-                    "skipped_upstream_deterministic_projection"
+                    "skipped_upstream_affect_policy"
                 )
             if (
                 trusted_hint in preserved_turn_kinds
