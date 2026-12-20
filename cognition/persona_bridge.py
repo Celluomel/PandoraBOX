@@ -127,6 +127,7 @@ from cognition.profile_flow import (
     render_explicit_profile_facts,
 )
 from cognition.stream_channels import (
+    consume_private_stream_chunk,
     ProgressiveOutputGate,
     STREAM_PRIVATE_CLOSE_PATTERN,
     hold_partial_private_marker_suffix,
@@ -13535,7 +13536,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
 
             if not isinstance(token, dict):
                 _provider_content_chars += len(str(token))
-                if not _in_think and isinstance(token, str):
+                if isinstance(token, str):
                     token, _private_marker_carry = hold_partial_private_marker_suffix(
                         token, _private_marker_carry,
                     )
@@ -13556,103 +13557,48 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _finish_reason = str(token.get("reason") or "")
                 continue
 
-            # ── Strip <think>…</think> reasoning blocks ───────────────
-            # DeepSeek-R1 and other reasoning models emit these; they must
-            # never reach the chat bubble or TTS.
-            if _in_think:
+            public_parts, private_blocks, _in_think, _private_text, orphaned_prefix = (
+                consume_private_stream_chunk(
+                    token,
+                    in_private=_in_think,
+                    private_buffer="".join(_think_buf),
+                )
+            )
+            _think_buf = [_private_text] if _private_text else []
+            if private_blocks or _in_think or orphaned_prefix:
                 if progressive_gate is not None:
                     progressive_gate.blocked = True
-                _think_buf.append(token)
-                combined = "".join(_think_buf)
-                if _think_re_close.search(combined):
-                    # End of think block found. Previously discarded outright;
-                    # now captured — this is where the single-call inner
-                    # monologue's reasoning lives — then dropped from what
-                    # reaches the chat bubble/TTS same as before.
-                    _in_think     = False
-                    _before_close = _think_re_close.split(combined, maxsplit=1)[0]
-                    _after_close = _think_re_close.split(combined, maxsplit=1)[-1]
-                    _inline_reasoning_chars += len(_before_close)
-                    try:
-                        if hasattr(self, '_inner_monologue') and self._inner_monologue.enabled:
-                            self._inner_monologue.capture_reasoning(_before_close)
-                    except Exception:
-                        pass
-                    if _before_close.strip():
-                        # Reasoning is a separate UI stream: it can be shown as
-                        # a transient reflection without entering the answer,
-                        # transcript, memory, or speech synthesis.
-                        _reasoning_seen.append(_before_close.strip())
-                        yield {"type": "reasoning", "text": _before_close.strip()}
-                    _think_buf = []
-                    # Keep any text AFTER the closing tag
-                    after = _after_close
-                    if after.strip():
-                        accumulated.append(after)
-                else:
-                    _inline_reasoning_chars += len(str(token))
-                continue  # don't yield think content
 
-            # A few local instruction-tuned models omit the opening marker and
-            # emit ``answer \\</think> answer`` instead. Treat the material
-            # before the close marker as transient reasoning only when there
-            # is actual answer text after it; otherwise preserve normal text.
-            _orphan_close = _think_re_close.search(token)
-            if _orphan_close:
-                _inline_reasoning_chars += len(token[:_orphan_close.start()])
-                if progressive_gate is not None:
-                    progressive_gate.blocked = True
-                _before_close = token[:_orphan_close.start()]
-                _after_close = token[_orphan_close.end():]
-                # A close marker without its open marker is emitted by some
-                # local chat templates when hidden reasoning has been flattened
-                # into content. Never reinterpret its prefix as the answer.
-                _reasoning_prefix = "".join(accumulated) + _before_close
-                if _reasoning_prefix.strip():
-                    _reasoning_seen.append(_reasoning_prefix.strip())
+            if orphaned_prefix:
+                _inline_reasoning_chars += len(orphaned_prefix)
+                _orphaned_reasoning = "".join(accumulated) + orphaned_prefix
+                if _orphaned_reasoning.strip():
+                    _reasoning_seen.append(_orphaned_reasoning.strip())
                     accumulated.clear()
-                if _after_close.strip():
-                    accumulated.append(_after_close)
-                continue
 
-            # Check if this token opens a think block
-            _open_match = _think_re_open.search(token)
-            if _open_match:
-                if progressive_gate is not None:
-                    progressive_gate.blocked = True
-                _in_think  = True
-                # Keep any text BEFORE the opening tag
-                before = token[:_open_match.start()]
-                if before.strip():
-                    accumulated.append(before)
-                # Models sometimes emit a complete reasoning block and its
-                # answer in one provider chunk. Keep the parser streaming,
-                # but process that remainder immediately instead of losing it.
-                remainder = token[_open_match.end():]
-                close_match = _think_re_close.search(remainder)
-                if close_match:
-                    reasoning = remainder[:close_match.start()]
-                    _inline_reasoning_chars += len(reasoning)
-                    if reasoning.strip():
-                        _reasoning_seen.append(reasoning.strip())
-                        yield {"type": "reasoning", "text": reasoning.strip()}
-                    _in_think = False
-                    _think_buf = []
-                    after = remainder[close_match.end():]
-                    if after.strip():
-                        accumulated.append(after)
-                else:
-                    _think_buf = [remainder]
-                continue
-            # ─────────────────────────────────────────────────────────
+            for _private_block in private_blocks:
+                _inline_reasoning_chars += len(_private_block)
+                try:
+                    if hasattr(self, '_inner_monologue') and self._inner_monologue.enabled:
+                        self._inner_monologue.capture_reasoning(_private_block)
+                except Exception:
+                    pass
+                if _private_block.strip():
+                    _reasoning_seen.append(_private_block.strip())
+                    yield {"type": "reasoning", "text": _private_block.strip()}
 
-            accumulated.append(token)
+            for _public_part in public_parts:
+                if _public_part:
+                    accumulated.append(_public_part)
             _progressive_chunk = _take_progressive_chunk()
             if _progressive_chunk:
                 yield _progressive_chunk
 
         if _private_marker_carry:
-            accumulated.append(_private_marker_carry)
+            if _in_think:
+                _think_buf.append(_private_marker_carry)
+            else:
+                accumulated.append(_private_marker_carry)
             _private_marker_carry = ""
 
         # A few local chat templates place the whole answer in a reasoning

@@ -50,6 +50,64 @@ def hold_partial_private_marker_suffix(
     return combined, ""
 
 
+def consume_private_stream_chunk(
+    text: str,
+    *,
+    in_private: bool = False,
+    private_buffer: str = "",
+) -> tuple[list[str], list[str], bool, str, str]:
+    """Split every private block in one chunk while retaining parser state.
+
+    Returns public fragments, completed private blocks, the new private-state
+    flag, buffered private text, and text preceding any orphaned close marker.
+    The caller must pass possible split marker suffixes through
+    :func:`hold_partial_private_marker_suffix` first.
+    """
+    value = str(text or "")
+    public_parts: list[str] = []
+    private_blocks: list[str] = []
+    orphaned_private_prefix = ""
+    cursor = 0
+    buffered_private = str(private_buffer or "")
+    private_open = bool(in_private)
+
+    while cursor < len(value):
+        if private_open:
+            close_match = re.search(STREAM_PRIVATE_CLOSE_PATTERN, value[cursor:], re.IGNORECASE)
+            if close_match is None:
+                buffered_private += value[cursor:]
+                break
+            close_start = cursor + close_match.start()
+            buffered_private += value[cursor:close_start]
+            private_blocks.append(buffered_private)
+            buffered_private = ""
+            private_open = False
+            cursor += close_match.end()
+            continue
+
+        open_match = re.search(STREAM_PRIVATE_OPEN_PATTERN, value[cursor:], re.IGNORECASE)
+        close_match = re.search(STREAM_PRIVATE_CLOSE_PATTERN, value[cursor:], re.IGNORECASE)
+        open_start = cursor + open_match.start() if open_match else None
+        close_start = cursor + close_match.start() if close_match else None
+
+        if close_match is not None and (open_match is None or close_start < open_start):
+            orphaned_private_prefix += value[cursor:close_start]
+            public_parts.clear()
+            cursor += close_match.end()
+            continue
+
+        if open_match is None:
+            public_parts.append(value[cursor:])
+            break
+
+        public_parts.append(value[cursor:open_start])
+        cursor += open_match.end()
+        private_open = True
+        buffered_private = ""
+
+    return public_parts, private_blocks, private_open, buffered_private, orphaned_private_prefix
+
+
 def strip_private_reasoning(text: str) -> str:
     """Return only user-facing text, including for malformed/orphan tags.
 

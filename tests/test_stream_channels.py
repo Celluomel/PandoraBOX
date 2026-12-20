@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from cognition.stream_channels import (
+    consume_private_stream_chunk,
     ProgressiveOutputGate,
     STREAM_PRIVATE_CLOSE_PATTERN,
     STREAM_PRIVATE_MARKERS,
@@ -88,6 +89,42 @@ def test_stream_filter_keeps_private_markers_whole_across_every_chunk_boundary()
                         reasoning_sample[reasoning_split:], carry
                     )
                     assert strip_private_reasoning(left + right + carry) == expected
+
+
+def test_stream_parser_consumes_multiple_private_blocks_in_one_chunk():
+    public, private, in_private, pending, orphaned = consume_private_stream_chunk(
+        "before<analysis>first</analysis>middle<think>second</think>after"
+    )
+    assert "".join(public) == "beforemiddleafter"
+    assert private == ["first", "second"]
+    assert not in_private
+    assert pending == ""
+    assert orphaned == ""
+
+
+def test_stream_parser_keeps_private_state_across_every_open_and_close_boundary():
+    sample = "before<analysis>first</analysis>middle<think>second</think>after"
+    expected_public = "beforemiddleafter"
+    expected_private = ["first", "second"]
+    for split_at in range(1, len(sample)):
+        carry = ""
+        in_private = False
+        pending = ""
+        public_parts = []
+        private_blocks = []
+        for chunk in (sample[:split_at], sample[split_at:]):
+            safe, carry = hold_partial_private_marker_suffix(chunk, carry)
+            public, private, in_private, pending, orphaned = consume_private_stream_chunk(
+                safe, in_private=in_private, private_buffer=pending,
+            )
+            public_parts.extend(public)
+            private_blocks.extend(private)
+            assert orphaned == ""
+        assert carry == ""
+        assert "".join(public_parts) == expected_public
+        assert private_blocks == expected_private
+        assert not in_private
+        assert pending == ""
 
 
 def test_strips_orphaned_reasoning_prefix_before_final_answer():
