@@ -6021,7 +6021,7 @@ def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
         and keyword.value.value == 48
         for keyword in ranked_candidate_calls[0].keywords
     )
-    assert any(
+    assert not any(
         keyword.arg == "profile_intent_classifier"
         for keyword in ranked_candidate_calls[0].keywords
     )

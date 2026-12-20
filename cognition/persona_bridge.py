@@ -8969,9 +8969,6 @@ class PersonaBridge:
                     # a compound or underspecified recall request.
                     try:
                         from utils.shared_embedder import get_quality_embedder
-                        from cognition.profile_flow import (
-                            classify_memory_profile_intents as _classify_candidate_source_intents,
-                        )
                         _candidate_source_embedder = get_quality_embedder()
                         _recent_recall_candidates = (
                             recent_dialogue_semantic_recall_candidates(
@@ -8980,11 +8977,6 @@ class PersonaBridge:
                                 max_messages=48,
                                 max_candidates=4,
                                 embedder=_candidate_source_embedder,
-                                profile_intent_classifier=lambda texts: (
-                                    _classify_candidate_source_intents(
-                                        texts, embedder=_candidate_source_embedder,
-                                    )
-                                ),
                             )
                         )
                     except Exception:
@@ -9105,18 +9097,20 @@ class PersonaBridge:
                         "\n\n━━ SOURCE-BOUNDED RECALL CONTEXT ━━\n"
                         "The current request is supported by a small set of semantically ranked, "
                         "user-authored passages attached to that request. The full mixed transcript "
-                        "is intentionally withheld for this recall so later assistant paraphrases do "
-                        "not compete with the user's own wording. Use the source passages and their "
-                        "chronological order; preserve any qualification attached to a statement."
+                        "is intentionally withheld for this recall. A question about a prior detail "
+                        "is itself only a question, not the source of the detail. Identify the earlier "
+                        "user passage that states the detail, and preserve any qualification attached "
+                        "to that statement."
                     )
-                    _continuity_source = "conversation_recall_context"
-                    _continuity_transport = "ranked_user_passages_attached_to_current_input"
+                    _continuity_source = "memory_recall_answer"
+                    _continuity_transport = "ranked_user_passages_pending_input_assembly"
                     _continuity_count = len(_recent_recall_candidates)
                     _continuity_chars = len(_dialogue_recall_input)
                     _continuity_detail = (
-                        "A compact, user-only source set is supplied with the current request; "
-                        "mixed assistant/user history is withheld for this recall."
+                        "A compact user-only source set has been selected for the current recall; "
+                        "its injection is recorded separately after prompt assembly."
                     )
+                    _continuity_status = "selected"
                 else:
                     system_prompt += (
                         "\n\n━━ RECENT CONVERSATION CONTEXT ━━\n"
@@ -9132,8 +9126,9 @@ class PersonaBridge:
                     _continuity_detail = (
                         "Bounded, role-tagged recent chat messages are supplied once through the provider history channel; they are not copied into the current user message."
                     )
+                    _continuity_status = "injected"
                 self._record_turn_stage(
-                    "conversation_continuity_context", "injected",
+                    "conversation_continuity_context", _continuity_status,
                     _continuity_detail,
                     output={
                         "message_count": _continuity_count,
