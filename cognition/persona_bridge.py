@@ -6884,7 +6884,7 @@ class PersonaBridge:
             turn_id=_audit_turn_id,
         )
         _antecedent_admission = admit_semantic_dialogue_antecedent(
-            _memory_profile_intent.get("semantic_turn_kind"),
+            _effective_dialogue_turn_kind,
             _conversation_antecedent.get("status")
             if isinstance(_conversation_antecedent, dict) else "",
             candidate_source_kind=(

@@ -2591,6 +2591,24 @@ def test_retrieved_passage_needs_dialogue_relation_before_prompt_admission():
     assert selection["admitted"] is True
     assert not provider_history_policy("not_admitted")["include_recent_history"]
 
+    # A contextual delegated-choice resolution is promoted to the effective
+    # `selection` act before admission. That supports the adjacent retrieved
+    # passage while keeping unrelated archive summaries behind their own
+    # relation check.
+    contextual_selection = admit_semantic_dialogue_antecedent(
+        {"status": "classified", "kind": "selection"}, "selected",
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert contextual_selection["admitted"] is True
+    assert contextual_selection["reason_code"] == "classified_selection_act"
+    contextual_archive = admit_semantic_dialogue_antecedent(
+        {"status": "classified", "kind": "selection"}, "selected",
+        candidate_source_kind="archive_summary",
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert contextual_archive["admitted"] is False
+    assert contextual_archive["reason_code"] == "archive_antecedent_requires_dialogue_relation"
+
     adjacent_exchange = {
         "question_text": "What detail did I give you?",
         "answer_text": "You mentioned a striped acorn in a glass jar.",

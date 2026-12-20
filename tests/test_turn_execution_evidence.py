@@ -1900,6 +1900,19 @@ def test_persona_bridge_passes_archive_candidate_provenance_to_antecedent_admiss
     assert "_conversation_antecedent" in ast.unparse(keywords["candidate_source_kind"])
 
 
+def test_persona_bridge_admits_antecedent_using_contextually_resolved_turn_kind():
+    source = inspect.getsource(PersonaBridge._stream_with_full_lifecycle)
+    tree = ast.parse(inspect.cleandoc(source))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "admit_semantic_dialogue_antecedent"
+    ]
+    assert len(calls) == 1
+    assert ast.unparse(calls[0].args[0]) == "_effective_dialogue_turn_kind"
+
+
 def test_persona_bridge_authorizes_old_option_source_only_from_selected_antecedent():
     source = inspect.getsource(PersonaBridge._stream_with_full_lifecycle)
     tree = ast.parse(inspect.cleandoc(source))
