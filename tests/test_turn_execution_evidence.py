@@ -6053,6 +6053,28 @@ def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
     assert delegated_source_assignments, (
         "the ranked recall candidate set must be the one serialized for the provider"
     )
+    protected_recall_appends = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "append"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "_protected_prompt_sections"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "_recall_evidence_tail"
+    ]
+    assert protected_recall_appends, "selected recall evidence must survive final prompt compaction"
+    recall_delivery_stage_calls = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "conversation_recall_context_delivery"
+    ]
+    assert recall_delivery_stage_calls, "provider-bound recall delivery needs an explicit receipt"
     long_history_fallbacks = [
         node for node in ast.walk(stream)
         if isinstance(node, ast.Call)
