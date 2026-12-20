@@ -184,6 +184,7 @@ function Test-LuminaReady {
         if (-not (Test-Path -LiteralPath $profilePath)) { return $null }
         $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
         if ([int]$profile.pid -ne $serverPid) { return $null }
+        if ([int]$status.audit_runtime.process_id -ne $serverPid) { return $null }
         if (-not $status.ready -or $next.StatusCode -ne 200) { return $null }
         return [pscustomobject]@{
             ProcessId = $serverPid

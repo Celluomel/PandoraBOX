@@ -19,6 +19,7 @@ def audit_runtime_identity(environ: Mapping[str, str] | None = None) -> dict[str
     if not enabled:
         return {
             "enabled": False,
+            "process_id": None,
             "launch_revision": None,
             "brain_source_dirty_at_launch": None,
         }
@@ -29,6 +30,7 @@ def audit_runtime_identity(environ: Mapping[str, str] | None = None) -> dict[str
     dirty = True if dirty_value == "1" else False if dirty_value == "0" else None
     return {
         "enabled": True,
+        "process_id": os.getpid(),
         "launch_revision": revision,
         "brain_source_dirty_at_launch": dirty,
     }
