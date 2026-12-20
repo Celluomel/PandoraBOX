@@ -343,6 +343,30 @@ def test_verified_cde_outcome_also_completes_its_tte_inquiry_thread(tmp_path):
     assert thread.current_state["verified_outcome"]["confidence"] == 0.88
 
 
+def test_incomplete_tte_outcome_does_not_close_cde_event_or_thread(tmp_path):
+    from cognition.thought_thread_engine import ThoughtThreadEngine, TTEContext
+
+    event = _event(intensity=0.8)
+    thread = SimpleNamespace(
+        id="inquiry-incomplete",
+        source="dissonance",
+        current_state={"cde_event_id": event.id},
+    )
+    tte = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+
+    tte.resolve_thread(
+        thread, TTEContext(), success=True, evidence_ref="cycle-23:result-only"
+    )
+    CognitiveDissonanceEngine().resolve(
+        [event], CDEContext(), outcome_threads=[thread],
+    )
+
+    assert thread.status.value == "deferred"
+    assert "verified_outcome" not in thread.current_state
+    assert event.resolved is False
+    assert event.resolution_status == "unverified_no_resolution_receipt"
+
+
 def test_identity_action_detector_consumes_typed_action_receipts():
     engine = CognitiveDissonanceEngine()
     context = CDEContext(
