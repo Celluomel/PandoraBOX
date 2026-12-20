@@ -62,3 +62,15 @@ def test_audit_profile_accepts_only_full_git_revision_hashes(monkeypatch):
 
     monkeypatch.setenv("LUMINA_AUDIT_GIT_COMMIT", "main")
     assert audit._audit_git_commit() is None
+
+
+def test_cmd_audit_launcher_binds_profile_to_repository_revision():
+    launcher = (ROOT / "start.bat").read_text(encoding="utf-8")
+    audit_branch = launcher.split(
+        'if /I "%LUMINA_MODULE_EXECUTION_AUDIT%"=="1" (', 1
+    )[1].split("\n) else (", 1)[0]
+
+    assert "git rev-parse HEAD" in audit_branch
+    assert "LUMINA_AUDIT_GIT_COMMIT" in audit_branch
+    assert "LUMINA_MODULE_AUDIT_OUTPUT" in audit_branch
+    assert "scripts\\audit_llm_calls.py app.py" in audit_branch

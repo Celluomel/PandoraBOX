@@ -227,7 +227,13 @@ echo [*] The Body is not started by this launcher. Start it separately with star
 echo [*] Press Ctrl+C to stop.
 echo.
 if /I "%LUMINA_MODULE_EXECUTION_AUDIT%"=="1" (
+    REM Bind direct CMD audit launches to the exact source revision too.
+    if not defined LUMINA_AUDIT_GIT_COMMIT (
+        for /f %%H in ('git rev-parse HEAD 2^>nul') do set "LUMINA_AUDIT_GIT_COMMIT=%%H"
+    )
+    if not defined LUMINA_MODULE_AUDIT_OUTPUT set "LUMINA_MODULE_AUDIT_OUTPUT=%~dp0logs\runtime_python_execution.json"
     echo [AUDIT] Python file execution profiling is enabled for this session.
+    echo [AUDIT] Git revision: %LUMINA_AUDIT_GIT_COMMIT%
     echo [AUDIT] It adds overhead and records paths and counts only.
     "%LUMINA_PYTHON%" scripts\audit_llm_calls.py app.py
 ) else (
