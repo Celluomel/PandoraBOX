@@ -149,6 +149,9 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("$wrapper.ExecutablePath -ine $expectedVenv", source)
         self.assertIn("$legacyStatus.audit_runtime.enabled", source)
         self.assertIn("if (-not $AllowLegacyApp", source)
+        self.assertIn("$script:LastReadinessFailure", source)
+        self.assertIn("brain_source_dirty_at_launch", source)
+        self.assertIn("Last readiness check:", source)
 
     def test_audit_wrapper_uses_process_specific_module_profile(self):
         source = (ROOT / "scripts" / "audit_llm_calls.py").read_text(encoding="utf-8")

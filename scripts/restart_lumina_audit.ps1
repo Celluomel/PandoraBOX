@@ -15,6 +15,7 @@ $controlTokenPath = Join-Path $repoRoot 'logs\lumina_audit_control.token'
 $frontendRoot = Join-Path $repoRoot 'frontend'
 $frontendDist = Join-Path $frontendRoot 'dist'
 $frontendIndex = Join-Path $frontendDist 'index.html'
+$script:LastReadinessFailure = 'Readiness has not been checked.'
 
 if (-not (Test-Path -LiteralPath $configPath)) { throw "Missing config: $configPath" }
 $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
@@ -214,16 +215,45 @@ function Test-LuminaReady {
         $next = Invoke-WebRequest -Uri "http://127.0.0.1:${uiPort}/next/" -TimeoutSec 4 -UseBasicParsing
         if ($next.Content -notmatch '<div\s+id=["'']root["'']\s*>\s*</div>' -or
             $next.Content -notmatch 'src=["'']/next/assets/[^"'']+\.js["'']' -or
-            $next.Content -notmatch 'href=["'']/next/assets/[^"'']+\.css["'']') { return $null }
+            $next.Content -notmatch 'href=["'']/next/assets/[^"'']+\.css["'']') {
+            $script:LastReadinessFailure = 'The /next/ document is not the expected React shell.'
+            return $null
+        }
         $network = Get-LuminaListeners
-        if ($network.OwnerIds.Count -ne 1) { return $null }
+        if ($network.OwnerIds.Count -ne 1) {
+            $script:LastReadinessFailure = "Configured ports have $($network.OwnerIds.Count) distinct owners."
+            return $null
+        }
         $serverPid = [int]$network.OwnerIds[0]
         $profilePath = Get-AuditProfilePath $serverPid
-        if (-not (Test-Path -LiteralPath $profilePath)) { return $null }
+        if (-not (Test-Path -LiteralPath $profilePath)) {
+            $script:LastReadinessFailure = "PID $serverPid has no process-specific module audit profile at $profilePath."
+            return $null
+        }
         $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
-        if ([int]$profile.pid -ne $serverPid) { return $null }
-        if ([int]$status.audit_runtime.process_id -ne $serverPid) { return $null }
-        if (-not $status.ready -or $next.StatusCode -ne 200) { return $null }
+        if ([int]$profile.pid -ne $serverPid) {
+            $script:LastReadinessFailure = "Profile PID $($profile.pid) does not match listener PID $serverPid."
+            return $null
+        }
+        if ([int]$status.audit_runtime.process_id -ne $serverPid) {
+            $script:LastReadinessFailure = "Status PID $($status.audit_runtime.process_id) does not match listener PID $serverPid."
+            return $null
+        }
+        if (-not $status.ready -or $next.StatusCode -ne 200) {
+            $script:LastReadinessFailure = "Readiness flags disagree: ready=$($status.ready), /next/=$($next.StatusCode)."
+            return $null
+        }
+        $profileCommit = [string]$profile.git_commit
+        if (-not $profile.profiling_enabled -or
+            -not $profileCommit.Equals($repoCommit, [StringComparison]::OrdinalIgnoreCase)) {
+            $script:LastReadinessFailure = "PID $serverPid profile is disabled or its revision '$profileCommit' does not match repository HEAD $repoCommit."
+            return $null
+        }
+        if ($status.audit_runtime.brain_source_dirty_at_launch -ne $false) {
+            $script:LastReadinessFailure = "Brain source dirty state is not verified clean: $($status.audit_runtime.brain_source_dirty_at_launch)."
+            return $null
+        }
+        $script:LastReadinessFailure = 'Ready.'
         return [pscustomobject]@{
             ProcessId = $serverPid
             ProfilePath = $profilePath
@@ -237,7 +267,10 @@ function Test-LuminaReady {
                 ([string]$profile.git_commit).Equals($repoCommit, [StringComparison]::OrdinalIgnoreCase)
             )
         }
-    } catch { return $null }
+    } catch {
+        $script:LastReadinessFailure = "$($_.Exception.GetType().Name): $($_.Exception.Message)"
+        return $null
+    }
 }
 
 if ($CheckOnly) {
@@ -352,4 +385,4 @@ do {
 } while ([DateTime]::UtcNow -lt $deadline)
 
 $network = Get-LuminaListeners
-throw "Lumina did not become HTTP-ready within ${StartupTimeoutSeconds}s. Listener PIDs: $($network.OwnerIds -join ', '). No second launch or force-kill was attempted. Inspect $stdoutPath and $stderrPath."
+throw "Lumina did not become HTTP-ready within ${StartupTimeoutSeconds}s. Listener PIDs: $($network.OwnerIds -join ', '). Last readiness check: $script:LastReadinessFailure. No second launch or force-kill was attempted. Inspect $stdoutPath and $stderrPath."
