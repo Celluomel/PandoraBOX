@@ -8976,7 +8976,7 @@ class PersonaBridge:
                                 effective_input,
                                 _history_for_anchor,
                                 max_messages=48,
-                                max_candidates=4,
+                                max_candidates=8,
                                 embedder=_candidate_source_embedder,
                             )
                         )

@@ -794,12 +794,12 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         history.append({"role": "user", "content": query})
 
         candidates = recent_dialogue_semantic_recall_candidates(
-            query, history, max_messages=48, max_candidates=4,
+            query, history, max_messages=48, max_candidates=8,
             embedder=_SemanticSourceMatchEmbedder(),
         )
 
         self.assertTrue(candidates)
-        self.assertEqual(len(candidates), 4)
+        self.assertEqual(len(candidates), 7)
         self.assertIn(source, [item["content"] for item in candidates])
         self.assertEqual(
             [item["conversation_order"] for item in candidates],
