@@ -15,6 +15,13 @@ _PAIRED_PRIVATE_BLOCK = re.compile(
 )
 _PRIVATE_OPEN = re.compile(r"<(?:think|analysis)>[\s\S]*$", re.IGNORECASE)
 _PRIVATE_CLOSE = re.compile(r"</(?:think|analysis)\s*>", re.IGNORECASE)
+STREAM_PRIVATE_OPEN_PATTERN = (
+    r"<(?:think|analysis)>|<\|channel\|>|\[INST\]|<<SYS>>|<\|im_start\|>"
+)
+STREAM_PRIVATE_CLOSE_PATTERN = (
+    r"\\?</(?:think|analysis)>|\\?<\|/channel\|>|\\?\[/INST\]|"
+    r"\\?<</SYS>>|\\?<\|im_end\|>"
+)
 
 
 def strip_private_reasoning(text: str) -> str:
@@ -40,6 +47,7 @@ def primary_output_filter_evidence(
     channel_visible_chars: int,
     *,
     inline_reasoning_chars: int = 0,
+    pre_filter_candidate_chars: int | None = None,
     reasoning_only_suppressed: bool = False,
 ) -> dict[str, Any]:
     """Describe why provider output did or did not become a visible candidate.
@@ -60,8 +68,15 @@ def primary_output_filter_evidence(
     reasoning_chars = bounded_count(reasoning_channel_chars)
     visible_chars = bounded_count(channel_visible_chars)
     inline_chars = bounded_count(inline_reasoning_chars)
+    pre_filter_chars = bounded_count(
+        channel_visible_chars
+        if pre_filter_candidate_chars is None else pre_filter_candidate_chars
+    )
+    channel_removed_chars = max(0, pre_filter_chars - visible_chars)
     if reasoning_only_suppressed:
         reason_code = "reasoning_note_suppressed"
+    elif visible_chars and channel_removed_chars:
+        reason_code = "visible_candidate_partially_filtered"
     elif visible_chars:
         reason_code = "visible_candidate_retained"
     elif inline_chars or provider_chars:
@@ -77,6 +92,8 @@ def primary_output_filter_evidence(
         "provider_content_chars": provider_chars,
         "reasoning_channel_chars": reasoning_chars,
         "inline_reasoning_chars": inline_chars,
+        "pre_filter_candidate_chars": pre_filter_chars,
+        "channel_removed_chars": channel_removed_chars,
         "channel_visible_chars": visible_chars,
         "reasoning_only_suppressed": bool(reasoning_only_suppressed),
     }

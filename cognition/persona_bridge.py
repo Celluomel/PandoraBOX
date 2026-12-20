@@ -128,6 +128,8 @@ from cognition.profile_flow import (
 )
 from cognition.stream_channels import (
     ProgressiveOutputGate,
+    STREAM_PRIVATE_CLOSE_PATTERN,
+    STREAM_PRIVATE_OPEN_PATTERN,
     primary_output_filter_evidence,
     strip_private_reasoning,
 )
@@ -10929,15 +10931,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _think_buf  = []          # buffer tokens while inside a reasoning block
         _in_think   = False       # True while consuming a reasoning block
         # Match any known reasoning/channel open tag
-        _think_re_open  = re.compile(
-            r'<think>|<\|channel\|>|\[INST\]|<<SYS>>|<\|im_start\|>',
-            re.IGNORECASE
-        )
+        _think_re_open = re.compile(STREAM_PRIVATE_OPEN_PATTERN, re.IGNORECASE)
         # Match corresponding close tags (order mirrors open tags)
-        _think_re_close = re.compile(
-            r'\\?</think>|\\?<\|/channel\|>|\\?\[/INST\]|\\?<</SYS>>|\\?<\|im_end\|>',
-            re.IGNORECASE
-        )
+        _think_re_close = re.compile(STREAM_PRIVATE_CLOSE_PATTERN, re.IGNORECASE)
         loop = asyncio.get_running_loop()
         token_q: asyncio.Queue = asyncio.Queue()
         progressive_gate: ProgressiveOutputGate | None = None
@@ -13678,6 +13674,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _reasoning_channel_chars,
             _channel_visible_chars,
             inline_reasoning_chars=_inline_reasoning_chars,
+            pre_filter_candidate_chars=len(_pre_filter_response),
             reasoning_only_suppressed=_reasoning_only_suppressed,
         )
         self._record_turn_stage(

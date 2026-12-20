@@ -510,6 +510,7 @@ def audit_safe_turn_summary(
         reason_code = str(value.get("reason_code") or "")
         allowed_reasons = {
             "reasoning_note_suppressed", "visible_candidate_retained",
+            "visible_candidate_partially_filtered",
             "content_removed_by_channel_filter", "reasoning_channel_only",
             "provider_emitted_no_content",
         }
@@ -523,7 +524,7 @@ def audit_safe_turn_summary(
         }
         for key in (
             "provider_content_chars", "reasoning_channel_chars", "inline_reasoning_chars",
-            "channel_visible_chars",
+            "pre_filter_candidate_chars", "channel_removed_chars", "channel_visible_chars",
         ):
             count = value.get(key)
             if isinstance(count, int) and not isinstance(count, bool):
