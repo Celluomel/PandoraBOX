@@ -2197,7 +2197,7 @@ def resolve_semantic_adjacent_user_question(
     contextual_min_similarity: float = 0.75,
     minimum_relation_margin: float = 0.015,
     strong_margin_min_similarity: float = 0.60,
-    strong_minimum_relation_margin: float = 0.08,
+    strong_minimum_relation_margin: float = 0.07,
 ) -> dict[str, Any]:
     """Detect whether an uncertain turn semantically continues its prior question.
 

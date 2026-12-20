@@ -6729,7 +6729,7 @@ class PersonaBridge:
                     "strong_margin_min_similarity", 0.60,
                 ),
                 "strong_minimum_relation_margin": _adjacent_user_question_relation.get(
-                    "strong_minimum_relation_margin", 0.08,
+                    "strong_minimum_relation_margin", 0.07,
                 ),
                 "answer_segment_count": _adjacent_user_question_relation.get(
                     "answer_segment_count", 0,

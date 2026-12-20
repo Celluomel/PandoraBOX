@@ -1800,6 +1800,48 @@ def test_adjacent_semantic_strong_margin_recovers_crosslingual_followup_at_lower
     assert weak["status"] == "no_semantic_match"
 
 
+def test_adjacent_semantic_margin_accepts_measured_followup_but_rejects_weaker_control():
+    import math
+
+    class NomicLikeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            query, answer = 0.6002, 0.6749
+            vector = lambda score: [score, math.sqrt(1.0 - score * score)]
+            return [
+                [1.0, 0.0], vector(query), vector(answer), vector(answer),
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    measured = resolve_semantic_adjacent_user_question(
+        "Why does that distinction matter?",
+        "I am thinking about the difference between an emotion and a lasting feeling. What distinction would you make?",
+        prior_answer="The key distinction is duration and intensity of impact.",
+        embedder=NomicLikeEmbedder(),
+    )
+
+    assert measured["question_similarity"] == 0.6002
+    assert measured["answer_similarity"] == 0.6749
+    assert measured["relation_margin"] == 0.0747
+    assert measured["status"] == "selected"
+    assert measured["reason_code"] == "semantic_prior_answer_relation_by_strong_margin"
+
+    class WeakerNomicLikeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            query, answer = 0.62, 0.68
+            vector = lambda score: [score, math.sqrt(1.0 - score * score)]
+            return [
+                [1.0, 0.0], vector(query), vector(answer), vector(answer),
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    weaker = resolve_semantic_adjacent_user_question(
+        "A question with moderate similarity to both sides.",
+        "An earlier question about a related idea.",
+        prior_answer="A prior reply about that related idea.",
+        embedder=WeakerNomicLikeEmbedder(),
+    )
+    assert weaker["relation_margin"] == 0.06
+    assert weaker["status"] == "no_semantic_match"
+
+
 def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():
     class FakeEmbedder:
         embedding_space_id = "test-cross-lingual-space"
