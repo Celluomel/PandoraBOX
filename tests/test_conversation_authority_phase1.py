@@ -471,9 +471,12 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         bridge._llm_stream_fn = manager.generate_stream
         bridge._response_turn_lock = asyncio.Lock()
         bridge._turn_sequence = 0
+        bridge._turn_trace_lock = threading.RLock()
+        bridge._turn_trace_history = []
         bridge._last_turn_trace = {"turn_id": "", "cognitive_scope_id": "fred"}
 
-        async def implementation(*_args, **_kwargs):
+        async def implementation(*_args, **kwargs):
+            bridge._start_turn_trace("fred", turn_id=kwargs["turn_id"])
             assert manager._chat_active.is_set()
             yield "first token"
             await asyncio.sleep(60)
@@ -486,6 +489,10 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
             self.assertTrue(manager._chat_active.is_set())
             await stream.aclose()
             self.assertFalse(manager._chat_active.is_set())
+            trace = bridge.get_last_turn_trace()
+            self.assertEqual(trace["status"], "interrupted")
+            self.assertEqual(trace["stages"]["turn_interruption"]["status"], "interrupted")
+            self.assertIsNotNone(trace.get("completed_at"))
 
         asyncio.run(exercise())
 

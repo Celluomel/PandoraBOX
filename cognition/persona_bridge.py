@@ -3085,6 +3085,7 @@ class PersonaBridge:
         debug_introspection: bool = False,
     ):
         _terminal_meta = None
+        audit_turn_id = ""
         llm_manager = getattr(getattr(self, "_llm_stream_fn", None), "__self__", None)
         chat_marker = getattr(llm_manager, "_chat_active", None)
         owns_chat_marker = False
@@ -3277,6 +3278,29 @@ class PersonaBridge:
                 owns_chat_marker = False
             if _terminal_meta is not None:
                 yield _terminal_meta
+        except (asyncio.CancelledError, GeneratorExit) as interruption:
+            trace = self.get_last_turn_trace() if audit_turn_id else {}
+            if (
+                isinstance(trace, dict)
+                and trace.get("turn_id") == audit_turn_id
+                and trace.get("status") == "running"
+            ):
+                interruption_kind = (
+                    "consumer_closed" if isinstance(interruption, GeneratorExit)
+                    else "task_cancelled"
+                )
+                self._record_turn_stage(
+                    "turn_interruption",
+                    "interrupted",
+                    output={
+                        "type": "turn_interruption_receipt",
+                        "reason": interruption_kind,
+                        "terminal_response_delivered": False,
+                    },
+                    turn_id=audit_turn_id,
+                )
+                self._finish_turn_trace("interrupted", audit_turn_id)
+            raise
         finally:
             if owns_chat_marker:
                 chat_marker.clear()
