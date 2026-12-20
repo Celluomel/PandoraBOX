@@ -1007,7 +1007,7 @@ def should_default_uncertain_turn_to_adjacent_exchange(
 def should_resolve_semantic_adjacent_user_question(
     semantic_turn_kind: Any, *, has_exchange: bool,
 ) -> bool:
-    """Whether adjacent relation evidence can resolve a generic/uncertain act.
+    """Whether adjacent relation evidence can resolve an unresolved dialogue act.
 
     The relation model is useful for short replies classified as a generic
     topic or independent topic as well as for uncertain acts. Explicit
@@ -1017,7 +1017,7 @@ def should_resolve_semantic_adjacent_user_question(
         return False
     status = str(semantic_turn_kind.get("status") or "").casefold()
     kind = str(semantic_turn_kind.get("kind") or "").casefold()
-    return status == "uncertain" or (
+    return status in {"uncertain", "unavailable"} or (
         status == "classified"
         and kind in {
             "follow_up", "selection", "delegated_choice", "topic",
@@ -1359,6 +1359,25 @@ def arbitrate_focus_route_with_dialogue(
     )
     if not isinstance(semantic_turn_kind, dict):
         result.update(status="kept", reason_code="speech_act_unavailable")
+        return result
+
+    if status == "unavailable" and relation_status in {
+        "selected", "related_topic_only",
+    }:
+        # A question-to-question semantic relation is not proof that the user
+        # refers to a particular assistant claim. It is enough to keep a live
+        # focus snapshot from replacing the unresolved dialogue turn. The
+        # primary model receives the role-tagged exchange and decides whether
+        # the answer should clarify the previous reply or report current focus.
+        result.update(
+            route=False,
+            status="deferred_to_dialogue",
+            reason_code=(
+                "unavailable_act_same_question_topic_continues_dialogue"
+                if relation_status == "related_topic_only"
+                else "unavailable_act_prior_answer_relation_selected"
+            ),
+        )
         return result
 
     if status == "classified" and kind == "follow_up":

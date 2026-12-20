@@ -202,6 +202,35 @@ def test_adjacent_relation_resolver_runs_for_generic_topic_but_not_explicit_deci
     assert not should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "self_report"}, has_exchange=True,
     )
+    assert should_resolve_semantic_adjacent_user_question(
+        {"status": "unavailable", "kind": "unavailable"}, has_exchange=True,
+    )
+    assert not should_resolve_semantic_adjacent_user_question(
+        {"status": "unavailable"}, has_exchange=False,
+    )
+
+
+def test_unavailable_speech_act_with_question_topic_overlap_defers_focus_to_dialogue():
+    result = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "unavailable", "kind": "unavailable"},
+        has_preceding_exchange=True,
+        prior_question_relation={"status": "related_topic_only"},
+    )
+    assert result["route"] is False
+    assert result["status"] == "deferred_to_dialogue"
+    assert result["reason_code"] == "unavailable_act_same_question_topic_continues_dialogue"
+
+
+def test_unavailable_speech_act_without_semantic_relation_keeps_focus_route():
+    result = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "unavailable", "kind": "unavailable"},
+        has_preceding_exchange=True,
+        prior_question_relation={"status": "no_semantic_match"},
+    )
+    assert result["route"] is True
+    assert result["reason_code"] == "speech_act_not_ambiguous"
 
 
 def test_current_focus_route_preserves_existing_route_without_semantic_scores():
