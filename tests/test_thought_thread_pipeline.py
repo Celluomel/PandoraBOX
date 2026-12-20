@@ -512,9 +512,17 @@ def test_thread_resolution_requires_explicit_evidence_receipt(tmp_path):
     assert thread.current_state["resolution"] == "unverified_no_outcome_receipt"
 
     engine.resolve_thread(thread, context, success=True, evidence_ref="turn-8:receipt-2")
-    assert thread.status.value == "completed"
-    assert thread.current_state["resolution"] == "verified_success"
+    assert thread.status.value == "deferred"
+    assert thread.current_state["resolution"] == "unverified_incomplete_outcome_receipt"
     assert thread.current_state["resolution_evidence_ref"] == "turn-8:receipt-2"
+    assert "verified_outcome" not in thread.current_state
+
+    engine.resolve_thread(
+        thread, context, success=True, evidence_ref="turn-8:receipt-invalid-confidence",
+        outcome_statement="The observed result met the recorded success criterion.",
+        outcome_confidence=1.2,
+    )
+    assert thread.status.value == "deferred"
     assert "verified_outcome" not in thread.current_state
 
     engine.resolve_thread(

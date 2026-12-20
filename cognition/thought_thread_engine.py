@@ -337,27 +337,48 @@ class ThoughtThreadEngine:
                        evidence_ref: Optional[str] = None,
                        outcome_statement: Optional[str] = None,
                        outcome_confidence: Optional[float] = None) -> ThoughtThread:
-        """Resolve only from an explicit outcome receipt; otherwise defer unverified."""
+        """Resolve only from a complete, attributable outcome receipt.
+
+        A boolean plus a reference identifies an attempted assertion, but it
+        does not describe the observed outcome or its confidence. Keep the
+        thread deferred until all fields needed by downstream CDE/narrative
+        consumers are present and valid.
+        """
+        evidence = str(evidence_ref or "").strip()
+        statement = " ".join(str(outcome_statement or "").split())
+        confidence_valid = (
+            isinstance(outcome_confidence, (int, float))
+            and not isinstance(outcome_confidence, bool)
+            and 0.0 <= float(outcome_confidence) <= 1.0
+        )
+        receipt_complete = (
+            isinstance(success, bool)
+            and bool(evidence)
+            and bool(statement)
+            and confidence_valid
+        )
         with self._lock:
-            if success is None or not str(evidence_ref or "").strip():
+            if not receipt_complete:
                 thread.status = ThoughtThreadStatus.DEFERRED
-                thread.current_state["resolution"] = "unverified_no_outcome_receipt"
+                thread.current_state["resolution"] = (
+                    "unverified_no_outcome_receipt"
+                    if success is None and not evidence and not statement
+                    else "unverified_incomplete_outcome_receipt"
+                )
+                thread.current_state.pop("verified_outcome", None)
             elif success:
                 thread.status = ThoughtThreadStatus.COMPLETED
                 thread.current_state["resolution"] = "verified_success"
             else:
                 thread.status = ThoughtThreadStatus.FAILED
                 thread.current_state["resolution"] = "verified_failure"
-            if evidence_ref:
-                thread.current_state["resolution_evidence_ref"] = str(evidence_ref)[:200]
-            if (success is not None and evidence_ref and outcome_statement
-                    and isinstance(outcome_confidence, (int, float))
-                    and not isinstance(outcome_confidence, bool)
-                    and 0.0 <= float(outcome_confidence) <= 1.0):
+            if evidence:
+                thread.current_state["resolution_evidence_ref"] = evidence[:200]
+            if receipt_complete:
                 thread.current_state["verified_outcome"] = {
                     "status": "success" if success else "failure",
-                    "belief_statement": str(outcome_statement)[:500],
-                    "evidence_ref": str(evidence_ref)[:200],
+                    "belief_statement": statement[:500],
+                    "evidence_ref": evidence[:200],
                     "confidence": float(outcome_confidence),
                 }
             thread.current_state["resolved_at"] = time.time()
