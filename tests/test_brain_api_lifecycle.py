@@ -145,6 +145,10 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("Get-AuditProfilePath $serverPid", source)
         self.assertIn("[int]$profile.pid -ne $serverPid", source)
         self.assertIn("[int]$status.audit_runtime.process_id -ne $serverPid", source)
+        self.assertIn("Get-VerifiedAuditInstance -AllowLegacyApp", source)
+        self.assertIn("$wrapper.ExecutablePath -ine $expectedVenv", source)
+        self.assertIn("$legacyStatus.audit_runtime.enabled", source)
+        self.assertIn("if (-not $AllowLegacyApp", source)
 
     def test_audit_wrapper_uses_process_specific_module_profile(self):
         source = (ROOT / "scripts" / "audit_llm_calls.py").read_text(encoding="utf-8")

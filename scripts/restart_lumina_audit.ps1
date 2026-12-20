@@ -47,7 +47,7 @@ function Get-AuditProfilePath([int]$ProcessId) {
     Join-Path (Split-Path -Parent $profileBasePath) "runtime_python_execution.$ProcessId.json"
 }
 
-function Get-VerifiedAuditInstance {
+function Get-VerifiedAuditInstance([switch]$AllowLegacyApp) {
     $network = Get-LuminaListeners
     if ($network.OwnerIds.Count -eq 0) { return $null }
     if ($network.OwnerIds.Count -ne 1) {
@@ -56,33 +56,65 @@ function Get-VerifiedAuditInstance {
 
     $serverPid = [int]$network.OwnerIds[0]
     $server = Get-WinProcess $serverPid
-    if (-not $server -or $server.CommandLine -notmatch 'scripts[\\/]audit_llm_calls\.py\s+app\.py') {
-        throw "PID $serverPid owns a configured Lumina port but is not positively identified as this audit launcher; refusing to stop it."
+    if (-not $server) {
+        throw "PID $serverPid owns a configured Lumina port but its process metadata is unavailable; refusing to stop it."
     }
-    $profilePath = Get-AuditProfilePath $serverPid
-    if (-not (Test-Path -LiteralPath $profilePath)) {
-        throw "Audit profile is missing; refusing to infer that PID $serverPid belongs to this project."
-    }
-    $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
-    if ([int]$profile.pid -ne $serverPid -or -not $profile.profiling_enabled) {
-        throw "Audit profile PID does not match listener PID $serverPid; refusing to stop it."
+    $expectedVenv = (Join-Path $repoRoot 'venv\Scripts\python.exe')
+
+    if ($server.CommandLine -match 'scripts[\\/]audit_llm_calls\.py\s+app\.py') {
+        $profilePath = Get-AuditProfilePath $serverPid
+        if (-not (Test-Path -LiteralPath $profilePath)) {
+            throw "Audit profile is missing; refusing to infer that PID $serverPid belongs to this project."
+        }
+        $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
+        if ([int]$profile.pid -ne $serverPid -or -not $profile.profiling_enabled) {
+            throw "Audit profile PID does not match listener PID $serverPid; refusing to stop it."
+        }
+
+        $wrapperPid = [int]$server.ParentProcessId
+        $wrapper = Get-WinProcess $wrapperPid
+        if (-not $wrapper -or
+            $wrapper.ExecutablePath -ine $expectedVenv -or
+            $wrapper.CommandLine -notmatch 'scripts[\\/]audit_llm_calls\.py\s+app\.py') {
+            throw "PID $serverPid is verified, but its audit wrapper PID $wrapperPid is not this repository's venv launcher; refusing to signal an unverified console group."
+        }
+
+        return [pscustomobject]@{
+            ServerPid = $serverPid
+            WrapperPid = $wrapperPid
+            Network = $network
+            Server = $server
+            Wrapper = $wrapper
+            LegacyDirectApp = $false
+        }
     }
 
+    # Older/manual start.bat runs can expose app.py as the listener instead of
+    # audit_llm_calls.py. Permit a graceful migration only when all three
+    # observations agree: configured ports, an app.py parent from this
+    # repository's exact venv, and an audit-enabled ready HTTP status.
+    if (-not $AllowLegacyApp -or $server.CommandLine -notmatch 'app\.py(?:\s|$)') {
+        throw "PID $serverPid owns a configured Lumina port but is not positively identified as this repository's Lumina process; refusing to stop it."
+    }
     $wrapperPid = [int]$server.ParentProcessId
     $wrapper = Get-WinProcess $wrapperPid
-    $expectedVenv = (Join-Path $repoRoot 'venv\Scripts\python.exe')
     if (-not $wrapper -or
         $wrapper.ExecutablePath -ine $expectedVenv -or
-        $wrapper.CommandLine -notmatch 'scripts[\\/]audit_llm_calls\.py\s+app\.py') {
-        throw "PID $serverPid is verified, but its audit wrapper PID $wrapperPid is not this repository's venv launcher; refusing to signal an unverified console group."
+        $wrapper.CommandLine -notmatch 'app\.py(?:\s|$)') {
+        throw "PID $serverPid is not a verified child of this repository's venv app.py launch; refusing to stop it."
     }
-
+    try { $legacyStatus = Invoke-RestMethod -Uri "http://${apiHost}:${apiPort}/status" -TimeoutSec 4 }
+    catch { throw "PID $serverPid passed the venv check, but /status could not verify it; refusing to stop it." }
+    if (-not $legacyStatus.ready -or -not $legacyStatus.audit_runtime.enabled) {
+        throw "PID $serverPid is not ready in audit mode; refusing to stop it through the audit control path."
+    }
     [pscustomobject]@{
         ServerPid = $serverPid
         WrapperPid = $wrapperPid
         Network = $network
         Server = $server
         Wrapper = $wrapper
+        LegacyDirectApp = $true
     }
 }
 
@@ -229,7 +261,7 @@ if ($CheckOnly) {
 Ensure-FrontendDistribution
 
 # Inspect first. Unknown processes on any configured port are never stopped.
-$instance = Get-VerifiedAuditInstance
+$instance = Get-VerifiedAuditInstance -AllowLegacyApp
 if ($instance) {
     Write-Output "Gracefully stopping verified Lumina audit PID $($instance.ServerPid)."
     $controlToken = if (Test-Path -LiteralPath $controlTokenPath) {
