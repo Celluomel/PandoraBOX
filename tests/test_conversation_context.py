@@ -1347,6 +1347,102 @@ def test_classified_delegated_choice_uses_open_dialogue_when_semantic_link_is_st
     assert history_policy["reason_code"] == "selection_uses_role_tagged_dialogue"
 
 
+def test_classified_delegated_choice_accepts_strong_relation_to_prior_assistant_offer():
+    semantic = {
+        "status": "classified",
+        "kind": "delegated_choice",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.81, "selection": 0.77},
+    }
+    relation = {
+        "status": "selected",
+        "question_similarity": 0.43,
+        "answer_similarity": 0.86,
+        # A prose offer can contain several options in one sentence.
+        "answer_segment_count": 1,
+        "source_ref": "a" * 20,
+        "answer_source_ref": "b" * 20,
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "contextual_selection"
+    assert decision["reason_code"] == (
+        "classified_delegated_choice_linked_to_active_assistant_reply"
+    )
+    effective = {**semantic, "status": "classified", "kind": "selection"}
+    policy = provider_history_policy(
+        "selected", effective, adjacent_question_relation_status="selected",
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["max_history_messages"] == 2
+
+
+def test_prose_offer_followup_is_not_lost_when_answer_is_one_sentence():
+    class FakeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            similarities = [1.0, 0.43, 0.86, 0.86]
+            vectors = [[score, (1.0 - score * score) ** 0.5] for score in similarities]
+            return vectors, "nomic_v1.5"
+
+    prior_question = (
+        "For a concrete conversation, offer me three concrete astronomy topics "
+        "to discuss. Do not start one yet."
+    )
+    prior_answer = (
+        "Here are three concrete astronomy topics we could explore: the lifecycle and "
+        "characteristics of red dwarf stars, the mechanics of the James Webb "
+        "Space Telescope's mid-infrared camera, or the current evidence "
+        "surrounding the existence of rogue planets drifting through "
+        "interstellar space."
+    )
+    current_input = "Choose one and begin discussing it."
+    relation = resolve_semantic_adjacent_user_question(
+        current_input, prior_question, prior_answer=prior_answer,
+        embedder=FakeEmbedder(),
+    )
+    decision = resolve_contextual_dialogue_selection(
+        {
+            "status": "classified",
+            "kind": "delegated_choice",
+            "top_kind": "delegated_choice",
+            "scores": {"delegated_choice": 0.81, "selection": 0.77},
+        },
+        relation,
+        has_exchange=True,
+    )
+
+    assert relation["status"] == "selected"
+    assert relation["answer_segment_count"] == 1
+    assert decision["status"] == "contextual_selection"
+
+
+def test_classified_delegated_choice_rejects_weak_selected_reply_relation():
+    semantic = {
+        "status": "classified",
+        "kind": "delegated_choice",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.81, "selection": 0.77},
+    }
+    relation = {
+        "status": "selected",
+        "question_similarity": 0.43,
+        "answer_similarity": 0.71,
+        "answer_segment_count": 3,
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "not_resolved"
+    assert decision["reason_code"] == (
+        "selected_reply_relation_not_sufficient_for_choice_context"
+    )
+
+
 def test_classified_delegated_choice_without_strong_dialogue_link_stays_self_contained():
     semantic = {
         "status": "classified",

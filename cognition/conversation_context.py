@@ -1134,11 +1134,32 @@ def resolve_contextual_dialogue_selection(
         source_ref=str(adjacent_relation.get("source_ref") or "")[:24],
         answer_source_ref=str(adjacent_relation.get("answer_source_ref") or "")[:24],
     )
-    if str(adjacent_relation.get("status") or "").casefold() != "no_semantic_match":
-        result["reason_code"] = "adjacent_relation_already_resolved_or_unavailable"
-        return result
     if candidate_similarity < float(minimum_candidate_similarity):
         result["reason_code"] = "selection_candidate_below_similarity_floor"
+        return result
+    relation_status = str(adjacent_relation.get("status") or "").casefold()
+    if relation_status == "selected":
+        # A delegated choice commonly relates more strongly to the assistant's
+        # offered alternatives than to the user's earlier request. In that
+        # case `selected` is positive evidence for the active reply, not a
+        # reason to reject the dialogue link. Offers are often written as one
+        # sentence with several alternatives, so sentence count is not a valid
+        # proxy for whether the reply contained a choice.
+        if (
+            semantic_status == "classified"
+            and top_kind == "delegated_choice"
+            and answer_similarity >= float(0.75)
+            and answer_segment_count >= 1
+        ):
+            result.update(
+                status="contextual_selection",
+                reason_code="classified_delegated_choice_linked_to_active_assistant_reply",
+            )
+            return result
+        result["reason_code"] = "selected_reply_relation_not_sufficient_for_choice_context"
+        return result
+    if relation_status != "no_semantic_match":
+        result["reason_code"] = "adjacent_relation_already_resolved_or_unavailable"
         return result
     if question_similarity < float(minimum_question_similarity):
         result["reason_code"] = "prior_user_request_relation_below_floor"
