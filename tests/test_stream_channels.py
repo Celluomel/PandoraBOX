@@ -69,19 +69,25 @@ def test_stream_private_markers_match_the_analysis_tags_removed_by_final_sanitiz
 
 
 def test_stream_filter_keeps_private_markers_whole_across_every_chunk_boundary():
-    sample = "prefix<analysis>private reasoning</analysis>visible answer"
     for marker in STREAM_PRIVATE_MARKERS:
-        start = sample.find(marker)
-        if start < 0:
-            continue
-        end = start + len(marker)
-        for split_at in range(start + 1, end):
+        sample = f"prefix{marker}private{marker}visible answer"
+        for split_at in range(1, len(sample)):
             first, pending = hold_partial_private_marker_suffix(sample[:split_at])
             second, pending = hold_partial_private_marker_suffix(sample[split_at:], pending)
-            emitted = first + second
-            assert emitted + pending == sample
-            assert marker not in first[-len(marker):] or split_at >= end
-            assert len(pending) < len(marker)
+            reconstructed = first + second + pending
+            assert reconstructed == sample
+            if marker in {"<think>", "<analysis>"}:
+                closer = "</think>" if marker == "<think>" else "</analysis>"
+                reasoning_sample = f"prefix{marker}private reasoning{closer}visible answer"
+                expected = "prefixvisible answer"
+                for reasoning_split in range(1, len(reasoning_sample)):
+                    left, carry = hold_partial_private_marker_suffix(
+                        reasoning_sample[:reasoning_split]
+                    )
+                    right, carry = hold_partial_private_marker_suffix(
+                        reasoning_sample[reasoning_split:], carry
+                    )
+                    assert strip_private_reasoning(left + right + carry) == expected
 
 
 def test_strips_orphaned_reasoning_prefix_before_final_answer():
