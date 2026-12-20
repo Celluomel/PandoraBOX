@@ -1303,6 +1303,67 @@ def test_uncertain_choice_context_route_requires_converging_semantic_evidence():
     )["reason_code"] == "prior_assistant_reply_has_no_multiple_segments"
 
 
+def test_classified_delegated_choice_uses_open_dialogue_when_semantic_link_is_strong():
+    semantic = {
+        "status": "classified",
+        "kind": "delegated_choice",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.6932, "selection": 0.6805},
+    }
+    relation = {
+        "status": "no_semantic_match",
+        "question_similarity": 0.7433,
+        "answer_similarity": 0.6267,
+        "answer_segment_count": 3,
+        "source_ref": "a" * 20,
+        "answer_source_ref": "b" * 20,
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "contextual_selection"
+    assert decision["candidate_kind"] == "delegated_choice"
+    assert decision["reason_code"] == "classified_delegated_choice_linked_to_active_request"
+    effective = {**semantic, "status": "classified", "kind": "selection"}
+    history_policy = provider_history_policy(
+        "no_semantic_match",
+        effective,
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert history_policy["include_recent_history"] is True
+    assert history_policy["reason_code"] == "selection_uses_role_tagged_dialogue"
+
+
+def test_classified_delegated_choice_without_strong_dialogue_link_stays_self_contained():
+    semantic = {
+        "status": "classified",
+        "kind": "delegated_choice",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.6932, "selection": 0.6805},
+    }
+    relation = {
+        "status": "no_semantic_match",
+        "question_similarity": 0.69,
+        "answer_similarity": 0.62,
+        "answer_segment_count": 3,
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "not_resolved"
+    assert decision["reason_code"] == "prior_user_request_relation_below_floor"
+    history_policy = provider_history_policy(
+        "no_semantic_match", semantic,
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert history_policy["include_recent_history"] is False
+    assert history_policy["reason_code"] == "delegated_choice_is_self_contained"
+
+
 def test_semantic_antecedent_resolver_does_not_force_a_weak_match():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):

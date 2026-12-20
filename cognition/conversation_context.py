@@ -1057,14 +1057,14 @@ def resolve_contextual_dialogue_selection(
     minimum_question_lead: float = 0.05,
     minimum_answer_segments: int = 2,
 ) -> dict[str, Any]:
-    """Resolve an uncertain choice act from converging semantic dialogue evidence.
+    """Resolve a choice act from converging semantic dialogue evidence.
 
     The cross-lingual act classifier scores the current utterance on its own.
-    When its leading act is selection-like but below the classification margin,
-    a strong semantic link to the immediately preceding user request can show
-    that this is a choice within the active exchange. Requiring both the prior
-    request match and multiple answer segments prevents generic topic similarity
-    from promoting an unrelated turn. This does not admit an archived source.
+    A strong semantic link to the immediately preceding user request can show
+    that a low-margin selection candidate, or a classified delegated choice,
+    actually selects from the active dialogue. Requiring both the prior request
+    match and multiple answer segments prevents generic topic similarity from
+    promoting an unrelated turn. This does not admit an archived source.
     """
     result: dict[str, Any] = {
         "status": "not_resolved",
@@ -1084,10 +1084,20 @@ def resolve_contextual_dialogue_selection(
     if not isinstance(semantic_turn_kind, dict):
         result["reason_code"] = "semantic_act_unavailable"
         return result
-    if str(semantic_turn_kind.get("status") or "").casefold() != "uncertain":
-        result["reason_code"] = "semantic_act_not_uncertain"
+    semantic_status = str(semantic_turn_kind.get("status") or "").casefold()
+    if semantic_status == "uncertain":
+        top_kind = str(semantic_turn_kind.get("top_kind") or "").casefold()
+    elif (
+        semantic_status == "classified"
+        and str(semantic_turn_kind.get("kind") or "").casefold() == "delegated_choice"
+    ):
+        # A confident standalone-choice label still needs the active dialogue
+        # checked. If the user is responding to a semantically linked assistant
+        # offer, it is a dialogue selection and must retain that offer.
+        top_kind = "delegated_choice"
+    else:
+        result["reason_code"] = "semantic_act_not_contextual_choice_candidate"
         return result
-    top_kind = str(semantic_turn_kind.get("top_kind") or "").casefold()
     scores = semantic_turn_kind.get("scores")
     if not isinstance(scores, dict) or top_kind not in {"selection", "delegated_choice"}:
         result["reason_code"] = "no_selection_like_semantic_candidate"
@@ -1133,7 +1143,11 @@ def resolve_contextual_dialogue_selection(
         return result
     result.update(
         status="contextual_selection",
-        reason_code="uncertain_choice_candidate_linked_to_active_request",
+        reason_code=(
+            "classified_delegated_choice_linked_to_active_request"
+            if semantic_status == "classified"
+            else "uncertain_choice_candidate_linked_to_active_request"
+        ),
     )
     return result
 
