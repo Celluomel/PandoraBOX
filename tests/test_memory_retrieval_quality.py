@@ -801,6 +801,10 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertTrue(candidates)
         self.assertEqual(len(candidates), 4)
         self.assertIn(source, [item["content"] for item in candidates])
+        self.assertEqual(
+            [item["conversation_order"] for item in candidates],
+            sorted(item["conversation_order"] for item in candidates),
+        )
         self.assertTrue(all("Assistant invented detail" not in item["content"] for item in candidates))
         self.assertEqual(candidates[0]["score_semantics"],
                          "uncalibrated Nomic cosine similarity; not a probability")

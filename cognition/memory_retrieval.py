@@ -1356,6 +1356,11 @@ def recent_dialogue_semantic_recall_candidates(
          if math.isfinite(float(score))),
         key=lambda item: (-item[0], item[1]),
     )[:max(1, min(8, int(max_candidates)))]
+    # Select by semantic relevance, then serialize the selected evidence in
+    # conversation order. This keeps the original user statement ahead of
+    # later questions that discuss the same detail, while retaining each
+    # candidate's independent relevance score.
+    ranked.sort(key=lambda item: item[1])
     result = []
     for score, history_position, user_position, content in ranked:
         source_hash = hashlib.sha256(
