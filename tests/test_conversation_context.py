@@ -975,6 +975,38 @@ def test_delegated_conversation_choice_is_self_contained():
     assert policy["max_history_messages"] == 0
 
 
+def test_social_checkin_keeps_only_the_adjacent_correction_exchange():
+    history = [
+        {"role": "user", "content": "An earlier unrelated discussion."},
+        {"role": "assistant", "content": "A long response on another subject."},
+        {
+            "role": "user",
+            "content": "Please speak about yourself in first person, not as Lumina.",
+        },
+        {
+            "role": "assistant",
+            "content": "Understood. I will answer as myself in first person.",
+        },
+    ]
+    policy = provider_history_policy(
+        "not_attempted", {"status": "classified", "kind": "social"},
+    )
+
+    bounded = recent_dialogue_messages(
+        history,
+        "How are you doing today?",
+        max_messages=int(policy["max_history_messages"]),
+    )
+
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "social_check_in_uses_adjacent_exchange"
+    assert policy["max_history_messages"] == 2
+    assert bounded == history[-2:]
+    assert "earlier unrelated discussion" not in " ".join(
+        item["content"] for item in bounded
+    )
+
+
 def test_source_bounded_recall_uses_ranked_user_evidence_without_mixed_history():
     policy = provider_history_policy(
         "not_attempted",

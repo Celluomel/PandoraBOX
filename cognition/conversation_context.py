@@ -563,6 +563,17 @@ def provider_history_policy(
             "antecedent_status": status or "not_attempted",
             "max_history_messages": 2,
         }
+    if semantic_status == "classified" and semantic_kind == "social":
+        # A social check-in is answerable from the current state, but the
+        # immediately preceding exchange may contain an active conversational
+        # correction. Keep that pair available while preventing a long,
+        # unrelated transcript from dominating a short social response.
+        return {
+            "include_recent_history": True,
+            "reason_code": "social_check_in_uses_adjacent_exchange",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 2,
+        }
     if (
         semantic_status == "classified"
         and semantic_kind == "follow_up"
