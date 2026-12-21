@@ -485,6 +485,52 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['values']['AFFECT_EMBEDDING_MODEL'], selected)
 
+    async def test_web_search_settings_update_persists_and_applies_backend_live(self):
+        calls = []
+        config = self.modules['managers.settings_manager'].config
+        config.WEB_SEARCH_MODE = 'off'
+        config.RESEARCH_SEARCH_BACKEND = 'auto'
+        config.ANTHROPIC_API_KEY = ''
+        config.BRAVE_SEARCH_KEY = 'test-key'
+        config.SERPAPI_KEY = ''
+        web_agent = SimpleNamespace(
+            set_search_backend=lambda **kwargs: calls.append(kwargs),
+        )
+        with patch.dict(sys.modules, {
+            'cognition.research_mcp.web_agent': web_agent,
+        }):
+            async with self.client() as client:
+                response = await client.post('/api/interface/settings', json={
+                    'values': {
+                        'WEB_SEARCH_MODE': 'always',
+                        'RESEARCH_SEARCH_BACKEND': 'rss',
+                    },
+                })
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['values']['WEB_SEARCH_MODE'], 'always')
+        self.assertEqual(body['values']['RESEARCH_SEARCH_BACKEND'], 'rss')
+        self.assertFalse(body['restart_recommended'])
+        self.assertEqual(calls, [{
+            'backend': 'rss',
+            'anthropic_key': '',
+            'brave_key': 'test-key',
+            'serpapi_key': '',
+        }])
+
+    async def test_web_search_quick_preference_persists_mode_without_restart(self):
+        config = self.modules['managers.settings_manager'].config
+        config.WEB_SEARCH_MODE = 'off'
+        config.RESPONSE_VERBOSITY = 'concise'
+        async with self.client() as client:
+            response = await client.post('/api/interface/preferences', json={
+                'web_search_mode': 'always',
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['web_search_mode'], 'always')
+        self.assertEqual(config.WEB_SEARCH_MODE, 'always')
+
     async def test_location_settings_are_saved_as_validated_numbers(self):
         async with self.client() as client:
             response = await client.post('/api/interface/settings', json={

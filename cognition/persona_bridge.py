@@ -409,6 +409,24 @@ def _research_candidate_grounding_instruction(sources_required: bool) -> str:
     )
 
 
+def _research_decision_reason(
+    details: dict[str, Any] | None, *, skip_status: str = "",
+) -> str:
+    """Return the reason produced by the actual search decision path.
+
+    A semantic route can make or reject a recommendation without invoking the
+    auxiliary LLM judge. Preserve that route's reason in the audit receipt.
+    Explicit policy skips take precedence because they prevented evaluation.
+    """
+    if skip_status:
+        return str(skip_status)[:120]
+    if isinstance(details, dict):
+        reason = str(details.get("reason") or "").strip()
+        if reason:
+            return reason[:120]
+    return "decision_reason_unavailable"
+
+
 def _research_unavailable_response(response_language: str = "auto") -> str:
     """Abstain only when the semantic route says external sources are required."""
     language = str(response_language or "auto").casefold().strip()
@@ -17144,9 +17162,9 @@ Memory honesty — two distinct cases:
                         "source_requirement_corroborated": bool(
                             _research_decision_details.get("source_requirement_corroborated")
                         ),
-                        "reason": (
-                            _research_decision_details.get("reason", "semantic_judge") if _search_judged
-                            else _search_skip_status or "research_disabled"
+                        "reason": _research_decision_reason(
+                            _research_decision_details,
+                            skip_status=_search_skip_status,
                         ),
                     },
                     consumes=tuple(
@@ -17242,7 +17260,10 @@ Memory honesty — two distinct cases:
                         ),
                         "reason": (
                             "decision_path_error" if _research_decision_error_type
-                            else _research_decision_details.get("reason", "decision_path_unavailable")
+                            else _research_decision_reason(
+                                _research_decision_details,
+                                skip_status=_search_skip_status,
+                            )
                         ),
                         **({"error_type": _research_decision_error_type}
                            if _research_decision_error_type else {}),

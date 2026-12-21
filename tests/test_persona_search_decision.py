@@ -8,6 +8,7 @@ from unittest.mock import patch
 from cognition.research_mcp import search_providers, web_agent
 from cognition.persona_bridge import (
     PersonaBridge,
+    _research_decision_reason,
     _required_research_preempts_prompt_source_route,
 )
 
@@ -260,6 +261,70 @@ def test_always_mode_keeps_semantic_topic_search_eligible_if_auxiliary_judge_thr
     assert details["reason"] == "always_mode_semantic_topic_fallback_judge_error"
     assert details["sources_required"] is False
     assert details["semantic_judge_called"] is True
+
+
+def test_search_receipt_preserves_semantic_fallback_reason_when_judge_is_unavailable():
+    details = {}
+    bridge = _bridge(None)
+
+    assert bridge._llm_should_search(
+        "What are the latest findings about Angelman syndrome?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+    ) is True
+    assert details["semantic_judge_called"] is False
+    assert _research_decision_reason(details) == (
+        "always_mode_semantic_topic_fallback_no_judge"
+    )
+
+    source = Path(inspect.getsourcefile(PersonaBridge)).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    bridge_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    prompt_builder = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    decision_receipts = [
+        node for node in ast.walk(prompt_builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "research_decision"
+    ]
+    assert len(decision_receipts) == 2
+    assert all(
+        any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "_research_decision_reason"
+            for child in ast.walk(receipt)
+        )
+        for receipt in decision_receipts
+    )
+
+
+def test_search_receipt_preserves_resolved_route_reason_and_explicit_skip():
+    details = {}
+    bridge = _bridge(lambda *args, **kwargs: "YES")
+    assert bridge._llm_should_search(
+        "Hello, how are you?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={"status": "classified", "kind": "social"},
+    ) is False
+    assert _research_decision_reason(details) == (
+        "upstream_semantic_act_no_external_search"
+    )
+    assert _research_decision_reason(details, skip_status="skipped_by_policy") == (
+        "skipped_by_policy"
+    )
 
 
 def test_always_mode_does_not_override_an_explicit_semantic_no_from_the_judge():
