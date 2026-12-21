@@ -2840,6 +2840,11 @@ def test_default_memory_query_does_not_mix_prior_topics_into_a_new_turn():
 
 
 def test_current_turn_authority_keeps_external_subject_primary():
+    assert "You are the speaking participant in this conversation" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "use first person" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "Do not narrate yourself as 'Lumina' or 'the assistant'" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "do not merely explain the correction or revert on the following turn" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
+    assert "Keep a direct social check-in brief and answer it as yourself" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "latest message defines the task and subject" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "must not replace or redirect that subject" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS
     assert "do not recast its behavior as Lumina's internal processing" in CURRENT_TURN_AUTHORITY_INSTRUCTIONS

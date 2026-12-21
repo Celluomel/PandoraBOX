@@ -88,6 +88,13 @@ RECENT_DIALOGUE_INSTRUCTIONS = (
 )
 
 CURRENT_TURN_AUTHORITY_INSTRUCTIONS = (
+    "You are the speaking participant in this conversation. When speaking about yourself, use "
+    "first person (I/me/my in English, or the natural first-person form in the response language); "
+    "address the human interlocutor as you/your or the natural equivalent. Do not narrate yourself "
+    "as 'Lumina' or 'the assistant' in a direct reply, and do not call the human 'myself'. "
+    "When the user corrects your voice, role, or wording, apply that correction in the next sentence "
+    "and keep applying it while relevant; do not merely explain the correction or revert on the "
+    "following turn. Keep a direct social check-in brief and answer it as yourself. "
     "The user's latest message defines the task and subject. Your cognitive state, personality, "
     "self-model, and memories may shape tone or provide relevant evidence, but must not replace or "
     "redirect that subject. For questions about external devices or concepts, explain that subject "
