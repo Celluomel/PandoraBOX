@@ -15294,14 +15294,42 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         predictive_context = ""
         if self._organism is not None:
             self._organism._current_user_id = user_id
+            _pre_interaction_started = time.perf_counter()
             try:
-                self._organism._pre_interaction(
+                self._record_turn_stage(
+                    "organism_pre_interaction", "running",
+                    output={"type": "organism_pre_interaction_timing", "status": "running"},
+                    turn_id=audit_turn_id,
+                )
+                _pre_interaction_receipt = self._organism._pre_interaction(
                     user_input, mark_user_active=mark_user_active,
                     turn_id=audit_turn_id,
                 )
-                self._record_turn_stage("organism_pre_interaction", "completed")
+                self._record_turn_stage(
+                    "organism_pre_interaction", "completed",
+                    output={
+                        "type": "organism_pre_interaction_timing",
+                        "duration_ms": round(
+                            (time.perf_counter() - _pre_interaction_started) * 1000.0, 3
+                        ),
+                        **(
+                            _pre_interaction_receipt
+                            if isinstance(_pre_interaction_receipt, dict) else {}
+                        ),
+                    },
+                    turn_id=audit_turn_id,
+                )
             except Exception as exc:
-                self._record_turn_stage("organism_pre_interaction", "failed", str(exc))
+                self._record_turn_stage(
+                    "organism_pre_interaction", "failed", str(exc),
+                    output={
+                        "type": "organism_pre_interaction_timing",
+                        "duration_ms": round(
+                            (time.perf_counter() - _pre_interaction_started) * 1000.0, 3
+                        ),
+                    },
+                    turn_id=audit_turn_id,
+                )
                 logger.exception("CognitiveOrganism pre-interaction failed")
             cycle_data = None
             try:

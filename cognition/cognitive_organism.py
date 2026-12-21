@@ -1007,16 +1007,33 @@ class CognitiveOrganism:
 
     def _pre_interaction(
         self, user_input: str, *, mark_user_active: bool = True, turn_id: str = "",
-    ) -> None:
+    ) -> dict[str, Any]:
         """Regenerate energy and collect background thoughts."""
-        self.energy.regenerate()
+        timings_ms: dict[str, float] = {}
+
+        def _timed(name: str, operation):
+            started = time.perf_counter()
+            try:
+                return operation()
+            finally:
+                timings_ms[name] = round((time.perf_counter() - started) * 1000.0, 3)
+
+        internal_loop = getattr(self, "_loop", None)
+        loop_lock = getattr(internal_loop, "_lock", None) if internal_loop else None
+        loop_lock_held_at_entry = bool(loop_lock.locked()) if loop_lock is not None else None
+        loop_cycle_at_entry = getattr(internal_loop, "_slow_cycle_count", None)
+
+        _timed("energy_regenerate", self.energy.regenerate)
         if mark_user_active:
-            self.sleep_cycle.mark_user_active()
+            _timed("sleep_cycle_user_active", self.sleep_cycle.mark_user_active)
         llm_scheduler  # ensure singleton imported
 
         # ── v37: Self-model causal influence ─────────────────────────────
         try:
-            result = self._self_influence.apply(self, turn_id=turn_id)
+            result = _timed(
+                "self_model_influence",
+                lambda: self._self_influence.apply(self, turn_id=turn_id),
+            )
             self._last_influence_result = result
             if result.influence_strength > 0.1:
                 logger.debug(
@@ -1032,28 +1049,45 @@ class CognitiveOrganism:
         if mark_user_active:
             try:
                 _uid = getattr(self, '_current_user_id', 'default')
-                self.emotional_memory.on_user_arrival(_uid, turn_id=turn_id)
+                _timed(
+                    "emotional_memory_user_arrival",
+                    lambda: self.emotional_memory.on_user_arrival(_uid, turn_id=turn_id),
+                )
             except Exception:
                 pass
 
         # ── v3: Generate prediction before interaction ────────────────────
         try:
-            self.predictive_mind.predict({
-                'user_text':       user_input,
-                'current_emotion': self._read_emotion_state(),
-            })
+            _timed(
+                "predictive_mind",
+                lambda: self.predictive_mind.predict({
+                    'user_text':       user_input,
+                    'current_emotion': self._read_emotion_state(),
+                }),
+            )
         except Exception:
             pass
 
         # Pop any pending background thoughts (logged, not injected into response)
-        pending = self._loop.pop_pending_thoughts()
+        pending = _timed("pending_thought_queue", self._loop.pop_pending_thoughts)
         if pending:
             logger.debug(f"[CognitiveOrganism] Background thoughts: {pending}")
             # Stimulate curiosity for queued research intentions
+            stimulation_started = time.perf_counter()
             for thought in pending:
                 if "think more about:" in thought:
                     topic = thought.split("think more about:")[-1].strip()
                     self.curiosity.stimulate(topic, amount=0.1, source="internal")
+            timings_ms["pending_thought_stimulation"] = round(
+                (time.perf_counter() - stimulation_started) * 1000.0, 3
+            )
+
+        return {
+            "durations_ms": timings_ms,
+            "internal_loop_cycle_at_entry": loop_cycle_at_entry,
+            "internal_loop_lock_held_at_entry": loop_lock_held_at_entry,
+            "pending_thought_count": len(pending),
+        }
 
     def _update_cycle(self, user_input: str, *, user_present: bool = True) -> Dict[str, Any]:
         """Run all internal state updates and return a cycle_data dict."""
