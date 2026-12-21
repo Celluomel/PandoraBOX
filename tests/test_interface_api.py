@@ -383,6 +383,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_camera_frame_skips_jpeg_when_sequence_is_unchanged(self):
         class Vision:
             camera_active = True
+            face_detection_enabled = True
             frame_sequence = 7
             frame_updated_at = time.time()
             last_face_detection_at = time.time()
@@ -407,6 +408,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_camera_frame_hides_face_identity_when_detection_is_stale(self):
         class Vision:
             camera_active = True
+            face_detection_enabled = True
             frame_sequence = 12
             frame_updated_at = time.time()
             last_face_detection_at = time.time() - 7.0
@@ -430,6 +432,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
     async def test_camera_frame_exposes_fresh_face_detection_age(self):
         class Vision:
             camera_active = True
+            face_detection_enabled = True
             frame_sequence = 13
             frame_updated_at = time.time()
             last_face_detection_at = time.time() - 1.0
@@ -448,6 +451,30 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['face_detection_fresh'])
         self.assertEqual([face['name'] for face in result['faces']], ['Fred'])
         self.assertGreaterEqual(result['face_detection_age_ms'], 900)
+
+    async def test_camera_frame_suppresses_identity_when_face_detection_is_disabled(self):
+        class Vision:
+            camera_active = True
+            face_detection_enabled = False
+            frame_sequence = 14
+            frame_updated_at = time.time()
+            last_face_detection_at = time.time()
+            last_detected_faces = [{
+                'name': 'Fred', 'confidence': 0.99,
+                'location': {'top': 1, 'right': 2, 'bottom': 3, 'left': 4},
+            }]
+
+            def get_latest_clean_encoded_frame(self):
+                return 'fresh-jpeg'
+
+        self.runtime.vision = Vision()
+        async with self.client() as client:
+            response = await client.get('/api/interface/camera/frame')
+        result = response.json()
+        self.assertTrue(result['active'])
+        self.assertFalse(result['face_detection_enabled'])
+        self.assertFalse(result['face_detection_fresh'])
+        self.assertEqual(result['faces'], [])
 
     async def test_affect_embedding_model_can_be_saved_through_settings_api(self):
         selected = 'sentence-transformers/alternate-model'

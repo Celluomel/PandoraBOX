@@ -1891,8 +1891,12 @@ async def camera_frame(after_sequence: int | None = Query(default=None, ge=0)):
     now = time.time()
     face_updated_at = float(getattr(vision, 'last_face_detection_at', 0.0) or 0.0) if vision else 0.0
     face_age_ms = round(max(0.0, now - face_updated_at) * 1000.0, 1) if face_updated_at else None
+    face_detection_enabled = bool(
+        vision and getattr(vision, 'face_detection_enabled', False)
+    )
     faces_fresh = bool(
-        vision and vision.camera_active and face_age_ms is not None and face_age_ms <= 6000.0
+        vision and vision.camera_active and face_detection_enabled
+        and face_age_ms is not None and face_age_ms <= 6000.0
     )
     # The image can keep streaming after face recognition has stopped updating.
     # Never draw an old name/box over a fresh frame or let the UI imply a live
@@ -1911,6 +1915,7 @@ async def camera_frame(after_sequence: int | None = Query(default=None, ge=0)):
         'frame_sequence': sequence,
         'frame_age_ms': round(max(0.0, now - updated_at) * 1000.0, 1) if updated_at else None,
         'face_detection_age_ms': face_age_ms,
+        'face_detection_enabled': face_detection_enabled,
         'face_detection_fresh': faces_fresh,
         'face_detection_observed_at': face_updated_at or None,
     }
