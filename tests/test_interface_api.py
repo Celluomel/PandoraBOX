@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -202,6 +203,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result['audit_runtime'], {
             'enabled': True,
+            'process_id': os.getpid(),
             'launch_revision': '1234567890abcdef',
             'brain_source_dirty_at_launch': False,
         })
@@ -382,7 +384,8 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         class Vision:
             camera_active = True
             frame_sequence = 7
-            frame_updated_at = 1.0
+            frame_updated_at = time.time()
+            last_face_detection_at = time.time()
             last_detected_faces = []
 
             def __init__(self):
@@ -400,6 +403,51 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changed.json()['frame'], 'jpeg-data')
         self.assertIsNone(unchanged.json()['frame'])
         self.assertEqual(vision.reads, 1)
+
+    async def test_camera_frame_hides_face_identity_when_detection_is_stale(self):
+        class Vision:
+            camera_active = True
+            frame_sequence = 12
+            frame_updated_at = time.time()
+            last_face_detection_at = time.time() - 7.0
+            last_detected_faces = [{
+                'name': 'Fred', 'confidence': 0.99,
+                'location': {'top': 1, 'right': 2, 'bottom': 3, 'left': 4},
+            }]
+
+            def get_latest_clean_encoded_frame(self):
+                return 'fresh-jpeg'
+
+        self.runtime.vision = Vision()
+        async with self.client() as client:
+            response = await client.get('/api/interface/camera/frame')
+        result = response.json()
+        self.assertEqual(result['frame'], 'fresh-jpeg')
+        self.assertEqual(result['faces'], [])
+        self.assertFalse(result['face_detection_fresh'])
+        self.assertGreater(result['face_detection_age_ms'], 6000)
+
+    async def test_camera_frame_exposes_fresh_face_detection_age(self):
+        class Vision:
+            camera_active = True
+            frame_sequence = 13
+            frame_updated_at = time.time()
+            last_face_detection_at = time.time() - 1.0
+            last_detected_faces = [{
+                'name': 'Fred', 'confidence': 0.99,
+                'location': {'top': 1, 'right': 2, 'bottom': 3, 'left': 4},
+            }]
+
+            def get_latest_clean_encoded_frame(self):
+                return 'fresh-jpeg'
+
+        self.runtime.vision = Vision()
+        async with self.client() as client:
+            response = await client.get('/api/interface/camera/frame')
+        result = response.json()
+        self.assertTrue(result['face_detection_fresh'])
+        self.assertEqual([face['name'] for face in result['faces']], ['Fred'])
+        self.assertGreaterEqual(result['face_detection_age_ms'], 900)
 
     async def test_affect_embedding_model_can_be_saved_through_settings_api(self):
         selected = 'sentence-transformers/alternate-model'

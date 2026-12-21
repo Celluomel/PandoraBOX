@@ -245,6 +245,35 @@ def test_always_mode_semantically_excludes_greetings_but_searches_eligible_topic
     assert all("NO for greetings" in call[1] for call in calls)
 
 
+def test_always_mode_keeps_semantic_topic_search_eligible_if_auxiliary_judge_throws():
+    def unavailable(*args, **kwargs):
+        raise TimeoutError("judge unavailable")
+
+    bridge = _bridge(unavailable)
+    details = {}
+    assert bridge._llm_should_search(
+        "What are the latest findings about Angelman syndrome?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+    ) is True
+    assert details["reason"] == "always_mode_semantic_topic_fallback_judge_error"
+    assert details["sources_required"] is False
+    assert details["semantic_judge_called"] is True
+
+
+def test_always_mode_does_not_override_an_explicit_semantic_no_from_the_judge():
+    bridge = _bridge(lambda *args, **kwargs: "NO")
+    details = {}
+    assert bridge._llm_should_search(
+        "Explain the broad history of this subject.",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+    ) is False
+    assert details["reason"] == "semantic_judge"
+
+
 def test_always_mode_reuses_resolved_social_route_without_auxiliary_llm_call():
     calls = []
     bridge = _bridge(lambda *args, **kwargs: calls.append(args) or "YES")

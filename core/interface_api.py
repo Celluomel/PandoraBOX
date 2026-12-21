@@ -1888,16 +1888,31 @@ async def camera_frame(after_sequence: int | None = Query(default=None, ge=0)):
         if vision and vision.camera_active and after_sequence != sequence
         else None
     )
+    now = time.time()
+    face_updated_at = float(getattr(vision, 'last_face_detection_at', 0.0) or 0.0) if vision else 0.0
+    face_age_ms = round(max(0.0, now - face_updated_at) * 1000.0, 1) if face_updated_at else None
+    faces_fresh = bool(
+        vision and vision.camera_active and face_age_ms is not None and face_age_ms <= 6000.0
+    )
+    # The image can keep streaming after face recognition has stopped updating.
+    # Never draw an old name/box over a fresh frame or let the UI imply a live
+    # identity when the chat prompt correctly treats that result as stale.
     faces = []
-    if vision and vision.camera_active:
-        faces = [{'name': face.get('name', 'Unknown'), 'confidence': face.get('confidence', 0), 'location': face.get('location', {})} for face in (getattr(vision, 'last_detected_faces', None) or [])]
+    if faces_fresh:
+        faces = [
+            {'name': face.get('name', 'Unknown'), 'confidence': face.get('confidence', 0), 'location': face.get('location', {})}
+            for face in (getattr(vision, 'last_detected_faces', None) or [])
+        ]
     updated_at = float(getattr(vision, 'frame_updated_at', 0.0) or 0.0) if vision else 0.0
     return {
         'active': bool(vision and vision.camera_active),
         'frame': frame,
         'faces': faces,
         'frame_sequence': sequence,
-        'frame_age_ms': round(max(0.0, time.time() - updated_at) * 1000.0, 1) if updated_at else None,
+        'frame_age_ms': round(max(0.0, now - updated_at) * 1000.0, 1) if updated_at else None,
+        'face_detection_age_ms': face_age_ms,
+        'face_detection_fresh': faces_fresh,
+        'face_detection_observed_at': face_updated_at or None,
     }
 
 

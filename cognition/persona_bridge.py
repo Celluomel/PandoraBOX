@@ -11517,6 +11517,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 )
                 _affect_checkin_contract = affect_social_checkin_answer_contract()
                 _protected_prompt_sections.append(_affect_checkin_contract)
+                # The local camera context is assembled early, alongside the
+                # persona prompt.  Keep its same-turn evidence and scope rule
+                # in the protected tail so prompt budgeting cannot silently
+                # remove the only source that supports a visibility answer.
+                _protected_camera_sections = self._protected_local_camera_prompt_sections(
+                    system_prompt,
+                ) if not peer_name else []
+                _protected_prompt_sections.extend(_protected_camera_sections)
                 _affect_checkin_snapshot_marker = "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━"
                 _affect_self_report_marker = "━━ AFFECT SELF-REPORT EVIDENCE ━━"
                 if not peer_name:
@@ -13390,11 +13398,70 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _safety is not None and not _validate_before_display and not peer_name
                     else None
                 )
+                # This is the last auditable point before the system prompt is
+                # handed to the provider.  Earlier receipts only proved that
+                # evidence survived an intermediate budget pass, which could
+                # precede later scope changes or skip this branch entirely.
+                _camera_prompt_retained = bool(
+                    _protected_camera_sections
+                    and all(section in system_prompt for section in _protected_camera_sections)
+                )
+                _research_prompt_retained = bool(
+                    _turn_research_context
+                    and _turn_research_context.strip() in system_prompt
+                    and _research_candidate_contract
+                    and _research_candidate_contract in system_prompt
+                )
+                _final_evidence_delivery_status = (
+                    "retained"
+                    if (
+                        (not _protected_camera_sections or _camera_prompt_retained)
+                        and (not _turn_research_context or _research_prompt_retained)
+                    ) else "missing"
+                )
+                self._record_turn_stage(
+                    "final_provider_prompt_evidence_delivery",
+                    _final_evidence_delivery_status,
+                    "Verifies same-turn local camera and external research evidence at the provider handoff, after all prompt budgeting and scope edits.",
+                    output={
+                        "type": "final_provider_prompt_evidence_delivery_receipt",
+                        "camera": {
+                            "expected": bool(_protected_camera_sections),
+                            "retained": _camera_prompt_retained,
+                            "section_count": len(_protected_camera_sections),
+                            "sections_sha256": hashlib.sha256(
+                                "\n\n".join(_protected_camera_sections).encode(
+                                    "utf-8", errors="replace",
+                                )
+                            ).hexdigest() if _protected_camera_sections else "",
+                        },
+                        "external_research": {
+                            "expected": bool(_turn_research_context),
+                            "retained": _research_prompt_retained,
+                            "source_context_characters": len(_turn_research_context),
+                            "source_context_sha256": _turn_research_context_sha256,
+                            "source_contract_retained": bool(
+                                _research_candidate_contract
+                                and _research_candidate_contract in system_prompt
+                            ) if _turn_research_context else False,
+                        },
+                        "protected_tail_preserved": bool(
+                            _prompt_budget_receipt.get("protected_tail_preserved")
+                        ),
+                        "delivery_channel": "final_system_prompt",
+                    },
+                    consumes=(
+                        "brain_pc_camera_context", "external_research_context",
+                        "final_turn_scope_budget", "prompt_context_budget",
+                    ),
+                    turn_id=_audit_turn_id,
+                )
                 self._record_turn_stage(
                     "primary_generation_input", "delivered",
                     output={"user_input": _generation_input, "system_prompt": system_prompt},
                     consumes=tuple(
                         ["generation_request", "final_turn_scope_budget"]
+                        + ["final_provider_prompt_evidence_delivery"]
                         + (["conditional_prior_affect_prompt_delivery"] if conditional_source else [])
                         + (["current_focus_dialogue_contract"]
                            if _focus_dialogue_contract_active else [])
@@ -20592,6 +20659,30 @@ Memory honesty — two distinct cases:
         return sum((has_hypothesis, has_persistent_goal, has_observation_measure, has_closed_loop, no_intervention)) >= 4
 
     @staticmethod
+    def _protected_local_camera_prompt_sections(system_prompt: str) -> list[str]:
+        """Return the turn-scoped camera evidence blocks for prompt budgeting.
+
+        These sections are evidence, not generic persona instructions. They
+        must stay paired with the current turn even when the rest of the
+        assembled system prompt is shortened to fit the provider context.
+        """
+        text = str(system_prompt or "")
+        markers = (
+            "━━ LOCAL CAMERA TRUTH ━━",
+            "━━ WHAT YOU CURRENTLY SEE ━━",
+        )
+        sections: list[str] = []
+        for marker in markers:
+            start = text.find(marker)
+            if start < 0:
+                continue
+            end = text.find("\n━━ ", start + len(marker))
+            section = text[start:end if end >= 0 else len(text)].strip()
+            if section and section not in sections:
+                sections.append(section)
+        return sections
+
+    @staticmethod
     def _local_camera_prompt_context() -> str:
         """Describe the Brain-PC camera's live state, separate from Body feeds."""
         try:
@@ -21352,6 +21443,35 @@ Memory honesty — two distinct cases:
                 })
             return category
 
+        def _always_mode_semantic_fallback(reason: str) -> bool:
+            """Keep resolved substantive turns eligible in `always` mode.
+
+            This fallback is used only when the auxiliary LLM judge is missing,
+            malformed, or raises. The upstream cross-lingual semantic act route
+            separates substantive topics from social/self-report turns. It
+            recommends searching; it does not claim that a search succeeded.
+            """
+            kind = semantic_turn_kind if isinstance(semantic_turn_kind, dict) else {}
+            resolved = (
+                str(kind.get("status") or "").casefold() == "classified"
+                and str(kind.get("kind") or "").casefold()
+                in {"topic", "decision", "follow_up", "feedback"}
+            )
+            if not (always_eligible_topics and resolved):
+                return False
+            if decision_details is not None:
+                decision_details.update({
+                    "category": "advisory",
+                    "raw_category": "UNAVAILABLE",
+                    "sources_required": False,
+                    "semantic_turn_kind_status": "classified",
+                    "semantic_turn_kind": str(kind.get("kind") or "uncertain"),
+                    "source_requirement_corroborated": False,
+                    "semantic_judge_called": semantic_judge_invoked,
+                    "reason": reason,
+                })
+            return True
+
 
         semantic_kind = (
             semantic_turn_kind if isinstance(semantic_turn_kind, dict) else {}
@@ -21445,12 +21565,24 @@ Memory honesty — two distinct cases:
                         logger.info("_llm_should_search activity-aware → %s | '%s'", category, user_input[:50])
                         return category != "none"
                     logger.warning("Activity-aware research classifier returned an invalid category; failing closed.")
+                    if _always_mode_semantic_fallback(
+                        "always_mode_semantic_topic_fallback_invalid_judge"
+                    ):
+                        return True
                     return False
                 except Exception as e:
                     logger.warning("Activity-aware search classification failed: %s", e)
+                    if _always_mode_semantic_fallback(
+                        "always_mode_semantic_topic_fallback_judge_error"
+                    ):
+                        return True
                     _record_decision("NO", reason="semantic_judge_failed")
                     return False
             else:
+                if _always_mode_semantic_fallback(
+                    "always_mode_semantic_topic_fallback_no_judge"
+                ):
+                    return True
                 _record_decision("NO", reason="semantic_judge_unavailable")
                 return False
 
@@ -21463,6 +21595,10 @@ Memory honesty — two distinct cases:
 
         if not llm_fn:
             logger.info("_llm_should_search: no semantic judge; failing closed")
+            if _always_mode_semantic_fallback(
+                "always_mode_semantic_topic_fallback_no_judge"
+            ):
+                return True
             _record_decision("NO", reason="semantic_judge_unavailable")
             return False
 
@@ -21513,10 +21649,18 @@ Memory honesty — two distinct cases:
             result = category != "none" and not invalid
             if invalid:
                 logger.warning("Research classifier returned an invalid category; failing closed.")
+                if _always_mode_semantic_fallback(
+                    "always_mode_semantic_topic_fallback_invalid_judge"
+                ):
+                    return True
             logger.info(f"_llm_should_search → {category!r} → {result} | '{user_input[:50]}'")
             return result
         except Exception as e:
             logger.warning("_llm_should_search semantic judgment failed: %s — failing closed", e)
+            if _always_mode_semantic_fallback(
+                "always_mode_semantic_topic_fallback_judge_error"
+            ):
+                return True
             _record_decision("NO", reason="semantic_judge_failed")
             return False
 
