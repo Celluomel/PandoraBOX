@@ -69,6 +69,85 @@ def _run_prompt_context_worker(
     return bridge._build_prompt_and_cache(*args, **kwargs)
 
 
+def _run_foreground_chat_work(
+    bridge, scheduled_at: float, turn_id: str, operation: str,
+    function, args: tuple, kwargs: dict,
+):
+    """Run one synchronous foreground step outside the shared asyncio pool."""
+    stage_name = f"foreground_preflight_{operation}"
+    started_at = time.perf_counter()
+    base_receipt = {
+        "type": "foreground_worker_dispatch_receipt",
+        "operation": operation,
+        "thread_name": threading.current_thread().name[:80],
+        "queue_wait_ms": round(max(0.0, started_at - scheduled_at) * 1000.0, 3),
+    }
+    bridge._record_turn_stage(
+        stage_name,
+        "running",
+        output=base_receipt,
+        consumes=("turn_input",),
+        turn_id=turn_id,
+    )
+    try:
+        result = function(*args, **kwargs)
+    except Exception as exc:
+        bridge._record_turn_stage(
+            stage_name,
+            "failed",
+            error_type=type(exc).__name__,
+            output={**base_receipt, "duration_ms": round(
+                max(0.0, time.perf_counter() - started_at) * 1000.0, 3
+            )},
+            consumes=("turn_input",),
+            turn_id=turn_id,
+        )
+        raise
+    bridge._record_turn_stage(
+        stage_name,
+        "completed",
+        output={**base_receipt, "duration_ms": round(
+            max(0.0, time.perf_counter() - started_at) * 1000.0, 3
+        )},
+        consumes=("turn_input",),
+        turn_id=turn_id,
+    )
+    return result
+
+
+async def _await_foreground_chat_work(
+    bridge, turn_id: str, operation: str, function, *args, **kwargs,
+):
+    """Admit foreground route and analysis work through the reserved chat pool."""
+    loop = asyncio.get_running_loop()
+    scheduled_at = time.perf_counter()
+    stage_name = f"foreground_preflight_{operation}"
+    bridge._record_turn_stage(
+        stage_name,
+        "queued",
+        output={
+            "type": "foreground_worker_dispatch_receipt",
+            "operation": operation,
+            "executor": "dedicated_foreground_chat_executor",
+        },
+        consumes=("turn_input",),
+        turn_id=turn_id,
+    )
+    context = contextvars.copy_context()
+    worker = partial(
+        context.run,
+        _run_foreground_chat_work,
+        bridge,
+        scheduled_at,
+        turn_id,
+        operation,
+        function,
+        args,
+        kwargs,
+    )
+    return await loop.run_in_executor(_get_foreground_chat_executor(), worker)
+
+
 from cognition.identity_boundary import prompt_block as _identity_boundary_block
 from cognition.affect_concept_learning import format_learned_affect_context
 from cognition.body_runtime.robot_capabilities import robot_capability_report, robot_inventory_observation
@@ -5180,7 +5259,8 @@ class PersonaBridge:
         # instead of running language-pattern detectors ahead of Nomic.
         try:
             from cognition.self_description import classify_prompt_source_provenance_intent
-            _prompt_source_provenance_intent = await asyncio.to_thread(
+            _prompt_source_provenance_intent = await _await_foreground_chat_work(
+                self, audit_turn_id, "semantic_intent",
                 classify_prompt_source_provenance_intent, effective_input,
             )
         except Exception as _semantic_preflight_error:
@@ -5691,7 +5771,8 @@ class PersonaBridge:
         _fb_safety   = getattr(_fb_organism, 'safety', None)
 
         try:
-            response = await asyncio.to_thread(
+            response = await _await_foreground_chat_work(
+                self, audit_turn_id, "fallback_response",
                 self._system.get_response,
                 effective_input,
                 user_id,
@@ -6660,7 +6741,8 @@ class PersonaBridge:
             )
             if not peer_name else None
         )
-        _intent_batch = await asyncio.to_thread(
+        _intent_batch = await _await_foreground_chat_work(
+            self, _audit_turn_id, "memory_profile_intent",
             classify_memory_profile_intents,
             [effective_input, *_route_user_messages],
         )
@@ -6681,7 +6763,8 @@ class PersonaBridge:
         if not peer_name and _body_observation_intent_preflight is None:
             try:
                 from cognition.self_description import classify_body_observation_intent
-                _body_observation_intent_preflight = await asyncio.to_thread(
+                _body_observation_intent_preflight = await _await_foreground_chat_work(
+                    self, _audit_turn_id, "body_observation_intent",
                     classify_body_observation_intent, effective_input,
                 )
                 _body_current_observation_turn = bool(
@@ -7379,7 +7462,8 @@ class PersonaBridge:
             _cognitive_trace_query = is_cognitive_trace_query(effective_input)
             _runtime_execution_query = is_runtime_execution_evidence_query(effective_input)
             _cognitive_audit_status_query = is_cognitive_audit_status_query(effective_input)
-            _api_route_intent = await asyncio.to_thread(
+            _api_route_intent = await _await_foreground_chat_work(
+                self, _audit_turn_id, "runtime_api_route_intent",
                 classify_runtime_api_route_intent, effective_input,
             )
             _api_route_query = (
@@ -8127,7 +8211,8 @@ class PersonaBridge:
             if peer_name:
                 self._record_turn_stage("empathy_read", "skipped_by_scope", turn_id=_audit_turn_id)
             elif _st_ee.empathy_engine:
-                _empathy_read = await asyncio.to_thread(
+                _empathy_read = await _await_foreground_chat_work(
+                    self, _audit_turn_id, "empathy_read",
                     _st_ee.empathy_engine.read_user,
                     user_id,
                     effective_input,
@@ -8220,7 +8305,8 @@ class PersonaBridge:
                     classify_goal_means_intent, corroborate_goal_means_route,
                     analysis_prompt, parse_analysis,
                 )
-                _goal_means_route_raw = await asyncio.to_thread(
+                _goal_means_route_raw = await _await_foreground_chat_work(
+                    self, _audit_turn_id, "goal_means_route",
                     classify_goal_means_intent, effective_input,
                 )
                 _goal_means_route = corroborate_goal_means_route(
@@ -8249,7 +8335,8 @@ class PersonaBridge:
                         _goal_means_analysis_status = "unavailable"
                         _goal_means_gate_failed = True
                     else:
-                        _goal_means_raw = await asyncio.to_thread(
+                        _goal_means_raw = await _await_foreground_chat_work(
+                            self, _audit_turn_id, "goal_means_analysis",
                             _analysis_provider,
                             analysis_prompt(
                                 effective_input,
@@ -8484,7 +8571,8 @@ class PersonaBridge:
             _are_route_receipt = "abstract_reasoning_semantic_route"
             try:
                 from cognition.goal_means_reasoning import classify_goal_means_intent
-                _are_semantic_route = await asyncio.to_thread(
+                _are_semantic_route = await _await_foreground_chat_work(
+                    self, _audit_turn_id, "abstract_reasoning_route",
                     classify_goal_means_intent, effective_input,
                 )
                 if not isinstance(_are_semantic_route, dict):
@@ -8612,7 +8700,8 @@ class PersonaBridge:
                     turn_id=_audit_turn_id,
                 )
             elif _state_are.are:
-                _are_result = await asyncio.to_thread(
+                _are_result = await _await_foreground_chat_work(
+                    self, _audit_turn_id, "abstract_reasoning",
                     _state_are.are.reason, user_id, effective_input,
                     allow_interactive_turn=True,
                     dialogue_context=_are_dialogue_context,

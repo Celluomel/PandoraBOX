@@ -64,6 +64,26 @@ from cognition.turn_context_evidence import (
 from core.turn_execution_context import current_turn_id
 
 
+def _prompt_context_worker_partial(lifecycle):
+    submissions = [
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "run_in_executor"
+        and len(node.args) >= 2
+        and isinstance(node.args[1], ast.Call)
+        and isinstance(node.args[1].func, ast.Name)
+        and node.args[1].func.id == "partial"
+        and any(
+            isinstance(child, ast.Name)
+            and child.id == "_run_prompt_context_worker"
+            for child in ast.walk(node.args[1])
+        )
+    ]
+    assert len(submissions) == 1
+    return submissions[0].args[1]
+
+
 def _bridge():
     bridge = PersonaBridge.__new__(PersonaBridge)
     bridge._turn_trace_lock = threading.RLock()
@@ -2647,7 +2667,12 @@ def test_affect_review_evidence_crosses_prompt_worker_boundary_explicitly():
         and isinstance(node.value, ast.Await)
         and isinstance(node.value.value, ast.Call)
         and isinstance(node.value.value.func, ast.Attribute)
-        and node.value.value.func.attr == "to_thread"
+        and node.value.value.func.attr == "run_in_executor"
+        and any(
+            isinstance(child, ast.Name)
+            and child.id == "_run_prompt_context_worker"
+            for child in ast.walk(node.value.value)
+        )
         and isinstance(node.targets[0], ast.Tuple)
         and any(
             isinstance(item, ast.Name) and item.id == "_affect_review_evidence"
@@ -5109,15 +5134,7 @@ def test_affect_integration_route_crosses_prompt_worker_boundary():
         if isinstance(node, ast.AsyncFunctionDef)
         and node.name == "_stream_with_full_lifecycle"
     )
-    builder_call = next(
-        node for node in ast.walk(caller)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "to_thread"
-        and node.args
-        and isinstance(node.args[0], ast.Attribute)
-        and node.args[0].attr == "_build_prompt_and_cache"
-    )
+    builder_call = _prompt_context_worker_partial(caller)
     route_arg = next(
         keyword.value for keyword in builder_call.keywords
         if keyword.arg == "affect_self_integration_query"
@@ -5142,8 +5159,8 @@ def test_affect_integration_route_crosses_prompt_worker_boundary():
     )
     assert isinstance(historical_affect_arg, ast.Name)
     assert historical_affect_arg.id == "_affect_historical_followup_query"
-    assert isinstance(builder_call.args[8], ast.Name)
-    assert builder_call.args[8].id == "debug_introspection"
+    assert isinstance(builder_call.args[12], ast.Name)
+    assert builder_call.args[12].id == "debug_introspection"
 
 
 def test_prompt_worker_reuses_semantic_affect_route_for_internal_query():
@@ -5248,15 +5265,7 @@ def test_current_focus_route_crosses_prompt_builder_boundary():
         if isinstance(node, ast.AsyncFunctionDef)
         and node.name == "_stream_with_full_lifecycle"
     )
-    builder_call = next(
-        node for node in ast.walk(caller)
-        if isinstance(node, ast.Call)
-        and any(
-            isinstance(argument, ast.Attribute)
-            and argument.attr == "_build_prompt_and_cache"
-            for argument in node.args
-        )
-    )
+    builder_call = _prompt_context_worker_partial(caller)
     route_value = next(
         keyword.value for keyword in builder_call.keywords
         if keyword.arg == "current_cognitive_focus_query"
@@ -5351,15 +5360,7 @@ def test_social_affect_route_crosses_prompt_worker_boundary_explicitly():
     assert "social_affect_status_query" in {
         arg.arg for arg in (*builder.args.args, *builder.args.kwonlyargs)
     }
-    prompt_call = next(
-        node for node in ast.walk(stream)
-        if isinstance(node, ast.Call)
-        and any(
-            isinstance(arg, ast.Attribute)
-            and arg.attr == "_build_prompt_and_cache"
-            for arg in node.args
-        )
-    )
+    prompt_call = _prompt_context_worker_partial(stream)
     assert "social_affect_status_query" in {
         keyword.arg for keyword in prompt_call.keywords
     }
@@ -5810,11 +5811,11 @@ def test_exact_filename_recall_result_crosses_prompt_worker_boundary():
         and isinstance(node.value, ast.Await)
         and isinstance(node.value.value, ast.Call)
         and isinstance(node.value.value.func, ast.Attribute)
-        and node.value.value.func.attr == "to_thread"
+        and node.value.value.func.attr == "run_in_executor"
         and any(
-            isinstance(argument, ast.Attribute)
-            and argument.attr == "_build_prompt_and_cache"
-            for argument in node.value.value.args
+            isinstance(child, ast.Name)
+            and child.id == "_run_prompt_context_worker"
+            for child in ast.walk(node.value.value)
         )
     ]
     assert len(worker_assignments) == 1
@@ -5900,17 +5901,7 @@ def test_turn_classification_snapshot_crosses_prompt_worker_boundary():
         if isinstance(node, ast.FunctionDef)
         and node.name == "_build_prompt_and_cache"
     )
-    worker_call = next(
-        node for node in ast.walk(stream)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "to_thread"
-        and any(
-            isinstance(argument, ast.Attribute)
-            and argument.attr == "_build_prompt_and_cache"
-            for argument in node.args
-        )
-    )
+    worker_call = _prompt_context_worker_partial(stream)
     passed = {keyword.arg: keyword.value for keyword in worker_call.keywords}
     expected = {
         "explicit_named_profile_query": "_explicit_named_profile_query",

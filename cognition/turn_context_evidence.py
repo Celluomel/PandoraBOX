@@ -508,14 +508,20 @@ def audit_safe_turn_summary(
 
     if value.get("type") == "foreground_worker_dispatch_receipt":
         queue_wait = safe_number(value.get("queue_wait_ms"), low=0.0, high=600000.0)
+        duration = safe_number(value.get("duration_ms"), low=0.0, high=600000.0)
         thread_name = re.sub(r"[^A-Za-z0-9_.:-]", "", str(value.get("thread_name") or ""))[:80]
+        operation = re.sub(r"[^A-Za-z0-9_.:-]", "", str(value.get("operation") or ""))[:64]
         receipt: dict[str, Any] = {
             "type": "foreground_worker_dispatch_receipt",
             "quality": "present" if queue_wait is not None and thread_name else "unverified",
             "thread_name": thread_name,
         }
+        if operation:
+            receipt["operation"] = operation
         if queue_wait is not None:
             receipt["queue_wait_ms"] = queue_wait
+        if duration is not None:
+            receipt["duration_ms"] = duration
         return receipt
 
     if value.get("type") == "organism_pre_interaction_timing":

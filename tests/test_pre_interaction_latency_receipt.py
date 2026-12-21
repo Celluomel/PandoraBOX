@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 from cognition.cognitive_organism import CognitiveOrganism
 from cognition.persona_bridge import (
+    _await_foreground_chat_work,
     _get_foreground_chat_executor,
     _run_prompt_context_worker,
 )
@@ -131,10 +132,54 @@ def test_foreground_chat_worker_runs_while_default_executor_is_occupied():
     asyncio.run(exercise_isolated_executor())
 
 
+def test_foreground_preflight_uses_reserved_pool_and_records_queue_and_runtime():
+    async def exercise_isolated_preflight():
+        loop = asyncio.get_running_loop()
+        default_worker_started = threading.Event()
+        release_default_worker = threading.Event()
+        default_task = loop.run_in_executor(
+            None,
+            lambda: (default_worker_started.set(), release_default_worker.wait(2.0)),
+        )
+        try:
+            assert await loop.run_in_executor(
+                _get_foreground_chat_executor(), default_worker_started.wait, 1.0
+            )
+            bridge = SimpleNamespace(_record_turn_stage=Mock())
+            result = await _await_foreground_chat_work(
+                bridge, "preflight-priority-turn", "semantic_intent",
+                lambda question: f"route:{question}", "status",
+            )
+            assert result == "route:status"
+            calls = bridge._record_turn_stage.call_args_list
+            assert len(calls) == 3
+            assert calls[0].args[:2] == (
+                "foreground_preflight_semantic_intent", "queued",
+            )
+            assert calls[1].args[:2] == (
+                "foreground_preflight_semantic_intent", "running",
+            )
+            assert calls[2].args[:2] == (
+                "foreground_preflight_semantic_intent", "completed",
+            )
+            evidence = calls[2].kwargs["output"]
+            assert evidence["thread_name"].startswith("lumina-foreground-chat")
+            assert evidence["queue_wait_ms"] >= 0
+            assert evidence["duration_ms"] >= 0
+            assert calls[2].kwargs["turn_id"] == "preflight-priority-turn"
+        finally:
+            release_default_worker.set()
+            await default_task
+
+    asyncio.run(exercise_isolated_preflight())
+
+
 def test_latency_summaries_expose_only_bounded_numeric_dispatch_evidence():
     dispatch = audit_safe_turn_summary({
         "type": "foreground_worker_dispatch_receipt",
+        "operation": "semantic_intent",
         "queue_wait_ms": 4.25,
+        "duration_ms": 9.5,
         "thread_name": "lumina-foreground-chat_0",
         "private_text": "must not be exposed",
     })
@@ -151,8 +196,10 @@ def test_latency_summaries_expose_only_bounded_numeric_dispatch_evidence():
     assert dispatch == {
         "type": "foreground_worker_dispatch_receipt",
         "quality": "present",
+        "operation": "semantic_intent",
         "thread_name": "lumina-foreground-chat_0",
         "queue_wait_ms": 4.25,
+        "duration_ms": 9.5,
     }
     assert organism["duration_ms"] == 8.5
     assert organism["durations_ms"] == {"self_model_influence": 2.0}
