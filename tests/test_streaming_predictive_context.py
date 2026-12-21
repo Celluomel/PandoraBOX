@@ -21,17 +21,31 @@ class StreamingPredictiveContextTests(unittest.TestCase):
             if isinstance(node, ast.FunctionDef)
             and node.name == "_build_prompt_and_cache"
         )
-        prompt_call = next(
+        executor_call = next(
             node for node in ast.walk(lifecycle)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "to_thread"
+            and node.func.attr == "run_in_executor"
             and any(
-                isinstance(arg, ast.Attribute)
-                and arg.attr == "_build_prompt_and_cache"
+                isinstance(arg, ast.Call)
+                and isinstance(arg.func, ast.Name)
+                and arg.func.id == "partial"
                 for arg in node.args
             )
         )
+        prompt_call = next(
+            arg for arg in executor_call.args
+            if isinstance(arg, ast.Call)
+            and isinstance(arg.func, ast.Name)
+            and arg.func.id == "partial"
+        )
+        self.assertIsInstance(executor_call.args[0], ast.Call)
+        self.assertIsInstance(executor_call.args[0].func, ast.Name)
+        self.assertEqual(executor_call.args[0].func.id, "_get_foreground_chat_executor")
+        self.assertIsInstance(prompt_call.args[0], ast.Attribute)
+        self.assertEqual(prompt_call.args[0].attr, "run")
+        self.assertIsInstance(prompt_call.args[1], ast.Name)
+        self.assertEqual(prompt_call.args[1].id, "_run_prompt_context_worker")
         semantic_keyword = next(
             keyword for keyword in prompt_call.keywords
             if keyword.arg == "semantic_turn_kind"

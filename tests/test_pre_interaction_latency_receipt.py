@@ -1,8 +1,14 @@
+import asyncio
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from cognition.cognitive_organism import CognitiveOrganism
+from cognition.persona_bridge import (
+    _get_foreground_chat_executor,
+    _run_prompt_context_worker,
+)
 
 
 def _organism_for_pre_interaction(*, loop_lock_held=False):
@@ -64,3 +70,61 @@ def test_pre_interaction_reports_cycle_lock_occupancy_without_waiting_on_it():
 
     assert receipt["internal_loop_lock_held_at_entry"] is True
     organism._loop.pop_pending_thoughts.assert_called_once_with()
+
+
+def test_prompt_worker_records_executor_wait_and_preserves_build_result():
+    bridge = SimpleNamespace(
+        _record_turn_stage=Mock(),
+        _build_prompt_and_cache=Mock(return_value=("prompt", {}, {}, None, None, {}, "", "")),
+    )
+    scheduled_at = time.perf_counter() - 0.025
+
+    result = _run_prompt_context_worker(
+        bridge, scheduled_at, "foreground-turn", "question", "fred", False
+    )
+
+    assert result[0] == "prompt"
+    bridge._record_turn_stage.assert_called_once()
+    args, kwargs = bridge._record_turn_stage.call_args
+    assert args[:2] == ("prompt_context_worker_dispatch", "started")
+    assert kwargs["turn_id"] == "foreground-turn"
+    assert kwargs["output"]["queue_wait_ms"] >= 20
+    assert kwargs["output"]["thread_name"]
+    bridge._build_prompt_and_cache.assert_called_once_with("question", "fred", False)
+
+
+def test_foreground_chat_worker_runs_while_default_executor_is_occupied():
+    async def exercise_isolated_executor():
+        loop = asyncio.get_running_loop()
+        default_worker_started = threading.Event()
+        release_default_worker = threading.Event()
+        default_task = loop.run_in_executor(
+            None,
+            lambda: (default_worker_started.set(), release_default_worker.wait(2.0)),
+        )
+        try:
+            assert await loop.run_in_executor(
+                _get_foreground_chat_executor(), default_worker_started.wait, 1.0
+            )
+            bridge = SimpleNamespace(
+                _record_turn_stage=Mock(),
+                _build_prompt_and_cache=Mock(return_value=("prompt",)),
+            )
+            result = await loop.run_in_executor(
+                _get_foreground_chat_executor(),
+                _run_prompt_context_worker,
+                bridge,
+                time.perf_counter(),
+                "priority-turn",
+                "question",
+                "fred",
+            )
+            assert result == ("prompt",)
+            assert bridge._record_turn_stage.call_args.kwargs["output"]["thread_name"].startswith(
+                "lumina-foreground-chat"
+            )
+        finally:
+            release_default_worker.set()
+            await default_task
+
+    asyncio.run(exercise_isolated_executor())

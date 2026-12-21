@@ -20,6 +20,7 @@ Public API consumed by app.py
 """
 
 import asyncio
+import contextvars
 import datetime as _dt
 import hashlib
 import json
@@ -29,9 +30,45 @@ import re
 import sys
 import threading
 import time
-from concurrent.futures import TimeoutError as _FutureTimeoutError
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as _FutureTimeoutError
+from functools import partial
 from typing import Any, Optional
 from managers.settings_manager import get_persona_name as _gpn
+
+_FOREGROUND_CHAT_EXECUTOR = None
+_FOREGROUND_CHAT_EXECUTOR_LOCK = threading.Lock()
+
+
+def _get_foreground_chat_executor():
+    """Keep user-facing prompt and generation workers out of the shared pool."""
+    global _FOREGROUND_CHAT_EXECUTOR
+    if _FOREGROUND_CHAT_EXECUTOR is None:
+        with _FOREGROUND_CHAT_EXECUTOR_LOCK:
+            if _FOREGROUND_CHAT_EXECUTOR is None:
+                _FOREGROUND_CHAT_EXECUTOR = ThreadPoolExecutor(
+                    max_workers=2, thread_name_prefix="lumina-foreground-chat",
+                )
+    return _FOREGROUND_CHAT_EXECUTOR
+
+
+def _run_prompt_context_worker(
+    bridge, scheduled_at: float, turn_id: str, *args, **kwargs,
+):
+    """Record executor admission delay before starting foreground prompt work."""
+    started_at = time.perf_counter()
+    bridge._record_turn_stage(
+        "prompt_context_worker_dispatch",
+        "started",
+        output={
+            "type": "foreground_worker_dispatch_receipt",
+            "queue_wait_ms": round(max(0.0, started_at - scheduled_at) * 1000.0, 3),
+            "thread_name": threading.current_thread().name[:80],
+        },
+        turn_id=turn_id,
+    )
+    return bridge._build_prompt_and_cache(*args, **kwargs)
+
+
 from cognition.identity_boundary import prompt_block as _identity_boundary_block
 from cognition.affect_concept_learning import format_learned_affect_context
 from cognition.body_runtime.robot_capabilities import robot_capability_report, robot_inventory_observation
@@ -8955,56 +8992,73 @@ class PersonaBridge:
             # follow-up. Avoid a second LLM inference to judge web relevance.
             _suppress_external_search = True
             _search_suppression_receipt = "conditional_prior_affect_scope_preflight"
+        _prompt_worker_scheduled_at = time.perf_counter()
+        _prompt_worker_context = contextvars.copy_context()
+        self._record_turn_stage(
+            "prompt_context_worker_dispatch", "queued",
+            output={
+                "type": "foreground_worker_dispatch_receipt",
+                "executor": "dedicated_foreground_chat_executor",
+            },
+            turn_id=_audit_turn_id,
+        )
         (
             system_prompt, emo_dict, cond_dict, arb_temperature,
             _memory_recall_result, _research_receipt,
             _affect_review_evidence, _body_prompt_context,
-        ) = await asyncio.to_thread(
-            self._build_prompt_and_cache,
-            effective_input,
-            user_id,
-            _suppress_external_search,
-            not bool(peer_name),
-            peer_name,
-            _audit_turn_id,
-            _are_turn_status == "completed",
-            debug_introspection,
-            _memory_query,
-            _memory_query_prior_count,
-            explicit_named_profile_query=_explicit_named_profile_query,
-            assistant_self_profile_query=_assistant_self_profile_query,
-            explicit_memory_recall=_explicit_memory_recall,
-            profile_learning_predecessor=profile_learning_predecessor,
-            _profile_learning_predecessor_future=(
-                None if peer_name else _profile_learning_predecessor_future
+        ) = await asyncio.get_running_loop().run_in_executor(
+            _get_foreground_chat_executor(),
+            partial(
+                _prompt_worker_context.run,
+                _run_prompt_context_worker,
+                self,
+                _prompt_worker_scheduled_at,
+                _audit_turn_id,
+                effective_input,
+                user_id,
+                _suppress_external_search,
+                not bool(peer_name),
+                peer_name,
+                _audit_turn_id,
+                _are_turn_status == "completed",
+                debug_introspection,
+                _memory_query,
+                _memory_query_prior_count,
+                explicit_named_profile_query=_explicit_named_profile_query,
+                assistant_self_profile_query=_assistant_self_profile_query,
+                explicit_memory_recall=_explicit_memory_recall,
+                profile_learning_predecessor=profile_learning_predecessor,
+                _profile_learning_predecessor_future=(
+                    None if peer_name else _profile_learning_predecessor_future
+                ),
+                api_route_intent=_api_route_intent,
+                api_route_query=_api_route_query,
+                factual_plan_query=_factual_plan_query,
+                architecture_context_query=_architecture_context_query,
+                affect_self_integration_query=_affect_self_integration_query,
+                affect_self_evidence_query=_affect_self_evidence_query,
+                affect_self_report_query=_affect_self_report_query,
+                social_affect_status_query=_social_affect_status_query,
+                prior_affect_review_advisory=_prior_affect_review_advisory,
+                historical_affect_followup_query=_affect_historical_followup_query,
+                external_search_suppression_receipt=_search_suppression_receipt,
+                semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                current_cognitive_focus_query=_current_cognitive_focus_query,
+                suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
+                suppress_current_focus_context=_suppress_current_focus_context,
+                minimal_current_focus_context=_minimal_current_focus_context,
+                suppress_unrelated_cognitive_pressure=bool(
+                    _conditional_prior_affect_preflight
+                ),
+                include_workspace_uncertainties=_should_include_workspace_uncertainty_context(
+                    uncertainty_query=_user_uncertainty_candidate,
+                    workspace_state_query=_global_workspace_state_query,
+                    peer_name=peer_name,
+                ),
+                body_observation_intent=_body_observation_intent_preflight,
+                body_observation_snapshot_preflight=_body_observation_snapshot_preflight,
+                body_sensor_scope_preflight=_body_sensor_scope_preflight,
             ),
-            api_route_intent=_api_route_intent,
-            api_route_query=_api_route_query,
-            factual_plan_query=_factual_plan_query,
-            architecture_context_query=_architecture_context_query,
-            affect_self_integration_query=_affect_self_integration_query,
-            affect_self_evidence_query=_affect_self_evidence_query,
-            affect_self_report_query=_affect_self_report_query,
-            social_affect_status_query=_social_affect_status_query,
-            prior_affect_review_advisory=_prior_affect_review_advisory,
-            historical_affect_followup_query=_affect_historical_followup_query,
-            external_search_suppression_receipt=_search_suppression_receipt,
-            semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
-            current_cognitive_focus_query=_current_cognitive_focus_query,
-            suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
-            suppress_current_focus_context=_suppress_current_focus_context,
-            minimal_current_focus_context=_minimal_current_focus_context,
-            suppress_unrelated_cognitive_pressure=bool(
-                _conditional_prior_affect_preflight
-            ),
-            include_workspace_uncertainties=_should_include_workspace_uncertainty_context(
-                uncertainty_query=_user_uncertainty_candidate,
-                workspace_state_query=_global_workspace_state_query,
-                peer_name=peer_name,
-            ),
-            body_observation_intent=_body_observation_intent_preflight,
-            body_observation_snapshot_preflight=_body_observation_snapshot_preflight,
-            body_sensor_scope_preflight=_body_sensor_scope_preflight,
         )
         if _explicit_memory_recall and not peer_name:
             _recall_target_supports_extraction = False
@@ -13937,7 +13991,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             finally:
                 asyncio.run_coroutine_threadsafe(token_q.put(None), loop)
 
-        loop.run_in_executor(None, _stream)
+        loop.run_in_executor(_get_foreground_chat_executor(), _stream)
 
         while True:
             try:
