@@ -10,7 +10,7 @@ from unittest.mock import patch
 from cognition.persona_bridge import PersonaBridge
 from cognition.presence_engine import FacePresenceState, PresenceEngine
 from cognition.prompt_context_budget import fit_system_prompt_to_context
-from managers.vision_manager import StreamingVisionManager
+from managers.vision_manager import PerceptionLoop, StreamingVisionManager
 
 
 def test_camera_truth_and_same_turn_observation_are_protected_from_prompt_trimming():
@@ -125,6 +125,33 @@ def test_camera_scene_observation_is_not_called_current_when_camera_is_inactive(
     assert "cached/stale observation" in context
     assert "A red mug is on the desk." in context
     assert "does not establish what is visible now" in context
+
+
+def test_failed_vision_provider_response_is_not_saved_as_scene_description():
+    loop = object.__new__(PerceptionLoop)
+    loop._vm = SimpleNamespace(
+        get_frame_as_base64=lambda _frame: "encoded-frame",
+        llm=SimpleNamespace(
+            generate_with_vision=lambda **_kwargs: {
+                "text": "Error: LM Studio status 400", "success": False,
+            }
+        ),
+        lava_model="qwen4-35b-a3b-uncensored",
+    )
+    with patch(
+        "managers.settings_manager.config",
+        SimpleNamespace(VISION_LLM_MODE="direct"),
+    ):
+        assert loop._get_narrative(object()) is None
+
+
+def test_legacy_persisted_provider_error_is_not_presented_as_camera_observation():
+    context = _vision_context(
+        active=True, description="Error: LM Studio status 400", scene_age=1_266_678.9
+    )
+
+    assert "unavailable; no generated scene description" in context
+    assert "LM Studio status 400" not in context
 
 
 def test_fresh_presence_engine_snapshot_is_available_for_prompt_context_only():

@@ -70,7 +70,7 @@ def _run_prompt_context_worker(
 
 
 def _run_foreground_chat_work(
-    bridge, scheduled_at: float, turn_id: str, operation: str,
+    bridge, scheduled_at: float, audit_turn_id: str, operation: str,
     function, args: tuple, kwargs: dict,
 ):
     """Run one synchronous foreground step outside the shared asyncio pool."""
@@ -87,7 +87,7 @@ def _run_foreground_chat_work(
         "running",
         output=base_receipt,
         consumes=("turn_input",),
-        turn_id=turn_id,
+        turn_id=audit_turn_id,
     )
     try:
         result = function(*args, **kwargs)
@@ -100,7 +100,7 @@ def _run_foreground_chat_work(
                 max(0.0, time.perf_counter() - started_at) * 1000.0, 3
             )},
             consumes=("turn_input",),
-            turn_id=turn_id,
+            turn_id=audit_turn_id,
         )
         raise
     bridge._record_turn_stage(
@@ -110,13 +110,13 @@ def _run_foreground_chat_work(
             max(0.0, time.perf_counter() - started_at) * 1000.0, 3
         )},
         consumes=("turn_input",),
-        turn_id=turn_id,
+        turn_id=audit_turn_id,
     )
     return result
 
 
 async def _await_foreground_chat_work(
-    bridge, turn_id: str, operation: str, function, *args, **kwargs,
+    bridge, audit_turn_id: str, operation: str, function, *args, **kwargs,
 ):
     """Admit foreground route and analysis work through the reserved chat pool."""
     loop = asyncio.get_running_loop()
@@ -131,7 +131,7 @@ async def _await_foreground_chat_work(
             "executor": "dedicated_foreground_chat_executor",
         },
         consumes=("turn_input",),
-        turn_id=turn_id,
+        turn_id=audit_turn_id,
     )
     context = contextvars.copy_context()
     worker = partial(
@@ -139,7 +139,7 @@ async def _await_foreground_chat_work(
         _run_foreground_chat_work,
         bridge,
         scheduled_at,
-        turn_id,
+        audit_turn_id,
         operation,
         function,
         args,

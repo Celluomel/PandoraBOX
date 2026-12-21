@@ -738,11 +738,25 @@ class PerceptionLoop:
                 return None
 
             if isinstance(response, dict):
+                # Providers return transport failures as a text field plus
+                # success=False.  Treating that envelope as prose would save
+                # "Error: LM Studio status 400" as if the camera had seen it.
+                if response.get("success") is False:
+                    logger.warning(
+                        "[PerceptionLoop] scene description provider failed; "
+                        "keeping the prior observation stale"
+                    )
+                    return None
                 text = response.get("text", response.get("response", ""))
             else:
                 text = str(response)
 
             text = text.strip()
+            # Older persisted working-memory records may contain the textual
+            # error envelope written by the previous implementation. Never
+            # promote that provider error to a visual observation.
+            if text.casefold().startswith("error:"):
+                return None
             return text if len(text) > 5 else None
 
         except Exception as e:
@@ -952,6 +966,10 @@ class StreamingVisionManager:
                 face_line = f"[Brain PC face recognition] LIVE; no face detected {face_age:.1f}s ago."
         current = self.working_memory.get_raw().get("current") or {}
         description = str(current.get("description") or "").strip()
+        # A previous release could persist a failed provider response as the
+        # description itself. Hide that technical error from the scene report.
+        if description.casefold().startswith("error:"):
+            description = ""
         try:
             scene_age = max(0.0, now - float(current.get("updated_at_unix")))
         except (TypeError, ValueError):

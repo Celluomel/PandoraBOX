@@ -146,11 +146,15 @@ def test_foreground_preflight_uses_reserved_pool_and_records_queue_and_runtime()
                 _get_foreground_chat_executor(), default_worker_started.wait, 1.0
             )
             bridge = SimpleNamespace(_record_turn_stage=Mock())
+
+            def route_with_its_own_turn_id(question, *, turn_id):
+                return f"{turn_id}:{question}"
+
             result = await _await_foreground_chat_work(
                 bridge, "preflight-priority-turn", "semantic_intent",
-                lambda question: f"route:{question}", "status",
+                route_with_its_own_turn_id, "status", turn_id="inner-turn",
             )
-            assert result == "route:status"
+            assert result == "inner-turn:status"
             calls = bridge._record_turn_stage.call_args_list
             assert len(calls) == 3
             assert calls[0].args[:2] == (
