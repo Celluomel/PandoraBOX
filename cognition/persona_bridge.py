@@ -18394,6 +18394,10 @@ Memory honesty — two distinct cases:
             "\n\n━━ LOCAL CAMERA TRUTH ━━\n"
             "For current questions such as whether you can see the user, use only the Brain-PC camera and face-recognition evidence supplied for this turn. If that evidence is absent, inactive, or stale, say you cannot confirm current visibility. Do not infer current presence from conversation history, Body camera frames, or remembered visual descriptions."
         )
+        system_prompt += (
+            "\n\n━━ CAMERA INPUT MODALITY ━━\n"
+            "This language-model request contains no raw camera pixels, still-image payload, or video stream. Camera information reaches you only through the timestamped text reports in this prompt, including any face-recognition result and scene description. When asked whether you are receiving a camera snapshot, state this distinction directly. When asked what is visible, report only scene details explicitly present in a fresh text report. A recognized name can support that the camera subsystem detected that identity; it does not mean you personally viewed the image. Never invent visual details or describe a felt spatial awareness as camera perception."
+        )
         camera_context_error = None
         try:
             camera_context = self._local_camera_prompt_context()
@@ -18467,6 +18471,12 @@ Memory honesty — two distinct cases:
             self._pending_vision_context = None
             self._record_turn_stage("brain_pc_vision_observation", "injected")
         else:
+            system_prompt += (
+                "\n\n━━ WHAT YOU CURRENTLY SEE ━━\n"
+                "No camera picture description was supplied to this turn. Camera status, face identity, "
+                "and PresenceEngine co-presence are separate signals and do not tell you what the image depicts. "
+                "Do not invent a scene or imply that you visually inspected an image."
+            )
             self._record_turn_stage("brain_pc_vision_observation", "unavailable")
 
         system_prompt += (
@@ -20818,6 +20828,7 @@ Memory honesty — two distinct cases:
         text = str(system_prompt or "")
         markers = (
             "━━ LOCAL CAMERA TRUTH ━━",
+            "━━ CAMERA INPUT MODALITY ━━",
             "━━ CURRENT CO-PRESENCE SIGNAL ━━",
             "━━ WHAT YOU CURRENTLY SEE ━━",
         )
@@ -20873,12 +20884,17 @@ Memory honesty — two distinct cases:
             age = snapshot.get("age_seconds")
             age_text = f"{float(age):.1f}s old" if isinstance(age, (int, float)) else "freshness unknown"
             people = ", ".join(names) if names else "identity not recognized"
+            count = int(snapshot.get("active_count") or 0)
             detail = (
-                f"Current co-presence is confirmed ({people}; last seen {age_text}). "
-                "This comes from the same Brain-PC camera as face recognition, not an independent sensor."
+                f"PresenceEngine confirms {count} currently tracked face(s) ({people}; last seen {age_text}). "
+                "This is a co-presence/identity signal from the same Brain-PC camera, not a scene description "
+                "and not a second independent visual observation."
             )
         else:
-            detail = "PresenceEngine has no fresh confirmed co-presence for this turn."
+            detail = (
+                f"PresenceEngine status is {status}; it has no fresh confirmed co-presence for this turn. "
+                "This does not establish that the camera image is empty, and it supplies no picture description."
+            )
         context = (
             "━━ CURRENT CO-PRESENCE SIGNAL ━━\n"
             f"{detail} Use it only as conversational presence context. It cannot establish scene details, "

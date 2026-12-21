@@ -4,10 +4,13 @@ import ast
 import inspect
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from cognition.persona_bridge import PersonaBridge
 from cognition.presence_engine import FacePresenceState, PresenceEngine
 from cognition.prompt_context_budget import fit_system_prompt_to_context
+from managers.vision_manager import StreamingVisionManager
 
 
 def test_camera_truth_and_same_turn_observation_are_protected_from_prompt_trimming():
@@ -39,6 +42,91 @@ def test_camera_truth_and_same_turn_observation_are_protected_from_prompt_trimmi
     assert current_view in final_prompt
 
 
+def test_prompt_explains_text_only_camera_input_and_protects_that_contract():
+    source = inspect.getsource(PersonaBridge._append_live_evidence_context)
+    assert "no raw camera pixels, still-image payload, or video stream" in source
+    assert "only through the timestamped text reports in this prompt" in source
+    assert "Never invent visual details" in source
+
+    camera_truth = (
+        "━━ LOCAL CAMERA TRUTH ━━\n"
+        "BRAIN-PC CAMERA STATUS: active; latest frame is 0.4s old; "
+        "recent face-recognition result, recognized=Fred."
+    )
+    modality = (
+        "━━ CAMERA INPUT MODALITY ━━\n"
+        "This language-model request contains no raw camera pixels, still-image payload, "
+        "or video stream. Camera information reaches you only through the timestamped "
+        "text reports in this prompt."
+    )
+    scene = (
+        "━━ WHAT YOU CURRENTLY SEE ━━\n"
+        "The fresh text report describes Fred seated at a desk."
+    )
+    prompt = "base\n\n" + camera_truth + "\n\n" + modality + "\n\n" + scene
+    protected = PersonaBridge._protected_local_camera_prompt_sections(prompt)
+
+    assert protected == [camera_truth, modality, scene]
+    final_prompt, receipt = fit_system_prompt_to_context(
+        prompt,
+        "Are you receiving a camera snapshot?",
+        context_tokens=900,
+        output_tokens=120,
+        protected_tail="\n\n".join(protected),
+    )
+    assert receipt["protected_tail_preserved"] is True
+    assert modality in final_prompt
+
+
+def _vision_context(*, active, description=None, scene_age=None, now=None):
+    now = time.time() if now is None else now
+    vision = object.__new__(StreamingVisionManager)
+    vision.camera_active = active
+    vision.face_detection_enabled = False
+    vision.frame_updated_at = now - 0.4 if active else 0.0
+    vision.last_face_detection_at = 0.0
+
+    class WorkingMemory:
+        def get_raw(self):
+            current = None
+            if description is not None:
+                current = {
+                    "description": description,
+                    "updated_at_unix": now - scene_age if scene_age is not None else None,
+                }
+            return {"current": current}
+
+    vision.working_memory = WorkingMemory()
+    return vision.get_visual_context_for_prompt()
+
+
+def test_camera_prompt_distinguishes_fresh_stale_and_missing_scene_description():
+    fresh = _vision_context(
+        active=True, description="Fred is seated at a desk beside a monitor.", scene_age=2.0
+    )
+    assert "current generated observation, 2.0s old" in fresh
+    assert "Fred is seated at a desk beside a monitor." in fresh
+
+    stale = _vision_context(
+        active=True, description="Fred is seated at a desk.", scene_age=45.0
+    )
+    assert "cached/stale observation" in stale
+    assert "does not establish what is visible now" in stale
+
+    missing = _vision_context(active=True)
+    assert "unavailable; no generated scene description" in missing
+    assert "Face-recognition output, co-presence" in missing
+
+
+def test_camera_scene_observation_is_not_called_current_when_camera_is_inactive():
+    context = _vision_context(
+        active=False, description="A red mug is on the desk.", scene_age=1.0
+    )
+    assert "cached/stale observation" in context
+    assert "A red mug is on the desk." in context
+    assert "does not establish what is visible now" in context
+
+
 def test_fresh_presence_engine_snapshot_is_available_for_prompt_context_only():
     engine = object.__new__(PresenceEngine)
     engine._lock = threading.Lock()
@@ -61,6 +149,36 @@ def test_fresh_presence_engine_snapshot_is_available_for_prompt_context_only():
     assert result["active_count"] == 2
     assert result["recognized_names"] == ["Fred"]
     assert result["age_seconds"] == 0.8
+
+
+def test_presence_prompt_names_what_presence_engine_knows_and_does_not_know():
+    engine = object.__new__(PresenceEngine)
+    engine._lock = threading.Lock()
+    now = time.time()
+    engine._faces = {
+        "face-1": FacePresenceState(
+            face_id="face-1", face_name="Fred", is_active=True,
+            last_seen_ts=now - 0.8,
+        ),
+    }
+    vision = SimpleNamespace(presence_engine=engine)
+    app_state = SimpleNamespace(vision=vision)
+
+    with patch("core.state.state", app_state):
+        prompt_context, receipt = PersonaBridge._local_presence_prompt_context()
+
+    assert "PresenceEngine confirms 1 currently tracked face(s) (Fred" in prompt_context
+    assert "same Brain-PC camera" in prompt_context
+    assert "not a scene description" in prompt_context
+    assert receipt["status"] == "current_confirmed"
+    assert receipt["recognized_name_count"] == 1
+
+    engine._faces["face-1"].last_seen_ts = now - 20.0
+    with patch("core.state.state", app_state):
+        prompt_context, receipt = PersonaBridge._local_presence_prompt_context()
+    assert "no fresh confirmed co-presence" in prompt_context
+    assert "does not establish that the camera image is empty" in prompt_context
+    assert receipt["status"] == "not_currently_confirmed"
 
 
 def test_presence_engine_snapshot_excludes_stale_or_inactive_faces():

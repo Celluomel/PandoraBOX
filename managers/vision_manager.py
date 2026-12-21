@@ -81,6 +81,10 @@ SURPRISE_THRESHOLD  = 0.18
 # 10s = ~360 checks/hour. Combined with the surprise filter, typically
 # produces 5–20 FAISS entries/hour at normal activity.
 PERCEPTION_INTERVAL = 10
+# The normal perception loop refreshes the scene every ten seconds. Keep a
+# bounded grace window for scheduling jitter, then explicitly mark the saved
+# narrative as historical instead of calling it what the camera sees now.
+SCENE_CONTEXT_MAX_AGE_SECONDS = max(15.0, PERCEPTION_INTERVAL * 2.0)
 
 # VLM temperature for narrative generation — low for consistency.
 # High temperature produces different words for the same scene each tick,
@@ -909,15 +913,13 @@ class StreamingVisionManager:
 
     def get_visual_context_for_prompt(self) -> str:
         """
-        Return a formatted context block for injection into an LLM prompt.
-        Empty string if the camera has never observed anything.
+        Return camera, recognition, and scene-description status for the prompt.
 
-        Example:
-          [Visual Context]
-          Now (3:06 PM): The user is looking at the screen holding a coffee cup.
-          Before (3:01 PM): The user was typing with two monitors visible.
-          Change: User stopped typing and picked up coffee.
-          Present: Alice
+        A saved scene narrative is marked current only while the camera is
+        active and the observation is within SCENE_CONTEXT_MAX_AGE_SECONDS.
+        Missing or old narratives remain explicit so the language model cannot
+        confuse face co-presence, stale memory, or camera status with a picture
+        description from this turn.
         """
         now = time.time()
         frame_age = max(0.0, now - self.frame_updated_at) if self.frame_updated_at else None
@@ -948,15 +950,33 @@ class StreamingVisionManager:
                 face_line = f"[Brain PC face recognition] LIVE; {len(self.last_detected_faces)} face(s), identity not recognized; checked {face_age:.1f}s ago."
             else:
                 face_line = f"[Brain PC face recognition] LIVE; no face detected {face_age:.1f}s ago."
-        scene = self.working_memory.get_context_block()
         current = self.working_memory.get_raw().get("current") or {}
+        description = str(current.get("description") or "").strip()
         try:
             scene_age = max(0.0, now - float(current.get("updated_at_unix")))
         except (TypeError, ValueError):
             scene_age = None
-        if scene:
-            age_text = f"scene analysis age {scene_age:.1f}s" if scene_age is not None else "scene analysis age unknown"
-            scene = f"[Brain PC camera scene analysis; {age_text}]\n{scene}"
+        if not description:
+            scene = (
+                "[Brain-PC camera picture description] unavailable; no generated scene description "
+                "is available to this turn. Face-recognition output, co-presence, and camera-active "
+                "status do not describe the picture."
+            )
+        elif scene_age is None:
+            scene = (
+                "[Brain-PC camera picture description] cached observation with unknown age; "
+                f"do not treat it as a current view: {description}"
+            )
+        elif self.camera_active and scene_age <= SCENE_CONTEXT_MAX_AGE_SECONDS:
+            scene = (
+                f"[Brain-PC camera picture description] current generated observation, "
+                f"{scene_age:.1f}s old: {description}"
+            )
+        else:
+            scene = (
+                f"[Brain-PC camera picture description] cached/stale observation, "
+                f"{scene_age:.1f}s old; it does not establish what is visible now: {description}"
+            )
         return "\n".join(part for part in (camera_line, face_line, scene) if part)
 
     def _publish_workspace_vision(self, scene_description: str | None = None) -> None:
