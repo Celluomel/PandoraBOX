@@ -200,6 +200,53 @@ class PresenceEngine:
         with self._audit_lock:
             return [dict(item) for item in self._audit_records]
 
+    def current_prompt_snapshot(
+        self, *, now: Optional[float] = None, max_age_seconds: float = 6.0,
+    ) -> Dict[str, Any]:
+        """Return only fresh co-presence state for the current chat prompt.
+
+        This state comes from the same Brain-PC face observations as
+        VisionManager.  It is useful for conversational presence, but is not an
+        independent camera observation and must not replace the camera source
+        when answering who/what is visible.
+        """
+        current_time = time.time() if now is None else float(now)
+        max_age = max(0.0, float(max_age_seconds))
+        with self._lock:
+            candidates = [
+                (str(state.face_name or "").strip(), float(state.last_seen_ts or 0.0))
+                for state in self._faces.values()
+                if state.is_active and float(state.last_seen_ts or 0.0) > 0.0
+            ]
+        fresh = [
+            (name, max(0.0, current_time - observed_at), observed_at)
+            for name, observed_at in candidates
+            if max(0.0, current_time - observed_at) <= max_age
+        ]
+        if not fresh:
+            return {
+                "status": "not_currently_confirmed",
+                "observed_at_unix": None,
+                "age_seconds": None,
+                "active_count": 0,
+                "recognized_names": [],
+                "source": "presence_engine_from_brain_pc_camera",
+            }
+        fresh.sort(key=lambda item: item[1])
+        latest_observed_at = max(item[2] for item in fresh)
+        names = [
+            name for name, _, _ in fresh
+            if name.casefold() not in {"", "unknown", "unknown person", "someone"}
+        ]
+        return {
+            "status": "current_confirmed",
+            "observed_at_unix": latest_observed_at,
+            "age_seconds": round(max(0.0, current_time - latest_observed_at), 3),
+            "active_count": len(fresh),
+            "recognized_names": list(dict.fromkeys(names))[:4],
+            "source": "presence_engine_from_brain_pc_camera",
+        }
+
     def _record_audit(
         self,
         presence_id: str,

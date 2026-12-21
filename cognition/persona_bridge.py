@@ -18253,6 +18253,7 @@ Memory honesty — two distinct cases:
             # discard it here so it cannot leak into a later peer or human turn.
             self._pending_vision_context = None
             self._record_turn_stage("brain_pc_camera_context", "skipped_by_scope")
+            self._record_turn_stage("presence_engine_prompt_context", "skipped_by_scope")
             self._record_turn_stage("body_observation_context", "skipped_by_scope")
             return system_prompt, "", ""
 
@@ -18304,6 +18305,21 @@ Memory honesty — two distinct cases:
             self._record_turn_context_source(
                 "brain_pc_camera", "status_unavailable", turn_id=audit_turn_id
             )
+
+        presence_context, presence_snapshot = self._local_presence_prompt_context()
+        system_prompt += "\n\n" + presence_context
+        self._record_turn_stage(
+            "presence_engine_prompt_context",
+            str(presence_snapshot.get("status") or "unavailable"),
+            "Injects only a fresh PresenceEngine co-presence snapshot into this human chat turn; it is derived from the same Brain-PC camera and is not independent visibility evidence.",
+            output={
+                "type": "presence_engine_prompt_context_receipt",
+                **presence_snapshot,
+                "delivery_channel": "system_prompt",
+            },
+            consumes=("brain_pc_camera_context",),
+            turn_id=audit_turn_id,
+        )
 
         vision_context = getattr(self, "_pending_vision_context", None)
         if vision_context:
@@ -20669,6 +20685,7 @@ Memory honesty — two distinct cases:
         text = str(system_prompt or "")
         markers = (
             "━━ LOCAL CAMERA TRUTH ━━",
+            "━━ CURRENT CO-PRESENCE SIGNAL ━━",
             "━━ WHAT YOU CURRENTLY SEE ━━",
         )
         sections: list[str] = []
@@ -20681,6 +20698,68 @@ Memory honesty — two distinct cases:
             if section and section not in sections:
                 sections.append(section)
         return sections
+
+    @staticmethod
+    def _local_presence_prompt_context() -> tuple[str, dict[str, Any]]:
+        """Format fresh PresenceEngine state without promoting ambient history.
+
+        PresenceEngine consumes the Brain-PC camera feed. Its snapshot is a
+        same-source co-presence signal and must never be treated as an
+        independent camera or as evidence for scene details.
+        """
+        try:
+            from core.state import state as app_state
+            vision = getattr(app_state, "vision", None)
+            presence = getattr(vision, "presence_engine", None) if vision is not None else None
+            snapshot_fn = getattr(presence, "current_prompt_snapshot", None)
+            snapshot = snapshot_fn() if callable(snapshot_fn) else {
+                "status": "unavailable",
+                "source": "presence_engine_from_brain_pc_camera",
+                "active_count": 0,
+                "recognized_names": [],
+                "age_seconds": None,
+                "observed_at_unix": None,
+            }
+        except Exception as exc:
+            snapshot = {
+                "status": "failed",
+                "source": "presence_engine_from_brain_pc_camera",
+                "active_count": 0,
+                "recognized_names": [],
+                "age_seconds": None,
+                "observed_at_unix": None,
+                "error_type": type(exc).__name__,
+            }
+        snapshot = dict(snapshot) if isinstance(snapshot, dict) else {"status": "invalid"}
+        status = str(snapshot.get("status") or "unavailable")
+        names = [
+            str(name).strip() for name in (snapshot.get("recognized_names") or [])
+            if str(name).strip()
+        ][:4]
+        if status == "current_confirmed":
+            age = snapshot.get("age_seconds")
+            age_text = f"{float(age):.1f}s old" if isinstance(age, (int, float)) else "freshness unknown"
+            people = ", ".join(names) if names else "identity not recognized"
+            detail = (
+                f"Current co-presence is confirmed ({people}; last seen {age_text}). "
+                "This comes from the same Brain-PC camera as face recognition, not an independent sensor."
+            )
+        else:
+            detail = "PresenceEngine has no fresh confirmed co-presence for this turn."
+        context = (
+            "━━ CURRENT CO-PRESENCE SIGNAL ━━\n"
+            f"{detail} Use it only as conversational presence context. It cannot establish scene details, "
+            "and it does not override the timestamped camera/recognition evidence above."
+        )
+        return context, {
+            "status": status,
+            "source": str(snapshot.get("source") or "presence_engine_from_brain_pc_camera"),
+            "active_count": int(snapshot.get("active_count") or 0),
+            "recognized_name_count": len(names),
+            "age_seconds": snapshot.get("age_seconds"),
+            "observed_at_unix": snapshot.get("observed_at_unix"),
+            **({"error_type": str(snapshot["error_type"])} if snapshot.get("error_type") else {}),
+        }
 
     @staticmethod
     def _local_camera_prompt_context() -> str:
