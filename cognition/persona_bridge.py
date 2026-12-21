@@ -162,62 +162,142 @@ class _SemanticLearningDeferred(RuntimeError):
 def _await_profile_learning_for_lookup(
     future: Any, *, is_profile_lookup: bool, timeout_seconds: float = 8.0,
 ) -> dict[str, Any]:
-    """Wait for a prior profile write only when the current turn reads that profile.
+    """Wait for every preceding profile write only on an explicit profile read.
 
     Ordinary chat stays non-blocking. A profile lookup must not silently answer
-    from the previous snapshot while its immediately preceding user-authored
-    update is still being extracted and persisted.
+    from an older snapshot while any earlier user-authored update is pending.
+    Semantic extraction can requeue deferred items behind newer turns, so the
+    newest future alone is not a completion barrier for this user's writes.
     """
     if not is_profile_lookup:
         return {"status": "not_needed"}
-    if not callable(getattr(future, "done", None)):
+    entries = list(future) if isinstance(future, (list, tuple)) else [future]
+    if not entries:
         return {"status": "unverified"}
-    try:
-        if future.done():
-            receipt = future.result()
-        else:
-            receipt = future.result(timeout=max(0.1, float(timeout_seconds)))
-    except _FutureTimeoutError:
-        return {"status": "pending"}
-    except Exception as exc:
-        return {"status": "failed", "error_type": type(exc).__name__}
-    if not isinstance(receipt, dict):
-        return {"status": "unverified"}
-    profile_receipt = receipt.get("human_profile_learning")
-    if not isinstance(profile_receipt, dict):
-        return {"status": "unverified"}
-    profile_status = str(profile_receipt.get("status") or "")
-    profile_persisted = profile_receipt.get("persisted")
+    deadline = time.monotonic() + max(0.0, float(timeout_seconds))
     no_write_statuses = {
         "no_grounded_profile_claim", "skipped_no_named_profile",
         "skipped_empty_message", "skipped_upstream_classification",
         "not_requested", "quarantined_ephemeral_profile_data",
     }
-    if (
-        receipt.get("status") == "completed"
-        and (
+    results: list[dict[str, Any]] = []
+    for entry in entries:
+        entry_future = entry.get("future") if isinstance(entry, dict) else entry
+        entry_turn_id = (
+            str(entry.get("turn_id") or "")[:120]
+            if isinstance(entry, dict) else ""
+        )
+        if not callable(getattr(entry_future, "done", None)):
+            results.append({"status": "unverified", **(
+                {"predecessor_turn_id": entry_turn_id} if entry_turn_id else {}
+            )})
+            continue
+        try:
+            if entry_future.done():
+                receipt = entry_future.result()
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    results.append({"status": "pending", **(
+                        {"predecessor_turn_id": entry_turn_id} if entry_turn_id else {}
+                    )})
+                    continue
+                receipt = entry_future.result(timeout=remaining)
+        except _FutureTimeoutError:
+            results.append({"status": "pending", **(
+                {"predecessor_turn_id": entry_turn_id} if entry_turn_id else {}
+            )})
+            continue
+        except Exception as exc:
+            results.append({
+                "status": "failed", "error_type": type(exc).__name__,
+                **({"predecessor_turn_id": entry_turn_id} if entry_turn_id else {}),
+            })
+            continue
+        if not isinstance(receipt, dict):
+            results.append({"status": "unverified", **(
+                {"predecessor_turn_id": entry_turn_id} if entry_turn_id else {}
+            )})
+            continue
+        profile_receipt = receipt.get("human_profile_learning")
+        if not isinstance(profile_receipt, dict):
+            results.append({"status": "unverified", **(
+                {"predecessor_turn_id": str(receipt.get("turn_id") or entry_turn_id)[:120]}
+                if receipt.get("turn_id") or entry_turn_id else {}
+            )})
+            continue
+        profile_status = str(profile_receipt.get("status") or "")
+        profile_persisted = profile_receipt.get("persisted")
+        predecessor_turn_id = str(receipt.get("turn_id") or entry_turn_id)[:120]
+        if receipt.get("status") == "completed" and (
             (profile_status in {"updated", "duplicate_explicit_profile_fact"}
              and profile_persisted is True)
             or profile_status in no_write_statuses
-        )
-    ):
-        return {
-            "status": "completed",
-            "predecessor_turn_id": str(receipt.get("turn_id") or "")[:120],
-            "profile_learning_status": profile_status,
-            "persisted": profile_persisted is True,
-        }
-    if receipt.get("status") in {"failed", "partial"}:
-        return {
-            "status": "failed",
-            "predecessor_turn_id": str(receipt.get("turn_id") or "")[:120],
-            "profile_learning_status": profile_status or "unverified",
-        }
-    return {
-        "status": "unverified",
-        "predecessor_turn_id": str(receipt.get("turn_id") or "")[:120],
-        "profile_learning_status": profile_status or "unverified",
-    }
+        ):
+            item = {
+                "status": "completed",
+                "profile_learning_status": profile_status,
+                "persisted": profile_persisted is True,
+            }
+        elif receipt.get("status") in {"failed", "partial"}:
+            item = {
+                "status": "failed",
+                "profile_learning_status": profile_status or "unverified",
+            }
+        else:
+            item = {
+                "status": "unverified",
+                "profile_learning_status": profile_status or "unverified",
+            }
+        if predecessor_turn_id:
+            item["predecessor_turn_id"] = predecessor_turn_id
+        results.append(item)
+
+    predecessor_ids = list(dict.fromkeys(
+        str(item.get("predecessor_turn_id") or "")
+        for item in results if item.get("predecessor_turn_id")
+    ))
+    aggregate_status = (
+        "pending" if any(item.get("status") == "pending" for item in results)
+        else "failed" if any(item.get("status") == "failed" for item in results)
+        else "unverified" if any(item.get("status") != "completed" for item in results)
+        else "completed"
+    )
+    latest = results[-1] if results else {}
+    aggregate = {"status": aggregate_status}
+    if latest.get("profile_learning_status"):
+        aggregate["profile_learning_status"] = latest["profile_learning_status"]
+    if "persisted" in latest:
+        aggregate["persisted"] = latest["persisted"]
+    if len(entries) == 1 and latest.get("predecessor_turn_id"):
+        aggregate["predecessor_turn_id"] = latest["predecessor_turn_id"]
+    elif predecessor_ids:
+        aggregate["predecessor_turn_ids"] = predecessor_ids
+    pending_count = sum(item.get("status") == "pending" for item in results)
+    if pending_count and len(entries) > 1:
+        aggregate["pending_count"] = pending_count
+    error_types = list(dict.fromkeys(
+        str(item.get("error_type")) for item in results if item.get("error_type")
+    ))
+    if error_types:
+        aggregate["error_types"] = error_types
+    return aggregate
+
+
+def _append_pending_profile_learning(
+    registry: dict[str, Any], user_id: str, future: Any, turn_id: str,
+) -> int:
+    """Keep every unresolved profile write for a user in the lookup barrier."""
+    if not callable(getattr(future, "done", None)):
+        return 0
+    key = str(user_id or "default")
+    existing = registry.get(key)
+    entries = list(existing) if isinstance(existing, list) else (
+        [existing] if existing is not None else []
+    )
+    entries.append({"future": future, "turn_id": str(turn_id or "")})
+    registry[key] = entries
+    return len(entries)
 
 
 def _response_style_measurement(text: str, verbosity: str, word_target: int | None) -> dict[str, Any]:
@@ -3132,6 +3212,22 @@ class PersonaBridge:
                     entry = registry.get(str(user_id or "default"))
                     if entry is None:
                         return {"status": "no_predecessor"}
+                    if registry_name == "_pending_profile_learning" and isinstance(entry, list):
+                        aggregate = _await_profile_learning_for_lookup(
+                            entry, is_profile_lookup=True, timeout_seconds=0.0,
+                        )
+                        aggregate_status = str(aggregate.get("status") or "unverified")
+                        predecessor_status = {
+                            "completed": "predecessor_completed",
+                            "pending": "predecessor_pending",
+                            "failed": "predecessor_failed",
+                        }.get(aggregate_status, "predecessor_unverified")
+                        if aggregate.get("profile_learning_status"):
+                            aggregate["learning_status"] = aggregate["profile_learning_status"]
+                        return {
+                            **aggregate,
+                            "status": predecessor_status,
+                        }
                     if isinstance(entry, dict):
                         predecessor = entry.get("future")
                         predecessor_turn_id = str(entry.get("turn_id") or "")
@@ -3238,13 +3334,26 @@ class PersonaBridge:
                 memory_learning_predecessor = prior_learning_status(
                     "_pending_memory_learning"
                 )
-                profile_entry = getattr(self, "_pending_profile_learning", {}).get(
-                    str(user_id or "default")
-                )
-                profile_predecessor_future = (
-                    profile_entry.get("future")
-                    if isinstance(profile_entry, dict) else profile_entry
-                )
+                profile_registry = getattr(self, "_pending_profile_learning", {})
+                profile_key = str(user_id or "default")
+                profile_entry = profile_registry.get(profile_key)
+                if isinstance(profile_entry, list):
+                    profile_predecessor_future = list(profile_entry)
+                    if all(
+                        callable(getattr(
+                            entry.get("future") if isinstance(entry, dict) else entry,
+                            "done", None,
+                        )) and (
+                            entry.get("future") if isinstance(entry, dict) else entry
+                        ).done()
+                        for entry in profile_predecessor_future
+                    ):
+                        profile_registry.pop(profile_key, None)
+                else:
+                    profile_predecessor_future = (
+                        profile_entry.get("future")
+                        if isinstance(profile_entry, dict) else profile_entry
+                    )
                 implementation = self._get_response_stream_impl(
                     user_text,
                     user_id=user_id,
@@ -18929,10 +19038,10 @@ Memory honesty — two distinct cases:
                         pending_profiles = getattr(self, "_pending_profile_learning", None)
                         if pending_profiles is None:
                             pending_profiles = self._pending_profile_learning = {}
-                        pending_profiles[str(user_id or "default")] = {
-                            "future": semantic_profile_future,
-                            "turn_id": audit_turn_id,
-                        }
+                        _append_pending_profile_learning(
+                            pending_profiles, user_id, semantic_profile_future,
+                            audit_turn_id,
+                        )
                     elif profile_learning_allowed:
                         self._record_turn_stage(
                             "human_profile_learning", "semantic_extraction_unavailable",
@@ -19174,10 +19283,10 @@ Memory honesty — two distinct cases:
                         pending_profiles = getattr(self, "_pending_profile_learning", None)
                         if pending_profiles is None:
                             pending_profiles = self._pending_profile_learning = {}
-                        pending_profiles[str(user_id or "default")] = {
-                            "future": semantic_profile_future,
-                            "turn_id": audit_turn_id,
-                        }
+                        _append_pending_profile_learning(
+                            pending_profiles, user_id, semantic_profile_future,
+                            audit_turn_id,
+                        )
                     elif profile_learning_allowed:
                         self._record_turn_stage(
                             "human_profile_learning", "semantic_extraction_unavailable",
