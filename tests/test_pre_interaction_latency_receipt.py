@@ -9,6 +9,7 @@ from cognition.persona_bridge import (
     _get_foreground_chat_executor,
     _run_prompt_context_worker,
 )
+from cognition.turn_context_evidence import audit_safe_turn_summary
 
 
 def _organism_for_pre_interaction(*, loop_lock_held=False):
@@ -128,3 +129,33 @@ def test_foreground_chat_worker_runs_while_default_executor_is_occupied():
             await default_task
 
     asyncio.run(exercise_isolated_executor())
+
+
+def test_latency_summaries_expose_only_bounded_numeric_dispatch_evidence():
+    dispatch = audit_safe_turn_summary({
+        "type": "foreground_worker_dispatch_receipt",
+        "queue_wait_ms": 4.25,
+        "thread_name": "lumina-foreground-chat_0",
+        "private_text": "must not be exposed",
+    })
+    organism = audit_safe_turn_summary({
+        "type": "organism_pre_interaction_timing",
+        "duration_ms": 8.5,
+        "durations_ms": {"self_model_influence": 2.0, "bad/name": -1},
+        "internal_loop_cycle_at_entry": 17,
+        "internal_loop_lock_held_at_entry": True,
+        "pending_thought_count": 2,
+        "private_text": "must not be exposed",
+    })
+
+    assert dispatch == {
+        "type": "foreground_worker_dispatch_receipt",
+        "quality": "present",
+        "thread_name": "lumina-foreground-chat_0",
+        "queue_wait_ms": 4.25,
+    }
+    assert organism["duration_ms"] == 8.5
+    assert organism["durations_ms"] == {"self_model_influence": 2.0}
+    assert organism["internal_loop_cycle_at_entry"] == 17
+    assert organism["internal_loop_lock_held_at_entry"] is True
+    assert "private_text" not in organism

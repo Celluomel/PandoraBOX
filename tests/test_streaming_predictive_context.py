@@ -58,8 +58,17 @@ class StreamingPredictiveContextTests(unittest.TestCase):
             node.id for node in ast.walk(semantic_keyword.value)
             if isinstance(node, ast.Name)
         })
+        history_keyword = next(
+            keyword for keyword in prompt_call.keywords
+            if keyword.arg == "conversation_history"
+        )
+        self.assertIsInstance(history_keyword.value, ast.Name)
+        self.assertEqual(history_keyword.value.id, "conversation_history")
 
         self.assertIn("semantic_turn_kind", {
+            arg.arg for arg in builder.args.args + builder.args.kwonlyargs
+        })
+        self.assertIn("conversation_history", {
             arg.arg for arg in builder.args.args + builder.args.kwonlyargs
         })
         predictor_call = next(

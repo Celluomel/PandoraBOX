@@ -9047,6 +9047,7 @@ class PersonaBridge:
                 suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
                 suppress_current_focus_context=_suppress_current_focus_context,
                 minimal_current_focus_context=_minimal_current_focus_context,
+                conversation_history=conversation_history,
                 suppress_unrelated_cognitive_pressure=bool(
                     _conditional_prior_affect_preflight
                 ),
@@ -15185,6 +15186,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         suppress_focus_dialogue_memory: bool = False,
         suppress_current_focus_context: bool = False,
         minimal_current_focus_context: bool = False,
+        conversation_history: list[dict[str, Any]] | None = None,
         suppress_unrelated_cognitive_pressure: bool = False,
         include_workspace_uncertainties: bool = False,
         body_observation_intent: dict[str, Any] | None = None,

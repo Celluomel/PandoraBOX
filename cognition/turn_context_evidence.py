@@ -506,6 +506,44 @@ def audit_safe_turn_summary(
             safe[key] = score
         return safe
 
+    if value.get("type") == "foreground_worker_dispatch_receipt":
+        queue_wait = safe_number(value.get("queue_wait_ms"), low=0.0, high=600000.0)
+        thread_name = re.sub(r"[^A-Za-z0-9_.:-]", "", str(value.get("thread_name") or ""))[:80]
+        receipt: dict[str, Any] = {
+            "type": "foreground_worker_dispatch_receipt",
+            "quality": "present" if queue_wait is not None and thread_name else "unverified",
+            "thread_name": thread_name,
+        }
+        if queue_wait is not None:
+            receipt["queue_wait_ms"] = queue_wait
+        return receipt
+
+    if value.get("type") == "organism_pre_interaction_timing":
+        durations = value.get("durations_ms")
+        safe_durations: dict[str, float] = {}
+        if isinstance(durations, Mapping):
+            for name, raw_duration in list(durations.items())[:12]:
+                operation = re.sub(r"[^A-Za-z0-9_.:-]", "", str(name or ""))[:64]
+                duration = safe_number(raw_duration, low=0.0, high=600000.0)
+                if operation and duration is not None:
+                    safe_durations[operation] = duration
+        try:
+            cycle = max(0, min(2**31 - 1, int(value.get("internal_loop_cycle_at_entry") or 0)))
+            pending_count = max(0, min(1000, int(value.get("pending_thought_count") or 0)))
+        except (TypeError, ValueError, OverflowError):
+            cycle = pending_count = 0
+        lock_held = value.get("internal_loop_lock_held_at_entry")
+        receipt = {
+            "type": "organism_pre_interaction_timing",
+            "quality": "present" if safe_durations else "unverified",
+            "duration_ms": safe_number(value.get("duration_ms"), low=0.0, high=600000.0),
+            "durations_ms": safe_durations,
+            "internal_loop_cycle_at_entry": cycle,
+            "internal_loop_lock_held_at_entry": lock_held if isinstance(lock_held, bool) else None,
+            "pending_thought_count": pending_count,
+        }
+        return receipt
+
     if value.get("type") == "primary_output_filter_receipt":
         reason_code = str(value.get("reason_code") or "")
         allowed_reasons = {
