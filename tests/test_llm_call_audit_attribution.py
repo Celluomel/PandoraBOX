@@ -58,6 +58,33 @@ def test_explicit_foreground_role_keeps_turn_correlation():
     assert event["caller"] == "cognition.persona_bridge._stream"
 
 
+def test_vision_audit_uses_requested_model_and_marks_provider_failure(monkeypatch):
+    events = []
+
+    class VisionProvider:
+        model = "chat-model"
+
+        def generate_with_vision(self, *_args, **_kwargs):
+            return {
+                "text": "Error: LM Studio status 400",
+                "success": False,
+                "status_code": 400,
+            }
+
+    monkeypatch.setattr(audit, "_write_event", events.append)
+    audit._patch_provider_method(VisionProvider, "generate_with_vision")
+    result = VisionProvider().generate_with_vision(
+        "scene prompt", "private-image-payload", "qwen/qwen3-vl-4b",
+    )
+
+    assert result["success"] is False
+    assert len(events) == 1
+    assert events[0]["model"] == "qwen/qwen3-vl-4b"
+    assert events[0]["status"] == "failed"
+    assert events[0]["provider_success"] is False
+    assert events[0]["provider_status_code"] == 400
+
+
 def test_manager_marks_bare_calls_background_even_with_inherited_turn_id():
     observed = []
 

@@ -297,6 +297,12 @@ def _call_metadata(instance: Any, method: str, args: tuple[Any, ...], kwargs: di
         origin_module = dispatch_origin.rsplit(".", 1)[0]
         caller_file = origin_module.replace(".", "/") + ".py"
     prompt = _prompt_material(args)
+    requested_model = kwargs.get("model")
+    if not requested_model and method == "generate_with_vision" and len(args) > 2:
+        # Vision adapters receive model as a positional argument through
+        # LLMManager.generate_with_vision(). Logging instance.model here would
+        # misattribute a dedicated vision model to the chat model.
+        requested_model = args[2]
     return {
         "call_id": call_id,
         "turn_id": turn_id or None,
@@ -305,7 +311,7 @@ def _call_metadata(instance: Any, method: str, args: tuple[Any, ...], kwargs: di
         ),
         "turn_call_number": turn_call_number,
         "provider": type(instance).__name__,
-        "model": str(kwargs.get("model") or getattr(instance, "model", "unknown"))[:120],
+        "model": str(requested_model or getattr(instance, "model", "unknown"))[:120],
         "provider_method": method,
         "caller": caller[:180],
         "caller_file": caller_file[:120],
@@ -398,6 +404,17 @@ def _patch_provider_method(cls: type, method: str) -> None:
                     for key in ("completion_reason", "finish_reason", "status"):
                         if result.get(key) is not None:
                             event[key] = str(result[key])[:48]
+                    if isinstance(result.get("success"), bool):
+                        event["provider_success"] = result["success"]
+                        if not result["success"]:
+                            event["status"] = "failed"
+                    status_code = result.get("status_code")
+                    if (
+                        isinstance(status_code, int)
+                        and not isinstance(status_code, bool)
+                        and 100 <= status_code <= 599
+                    ):
+                        event["provider_status_code"] = status_code
                     for key in ("output_tokens", "reasoning_tokens", "prompt_tokens", "total_tokens"):
                         value = result.get(key)
                         if isinstance(value, int) and not isinstance(value, bool) and value >= 0:

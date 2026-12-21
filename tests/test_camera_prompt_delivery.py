@@ -11,7 +11,7 @@ from unittest.mock import patch
 from cognition.persona_bridge import PersonaBridge
 from cognition.presence_engine import FacePresenceState, PresenceEngine
 from cognition.prompt_context_budget import fit_system_prompt_to_context
-from managers.vision_manager import PerceptionLoop, StreamingVisionManager
+from managers.vision_manager import NARRATIVE_PROMPT, PerceptionLoop, StreamingVisionManager
 
 
 def test_camera_truth_and_same_turn_observation_are_protected_from_prompt_trimming():
@@ -164,6 +164,15 @@ def test_failed_vision_provider_response_is_not_saved_as_scene_description():
         SimpleNamespace(VISION_LLM_MODE="direct"),
     ):
         assert loop._get_narrative(object()) is None
+
+
+def test_scene_description_prompt_requests_neutral_visible_facts():
+    prompt = NARRATIVE_PROMPT.casefold()
+
+    assert "visible physical scene" in prompt
+    assert "do not use first person" in prompt
+    assert "infer emotions or intentions" in prompt
+    assert "clearly visible" in prompt
 
 
 def test_legacy_persisted_provider_error_is_not_presented_as_camera_observation():

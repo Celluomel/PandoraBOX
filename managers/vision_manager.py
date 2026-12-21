@@ -104,11 +104,13 @@ EMBED_MODEL = "all-MiniLM-L6-v2"
 # Human-readable timestamp format
 TIME_FMT = "%I:%M %p"   # "3:06 PM"
 
-# Narrative prompt — asks the VLM to sound like a witness, not a sensor
+# Scene prompt — requests observable facts, without persona or affect inference.
 NARRATIVE_PROMPT = (
-    "What do you see right now? "
-    "Describe it like a human eyewitness in one sentence. "
-    "Focus on people, actions, and objects. No technical details."
+    "Describe the visible physical scene in one concise, neutral sentence. "
+    "Mention only people, objects, positions, and actions that are clearly visible. "
+    "Do not use first person, describe the observer, infer emotions or intentions, "
+    "or add details that cannot be seen. If the image is unclear, say so briefly. "
+    "Do not mention the camera or the act of observing."
 )
 
 # Delta prompt — asks the VLM to compare two scenes

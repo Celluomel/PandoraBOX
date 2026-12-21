@@ -344,8 +344,8 @@ class OllamaProvider(BaseLLMProvider):
                 timeout=120
             )
             if r.status_code == 200:
-                return {"text": r.json()["message"]["content"], "model": vision_model, "success": True}
-            return {"text": f"Error: Ollama status {r.status_code}", "success": False}
+                return {"text": r.json()["message"]["content"], "model": vision_model, "success": True, "status_code": 200}
+            return {"text": f"Error: Ollama status {r.status_code}", "success": False, "status_code": int(r.status_code)}
         except Exception as e:
             logger.error(f"Ollama vision error: {e}")
             return {"text": f"Error: {e}", "success": False}
@@ -863,8 +863,8 @@ class LMStudioProvider(BaseLLMProvider):
             )
             if r.status_code == 200:
                 text = r.json()["choices"][0]["message"]["content"]
-                return {"text": text, "model": vision_model, "success": True}
-            return {"text": f"Error: LM Studio status {r.status_code}", "success": False}
+                return {"text": text, "model": vision_model, "success": True, "status_code": 200}
+            return {"text": f"Error: LM Studio status {r.status_code}", "success": False, "status_code": int(r.status_code)}
         except Exception as e:
             logger.error(f"LMStudio vision error: {e}")
             return {"text": f"Error: {e}", "success": False}
