@@ -4239,6 +4239,10 @@ def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None)
     compact_projection = {
         "channels_with_meaningful_baseline_deviation": relative_channels,
         "event_linked_appraisal_available": bool(event_links),
+        # The compact social route must carry the same validated event links
+        # as its audit receipt. A boolean alone can tell the model that an
+        # event exists but cannot ground a first-person interpretation in it.
+        "event_appraisal_links": event_links,
         "causal_evidence": projection.get("causal_evidence", {}).get("status")
         if isinstance(projection.get("causal_evidence"), dict) else "unavailable",
         "temporal_evidence": "latest change receipts only; no full trend",
@@ -4509,6 +4513,10 @@ def affect_social_checkin_prompt_retained(prompt: Any, receipt: Any) -> bool:
     projection = {
         "channels_with_meaningful_baseline_deviation": relative_channels,
         "event_linked_appraisal_available": bool(receipt.get("event_appraisals")),
+        "event_appraisal_links": (
+            receipt.get("event_appraisals", [])
+            if isinstance(receipt.get("event_appraisals"), list) else []
+        ),
         "causal_evidence": (
             receipt.get("causal_evidence", {}).get("status")
             if isinstance(receipt.get("causal_evidence"), dict) else "unavailable"
