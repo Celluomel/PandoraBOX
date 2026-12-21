@@ -57,6 +57,56 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
     )
 
 
+def test_research_dialogue_context_uses_explicit_dialogue_scope():
+    class Manager:
+        history = [{"role": "user", "content": "human-only conversation detail"}]
+
+        def generate_stream(self, *_args, **_kwargs):
+            yield "unused"
+
+    bridge = _bridge(None)
+    manager = Manager()
+    bridge._llm_stream_fn = manager.generate_stream
+
+    peer_history = [
+        {"role": "user", "content": "peer asks about a paper"},
+        {"role": "assistant", "content": "peer discusses a specific journal"},
+    ]
+    excerpt = bridge._recent_dialogue_excerpt(
+        history=peer_history,
+        fallback_to_manager=False,
+    )
+    assert "peer asks about a paper" in excerpt
+    assert "specific journal" in excerpt
+    assert "human-only conversation detail" not in excerpt
+    assert bridge._recent_dialogue_excerpt(history=[], fallback_to_manager=False) == ""
+    assert "human-only conversation detail" in bridge._recent_dialogue_excerpt()
+
+    source = Path(inspect.getsourcefile(PersonaBridge)).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    prompt_builder = next(
+        node for node in next(
+            item for item in tree.body
+            if isinstance(item, ast.ClassDef) and item.name == "PersonaBridge"
+        ).body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_build_prompt_and_cache"
+    )
+    search_context_call = next(
+        node for node in ast.walk(prompt_builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_recent_dialogue_excerpt"
+        and any(keyword.arg == "fallback_to_manager" for keyword in node.keywords)
+    )
+    assert any(
+        keyword.arg == "history"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "conversation_history"
+        for keyword in search_context_call.keywords
+    )
+
+
 def test_short_status_update_is_decided_semantically_without_keyword_gate():
     calls = []
     bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "NO")

@@ -17195,7 +17195,10 @@ Memory honesty — two distinct cases:
                 "category": "none", "sources_required": False,
                 "reason": "not_evaluated",
             }
-            _research_dialogue_context = self._recent_dialogue_excerpt()
+            _research_dialogue_context = self._recent_dialogue_excerpt(
+                history=conversation_history,
+                fallback_to_manager=not bool(peer_name),
+            )
             try:
                 from managers.settings_manager import config as _cfg2
                 _ws_mode = getattr(_cfg2, 'WEB_SEARCH_MODE', 'off')
@@ -21890,11 +21893,13 @@ Memory honesty — two distinct cases:
     def _recent_dialogue_excerpt(
         self, *, max_messages: int = 6, max_chars: int = 3000,
         max_message_chars: int = 650,
+        history: Any = None, fallback_to_manager: bool = True,
     ) -> str:
-        """Return bounded prior turns for semantic intent decisions."""
-        manager = getattr(self._llm_stream_fn, "__self__", None)
-        history = getattr(manager, "history", None)
-        if not isinstance(history, list):
+        """Return bounded prior turns from this dialogue's explicit history."""
+        if history is None and fallback_to_manager:
+            manager = getattr(self._llm_stream_fn, "__self__", None)
+            history = getattr(manager, "history", None)
+        if not isinstance(history, (list, tuple)):
             return ""
         turns = [
             item for item in history[-max(1, int(max_messages)):]
