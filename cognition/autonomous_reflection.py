@@ -632,11 +632,9 @@ Write only the question. One sentence. Make it specific to the actual state abov
         # Queue as pending thought for next interaction
         try:
             loop = getattr(self._o, "_loop", None)
-            if loop and hasattr(loop, "_pending_thoughts"):
-                with loop._lock:
-                    loop._pending_thoughts.append(
-                        f"[Autonomous wonder] {output}"
-                    )
+            queue_thought = getattr(loop, "_queue_thought", None)
+            if callable(queue_thought):
+                queue_thought(f"[Autonomous wonder] {output}")
                 record.stored_to.append("pending_thoughts")
         except Exception as e:
             logger.debug(f"[AutonomousReflection] Pending thought queue failed: {e}")

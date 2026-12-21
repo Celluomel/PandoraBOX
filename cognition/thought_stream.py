@@ -794,11 +794,9 @@ class ThoughtStream:
             elif confidence > 0.40:
                 try:
                     loop = getattr(self._o, "_loop", None)
-                    if loop and hasattr(loop, "_pending_thoughts"):
-                        with loop._lock:
-                            loop._pending_thoughts.append(
-                                f"[associative] {content}"
-                            )
+                    queue_thought = getattr(loop, "_queue_thought", None)
+                    if callable(queue_thought):
+                        queue_thought(f"[associative] {content}")
                 except Exception:
                     pass
 

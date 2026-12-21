@@ -383,6 +383,9 @@ class InternalThoughtLoop:
         self._slow_cycle_error_count = 0
         self._last_slow_cycle_error_type = ""
         self._pending_thoughts: list[str] = []   # queued for next interaction
+        # Prompt assembly only needs this tiny queue. Keep it independent from
+        # _lock, which serializes full slow cycles and workspace synchronization.
+        self._pending_thoughts_lock = threading.Lock()
         self._lock = threading.Lock()
         from core.module_tick_log import ModuleTickLog
         self._module_tick_log = ModuleTickLog()
@@ -4676,7 +4679,7 @@ class InternalThoughtLoop:
     # ── Thought queue ─────────────────────────────────────────────────────────
 
     def _queue_thought(self, thought: str) -> None:
-        with self._lock:
+        with self._pending_thoughts_lock:
             if thought not in self._pending_thoughts:
                 self._pending_thoughts.append(thought)
                 if len(self._pending_thoughts) > 10:
@@ -4687,7 +4690,7 @@ class InternalThoughtLoop:
         Called by the main pipeline at the start of each interaction.
         Returns any thoughts queued during background cycles.
         """
-        with self._lock:
+        with self._pending_thoughts_lock:
             thoughts = list(self._pending_thoughts)
             self._pending_thoughts.clear()
             return thoughts
