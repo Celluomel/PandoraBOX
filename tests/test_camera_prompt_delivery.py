@@ -3,6 +3,7 @@
 import ast
 import inspect
 import threading
+import textwrap
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -76,6 +77,26 @@ def test_prompt_explains_text_only_camera_input_and_protects_that_contract():
     )
     assert receipt["protected_tail_preserved"] is True
     assert modality in final_prompt
+
+
+def test_camera_context_stage_emits_private_fingerprint_for_downstream_consumers():
+    tree = ast.parse(textwrap.dedent(
+        inspect.getsource(PersonaBridge._append_live_evidence_context)
+    ))
+    camera_stage = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "brain_pc_camera_context"
+    )
+    output = next(keyword.value for keyword in camera_stage.keywords if keyword.arg == "output")
+    output_source = ast.unparse(output)
+
+    assert "_prompt_fragment_receipt(camera_context)" in output_source
+    assert "description" not in output_source
 
 
 def _vision_context(*, active, description=None, scene_age=None, now=None):

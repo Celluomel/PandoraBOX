@@ -18587,6 +18587,13 @@ Memory honesty — two distinct cases:
             "Local camera context assembly failed; other evidence sources continue independently."
             if camera_context_error else "",
             error_type=camera_context_error or "",
+            output={
+                "type": "brain_pc_camera_context_receipt",
+                "availability": "failed" if camera_context_error else "injected" if camera_context else "unavailable",
+                **_prompt_fragment_receipt(camera_context),
+                "delivery_channel": "system_prompt",
+            },
+            turn_id=audit_turn_id,
         )
         try:
             from core.state import state as _camera_state
