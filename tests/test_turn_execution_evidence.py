@@ -38,6 +38,7 @@ from cognition.persona_bridge import (
     _render_prompt_source_provenance_answer,
     _runtime_execution_evidence_snapshot,
     _turn_output_evidence,
+    _persist_safe_turn_route_receipt,
     _workspace_focus_state_provenance,
     _verified_workspace_focus_candidate,
     _minimal_current_focus_context_eligible,
@@ -4384,6 +4385,67 @@ def test_social_affect_route_is_preserved_as_safe_turn_receipt():
     assert receipt["social_affect_status_margin"] == 0.1256
     assert receipt["social_affect_status_reason"] == "cross_lingual_semantic_centroid_margin"
     assert "private_query" not in repr(receipt)
+
+
+def test_audit_mode_persists_only_sanitized_turn_route_receipts(tmp_path):
+    source = {
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": False,
+        "closed_world_report": False,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": False,
+        "affect_self_evidence_query": False,
+        "affect_self_evidence_status": "not_affect_self_evidence_intent",
+        "affect_self_evidence_positive_similarity": 0.6123,
+        "affect_self_evidence_negative_similarity": 0.6491,
+        "affect_self_evidence_margin": -0.0368,
+        "social_affect_status_query": False,
+        "social_affect_status_intent": "social_affect_status_intent_uncertain",
+        "social_affect_status_positive_similarity": 0.6712,
+        "social_affect_status_negative_similarity": 0.6301,
+        "social_affect_status_margin": 0.0411,
+        "private_query": "must not be persisted",
+    }
+    fingerprint, summary = _turn_output_evidence(source, current_turn_id="turn-audit-1")
+    stage = {
+        "status": "classified",
+        "at": 1234.5,
+        "output_fingerprint": fingerprint,
+        "output_summary": summary,
+    }
+    destination = tmp_path / "route-receipts.jsonl"
+
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "0"}):
+        assert _persist_safe_turn_route_receipt("turn-audit-1", stage, log_path=str(destination)) is False
+        assert not destination.exists()
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}):
+        assert _persist_safe_turn_route_receipt("turn-audit-1", stage, log_path=str(destination)) is True
+
+    import json
+
+    records = [json.loads(line) for line in destination.read_text(encoding="utf-8").splitlines()]
+    assert len(records) == 1
+    assert records[0]["turn_id"] == "turn-audit-1"
+    assert records[0]["output_fingerprint"] == fingerprint
+    assert records[0]["receipt"]["affect_self_evidence_margin"] == -0.0368
+    assert records[0]["receipt"]["social_affect_status_margin"] == 0.0411
+    assert "private_query" not in repr(records[0])
+
+    failure_path = tmp_path / "route-failure.jsonl"
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}):
+        assert _persist_safe_turn_route_receipt(
+            "turn-router-failure",
+            {"status": "failed", "error_type": "TimeoutError", "at": 1235.0},
+            log_path=str(failure_path),
+        ) is True
+    failure = json.loads(failure_path.read_text(encoding="utf-8"))
+    assert failure["receipt"] == {
+        "type": "turn_evidence_routing_receipt",
+        "quality": "unavailable",
+        "router_error_type": "TimeoutError",
+    }
 
 
 def test_runtime_execution_route_uses_originating_turn_trace_snapshot():

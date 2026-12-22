@@ -37,6 +37,8 @@ from managers.settings_manager import get_persona_name as _gpn
 
 _FOREGROUND_CHAT_EXECUTOR = None
 _FOREGROUND_CHAT_EXECUTOR_LOCK = threading.Lock()
+_TURN_ROUTE_RECEIPT_LOCK = threading.Lock()
+_TURN_ROUTE_RECEIPT_MAX_BYTES = 8 * 1024 * 1024
 
 
 def _get_foreground_chat_executor():
@@ -1055,6 +1057,66 @@ def _turn_output_evidence(
     except Exception:
         material = type(value).__qualname__.encode("utf-8")
     return hashlib.sha256(material).hexdigest(), summary
+
+
+def _persist_safe_turn_route_receipt(
+    turn_id: str, stage: dict[str, Any], *, log_path: str | None = None,
+) -> bool:
+    """Persist only the redacted routing summary in explicit audit mode.
+
+    Turn traces are held in memory and disappear when Lumina exits. Retaining
+    this already-sanitized summary makes semantic route failures diagnosable
+    after a restart without storing the query or affect snapshot.
+    """
+    import os
+    import re
+    from pathlib import Path
+
+    if os.environ.get("LUMINA_MODULE_EXECUTION_AUDIT") != "1":
+        return False
+    if not isinstance(stage, dict):
+        return False
+    summary = stage.get("output_summary")
+    if not isinstance(summary, dict) or summary.get("type") != "turn_evidence_routing_receipt":
+        if stage.get("status") != "failed":
+            return False
+        error_type = str(stage.get("error_type") or "unavailable")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", error_type):
+            error_type = "unavailable"
+        summary = {
+            "type": "turn_evidence_routing_receipt",
+            "quality": "unavailable",
+            "router_error_type": error_type,
+        }
+    safe_turn_id = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(turn_id or ""))[:96]
+    if not safe_turn_id:
+        return False
+    if log_path is None:
+        log_path = str(
+            Path(__file__).resolve().parents[1]
+            / "logs" / "cognitive_turn_route_receipts.jsonl"
+        )
+    record = {
+        "schema": "cognitive_turn_route_receipt.v1",
+        "turn_id": safe_turn_id,
+        "stage_status": str(stage.get("status") or "unknown")[:40],
+        "output_fingerprint": str(stage.get("output_fingerprint") or "")[:64],
+        "receipt": summary,
+        "recorded_at": float(stage.get("at") or time.time()),
+    }
+    try:
+        target = Path(log_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        with _TURN_ROUTE_RECEIPT_LOCK:
+            encoded_size = len(line.encode("utf-8")) + 1
+            if target.exists() and target.stat().st_size + encoded_size > _TURN_ROUTE_RECEIPT_MAX_BYTES:
+                target.replace(target.with_name(target.name + ".1"))
+            with target.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(line + "\n")
+        return True
+    except (OSError, TypeError, ValueError, OverflowError):
+        return False
 
 
 def _deterministic_projection_label(validation_method: str) -> tuple[str, str]:
@@ -3876,6 +3938,8 @@ class PersonaBridge:
                 integrity["checked_at"] = time.time()
                 if failed_stages and trace.get("status") == "completed":
                     trace["status"] = "completed_with_stage_failures"
+        if name == "turn_evidence_routing":
+            _persist_safe_turn_route_receipt(turn_id, stage)
 
     def _review_liberty_contradiction(
         self, system: Any, response: str, turn_id: str,
