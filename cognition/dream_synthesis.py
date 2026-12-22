@@ -405,29 +405,35 @@ Respond ONLY with valid JSON (no markdown, no explanation):
         if not isinstance(data, dict):
             return {
                 "_parse_status": "failed",
-                "_reason_code": "provider_output_invalid_structure",
+                "_reason_code": "provider_output_not_object",
             }
         required_fields = {
             "narrative", "insights", "resolved_questions", "new_principles",
             "open_question_activations", "integration_success",
         }
-        if set(data) != required_fields:
+        missing_fields = required_fields - set(data)
+        unexpected_fields = set(data) - required_fields
+        if missing_fields or unexpected_fields:
             return {
                 "_parse_status": "failed",
-                "_reason_code": "provider_output_invalid_structure",
+                "_reason_code": (
+                    "provider_output_missing_and_unexpected_keys"
+                    if missing_fields and unexpected_fields
+                    else "provider_output_missing_keys" if missing_fields
+                    else "provider_output_unexpected_keys"
+                ),
             }
 
         def _string_list(key: str, limit: int, max_length: int) -> list[str]:
             value = data.get(key, [])
-            if (
-                not isinstance(value, list)
-                or len(value) > limit
-                or any(
-                    not isinstance(item, str) or len(item) > max_length
-                    for item in value
-                )
+            if not isinstance(value, list):
+                raise ValueError(f"{key}_type")
+            if len(value) > limit or any(
+                isinstance(item, str) and len(item) > max_length for item in value
             ):
-                raise ValueError(f"{key}_invalid")
+                raise ValueError(f"{key}_limit")
+            if any(not isinstance(item, str) for item in value):
+                raise ValueError(f"{key}_item_type")
             return [item.strip() for item in value]
 
         narrative = data.get("narrative", "")
@@ -435,35 +441,43 @@ Respond ONLY with valid JSON (no markdown, no explanation):
         integration_success = data.get("integration_success", 0.5)
         if (
             not isinstance(narrative, str)
-            or len(narrative) > 400
             or not isinstance(activations, dict)
-            or len(activations) > 3
             or any(not isinstance(key, str) for key in activations)
             or any(
                 isinstance(value, bool)
                 or not isinstance(value, (int, float))
-                or not math.isfinite(float(value))
-                or not 0.0 <= float(value) <= 1.0
                 for value in activations.values()
             )
             or isinstance(integration_success, bool)
             or not isinstance(integration_success, (int, float))
+        ):
+            return {
+                "_parse_status": "failed",
+                "_reason_code": "provider_output_field_type_mismatch",
+            }
+        if (
+            len(narrative) > 400
+            or len(activations) > 3
+            or any(
+                not math.isfinite(float(value)) or not 0.0 <= float(value) <= 1.0
+                for value in activations.values()
+            )
             or not math.isfinite(float(integration_success))
             or not 0.0 <= float(integration_success) <= 1.0
         ):
             return {
                 "_parse_status": "failed",
-                "_reason_code": "provider_output_invalid_structure",
+                "_reason_code": "provider_output_constraint_violation",
             }
 
         try:
             insights = _string_list("insights", 3, 180)
             resolved_questions = _string_list("resolved_questions", 3, 120)
             new_principles = _string_list("new_principles", 2, 160)
-        except ValueError:
+        except ValueError as exc:
             return {
                 "_parse_status": "failed",
-                "_reason_code": "provider_output_invalid_structure",
+                "_reason_code": f"provider_output_{str(exc)}",
             }
 
         return {

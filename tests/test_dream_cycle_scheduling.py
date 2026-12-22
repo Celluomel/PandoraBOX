@@ -397,17 +397,19 @@ def test_dream_parser_enforces_local_schema_limits_before_apply():
     }
     assert engine._parse(json.dumps(valid), {})["_parse_status"] == "completed"
 
-    for extra in (
-        {**valid, "unrequested_field": "must fail"},
-        {**valid, "insights": ["i"] * 4},
-        {**valid, "resolved_questions": ["q"] * 4},
-        {**valid, "new_principles": ["p"] * 3},
-        {**valid, "open_question_activations": {str(i): 0.5 for i in range(4)}},
-        {**valid, "narrative": "n" * 401},
+    for extra, reason_code in (
+        ({**valid, "unrequested_field": "must fail"}, "provider_output_unexpected_keys"),
+        ({**valid, "insights": ["i"] * 4}, "provider_output_insights_limit"),
+        ({**valid, "resolved_questions": ["q"] * 4}, "provider_output_resolved_questions_limit"),
+        ({**valid, "new_principles": ["p"] * 3}, "provider_output_new_principles_limit"),
+        ({**valid, "open_question_activations": {str(i): 0.5 for i in range(4)}}, "provider_output_constraint_violation"),
+        ({**valid, "narrative": "n" * 401}, "provider_output_constraint_violation"),
+        ({**valid, "integration_success": 1.7}, "provider_output_constraint_violation"),
+        ({**valid, "open_question_activations": {"question": "high"}}, "provider_output_field_type_mismatch"),
     ):
         parsed = engine._parse(json.dumps(extra), {})
         assert parsed["_parse_status"] == "failed"
-        assert parsed["_reason_code"] == "provider_output_invalid_structure"
+        assert parsed["_reason_code"] == reason_code
 
 
 def test_standalone_enhanced_llm_maps_dream_schema_to_ollama_format():
@@ -440,15 +442,15 @@ def test_dream_synthesis_malformed_or_non_object_json_is_failed_without_apply():
 
     cases = (
         ("not json", "provider_output_invalid_json"),
-        ("[]", "provider_output_invalid_structure"),
-        ('{"insights":"one insight"}', "provider_output_invalid_structure"),
-        ('{"integration_success":1.7}', "provider_output_invalid_structure"),
-        ('{}', "provider_output_invalid_structure"),
+        ("[]", "provider_output_not_object"),
+        ('{"insights":"one insight"}', "provider_output_missing_keys"),
+        ('{"integration_success":1.7}', "provider_output_missing_keys"),
+        ('{}', "provider_output_missing_keys"),
         (
             '{"narrative":"","insights":"bad", "resolved_questions":[],'
             '"new_principles":[],"open_question_activations":{},'
             '"integration_success":0.5}',
-            "provider_output_invalid_structure",
+            "provider_output_insights_type",
         ),
     )
     for raw, reason_code in cases:
