@@ -83,14 +83,24 @@ def test_meta_evaluator_consumes_the_canonical_tte_resolution_receipt(tmp_path):
     assert without_ref.goal_outcome_status == "unverified"
 
     engine.resolve_thread(
-        thread, context, success=True, evidence_ref="outcome-ref-1"
+        thread, context, success=True, evidence_ref="outcome-ref-incomplete"
+    )
+    incomplete = evaluator._assess_thread(thread, is_dominant=True)
+    assert incomplete.goal_outcome_status == "unverified"
+
+    engine.resolve_thread(
+        thread, context, success=True, evidence_ref="outcome-ref-1",
+        outcome_statement="The stated criterion was observed and met.",
+        outcome_confidence=0.9,
     )
     success = evaluator._assess_thread(thread, is_dominant=True)
     assert success.goal_outcome_status == "verified_success"
     assert success.evidence_status == "goal_outcome_receipt_present"
 
     engine.resolve_thread(
-        thread, context, success=False, evidence_ref="outcome-ref-2"
+        thread, context, success=False, evidence_ref="outcome-ref-2",
+        outcome_statement="The stated criterion was observed and not met.",
+        outcome_confidence=0.85,
     )
     failure = evaluator._assess_thread(thread, is_dominant=True)
     assert failure.goal_outcome_status == "verified_failure"
