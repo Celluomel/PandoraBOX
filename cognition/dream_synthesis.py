@@ -110,7 +110,7 @@ class DreamSynthesisEngine:
                     "reason_code": reason_code,
                 }
                 return {"_dream_status": "failed", "reason_code": reason_code}
-            self._apply(result, context)
+            apply_receipt = self._apply(result, context)
             self.last_run_receipt = {
                 "status": "completed",
                 "result_count": len(result.get("insights", [])),
@@ -118,6 +118,8 @@ class DreamSynthesisEngine:
                 "principle_count": len(result.get("new_principles", [])),
                 "activation_count": len(result.get("open_question_activations", {})),
                 "narrative_present": bool(result.get("narrative")),
+                "effect_status": str(apply_receipt.get("status", "unreported")),
+                "effects": apply_receipt,
             }
             logger.info(
                 f"[DreamSynthesis] Dream complete — "
@@ -407,7 +409,7 @@ Respond ONLY with valid JSON (no markdown, no explanation):
 
     # ── Apply results ─────────────────────────────────────────────────────────
 
-    def _apply(self, result: Dict, context: Dict) -> None:
+    def _apply(self, result: Dict, context: Dict) -> Dict[str, Any]:
         """
         Store dream outputs — but route all belief-forming content through
         epistemic validation first.
@@ -420,6 +422,37 @@ Respond ONLY with valid JSON (no markdown, no explanation):
         are written to persistent belief/principle stores.
         Narratives and evidence updates are always applied (they don't form beliefs).
         """
+        receipt: Dict[str, Any] = {
+            "status": "no_outputs",
+            "memory_writes_attempted": 0,
+            "memory_writes_returned_success": 0,
+            "memory_writes_returned_failure": 0,
+            "memory_system_unavailable": 0,
+            "question_evidence_updates": 0,
+            "principle_record_calls_returned": 0,
+            "principle_candidates_unintegrated": 0,
+            "activation_updates": 0,
+            "workspace_broadcast_status": "not_requested",
+        }
+
+        def _write_memory(text: str, impact: float, memory_type: str,
+                          valence: str, arousal: str) -> None:
+            memory_system = getattr(self._ai, "memory_system", None)
+            if memory_system is None or not callable(getattr(memory_system, "add_memory", None)):
+                receipt["memory_system_unavailable"] += 1
+                return
+            receipt["memory_writes_attempted"] += 1
+            try:
+                if memory_system.add_memory(
+                    text, impact, memory_type, valence, arousal,
+                    memory_tier="cognitive",
+                ) is True:
+                    receipt["memory_writes_returned_success"] += 1
+                else:
+                    receipt["memory_writes_returned_failure"] += 1
+            except Exception:
+                receipt["memory_writes_returned_failure"] += 1
+
         integration_success = result.get("integration_success", 0.5)
 
         # Epistemic grounding rate from EpistemicIntegrityEngine
@@ -453,46 +486,33 @@ Respond ONLY with valid JSON (no markdown, no explanation):
         # 1. Narrative → memory always (narration ≠ belief formation)
         narrative = result.get("narrative", "")
         if narrative:
-            try:
-                ms = getattr(self._ai, "memory_system", None)
-                if ms:
-                    ms.add_memory(
-                        f"Dream synthesis: {narrative}",
-                        0.72, "dream", "Neutral", "Low",
-                        memory_tier="cognitive"
-                    )
-            except Exception:
-                pass
+            _write_memory(
+                f"Dream synthesis: {narrative}",
+                0.72, "dream", "Neutral", "Low",
+            )
 
         # 2. Insights → memory only if epistemic gate passes
         #    Otherwise stored as candidate hypotheses with low confidence marker
         for insight in result.get("insights", []):
             if not insight:
                 continue
-            try:
-                ms = getattr(self._ai, "memory_system", None)
-                if ms:
-                    if may_form_beliefs:
-                        ms.add_memory(
-                            f"Dream insight: {insight}",
-                            0.85, "principle", "Positive", "Low",
-                            memory_tier="cognitive"
-                        )
-                    else:
-                        # Store as low-confidence candidate, not principle
-                        ms.add_memory(
-                            f"Dream candidate hypothesis (unvalidated): {insight}",
-                            0.38, "hypothesis", "Neutral", "Low",
-                            memory_tier="cognitive"
-                        )
-            except Exception:
-                pass
+            if may_form_beliefs:
+                _write_memory(
+                    f"Dream insight: {insight}",
+                    0.85, "principle", "Positive", "Low",
+                )
+            else:
+                # Store as low-confidence candidate, not principle.
+                _write_memory(
+                    f"Dream candidate hypothesis (unvalidated): {insight}",
+                    0.38, "hypothesis", "Neutral", "Low",
+                )
 
         # 3. Resolved questions → reduce uncertainty (always — evidence is evidence)
         resolved = result.get("resolved_questions", [])
         if resolved:
             try:
-                ts  = self._o.thought_stream
+                ts = getattr(self._o, "thought_stream", None)
                 oqs = getattr(ts, "_open_questions", [])
                 for oq in oqs:
                     for r in resolved:
@@ -500,10 +520,12 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                         oq_concept = oq.linked_concept.lower()
                         if oq_concept in r_lower or r_lower in oq_concept:
                             oq.add_evidence()
+                            receipt["question_evidence_updates"] += 1
                             if may_form_beliefs:
                                 oq.add_evidence()   # extra credit if validated
-            except Exception:
-                pass
+                                receipt["question_evidence_updates"] += 1
+            except Exception as exc:
+                receipt["question_update_error_type"] = type(exc).__name__
 
         # 4. New principles → NarrativeIdentity only if gate passes
         if may_form_beliefs:
@@ -517,8 +539,11 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                             emotion     = "neutral",
                             significance= min(0.70, epistemic_confidence),
                         )
-                except Exception:
-                    pass
+                        receipt["principle_record_calls_returned"] += 1
+                    else:
+                        receipt["principle_candidates_unintegrated"] += 1
+                except Exception as exc:
+                    receipt["principle_record_error_type"] = type(exc).__name__
         else:
             # Log as candidate principles — available for next validation cycle
             for principle in result.get("new_principles", []):
@@ -526,20 +551,22 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                     f"[DreamSynthesis] Candidate principle (not yet integrated): "
                     f"{principle[:80]}"
                 )
+                receipt["principle_candidates_unintegrated"] += 1
 
         # 5. Open question activation updates (always — these are adjustments, not beliefs)
         activations = result.get("open_question_activations", {})
         if activations:
             try:
-                ts  = self._o.thought_stream
+                ts = getattr(self._o, "thought_stream", None)
                 oqs = getattr(ts, "_open_questions", [])
                 for oq in oqs:
                     for key, act in activations.items():
                         if oq.linked_concept.lower() in key.lower():
                             oq.activation = min(1.0, float(act))
+                            receipt["activation_updates"] += 1
                             break
-            except Exception:
-                pass
+            except Exception as exc:
+                receipt["activation_update_error_type"] = type(exc).__name__
 
         # 6. Broadcast synthesis to workspace
         if narrative:
@@ -551,5 +578,43 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                         content  = f"[Dream synthesis] {narrative}",
                         priority = 0.55,
                     )
-            except Exception:
-                pass
+                    receipt["workspace_broadcast_status"] = "call_returned"
+                else:
+                    receipt["workspace_broadcast_status"] = "unavailable"
+            except Exception as exc:
+                receipt["workspace_broadcast_status"] = "failed"
+                receipt["workspace_broadcast_error_type"] = type(exc).__name__
+
+        effect_count = sum((
+            receipt["memory_writes_returned_success"],
+            receipt["question_evidence_updates"],
+            receipt["principle_record_calls_returned"],
+            receipt["activation_updates"],
+            int(receipt["workspace_broadcast_status"] == "call_returned"),
+        ))
+        output_count = sum((
+            int(bool(narrative)), len(result.get("insights", [])),
+            len(result.get("resolved_questions", [])),
+            len(result.get("new_principles", [])),
+            len(result.get("open_question_activations", {})),
+        ))
+        if output_count == 0:
+            receipt["status"] = "no_outputs"
+        elif effect_count and (
+            receipt["memory_writes_returned_failure"]
+            or receipt["memory_system_unavailable"]
+            or receipt.get("question_update_error_type")
+            or receipt.get("principle_record_error_type")
+            or receipt.get("activation_update_error_type")
+            or receipt["workspace_broadcast_status"] in {"failed", "unavailable"}
+        ):
+            receipt["status"] = "partial_effect"
+        elif effect_count:
+            receipt["status"] = "effect_call_returned"
+        elif receipt["principle_candidates_unintegrated"]:
+            receipt["status"] = "candidate_only"
+        else:
+            receipt["status"] = "no_effect"
+        receipt["output_count"] = output_count
+        receipt["effect_count"] = effect_count
+        return receipt

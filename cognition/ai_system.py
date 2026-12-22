@@ -2083,6 +2083,11 @@ class LifeEventDreamSystem:
                         "principle_count": int(synthesis_receipt.get("principle_count", 0) or 0),
                         "activation_count": int(synthesis_receipt.get("activation_count", 0) or 0),
                         "narrative_present": bool(synthesis_receipt.get("narrative_present", False)),
+                        "effect_status": str(synthesis_receipt.get("effect_status", "unreported"))[:40],
+                        "effect_count": max(0, min(1000, int(synthesis_receipt.get("effects", {}).get("effect_count", 0) or 0)))
+                        if isinstance(synthesis_receipt.get("effects"), dict) else 0,
+                        "memory_writes_returned_success": max(0, min(1000, int(synthesis_receipt.get("effects", {}).get("memory_writes_returned_success", 0) or 0)))
+                        if isinstance(synthesis_receipt.get("effects"), dict) else 0,
                     }
             else:
                 stages["dream_synthesis"] = {
@@ -2105,6 +2110,12 @@ class LifeEventDreamSystem:
             if receipt.get("status") == "skipped"
             and receipt.get("reason_code") != "no_dream_selected"
         ]
+        dream_stage = stages.get("dream_synthesis", {})
+        if (
+            dream_stage.get("status") == "completed"
+            and dream_stage.get("effect_status") != "effect_call_returned"
+        ):
+            incomplete_stages.append("dream_synthesis_effects")
         overall_status = "partial" if failed_stages or incomplete_stages else "completed"
         self.last_run_receipt = {
             "status": overall_status,

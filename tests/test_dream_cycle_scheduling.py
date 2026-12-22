@@ -153,7 +153,11 @@ def test_dream_cycle_receipt_preserves_internal_failure_as_partial():
         "principle_count": 0,
         "activation_count": 0,
         "narrative_present": False,
+        "effect_status": "unreported",
+        "effect_count": 0,
+        "memory_writes_returned_success": 0,
     }
+    assert "dream_synthesis_effects" in receipt["incomplete_stages"]
 
 
 def test_background_worker_persists_partial_stage_outcome():
@@ -162,7 +166,11 @@ def test_background_worker_persists_partial_stage_outcome():
         "failed_stages": ["life_event_dream"],
         "stages": {
             "life_event_dream": {"status": "failed", "error_type": "RuntimeError"},
-            "dream_synthesis": {"status": "completed", "result_count": 1},
+            "dream_synthesis": {
+                "status": "completed", "result_count": 1,
+                "effect_status": "effect_call_returned", "effect_count": 1,
+                "memory_writes_returned_success": 1,
+            },
         },
     }
     sleep_cycle = SimpleNamespace(
@@ -210,7 +218,11 @@ def test_dream_stage_receipt_survives_sleep_cycle_state_reload(tmp_path):
                     "error_type": "RuntimeError",
                     "private_text": "must not persist",
                 },
-                "dream_synthesis": {"status": "completed", "result_count": 1},
+                "dream_synthesis": {
+                    "status": "completed", "result_count": 1,
+                    "effect_status": "effect_call_returned", "effect_count": 1,
+                    "memory_writes_returned_success": 1,
+                },
             },
         },
     )
@@ -226,7 +238,11 @@ def test_dream_stage_receipt_survives_sleep_cycle_state_reload(tmp_path):
         "incomplete_stages": [],
         "stages": {
             "life_event_dream": {"status": "failed", "error_type": "RuntimeError"},
-            "dream_synthesis": {"status": "completed", "result_count": 1},
+            "dream_synthesis": {
+                "status": "completed", "result_count": 1,
+                "effect_status": "effect_call_returned", "effect_count": 1,
+                "memory_writes_returned_success": 1,
+            },
         },
     }
 
@@ -240,6 +256,10 @@ def test_dream_synthesis_empty_provider_response_is_failed_not_empty_success():
     engine._llm_call = Mock(return_value="")
     engine._last_llm_status = "provider_empty_response"
     engine._apply = Mock()
+    engine._apply.return_value = {
+        "status": "no_outputs", "effect_count": 0,
+        "memory_writes_returned_success": 0,
+    }
 
     result = engine.synthesise()
 
@@ -299,6 +319,10 @@ def test_dream_synthesis_valid_empty_json_is_completed_with_zero_outputs():
         '"integration_success":0.5}'
     ))
     engine._apply = Mock()
+    engine._apply.return_value = {
+        "status": "no_outputs", "effect_count": 0,
+        "memory_writes_returned_success": 0,
+    }
 
     result = engine.synthesise()
 
@@ -317,8 +341,75 @@ def test_dream_synthesis_valid_empty_json_is_completed_with_zero_outputs():
         "principle_count": 0,
         "activation_count": 0,
         "narrative_present": False,
+        "effect_status": "no_outputs",
+        "effects": {
+            "status": "no_outputs", "effect_count": 0,
+            "memory_writes_returned_success": 0,
+        },
     }
     engine._apply.assert_called_once()
+
+
+def test_dream_apply_receipt_reports_memory_write_acknowledgement_and_failure():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    memory = SimpleNamespace(add_memory=Mock(side_effect=[True, False]))
+    organism = SimpleNamespace(
+        thought_stream=SimpleNamespace(_open_questions=[]),
+        narrative_identity=None,
+        workspace=None,
+        _loop=None,
+    )
+    engine = DreamSynthesisEngine(organism, SimpleNamespace(memory_system=memory))
+    receipt = engine._apply({
+        "narrative": "A short synthesis",
+        "insights": ["One insight"],
+        "resolved_questions": [],
+        "new_principles": [],
+        "open_question_activations": {},
+        "integration_success": 0.5,
+    }, {})
+
+    assert receipt["memory_writes_attempted"] == 2
+    assert receipt["memory_writes_returned_success"] == 1
+    assert receipt["memory_writes_returned_failure"] == 1
+    assert receipt["status"] == "partial_effect"
+
+
+def test_dream_apply_reports_no_outputs_without_claiming_effects():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace())
+    receipt = engine._apply({
+        "narrative": "", "insights": [], "resolved_questions": [],
+        "new_principles": [], "open_question_activations": {},
+    }, {})
+
+    assert receipt["status"] == "no_outputs"
+    assert receipt["output_count"] == 0
+    assert receipt["effect_count"] == 0
+
+
+def test_dream_cycle_marks_unreported_synthesis_effects_incomplete():
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system._organism = SimpleNamespace()
+    dream_system.ai_system = SimpleNamespace()
+    dream_system.dream_history = []
+    dream_system.last_dream_time = None
+    dream_system._should_dream = Mock(return_value=(False, None))
+
+    with patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type:
+        engine_type.return_value.synthesise.return_value = {"insights": []}
+        engine_type.return_value.last_run_receipt = {
+            "status": "completed", "result_count": 0,
+            "effect_status": "no_outputs", "effects": {"effect_count": 0},
+        }
+        assert dream_system.run_dream_cycle() == []
+
+    receipt = dream_system.last_run_receipt
+    assert receipt["status"] == "partial"
+    assert receipt["incomplete_stages"] == ["semantic_consolidation", "dream_synthesis_effects"]
+    assert receipt["stages"]["dream_synthesis"]["effect_status"] == "no_outputs"
 
 
 def test_synthesis_failure_is_preserved_in_aggregate_receipt():
@@ -440,5 +531,5 @@ def test_skipped_semantic_consolidation_makes_cycle_partial():
     assert dream_system.last_run_receipt["status"] == "partial"
     assert dream_system.last_run_receipt["failed_stages"] == []
     assert dream_system.last_run_receipt["incomplete_stages"] == [
-        "semantic_consolidation"
+        "semantic_consolidation", "dream_synthesis_effects"
     ]

@@ -275,7 +275,8 @@ class SleepCycleManager:
                         for key in (
                             "status", "reason_code", "error_type", "result_count",
                             "resolved_count", "principle_count", "activation_count",
-                            "narrative_present", "dream_type",
+                            "narrative_present", "dream_type", "effect_status",
+                            "effect_count", "memory_writes_returned_success",
                         ):
                             if key not in receipt:
                                 continue
