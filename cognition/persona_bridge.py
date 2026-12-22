@@ -7453,6 +7453,7 @@ class PersonaBridge:
             from cognition.self_description import (
                 is_architecture_query, is_cognitive_trace_query,
                 is_runtime_execution_evidence_query,
+                classify_runtime_execution_evidence_intent,
                 is_internal_cognitive_query, is_cognitive_audit_status_query,
                 is_closed_world_cognitive_report_query,
                 classify_prompt_source_provenance_intent,
@@ -7592,6 +7593,29 @@ class PersonaBridge:
                 is_architecture_query(effective_input, api_route_intent=_api_route_query)
                 or _software_architecture_query
             )
+            _runtime_execution_semantic_intent = {
+                "status": "not_needed", "route": False,
+            }
+            if (
+                _architecture_context_query
+                and not _runtime_execution_query
+                and not _explicit_memory_recall
+                and not _explicit_named_profile_query
+            ):
+                _runtime_execution_semantic_intent = await _await_foreground_chat_work(
+                    self, _audit_turn_id, "runtime_execution_evidence_intent",
+                    classify_runtime_execution_evidence_intent, effective_input,
+                )
+                _runtime_execution_query = bool(
+                    _runtime_execution_semantic_intent.get("route") is True
+                )
+                self._record_turn_stage(
+                    "runtime_execution_evidence_intent",
+                    str(_runtime_execution_semantic_intent.get("status") or "unavailable"),
+                    output=_runtime_execution_semantic_intent,
+                    consumes=("turn_input",),
+                    turn_id=_audit_turn_id,
+                )
             # Explicit requests to recall conversation history must stay on
             # the source-backed memory route even when their subject contains
             # goal/planning language ("Rappelle-moi l'objectif principal...").
@@ -7745,6 +7769,18 @@ class PersonaBridge:
                     "architecture_query": bool(_architecture_query),
                     "cognitive_trace_query": bool(_cognitive_trace_query),
                     "runtime_execution_query": bool(_runtime_execution_query),
+                    "runtime_execution_intent_status": str(
+                        _runtime_execution_semantic_intent.get("status") or "not_checked"
+                    ),
+                    "runtime_execution_intent_positive_similarity": (
+                        _runtime_execution_semantic_intent.get("positive_similarity")
+                    ),
+                    "runtime_execution_intent_negative_similarity": (
+                        _runtime_execution_semantic_intent.get("negative_similarity")
+                    ),
+                    "runtime_execution_intent_margin": (
+                        _runtime_execution_semantic_intent.get("margin")
+                    ),
                     "explicit_memory_recall": bool(_explicit_memory_recall),
                     "prompt_source_provenance_query": bool(_prompt_source_provenance_query),
                     "prompt_source_provenance_intent_status": str(
@@ -10017,6 +10053,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
             _deterministic_response = trace_grounded_architecture_answer(
                 effective_input, _runtime_evidence_trace or {},
+                runtime_execution_evidence_intent=bool(_runtime_execution_semantic_intent.get("route")),
             )
             self._record_turn_stage(
                 "architecture_claim_validation",

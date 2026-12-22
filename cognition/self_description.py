@@ -2555,6 +2555,90 @@ def is_runtime_execution_evidence_query(user_input: str) -> bool:
     return refers_to_receipt and asks_about_evidence
 
 
+_RUNTIME_EXECUTION_EVIDENCE_POSITIVE = (
+    "Which components of the running cognitive system have actually executed, and what do the current counters show?",
+    "How many modules in the live process have recorded execution ticks during this session?",
+    "Quels composants du système cognitif en cours d’exécution ont réellement tourné, et que montrent les compteurs actuels ?",
+    "Welche Module des laufenden kognitiven Prozesses wurden ausgeführt und wie viele Ausführungen sind aktuell erfasst?",
+    "What parts of the current Lumina process have run, according to its live execution measurements?",
+)
+_RUNTIME_EXECUTION_EVIDENCE_NEGATIVE = (
+    "Explain generally how a software module or event loop works.",
+    "How should I design an execution counter for a Python application?",
+    "Which cognitive modules would be useful to add to an architecture?",
+    "What does a tick mean in a game or simulation?",
+    "Describe the architecture without reporting live process measurements.",
+)
+
+
+def classify_runtime_execution_evidence_intent(
+    user_input: str, *, embedder: Any = None,
+) -> dict[str, Any]:
+    """Classify live-runtime execution questions with multilingual semantics.
+
+    The route is intentionally distinct from the wording-specific receipt
+    predicate above. It lets natural paraphrases select the same closed-world
+    runtime evidence without relying on a list of words in the user's language.
+    Scores are Nomic cosine similarities and are not probabilities.
+    """
+    value = " ".join(str(user_input or "").split()).strip()
+    if not value:
+        return {"status": "empty_input", "route": False, "reason_code": "empty_input"}
+    try:
+        if embedder is None:
+            from utils.shared_embedder import get_quality_embedder
+            embedder = get_quality_embedder()
+        encoder = getattr(embedder, "encode_interactive_with_metadata", None)
+        if not callable(encoder):
+            raise RuntimeError("interactive quality embedding unavailable")
+        vectors, actual_space = encoder([
+            *_RUNTIME_EXECUTION_EVIDENCE_POSITIVE,
+            *_RUNTIME_EXECUTION_EVIDENCE_NEGATIVE,
+            value,
+        ])
+        import numpy as np
+        matrix = np.asarray(vectors, dtype="float64")
+        expected = (
+            len(_RUNTIME_EXECUTION_EVIDENCE_POSITIVE)
+            + len(_RUNTIME_EXECUTION_EVIDENCE_NEGATIVE) + 1
+        )
+        if matrix.ndim != 2 or matrix.shape[0] != expected or not np.isfinite(matrix).all():
+            raise ValueError("runtime evidence router received invalid embeddings")
+        if not str(actual_space).endswith(":text-embedding-nomic-embed-text-v1.5"):
+            raise RuntimeError("runtime evidence routing requires Nomic v1.5")
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        normalized = matrix / np.maximum(norms, 1e-12)
+        query = normalized[-1]
+        positive = float(np.max(normalized[:len(_RUNTIME_EXECUTION_EVIDENCE_POSITIVE)] @ query))
+        negative = float(np.max(normalized[
+            len(_RUNTIME_EXECUTION_EVIDENCE_POSITIVE):-1
+        ] @ query))
+        margin = positive - negative
+        route = positive >= 0.70 and margin >= 0.05
+        status = (
+            "runtime_execution_evidence_intent" if route else
+            "not_runtime_execution_evidence_intent" if positive < 0.62 or margin < 0.0 else
+            "runtime_execution_evidence_intent_uncertain"
+        )
+        return {
+            "status": status,
+            "route": route,
+            "positive_similarity": round(positive, 4),
+            "negative_similarity": round(negative, 4),
+            "margin": round(margin, 4),
+            "score_semantics": "uncalibrated Nomic v1.5 cosine similarity; not a probability",
+            "embedding_space": str(actual_space),
+            "reason_code": "multilingual_semantic_prototype_margin",
+        }
+    except Exception as exc:
+        return {
+            "status": "router_unavailable",
+            "route": False,
+            "reason_code": type(exc).__name__,
+            "score_semantics": "unavailable; do not intercept the user's response",
+        }
+
+
 def is_internal_cognitive_query(
     user_input: str, *, semantic_affect_routing_resolved: bool = False,
     affect_query_selected: bool = False,
@@ -4999,6 +5083,7 @@ def trace_grounded_architecture_answer(
     trace: Dict[str, Any],
     displayed_cognitive_trace: Dict[str, Any] | None = None,
     prior_exchange_evidence: Dict[str, Any] | None = None,
+    *, runtime_execution_evidence_intent: bool = False,
 ) -> str:
     """Summarize only architecture evidence recorded for the current turn.
 
@@ -5010,7 +5095,7 @@ def trace_grounded_architecture_answer(
     context_sources = trace.get("context_sources", {}) if isinstance(trace, dict) else {}
     normalized = " ".join(str(user_input or "").casefold().split())
     manifest = context_sources.get("module_tick_manifest", {}) if isinstance(context_sources, dict) else {}
-    if is_runtime_execution_evidence_query(user_input):
+    if runtime_execution_evidence_intent or is_runtime_execution_evidence_query(user_input):
         selected_stages = (
             "turn_input", "input_safety", "self_description_context",
             "memory_retrieval", "cognitive_prompt_context", "prompt_assembly",

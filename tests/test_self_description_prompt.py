@@ -32,6 +32,7 @@ from cognition.self_description import (
     is_internal_cognitive_query,
     is_runtime_api_route_question,
     is_runtime_execution_evidence_query,
+    classify_runtime_execution_evidence_intent,
     is_self_affect_query,
     is_social_status_greeting,
     is_structured_affect_status_query,
@@ -53,6 +54,75 @@ from cognition.self_description import (
 
 
 class SelfDescriptionPromptTests(unittest.TestCase):
+    def test_runtime_execution_semantic_route_handles_natural_live_module_question(self):
+        class SemanticEmbedder:
+            embedding_space_id = "test:text-embedding-nomic-embed-text-v1.5"
+
+            def encode_interactive_with_metadata(self, texts):
+                import numpy as np
+                vectors = []
+                for text in texts:
+                    if text in {
+                        "Which components of the running cognitive system have actually executed, and what do the current counters show?",
+                        "How many modules in the live process have recorded execution ticks during this session?",
+                        "Quels composants du système cognitif en cours d’exécution ont réellement tourné, et que montrent les compteurs actuels ?",
+                        "Welche Module des laufenden kognitiven Prozesses wurden ausgeführt und wie viele Ausführungen sind aktuell erfasst?",
+                        "What parts of the current Lumina process have run, according to its live execution measurements?",
+                        "Which internal-loop modules have observed ticks in the current Lumina process? Give the count and clarify the scope of the evidence.",
+                    }:
+                        vectors.append([1.0, 0.0])
+                    else:
+                        vectors.append([0.0, 1.0])
+                return np.asarray(vectors), self.embedding_space_id
+
+        question = (
+            "Which internal-loop modules have observed ticks in the current Lumina process? "
+            "Give the count and clarify the scope of the evidence."
+        )
+        self.assertFalse(is_runtime_execution_evidence_query(question))
+        intent = classify_runtime_execution_evidence_intent(
+            question, embedder=SemanticEmbedder(),
+        )
+        self.assertTrue(intent["route"])
+        self.assertEqual(intent["status"], "runtime_execution_evidence_intent")
+        answer = trace_grounded_architecture_answer(
+            question,
+            {
+                "stages": {},
+                "context_sources": {
+                    "module_tick_manifest": {
+                        "status": "injected", "module_count": 43,
+                        "observed_count": 37, "tick_count": 180,
+                        "error_count": 0,
+                        "initialized_unobserved_count": 0,
+                        "unavailable_count": 0,
+                    },
+                },
+            },
+            runtime_execution_evidence_intent=intent["route"],
+        )
+        self.assertIn("37 of 43", answer)
+        self.assertIn("180 ticks", answer)
+        self.assertIn("does not prove semantic answer accuracy", answer)
+
+    def test_runtime_execution_semantic_route_rejects_general_architecture_question(self):
+        class SemanticEmbedder:
+            embedding_space_id = "test:text-embedding-nomic-embed-text-v1.5"
+
+            def encode_interactive_with_metadata(self, texts):
+                import numpy as np
+                vectors = [
+                    [1.0, 0.0] if index < 5 else [0.0, 1.0]
+                    for index, _text in enumerate(texts)
+                ]
+                return np.asarray(vectors), self.embedding_space_id
+
+        intent = classify_runtime_execution_evidence_intent(
+            "Explain what a software module is in general.",
+            embedder=SemanticEmbedder(),
+        )
+        self.assertFalse(intent["route"])
+
     def test_current_focus_dialogue_contract_preserves_request_and_causal_limits(self):
         contract = CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
         self.assertIn("latest user message", contract)
@@ -3518,11 +3588,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             node for node in ast.walk(function)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "to_thread"
-            and node.args
-            and isinstance(node.args[0], ast.Attribute)
-            and node.args[0].attr == "_build_prompt_and_cache"
+            and node.func.attr == "run_in_executor"
+            and any(
+                isinstance(child, ast.Name)
+                and child.id == "_run_prompt_context_worker"
+                for child in ast.walk(node)
+            )
         )
+        self.assertIsNotNone(prompt_call)
         self.assertFalse(any(
             isinstance(node, ast.Name) and node.id == "_force_semantic_search_judgment"
             for node in ast.walk(function)
