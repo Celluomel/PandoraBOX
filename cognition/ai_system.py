@@ -2045,9 +2045,77 @@ class LifeEventDreamSystem:
                     if sm:
                         asp.sync_from_self_model(sm)
 
+                def read_count(method_name):
+                    reader = getattr(organism.semantic_memory, method_name, None)
+                    if not callable(reader):
+                        return None
+                    try:
+                        value = reader()
+                    except Exception:
+                        return None
+                    if (
+                        isinstance(value, int) and not isinstance(value, bool)
+                        and value >= 0
+                    ):
+                        return min(value, 1_000_000_000)
+                    return None
+
+                concepts_before = read_count("concept_count")
+                relations_before = read_count("relation_count")
                 report = consolidator.consolidate()
-                logger.info(f"[DreamCycle] Semantic consolidation: {report}")
-                stages["semantic_consolidation"] = {"status": "completed"}
+                if not isinstance(report, dict):
+                    stages["semantic_consolidation"] = {
+                        "status": "failed",
+                        "reason_code": "invalid_consolidation_report",
+                    }
+                else:
+                    stage = {"status": "completed"}
+                    reported_counts = {}
+                    for key in (
+                        "merges", "pruned", "purged", "spread",
+                        "caps_updated", "elapsed_ms",
+                    ):
+                        value = report.get(key)
+                        if (
+                            isinstance(value, int) and not isinstance(value, bool)
+                            and value >= 0
+                        ):
+                            reported_counts[key] = min(value, 1_000_000_000)
+                            stage[key] = reported_counts[key]
+                    concepts_after = read_count("concept_count")
+                    relations_after = read_count("relation_count")
+                    if concepts_before is not None and concepts_after is not None:
+                        stage["concept_count_before"] = concepts_before
+                        stage["concept_count_after"] = concepts_after
+                    if relations_before is not None and relations_after is not None:
+                        stage["relation_count_before"] = relations_before
+                        stage["relation_count_after"] = relations_after
+                    readback_available = (
+                        concepts_before is not None and concepts_after is not None
+                    ) or (
+                        relations_before is not None and relations_after is not None
+                    )
+                    changed = (
+                        (concepts_before is not None and concepts_after is not None
+                         and concepts_before != concepts_after)
+                        or (relations_before is not None and relations_after is not None
+                            and relations_before != relations_after)
+                    )
+                    reported_mutations = sum(
+                        reported_counts.get(key, 0)
+                        for key in ("merges", "pruned", "purged", "spread")
+                    )
+                    stage["reported_mutations"] = min(reported_mutations, 1_000_000_000)
+                    stage["effect_status"] = (
+                        "readback_change_observed" if changed
+                        else "readback_no_count_change" if readback_available
+                        else "report_only"
+                    )
+                    stages["semantic_consolidation"] = stage
+                    logger.info(
+                        "[DreamCycle] Semantic consolidation status=%s effect=%s counts=%s",
+                        stage["status"], stage["effect_status"], reported_counts,
+                    )
             else:
                 stages["semantic_consolidation"] = {
                     "status": "skipped",

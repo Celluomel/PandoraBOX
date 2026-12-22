@@ -277,6 +277,10 @@ class SleepCycleManager:
                             "resolved_count", "principle_count", "activation_count",
                             "narrative_present", "dream_type", "effect_status",
                             "effect_count", "memory_writes_returned_success",
+                              "merges", "pruned", "purged", "spread", "caps_updated",
+                              "elapsed_ms", "concept_count_before", "concept_count_after",
+                              "relation_count_before", "relation_count_after",
+                              "reported_mutations",
                         ):
                             if key not in receipt:
                                 continue

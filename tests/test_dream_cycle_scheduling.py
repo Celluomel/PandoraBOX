@@ -223,6 +223,11 @@ def test_dream_stage_receipt_survives_sleep_cycle_state_reload(tmp_path):
                     "effect_status": "effect_call_returned", "effect_count": 1,
                     "memory_writes_returned_success": 1,
                 },
+                "semantic_consolidation": {
+                    "status": "completed", "effect_status": "readback_change_observed",
+                    "spread": 1, "relation_count_before": 2,
+                    "relation_count_after": 3, "reported_mutations": 1,
+                },
             },
         },
     )
@@ -242,6 +247,11 @@ def test_dream_stage_receipt_survives_sleep_cycle_state_reload(tmp_path):
                 "status": "completed", "result_count": 1,
                 "effect_status": "effect_call_returned", "effect_count": 1,
                 "memory_writes_returned_success": 1,
+            },
+            "semantic_consolidation": {
+                "status": "completed", "effect_status": "readback_change_observed",
+                "spread": 1, "relation_count_before": 2,
+                "relation_count_after": 3, "reported_mutations": 1,
             },
         },
     }
@@ -535,12 +545,17 @@ def test_skipped_semantic_consolidation_makes_cycle_partial():
     ]
 
 
-def test_dream_consolidation_resolves_organism_from_live_ai_system_wiring():
+def test_dream_consolidation_resolves_organism_and_reads_back_semantic_effect(tmp_path):
+    from cognition.semantic_memory import SemanticMemory
+
     dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
     aspiration = SimpleNamespace(
         on_dream_cycle=Mock(), sync_from_self_model=Mock()
     )
-    semantic_memory = object()
+    semantic_memory = SemanticMemory(str(tmp_path / "semantic-memory.db"))
+    assert semantic_memory.upsert_relation("alpha", "beta", "linked", 0.3)
+    assert semantic_memory.upsert_relation("beta", "gamma", "linked", 0.3)
+    relations_before = semantic_memory.relation_count()
     organism = SimpleNamespace(
         semantic_memory=semantic_memory,
         aspirational_self=aspiration,
@@ -553,17 +568,19 @@ def test_dream_consolidation_resolves_organism_from_live_ai_system_wiring():
     dream_system.last_dream_time = None
     dream_system._should_dream = Mock(return_value=(False, None))
 
-    with (
-        patch("cognition.semantic_consolidator.SemanticConsolidator") as consolidator_type,
-        patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type,
-    ):
-        consolidator_type.return_value.consolidate.return_value = {"spread": 2}
+    with patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type:
         engine_type.return_value.synthesise.return_value = {"insights": []}
         dream_system.run_dream_cycle()
 
-    consolidator_type.assert_called_once()
-    assert consolidator_type.call_args.args[0] is semantic_memory
-    consolidator_type.return_value.consolidate.assert_called_once_with()
     aspiration.on_dream_cycle.assert_called_once_with()
     aspiration.sync_from_self_model.assert_called_once_with(organism.self_model)
-    assert dream_system.last_run_receipt["stages"]["semantic_consolidation"]["status"] == "completed"
+    stage = dream_system.last_run_receipt["stages"]["semantic_consolidation"]
+    assert stage["status"] == "completed"
+    assert stage["effect_status"] == "readback_change_observed"
+    assert stage["relation_count_before"] == relations_before
+    assert stage["relation_count_after"] == relations_before + 1
+    assert stage["spread"] == 1
+    assert any(
+        relation.target == "gamma" and relation.rel_type.startswith("inferred_")
+        for relation in semantic_memory.get_related("alpha")
+    )
