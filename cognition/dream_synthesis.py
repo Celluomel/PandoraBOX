@@ -71,7 +71,7 @@ class DreamSynthesisEngine:
         result = dse.synthesise()   # call during DREAM phase
     """
 
-    MAX_TOKENS  = 512
+    MAX_TOKENS  = 1024
     TEMPERATURE = 0.88   # higher than normal — dreams should explore
 
     RESPONSE_SCHEMA = {
@@ -142,6 +142,8 @@ class DreamSynthesisEngine:
             parse_status = result.pop("_parse_status", "failed")
             if parse_status != "completed":
                 reason_code = result.pop("_reason_code", "provider_output_invalid")
+                if self._last_llm_status == "truncated":
+                    reason_code = "provider_output_truncated"
                 self.last_run_receipt = {
                     "status": "failed",
                     "reason_code": reason_code,
@@ -362,13 +364,23 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                 # reasoning explicitly disabled. Keep the output contract
                 # strict at the consumer: _parse validates the complete JSON
                 # shape and types before any Dream effect is applied.
-                result = _llm.get_response(
-                    **response_kwargs,
-                )
-                if isinstance(result, str) and result.strip():
-                    self._last_llm_status = "completed"
+                result_with_status = getattr(_llm, "get_response_result", None)
+                if callable(result_with_status):
+                    completion = result_with_status(**response_kwargs)
+                    if isinstance(completion, dict):
+                        result = str(completion.get("text") or "")
+                        self._last_llm_status = str(
+                            completion.get("status") or "unverified"
+                        )[:48]
+                    else:
+                        result = str(completion or "")
+                        self._last_llm_status = "unverified"
                 else:
-                    self._last_llm_status = "provider_empty_response"
+                    result = _llm.get_response(**response_kwargs)
+                    if isinstance(result, str) and result.strip():
+                        self._last_llm_status = "completed"
+                    else:
+                        self._last_llm_status = "provider_empty_response"
             except Exception as e:
                 logger.debug(f"[DreamSynthesis] LLM call failed: {e}")
                 self._last_llm_status = "provider_error"

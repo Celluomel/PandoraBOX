@@ -304,12 +304,12 @@ def test_dream_llm_call_uses_native_background_path_and_local_json_validation():
     from cognition.dream_synthesis import DreamSynthesisEngine
 
     llm = Mock()
-    llm.get_response.return_value = "{}"
+    llm.get_response_result.return_value = {"text": "{}", "status": "ok"}
     engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace(llm=llm))
 
     assert engine._llm_call("dream prompt") == "{}"
 
-    kwargs = llm.get_response.call_args.kwargs
+    kwargs = llm.get_response_result.call_args.kwargs
     assert kwargs["max_tokens"] >= 512
     assert "json_schema" not in kwargs
     assert "_stream_structured_output" not in kwargs
@@ -347,6 +347,40 @@ def test_dream_external_adapter_uses_lmstudio_native_reasoning_off_endpoint():
     assert payload["max_output_tokens"] == engine.MAX_TOKENS
     assert "response_format" not in payload
     assert engine._parse(raw, {})["_parse_status"] == "completed"
+
+
+def test_dream_receipt_preserves_native_output_truncation_reason():
+    from cognition.ai_system import ExternalLLMAdapter
+    from cognition.dream_synthesis import DreamSynthesisEngine
+    from managers.llm_manager import LLMManager, LMStudioProvider
+
+    response = Mock(status_code=200)
+    response.json.return_value = {
+        "output": [{"type": "message", "content": '{"narrative":"unfinished'}],
+        "stats": {"total_output_tokens": 1024},
+        "stop_reason": "length",
+    }
+    provider = LMStudioProvider(
+        model="qwen", base_url="http://127.0.0.1:1234/v1",
+    )
+    adapter = ExternalLLMAdapter(LLMManager(provider).generate_bare, "qwen")
+    engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace(llm=adapter))
+    engine._harvest_context = Mock(return_value={})
+    engine._build_prompt = Mock(return_value="dream prompt")
+    engine._apply = Mock()
+
+    with patch("managers.llm_manager.requests.post", return_value=response) as post:
+        result = engine.synthesise()
+
+    assert result == {
+        "_dream_status": "failed",
+        "reason_code": "provider_output_truncated",
+    }
+    assert engine.last_run_receipt["reason_code"] == "provider_output_truncated"
+    assert engine._last_llm_status == "truncated"
+    assert post.call_args.kwargs["json"]["reasoning"] == "off"
+    assert post.call_args.kwargs["json"]["max_output_tokens"] == 1024
+    engine._apply.assert_not_called()
 
 
 def test_dream_parser_enforces_local_schema_limits_before_apply():

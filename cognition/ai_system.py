@@ -2977,6 +2977,72 @@ class ExternalLLMAdapter:
         except Exception as e:
             raise LLMError(str(e)) from e
 
+    def get_response_result(
+        self, messages: List[Dict], temperature: float = 0.7,
+        max_tokens: int = 1000, *, _audit_origin: str = "",
+        _audit_execution_id: str = "", _audit_cycle_id: str = "",
+        _audit_operation: str = "",
+    ) -> Dict[str, Any]:
+        """Return background provider text with completion metadata when available.
+
+        Cognitive consumers that validate structured text need to distinguish
+        malformed output from output that was cut off at the provider limit.
+        The string-only ``get_response`` contract remains unchanged for legacy
+        callers.
+        """
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        user = next((m["content"] for m in messages if m["role"] == "user"), "")
+        manager = getattr(self._fn, "__self__", None)
+        generate_result = getattr(manager, "generate_bare_result", None)
+        if callable(generate_result):
+            try:
+                result = generate_result(
+                    user, system,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    _audit_origin=_audit_origin,
+                    _audit_execution_id=_audit_execution_id,
+                    _audit_cycle_id=_audit_cycle_id,
+                    _audit_operation=_audit_operation,
+                )
+            except Exception as e:
+                raise LLMError(str(e)) from e
+            if not isinstance(result, dict):
+                result = {"text": str(result or ""), "status": "unverified"}
+            text = str(result.get("text") or "")
+            if text:
+                self._remember_response(text)
+            return result
+
+        text = self.get_response(
+            messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            _audit_origin=_audit_origin,
+            _audit_execution_id=_audit_execution_id,
+            _audit_cycle_id=_audit_cycle_id,
+            _audit_operation=_audit_operation,
+        )
+        return {
+            "text": text,
+            "status": "ok" if text.strip() else "empty",
+            "reason": "",
+            "completion_reason": "unknown",
+            "completion_verified": False,
+        }
+
+    def _remember_response(self, result: str) -> None:
+        self._recent_responses.append(result)
+        if len(self._recent_responses) > 6:
+            self._recent_responses.pop(0)
+        if len(self._recent_responses) >= 3:
+            last3 = self._recent_responses[-3:]
+            repeats = sum(1 for response in last3 if response.lower().strip() == result.lower().strip())
+            if repeats >= 2:
+                self._repetition_boost = min(0.4, self._repetition_boost + 0.15)
+            else:
+                self._repetition_boost = max(0.0, self._repetition_boost - 0.05)
+
     def is_available(self) -> bool:
         return self._fn is not None
 
