@@ -14,6 +14,7 @@ from cognition.persona_bridge import (
     _conditional_prior_affect_source_contract,
     _affect_state_prompt_values,
     _arbitrate_affect_history_memory_routes,
+    _current_affect_evidence_overrides_generic_memory_recall,
     _historical_affect_followup_contract,
     _historical_affect_query_scope_contract,
     _historical_affect_exchange_prompt,
@@ -1785,6 +1786,28 @@ def test_specific_historical_affect_route_overrides_generic_memory_recall():
         historical_affect_followup=False,
         explicit_memory_recall=True,
     ) == (True, False)
+
+
+def test_selected_current_affect_evidence_route_overrides_generic_memory_recall():
+    common = {
+        "current_affect_evidence_route": True,
+        "current_affect_evidence_margin": 0.0726,
+        "historical_affect_followup": False,
+        "explicit_memory_recall": True,
+    }
+    assert _current_affect_evidence_overrides_generic_memory_recall(**common)
+    assert not _current_affect_evidence_overrides_generic_memory_recall(
+        **{**common, "current_affect_evidence_route": False}
+    )
+    assert not _current_affect_evidence_overrides_generic_memory_recall(
+        **{**common, "current_affect_evidence_margin": 0.0299}
+    )
+    assert not _current_affect_evidence_overrides_generic_memory_recall(
+        **{**common, "historical_affect_followup": True}
+    )
+    assert not _current_affect_evidence_overrides_generic_memory_recall(
+        **{**common, "explicit_memory_recall": False}
+    )
 
 
 def test_historical_affect_scope_contract_separates_prior_claims_from_current_state():
@@ -4405,7 +4428,7 @@ def test_affect_self_integration_route_is_preserved_as_safe_turn_receipt():
 
 
 def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
-    receipt = audit_safe_turn_summary({
+    source = {
         "type": "turn_evidence_routing_receipt",
         "factual_plan_query": False,
         "closed_world_report": False,
@@ -4428,7 +4451,8 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
         "affect_self_evidence_margin": 0.1797,
         "affect_self_evidence_reason": "cross_lingual_semantic_prototype_margin",
         "private_query": "must not be copied",
-    })
+    }
+    receipt = audit_safe_turn_summary(source)
 
     assert receipt["affect_self_evidence_query"] is True
     assert receipt["affect_history_memory_route_overridden"] is True
@@ -4443,6 +4467,14 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
     assert receipt["affect_self_evidence_margin"] == 0.1797
     assert receipt["affect_self_evidence_reason"] == "cross_lingual_semantic_prototype_margin"
     assert "private_query" not in repr(receipt)
+
+    current_evidence_override = audit_safe_turn_summary({
+        **source,
+        "affect_history_memory_route_reason": "current_affect_evidence_route",
+    })
+    assert current_evidence_override["affect_history_memory_route_reason"] == (
+        "current_affect_evidence_route"
+    )
 
 
 def test_post_response_affect_review_receipt_is_redacted_but_auditable():

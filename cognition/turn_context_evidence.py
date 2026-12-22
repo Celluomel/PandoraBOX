@@ -3133,7 +3133,8 @@ def audit_safe_turn_summary(
             value.get("affect_history_memory_route_reason") or ""
         )
         if history_memory_reason in {
-            "specific_historical_affect_followup", "no_override",
+            "specific_historical_affect_followup", "current_affect_evidence_route",
+            "no_override",
         }:
             receipt["affect_history_memory_route_reason"] = history_memory_reason
         if isinstance(value.get("social_affect_status_query"), bool):

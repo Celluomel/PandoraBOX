@@ -1978,6 +1978,32 @@ def _arbitrate_affect_history_memory_routes(
     )
 
 
+def _current_affect_evidence_overrides_generic_memory_recall(
+    *, current_affect_evidence_route: bool,
+    current_affect_evidence_margin: float,
+    historical_affect_followup: bool,
+    explicit_memory_recall: bool,
+) -> bool:
+    """Let a selected current-affect evidence route beat generic history recall.
+
+    The route classifier already requires a positive semantic score and a
+    minimum margin. Keep the same margin contract here so a second, unrelated
+    memory label cannot veto the route after it was selected. Historical
+    affect follow-ups remain governed by their source-turn route.
+    """
+    try:
+        margin = float(current_affect_evidence_margin)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return bool(
+        explicit_memory_recall
+        and current_affect_evidence_route
+        and not historical_affect_followup
+        and math.isfinite(margin)
+        and margin >= 0.03
+    )
+
+
 def _affect_state_prompt_values(
     state_description: str,
     affect_profile_text: str,
@@ -7699,6 +7725,7 @@ class PersonaBridge:
         _affect_self_evidence_query = False
         _affect_historical_followup_query = False
         _affect_history_memory_route_overridden = False
+        _affect_history_memory_route_reason = "no_override"
         _social_affect_status_query = False
         _api_route_query = False
         _architecture_context_query = False
@@ -7770,10 +7797,28 @@ class PersonaBridge:
                 explicit_memory_recall=_explicit_memory_recall,
             )
             if _affect_history_memory_route_overridden:
+                _affect_history_memory_route_reason = "specific_historical_affect_followup"
                 _memory_profile_intent = dict(_memory_profile_intent)
                 _memory_profile_intent["routing_override"] = (
                     "specific_historical_affect_followup"
                 )
+            _current_affect_evidence_candidate = bool(
+                _prompt_source_provenance_intent.get("affect_self_evidence_route") is True
+            )
+            _current_affect_evidence_margin = _prompt_source_provenance_intent.get(
+                "affect_self_evidence_margin", 0.0
+            )
+            if _current_affect_evidence_overrides_generic_memory_recall(
+                current_affect_evidence_route=_current_affect_evidence_candidate,
+                current_affect_evidence_margin=_current_affect_evidence_margin,
+                historical_affect_followup=_affect_historical_followup_query,
+                explicit_memory_recall=_explicit_memory_recall,
+            ):
+                _explicit_memory_recall = False
+                _affect_history_memory_route_overridden = True
+                _affect_history_memory_route_reason = "current_affect_evidence_route"
+                _memory_profile_intent = dict(_memory_profile_intent)
+                _memory_profile_intent["routing_override"] = "current_affect_evidence_route"
             _prior_affect_review_advisory = self._has_prior_affect_review_advisory(user_id)
             _affect_self_evidence_query = _select_affect_self_evidence_route(
                 _prompt_source_provenance_intent.get("affect_self_evidence_route") is True,
@@ -8329,11 +8374,7 @@ class PersonaBridge:
                     "affect_history_memory_route_overridden": (
                         _affect_history_memory_route_overridden
                     ),
-                    "affect_history_memory_route_reason": (
-                        "specific_historical_affect_followup"
-                        if _affect_history_memory_route_overridden
-                        else "no_override"
-                    ),
+                    "affect_history_memory_route_reason": _affect_history_memory_route_reason,
                     "affect_historical_followup_status": str(
                         _prompt_source_provenance_intent.get(
                             "affect_historical_followup_status"
