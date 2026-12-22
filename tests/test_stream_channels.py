@@ -171,6 +171,25 @@ def test_progressive_gate_releases_only_complete_prefix_checked_sentences():
     assert gate.remaining_after_final_check("First sentence. Second is done.") == "Second is done."
 
 
+def test_progressive_gate_releases_a_checked_word_boundary_before_sentence_end():
+    class Safety:
+        def __init__(self):
+            self.checked = []
+
+        def check_output_stream(self, text, user_id):
+            self.checked.append((text, user_id))
+            return None
+
+    safety = Safety()
+    gate = ProgressiveOutputGate(safety, "fred")
+
+    assert gate.push("I am feeling") == ""
+    assert gate.push("I am feeling steady") == "I am feeling "
+    assert gate.delivered == "I am feeling "
+    assert safety.checked[-1] == ("I am feeling steady", "fred")
+    assert gate.remaining_after_final_check("I am feeling steady.") == "steady."
+
+
 def test_progressive_gate_stops_before_a_prefix_rejected_by_safety():
     class Safety:
         def check_output_stream(self, text, _user_id):
@@ -183,3 +202,14 @@ def test_progressive_gate_stops_before_a_prefix_rejected_by_safety():
     assert gate.remaining_after_final_check("I need to withhold that response.") == (
         "I need to withhold that response."
     )
+
+
+def test_progressive_gate_does_not_release_a_rejected_incomplete_word_prefix():
+    class Safety:
+        def check_output_stream(self, text, _user_id):
+            return SimpleNamespace(triggered="unsafe" in text)
+
+    gate = ProgressiveOutputGate(Safety(), "fred")
+    assert gate.push("This starts unsafe") == ""
+    assert gate.blocked
+    assert gate.delivered == ""

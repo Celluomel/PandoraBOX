@@ -195,7 +195,7 @@ def primary_output_filter_source_stage(
 
 
 class ProgressiveOutputGate:
-    """Release complete, currently-safe sentences while preserving final approval.
+    """Release currently-safe word-boundary prefixes while preserving final approval.
 
     This is an early-delivery gate, not a replacement for the whole-response
     output check. The caller must still run final policy and semantic guards
@@ -203,6 +203,7 @@ class ProgressiveOutputGate:
     """
 
     _SENTENCE_END = re.compile(r"(?:[.!?…][\"'”’)]*(?:\s+|$)|\n+)")
+    _MIN_PREFIX_CHARS = 16
 
     def __init__(self, safety: Any, user_id: str = "unknown"):
         self._safety = safety
@@ -237,14 +238,30 @@ class ProgressiveOutputGate:
             self.blocked = True
             return ""
 
-        complete_end = 0
+        release_end = 0
         for match in self._SENTENCE_END.finditer(visible):
             if match.end() > len(self.delivered):
-                complete_end = match.end()
-        if complete_end <= len(self.delivered):
+                release_end = match.end()
+
+        # Waiting for a full sentence makes a short one-sentence answer appear
+        # only after the provider has finished generating it. Once the checked
+        # prefix is long enough, release at the last complete word boundary.
+        # Sentence boundaries remain preferred, and the final output check is
+        # still authoritative for the complete answer.
+        if release_end <= len(self.delivered):
+            eligible_end = len(self.delivered) + self._MIN_PREFIX_CHARS
+            if len(visible) >= eligible_end:
+                word_boundary = visible.rfind(" ", len(self.delivered), len(visible))
+                newline_boundary = visible.rfind("\n", len(self.delivered), len(visible))
+                release_end = max(word_boundary, newline_boundary)
+                if release_end > len(self.delivered):
+                    # Include the whitespace delimiter so the next fragment
+                    # begins cleanly and the final-prefix check stays exact.
+                    release_end += 1
+        if release_end <= len(self.delivered):
             return ""
 
-        chunk = visible[len(self.delivered):complete_end]
+        chunk = visible[len(self.delivered):release_end]
         self.delivered += chunk
         if self.first_release_ms is None:
             self.first_release_ms = round((time.perf_counter() - self.started_at) * 1000, 1)
