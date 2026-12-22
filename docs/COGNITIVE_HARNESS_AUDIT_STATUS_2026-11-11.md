@@ -4,7 +4,7 @@
 
 **Preuve live la plus récente :** le PID **28552** est prêt, en mode audit, et a chargé `a15e19a487dfdffbb14a1108bf87299a7d957260`. Après ce redémarrage, la phase était `sleep`, et le dernier reçu Dream restait attribué au PID 30540; aucun nouveau cycle Dream n’a encore été observé. Le correctif JSON et le correctif de reprise sont chargés, mais la branche de reprise Dream n’a pas encore eu de scénario live qui l’exerce.
 
-**Révision Git au 22 décembre 2026 :** `69dd7c41` est le HEAD local; la branche est 15 commits en avance sur `origin/main`. Le processus 17692 charge ce commit. Les modifications préexistantes Body/firmware, scripts et artefacts non suivis demeurent dans l’arbre de travail; elles sont conservées et exclues des commits d’audit.
+**Révision Git au 22 décembre 2026 :** `68b203bc` est le HEAD local, 17 commits en avance sur `origin/main`. Le PID 28552 charge `a15e19a4`, qui contient les changements de code; `68b203bc` ne change que les deux rapports d’audit. Les modifications préexistantes Body/firmware, scripts et artefacts non suivis demeurent dans l’arbre de travail; elles sont conservées et exclues des commits d’audit.
 
 **Matrice scénario → modules → sorties → effets :** [`COGNITIVE_HARNESS_SCENARIO_MATRIX.md`](COGNITIVE_HARNESS_SCENARIO_MATRIX.md). Elle sépare les preuves live historiques des tests locaux et des lacunes encore ouvertes; les 43 probes ne sont pas confondus avec tous les fichiers Python.
 
