@@ -2,6 +2,7 @@ import threading
 import ast
 import contextvars
 import inspect
+import json
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 from unittest.mock import patch
@@ -39,6 +40,7 @@ from cognition.persona_bridge import (
     _runtime_execution_evidence_snapshot,
     _turn_output_evidence,
     _persist_safe_turn_route_receipt,
+    _persist_safe_conversation_context_receipt,
     _workspace_focus_state_provenance,
     _verified_workspace_focus_candidate,
     _minimal_current_focus_context_eligible,
@@ -975,6 +977,16 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         explicit_memory_recall=False,
         semantic_turn_kind=non_self_report,
     )
+    # A strong affect-prototype similarity must not override a confidently
+    # classified dialogue selection. The full user request is still handled
+    # by the conversation path instead of a deterministic affect snapshot.
+    for selection_kind in ("selection", "delegated_choice"):
+        assert not _select_affect_self_evidence_route(
+            True, peer_name=None, affect_integration_selected=False,
+            explicit_memory_recall=False,
+            semantic_turn_kind={"status": "classified", "kind": selection_kind},
+            affect_evidence_margin=0.031,
+        )
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
@@ -987,6 +999,15 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
         semantic_turn_kind={"status": "uncertain", "kind": "instruction"},
+        affect_evidence_margin=0.0309,
+    )
+    # Follow-ups remain eligible because they can ask for evidence about an
+    # affect event already in the dialogue. The guard is for classified acts
+    # that ask the system to select/propose a subject.
+    assert _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={"status": "classified", "kind": "follow_up"},
         affect_evidence_margin=0.0309,
     )
     assert not _select_affect_self_evidence_route(
@@ -3295,6 +3316,38 @@ def test_memory_profile_stage_receipt_keeps_arbitration_provenance_safely():
     assert "must not be copied" not in repr(receipt)
 
 
+def test_turn_route_receipt_preserves_dialogue_act_and_relation_provenance():
+    receipt = audit_safe_turn_summary({
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": False,
+        "closed_world_report": False,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": False,
+        "semantic_turn_kind_status": "classified",
+        "semantic_turn_kind": "selection",
+        "semantic_turn_kind_source": "cross_lingual_semantic_centroid",
+        "semantic_turn_kind_similarity": 0.81,
+        "semantic_turn_kind_margin": 0.12,
+        "adjacent_user_question_relation_status": "selected",
+        "conversation_antecedent_status": "selected",
+        "conversation_antecedent_source_kind": "recent_dialogue",
+        "private_query_text": "must not be copied",
+    })
+
+    assert receipt["semantic_turn_kind_status"] == "classified"
+    assert receipt["semantic_turn_kind"] == "selection"
+    assert receipt["semantic_turn_kind_source"] == "cross_lingual_semantic_centroid"
+    assert receipt["semantic_turn_kind_similarity"] == 0.81
+    assert receipt["semantic_turn_kind_margin"] == 0.12
+    assert receipt["adjacent_user_question_relation_status"] == "selected"
+    assert receipt["conversation_antecedent_status"] == "selected"
+    assert receipt["conversation_antecedent_source_kind"] == "recent_dialogue"
+    assert "private_query_text" not in repr(receipt)
+    assert "must not be copied" not in repr(receipt)
+
+
 def test_adjacent_user_question_relation_receipt_is_numeric_and_redacted():
     receipt = audit_safe_turn_summary({
         "type": "adjacent_user_question_relation_receipt",
@@ -4484,6 +4537,87 @@ def test_audit_mode_persists_only_sanitized_turn_route_receipts(tmp_path):
         "quality": "unavailable",
         "router_error_type": "TimeoutError",
     }
+
+
+def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp_path):
+    trace = {
+        "stages": {
+            "semantic_turn_classification": {
+                "output_summary": {
+                    "type": "semantic_turn_classification_receipt",
+                    "status": "classified", "kind": "follow_up",
+                    "source": "cross_lingual_semantic_centroid",
+                    "similarity": 0.81, "margin": 0.12,
+                    "private_text": "must not be persisted",
+                },
+            },
+            "turn_evidence_routing": {
+                "output_summary": {
+                    "type": "turn_evidence_routing_receipt",
+                    "semantic_turn_kind_status": "classified",
+                    "semantic_turn_kind": "follow_up",
+                    "semantic_turn_kind_source": "cross_lingual_semantic_centroid",
+                    "semantic_turn_kind_similarity": 0.81,
+                    "semantic_turn_kind_margin": 0.12,
+                    "adjacent_user_question_relation_status": "selected",
+                    "conversation_antecedent_status": "selected",
+                    "conversation_antecedent_source_kind": "recent_dialogue",
+                    "affect_self_evidence_query": False,
+                    "social_affect_status_query": False,
+                    "current_focus_dialogue_status": "deferred_to_dialogue",
+                    "current_focus_dialogue_reason": "classified_follow_up",
+                    "private_text": "must not be persisted",
+                },
+            },
+            "conversation_antecedent_resolution": {
+                "output_summary": {
+                    "type": "conversation_antecedent_resolution_receipt",
+                    "status": "selected", "source_kind": "recent_dialogue",
+                    "candidate_count": 3, "selected_candidate_count": 1,
+                    "private_text": "must not be persisted",
+                },
+            },
+            "adjacent_user_question_relation": {
+                "output_summary": {
+                    "type": "adjacent_user_question_relation_receipt",
+                    "status": "selected", "reason_code": "semantic_relation_selected",
+                    "similarity": 0.82, "margin": 0.14,
+                    "private_text": "must not be persisted",
+                },
+            },
+            "provider_history_context": {
+                "status": "bounded_role_tagged_context",
+                "output_summary": {
+                    "type": "provider_history_context_receipt",
+                    "provider_history_message_count": 2,
+                    "dialogue_context_message_count": 2,
+                    "provider_history_character_count": 312,
+                    "history_policy_reason": "classified_follow_up_uses_immediate_exchange",
+                    "history_message_limit": 2,
+                    "antecedent_resolution_status": "selected",
+                    "durable_history_preserved": True,
+                    "raw_dialogue": "must not be persisted",
+                },
+            },
+        },
+    }
+    destination = tmp_path / "context-receipts.jsonl"
+
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}):
+        assert _persist_safe_conversation_context_receipt(
+            "turn-context-1", trace, log_path=str(destination),
+        ) is True
+
+    record = json.loads(destination.read_text(encoding="utf-8"))
+    assert record["turn_id"] == "turn-context-1"
+    assert record["semantic_turn"]["kind"] == "follow_up"
+    assert record["route_decision"]["adjacent_user_question_relation_status"] == "selected"
+    assert record["antecedent"]["selected_candidate_count"] == 1
+    assert record["provider_history"]["provider_history_message_count"] == 2
+    assert record["provider_history"]["history_message_limit"] == 2
+    assert "private_text" not in repr(record)
+    assert "raw_dialogue" not in repr(record)
+    assert "must not be persisted" not in repr(record)
 
 
 def test_runtime_execution_route_uses_originating_turn_trace_snapshot():

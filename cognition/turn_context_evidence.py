@@ -3165,6 +3165,43 @@ def audit_safe_turn_summary(
             "speech_act_not_ambiguous", "semantic_turn_relation_rejected",
         }:
             receipt["current_focus_dialogue_reason"] = focus_dialogue_reason
+        semantic_turn_kind_status = str(value.get("semantic_turn_kind_status") or "")
+        if semantic_turn_kind_status in {"classified", "uncertain", "unavailable"}:
+            receipt["semantic_turn_kind_status"] = semantic_turn_kind_status
+        semantic_turn_kind = str(value.get("semantic_turn_kind") or "")
+        if semantic_turn_kind in {
+            "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
+            "decision", "self_report", "selection", "independent_topic",
+            "delegated_choice", "uncertain", "unavailable",
+        }:
+            receipt["semantic_turn_kind"] = semantic_turn_kind
+        if value.get("semantic_turn_kind_source") == "cross_lingual_semantic_centroid":
+            receipt["semantic_turn_kind_source"] = "cross_lingual_semantic_centroid"
+        for key in ("semantic_turn_kind_similarity", "semantic_turn_kind_margin"):
+            number = value.get(key)
+            if isinstance(number, (int, float)) and not isinstance(number, bool):
+                numeric = float(number)
+                if math.isfinite(numeric):
+                    receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
+        adjacent_relation_status = str(
+            value.get("adjacent_user_question_relation_status") or ""
+        )
+        if adjacent_relation_status in {
+            "selected", "no_semantic_match", "ambiguous", "unavailable",
+            "not_attempted", "not_applicable",
+        }:
+            receipt["adjacent_user_question_relation_status"] = adjacent_relation_status
+        antecedent_status = str(value.get("conversation_antecedent_status") or "")
+        if antecedent_status in {
+            "selected", "no_match", "ambiguous", "unavailable", "not_attempted",
+            "not_applicable", "rejected",
+        }:
+            receipt["conversation_antecedent_status"] = antecedent_status
+        antecedent_source_kind = str(value.get("conversation_antecedent_source_kind") or "")
+        if antecedent_source_kind in {
+            "recent_dialogue", "recent_assistant", "archive_summary", "unavailable",
+        }:
+            receipt["conversation_antecedent_source_kind"] = antecedent_source_kind
         recovery_reason = str(value.get("social_affect_status_recovery_reason") or "")
         if recovery_reason in {
             "already_selected", "restored_after_focus_dialogue_deferral",

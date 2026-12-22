@@ -930,15 +930,27 @@ def _select_affect_self_evidence_route(
     """Choose evidence or synthesis from semantic margins, not query wording."""
     if not semantic_candidate or peer_name or explicit_memory_recall:
         return False
+    semantic_status = (
+        str(semantic_turn_kind.get("status") or "").strip().casefold()
+        if isinstance(semantic_turn_kind, dict) else ""
+    )
+    semantic_kind = (
+        str(semantic_turn_kind.get("kind") or "").strip().casefold()
+        if isinstance(semantic_turn_kind, dict) else ""
+    )
+    # A strong nearest-prototype match is still only one route signal. When
+    # the independent cross-lingual speech-act classifier confidently says
+    # this turn is asking Lumina to select or propose something, the affect
+    # snapshot must not replace that conversational action. This is semantic
+    # act arbitration, not a phrase or language filter.
+    if semantic_status == "classified" and semantic_kind in {
+        "selection", "delegated_choice",
+    }:
+        return False
     # A same-conversation follow-up can refer to an affect report without
     # being classified as a new self-report. A clearly separated semantic
-    # evidence-route margin can also stand on its own; the turn-kind model is
-    # corroborating evidence, not a second veto over the selected semantic act.
-    classified_self_report = (
-        isinstance(semantic_turn_kind, dict)
-        and semantic_turn_kind.get("status") == "classified"
-        and str(semantic_turn_kind.get("kind") or "").strip().casefold() == "self_report"
-    )
+    # evidence-route margin can still select that route for non-selection acts.
+    classified_self_report = semantic_status == "classified" and semantic_kind == "self_report"
     try:
         evidence_margin = float(affect_evidence_margin)
     except (TypeError, ValueError, OverflowError):
@@ -1109,6 +1121,101 @@ def _persist_safe_turn_route_receipt(
         "output_fingerprint": str(stage.get("output_fingerprint") or "")[:64],
         "receipt": summary,
         "recorded_at": float(stage.get("at") or time.time()),
+    }
+    try:
+        target = Path(log_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        with _TURN_ROUTE_RECEIPT_LOCK:
+            encoded_size = len(line.encode("utf-8")) + 1
+            if target.exists() and target.stat().st_size + encoded_size > _TURN_ROUTE_RECEIPT_MAX_BYTES:
+                target.replace(target.with_name(target.name + ".1"))
+            with target.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(line + "\n")
+        return True
+    except (OSError, TypeError, ValueError, OverflowError):
+        return False
+
+
+def _persist_safe_conversation_context_receipt(
+    turn_id: str,
+    trace: Any,
+    *,
+    log_path: str | None = None,
+) -> bool:
+    """Persist redacted, same-turn evidence for semantic routing and history delivery."""
+    import os
+
+    if os.environ.get("LUMINA_MODULE_EXECUTION_AUDIT") != "1":
+        return False
+    if not isinstance(trace, dict):
+        return False
+    safe_turn_id = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(turn_id or ""))[:96]
+    stages = trace.get("stages")
+    if not safe_turn_id or not isinstance(stages, dict):
+        return False
+
+    def summary_for(name: str, expected_type: str, allowed: tuple[str, ...]) -> dict[str, Any]:
+        stage = stages.get(name)
+        summary = stage.get("output_summary") if isinstance(stage, dict) else None
+        if not isinstance(summary, dict) or summary.get("type") != expected_type:
+            return {}
+        result: dict[str, Any] = {}
+        for key in allowed:
+            value = summary.get(key)
+            if isinstance(value, bool) or isinstance(value, (int, float)):
+                result[key] = value
+            elif isinstance(value, str):
+                result[key] = value[:80]
+        return result
+
+    payload = {
+        "semantic_turn": summary_for(
+            "semantic_turn_classification", "semantic_turn_classification_receipt",
+            ("status", "kind", "source", "similarity", "margin"),
+        ),
+        "route_decision": summary_for(
+            "turn_evidence_routing", "turn_evidence_routing_receipt",
+            (
+                "semantic_turn_kind_status", "semantic_turn_kind",
+                "semantic_turn_kind_source", "semantic_turn_kind_similarity",
+                "semantic_turn_kind_margin", "adjacent_user_question_relation_status",
+                "conversation_antecedent_status", "conversation_antecedent_source_kind",
+                "affect_self_evidence_query", "social_affect_status_query",
+                "current_focus_dialogue_status", "current_focus_dialogue_reason",
+            ),
+        ),
+        "antecedent": summary_for(
+            "conversation_antecedent_resolution", "conversation_antecedent_resolution_receipt",
+            ("status", "source_kind", "candidate_count", "selected_candidate_count"),
+        ),
+        "adjacent_relation": summary_for(
+            "adjacent_user_question_relation", "adjacent_user_question_relation_receipt",
+            ("status", "reason_code", "similarity", "margin"),
+        ),
+        "provider_history": summary_for(
+            "provider_history_context", "provider_history_context_receipt",
+            (
+                "provider_history_message_count", "dialogue_context_message_count",
+                "provider_history_character_count", "history_policy_reason",
+                "history_message_limit", "antecedent_resolution_status",
+                "durable_history_preserved",
+            ),
+        ),
+    }
+    provider_history = payload["provider_history"]
+    if not provider_history or not payload["semantic_turn"] or not payload["route_decision"]:
+        return False
+    if log_path is None:
+        log_path = str(
+            Path(__file__).resolve().parents[1]
+            / "logs" / "cognitive_turn_context_receipts.jsonl"
+        )
+    record = {
+        "schema": "cognitive_turn_context_receipt.v1",
+        "turn_id": safe_turn_id,
+        "recorded_at": time.time(),
+        **payload,
     }
     try:
         target = Path(log_path)
@@ -3946,6 +4053,8 @@ class PersonaBridge:
                     trace["status"] = "completed_with_stage_failures"
         if name == "turn_evidence_routing":
             _persist_safe_turn_route_receipt(turn_id, stage)
+        elif name == "provider_history_context":
+            _persist_safe_conversation_context_receipt(turn_id, trace)
 
     def _review_liberty_contradiction(
         self, system: Any, response: str, turn_id: str,
@@ -7899,6 +8008,38 @@ class PersonaBridge:
                         _runtime_execution_semantic_intent.get("margin")
                     ),
                     "explicit_memory_recall": bool(_explicit_memory_recall),
+                    "semantic_turn_kind_status": str(
+                        (_memory_profile_intent.get("semantic_turn_kind") or {}).get("status")
+                        or "unavailable"
+                    ) if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict) else "unavailable",
+                    "semantic_turn_kind": str(
+                        (_memory_profile_intent.get("semantic_turn_kind") or {}).get("kind")
+                        or "unavailable"
+                    ) if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict) else "unavailable",
+                    "semantic_turn_kind_source": str(
+                        (_memory_profile_intent.get("semantic_turn_kind") or {}).get("source")
+                        or "unavailable"
+                    ) if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict) else "unavailable",
+                    "semantic_turn_kind_similarity": (
+                        (
+                            (_memory_profile_intent.get("semantic_turn_kind") or {}).get("similarity")
+                            or (_memory_profile_intent.get("semantic_turn_kind") or {}).get("top_similarity")
+                        )
+                        if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict) else None
+                    ),
+                    "semantic_turn_kind_margin": (
+                        (_memory_profile_intent.get("semantic_turn_kind") or {}).get("margin")
+                        if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict) else None
+                    ),
+                    "adjacent_user_question_relation_status": str(
+                        _adjacent_user_question_relation.get("status") or "unavailable"
+                    ) if isinstance(_adjacent_user_question_relation, dict) else "unavailable",
+                    "conversation_antecedent_status": str(
+                        _conversation_antecedent.get("status") or "unavailable"
+                    ) if isinstance(_conversation_antecedent, dict) else "unavailable",
+                    "conversation_antecedent_source_kind": str(
+                        _conversation_antecedent.get("source_kind") or "unavailable"
+                    ) if isinstance(_conversation_antecedent, dict) else "unavailable",
                     "prompt_source_provenance_query": bool(_prompt_source_provenance_query),
                     "prompt_source_provenance_intent_status": str(
                         _prompt_source_provenance_intent.get("status") or "unavailable"
