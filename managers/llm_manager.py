@@ -1169,6 +1169,15 @@ class LLMManager:
         retries internal to an adapter are outside this count.
         """
         allow_interactive_turn = bool(kwargs.pop("_allow_interactive_turn", False))
+        background_idle_wait_seconds = kwargs.pop(
+            "_background_idle_wait_seconds", 0.0,
+        )
+        try:
+            background_idle_wait_seconds = max(
+                0.0, min(30.0, float(background_idle_wait_seconds)),
+            )
+        except (TypeError, ValueError, OverflowError):
+            background_idle_wait_seconds = 0.0
         cancel_on_interactive_turn = bool(kwargs.pop("_cancel_on_interactive_turn", False))
         allow_empty_stream_fallback = bool(kwargs.pop("_allow_empty_stream_fallback", True))
         stream_structured_output = bool(kwargs.pop("_stream_structured_output", False))
@@ -1199,6 +1208,27 @@ class LLMManager:
         # LM Studio supports this explicit opt-out and other providers ignore
         # the provider-specific kwarg in their existing adapters.
         kwargs.setdefault("reasoning_format", "none")
+        if (
+            background_idle_wait_seconds > 0.0
+            and not allow_interactive_turn
+            and not self.wait_for_background_idle(
+                timeout=background_idle_wait_seconds,
+            )
+        ):
+            reason = (
+                "interactive turn active"
+                if self._chat_active.is_set() else "provider busy"
+            )
+            logger.debug(
+                "Deferring background LLM task after %.1fs idle wait (%s).",
+                background_idle_wait_seconds, reason,
+            )
+            return {
+                "text": "",
+                "status": "deferred",
+                "reason": reason,
+                "provider_call_count": 0,
+            }
         # Proactive cognition must never compete with an active user turn.
         # Skipping is preferable to delaying the chat or filling its model
         # queue with an obsolete background thought.

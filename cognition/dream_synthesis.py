@@ -366,7 +366,10 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                 # shape and types before any Dream effect is applied.
                 result_with_status = getattr(_llm, "get_response_result", None)
                 if callable(result_with_status):
-                    completion = result_with_status(**response_kwargs)
+                    completion = result_with_status(
+                        **response_kwargs,
+                        _background_idle_wait_seconds=20.0,
+                    )
                     if isinstance(completion, dict):
                         result = str(completion.get("text") or "")
                         completion_status = str(

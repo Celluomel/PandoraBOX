@@ -341,6 +341,7 @@ def test_dream_llm_call_uses_native_background_path_and_local_json_validation():
 
     kwargs = llm.get_response_result.call_args.kwargs
     assert kwargs["max_tokens"] >= 512
+    assert kwargs["_background_idle_wait_seconds"] == 20.0
     assert "json_schema" not in kwargs
     assert "_stream_structured_output" not in kwargs
     assert "_retry_structured_on_length" not in kwargs

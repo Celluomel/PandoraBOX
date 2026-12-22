@@ -2982,6 +2982,7 @@ class ExternalLLMAdapter:
         max_tokens: int = 1000, *, _audit_origin: str = "",
         _audit_execution_id: str = "", _audit_cycle_id: str = "",
         _audit_operation: str = "",
+        _background_idle_wait_seconds: float = 0.0,
     ) -> Dict[str, Any]:
         """Return background provider text with completion metadata when available.
 
@@ -3004,6 +3005,7 @@ class ExternalLLMAdapter:
                     _audit_execution_id=_audit_execution_id,
                     _audit_cycle_id=_audit_cycle_id,
                     _audit_operation=_audit_operation,
+                    _background_idle_wait_seconds=_background_idle_wait_seconds,
                 )
             except Exception as e:
                 raise LLMError(str(e)) from e
