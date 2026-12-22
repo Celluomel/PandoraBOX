@@ -86,6 +86,23 @@ def _safe_profile_fact_scope(value: Any) -> dict[str, Any] | None:
     return receipt
 
 
+def _safe_affect_cause_context(value: Any) -> dict[str, str]:
+    """Keep bounded categorical affect provenance and discard arbitrary text."""
+    if not isinstance(value, Mapping):
+        return {}
+    result: dict[str, str] = {}
+    for key in (
+        "drive", "origin", "phase_from", "phase_to", "reason", "mechanism",
+        "strong_threshold", "strong_fraction", "moderate_threshold",
+        "moderate_fraction",
+    ):
+        token = str(value.get(key) or "").strip().casefold()
+        limit = 32 if key in {"drive", "reason"} else 48
+        if token and len(token) <= limit and re.fullmatch(r"[a-z0-9_.-]+", token):
+            result[key] = token
+    return result
+
+
 def deterministic_reasoning_dependencies(
     *,
     selected: bool,
@@ -2451,6 +2468,11 @@ def audit_safe_turn_summary(
                     token = str(raw_update.get(field_name) or "")
                     if re.fullmatch(r"[a-zA-Z0-9_.:-]{1,96}", token):
                         update[field_name] = token
+                cause_context = _safe_affect_cause_context(
+                    raw_update.get("cause_context")
+                )
+                if cause_context:
+                    update["cause_context"] = cause_context
                 safe_updates[name] = update
         if isinstance(raw_updates, Mapping):
             receipt["channel_update_receipts"] = dict(sorted(safe_updates.items()))

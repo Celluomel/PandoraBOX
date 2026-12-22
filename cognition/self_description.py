@@ -40,9 +40,13 @@ def _safe_affect_cause_context(value: Any) -> dict[str, str]:
     if not isinstance(value, dict):
         return {}
     result: dict[str, str] = {}
-    for key in ("drive", "origin", "phase_from", "phase_to"):
+    for key in (
+        "drive", "origin", "phase_from", "phase_to", "reason", "mechanism",
+        "strong_threshold", "strong_fraction", "moderate_threshold",
+        "moderate_fraction",
+    ):
         raw = str(value.get(key) or "").strip().casefold()
-        limit = 32 if key == "drive" else 48
+        limit = 32 if key in {"drive", "reason"} else 48
         if raw and len(raw) <= limit and all(
             char.isalnum() or char in "_.-" for char in raw
         ):
@@ -2983,6 +2987,10 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                         provenance += f", internal origin={cause['origin']}"
                     if cause.get("phase_from") and cause.get("phase_to"):
                         provenance += f", phase={cause['phase_from']}->{cause['phase_to']}"
+                    if cause.get("reason"):
+                        provenance += f", reason={cause['reason']}"
+                    if cause.get("mechanism"):
+                        provenance += f", mechanism={cause['mechanism']}"
                     update_details.append(f"{name}: {provenance}{age_text}")
                 elif status == "baseline_only":
                     update_details.append(f"{name}: no channel-changing update recorded")
@@ -3120,6 +3128,10 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                         provenance += f", internal origin={cause['origin']}"
                     if cause.get("phase_from") and cause.get("phase_to"):
                         provenance += f", phase={cause['phase_from']}->{cause['phase_to']}"
+                    if cause.get("reason"):
+                        provenance += f", reason={cause['reason']}"
+                    if cause.get("mechanism"):
+                        provenance += f", mechanism={cause['mechanism']}"
                     update_items.append(f"{name}: {provenance}")
                 elif status == "legacy_unattributed":
                     update_items.append(f"{name}: older update origin unavailable")

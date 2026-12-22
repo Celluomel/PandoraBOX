@@ -2989,6 +2989,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                             "cause_context": {
                                 "drive": "vitality", "origin": "sleep_phase_transition",
                                 "phase_from": "sleep", "phase_to": "dream",
+                                "reason": "baseline_deviation",
+                                "mechanism": "move_toward_baseline",
+                                "strong_threshold": "0.3",
+                                "strong_fraction": "0.15",
                                 "private_text": "must not leak",
                             },
                         },
@@ -3004,6 +3008,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             {
                 "drive": "vitality", "origin": "sleep_phase_transition",
                 "phase_from": "sleep", "phase_to": "dream",
+                "reason": "baseline_deviation",
+                "mechanism": "move_toward_baseline",
+                "strong_threshold": "0.3",
+                "strong_fraction": "0.15",
             },
         )
         answer = render_detailed_affect_status(
@@ -3011,6 +3019,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
         self.assertIn("internal origin=sleep_phase_transition", answer)
         self.assertIn("phase=sleep->dream", answer)
+        self.assertIn("reason=baseline_deviation", answer)
+        self.assertIn("mechanism=move_toward_baseline", answer)
         self.assertNotIn("must not leak", answer)
 
     def test_typed_affect_snapshot_survives_oversized_learned_pattern_context(self):

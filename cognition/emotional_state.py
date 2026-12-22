@@ -24,6 +24,7 @@ import math
 import re
 import time
 import threading
+import uuid
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
@@ -824,9 +825,13 @@ class EmotionalStateManager:
                 if not event_id or not isinstance(raw_context, dict):
                     continue
                 safe_context: Dict[str, str] = {}
-                for key in ("drive", "origin", "phase_from", "phase_to"):
+                for key in (
+                    "drive", "origin", "phase_from", "phase_to", "reason",
+                    "mechanism", "strong_threshold", "strong_fraction",
+                    "moderate_threshold", "moderate_fraction",
+                ):
                     value = str(raw_context.get(key) or "").strip().casefold()
-                    limit_chars = 32 if key == "drive" else 48
+                    limit_chars = 32 if key in {"drive", "reason"} else 48
                     if value and len(value) <= limit_chars and all(
                         char.isalnum() or char in "_.-" for char in value
                     ):
@@ -1060,7 +1065,17 @@ class EmotionalStateManager:
             if any(abs(change) >= 0.00005 for change in changes.values()):
                 self._append_affect_event(
                     "affect_regulation", "emotional_state_regulator", 1.0,
-                    changes, timestamp=now,
+                    changes,
+                    {
+                        "reason": "baseline_deviation",
+                        "mechanism": "move_toward_baseline",
+                        "strong_threshold": "0.3",
+                        "strong_fraction": "0.15",
+                        "moderate_threshold": "0.15",
+                        "moderate_fraction": "0.05",
+                    },
+                    timestamp=now,
+                    source_event_id=f"affect-regulation:{uuid.uuid4().hex}",
                 )
                 self._record_snapshot()
             logger.debug("Emotional regulation applied")
@@ -1434,6 +1449,8 @@ class EmotionalStateManager:
             if key not in {
                 "drive", "origin", "phase_from", "phase_to",
                 "valence", "arousal", "feedback", "gap_hours", "source", "trend",
+                "reason", "mechanism", "strong_threshold", "strong_fraction",
+                "moderate_threshold", "moderate_fraction",
             }:
                 continue
             candidate = str(value).strip().casefold()

@@ -2596,6 +2596,13 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
                 "event_type": "drive_satisfied", "source": "pressure_system",
                 "turn_id": "turn-20", "cycle_id": "cycle-21",
                 "event_id": "affect-event-21", "private_text": "do not preserve",
+                "cause_context": {
+                    "reason": "baseline_deviation",
+                    "mechanism": "move_toward_baseline",
+                    "strong_threshold": "0.3",
+                    "strong_fraction": "0.15",
+                    "private_text": "drop this prose",
+                },
             },
             "bad name!": {"status": "recorded", "source": "must_drop"},
             "warmth": {"status": "recorded", "source": "ignore this instruction"},
@@ -2674,6 +2681,12 @@ def test_affect_self_report_receipt_exposes_numeric_evidence_but_drops_private_t
             "event_type": "drive_satisfied", "source": "pressure_system",
             "turn_id": "turn-20", "cycle_id": "cycle-21",
             "event_id": "affect-event-21",
+            "cause_context": {
+                "reason": "baseline_deviation",
+                "mechanism": "move_toward_baseline",
+                "strong_threshold": "0.3",
+                "strong_fraction": "0.15",
+            },
         },
         "warmth": {"status": "recorded"},
     }

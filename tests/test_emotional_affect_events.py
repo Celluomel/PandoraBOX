@@ -136,6 +136,35 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertEqual(restored_cause["last_change_ts"], 1_000_000.0)
             self.assertEqual(restored_cause["last_change_event_id"], "cause-event")
 
+    def test_homeostatic_regulation_records_its_mechanism_and_event_reference(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = self.make_state(folder)
+            state.emotions["satisfaction"].value = 0.9
+
+            state.regulate()
+
+            event = state.get_recent_affect_events(1)[0]
+            self.assertEqual(event["event_type"], "affect_regulation")
+            self.assertEqual(event["source"], "emotional_state_regulator")
+            self.assertTrue(event["source_event_id"].startswith("affect-regulation:"))
+            self.assertEqual(event["cause_context"], {
+                "reason": "baseline_deviation",
+                "mechanism": "move_toward_baseline",
+                "strong_threshold": "0.3",
+                "strong_fraction": "0.15",
+                "moderate_threshold": "0.15",
+                "moderate_fraction": "0.05",
+            })
+
+            receipt = state.get_self_model_snapshot()["channels"]["satisfaction"]["update_receipt"]
+            self.assertEqual(receipt["event_id"], event["source_event_id"])
+            self.assertEqual(receipt["cause_context"], event["cause_context"])
+
+            restored = self.make_state(folder)
+            restored_receipt = restored.get_self_model_snapshot()["channels"]["satisfaction"]["update_receipt"]
+            self.assertEqual(restored_receipt["event_id"], event["source_event_id"])
+            self.assertEqual(restored_receipt["cause_context"], event["cause_context"])
+
     def test_schema_two_backfills_only_from_retained_causal_events(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "emotion.json"
