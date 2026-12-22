@@ -369,9 +369,31 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                     completion = result_with_status(**response_kwargs)
                     if isinstance(completion, dict):
                         result = str(completion.get("text") or "")
-                        self._last_llm_status = str(
+                        completion_status = str(
                             completion.get("status") or "unverified"
-                        )[:48]
+                        ).strip().lower()
+                        if completion_status == "deferred":
+                            # The manager intentionally withholds background
+                            # inference during an interactive turn or provider
+                            # contention. Preserve only a bounded reason class
+                            # so the durable Dream receipt explains why no
+                            # synthesis was attempted without storing provider
+                            # or prompt text.
+                            reason = str(completion.get("reason") or "").strip().lower()
+                            if reason in {
+                                "interactive turn active",
+                                "interactive turn started",
+                            }:
+                                self._last_llm_status = "deferred_interactive_turn"
+                            elif reason in {
+                                "provider busy",
+                                "provider wait timed out",
+                            }:
+                                self._last_llm_status = "deferred_provider_busy"
+                            else:
+                                self._last_llm_status = "deferred_unclassified"
+                        else:
+                            self._last_llm_status = completion_status[:48]
                     else:
                         result = str(completion or "")
                         self._last_llm_status = "unverified"

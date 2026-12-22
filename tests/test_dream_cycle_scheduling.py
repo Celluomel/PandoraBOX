@@ -300,6 +300,36 @@ def test_dream_synthesis_empty_provider_response_is_failed_not_empty_success():
     engine._apply.assert_not_called()
 
 
+def test_dream_synthesis_preserves_sanitized_provider_deferral_reason():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    llm = Mock()
+    llm.get_response_result.return_value = {
+        "text": "",
+        "status": "deferred",
+        "reason": "interactive turn active",
+    }
+    engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace(llm=llm))
+
+    assert engine._llm_call("dream prompt") == ""
+    assert engine._last_llm_status == "deferred_interactive_turn"
+
+    llm.get_response_result.return_value = {
+        "text": "",
+        "status": "deferred",
+        "reason": "provider busy",
+    }
+    engine._harvest_context = Mock(return_value={})
+    engine._build_prompt = Mock(return_value="dream prompt")
+    result = engine.synthesise()
+
+    assert result == {
+        "_dream_status": "failed",
+        "reason_code": "deferred_provider_busy",
+    }
+    assert engine.last_run_receipt["reason_code"] == "deferred_provider_busy"
+
+
 def test_dream_llm_call_uses_native_background_path_and_local_json_validation():
     from cognition.dream_synthesis import DreamSynthesisEngine
 
