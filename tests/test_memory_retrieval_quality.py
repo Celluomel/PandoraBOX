@@ -26,6 +26,7 @@ from cognition.memory_retrieval import (
     tokenize,
 )
 from cognition.profile_flow import (
+    _is_last_user_question_recall_candidate,
     classify_exact_value_recall_targets,
     classify_memory_profile_intents,
     classify_memory_source_roles,
@@ -1359,6 +1360,12 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             False,
             {"status": "classified", "kind": "retrieval", "top_kind": "retrieval"},
         ))
+
+    def test_last_question_candidate_accepts_retrieval_supported_near_boundary_margin(self):
+        self.assertTrue(_is_last_user_question_recall_candidate(0.765, 0.0189))
+        self.assertFalse(_is_last_user_question_recall_candidate(0.765, 0.0149))
+        self.assertFalse(_is_last_user_question_recall_candidate(0.699, 0.03))
+        self.assertFalse(_is_last_user_question_recall_candidate(float("nan"), 0.03))
 
     def test_semantic_turn_kind_is_computed_in_the_existing_nomic_batch(self):
         topic, instruction, delegated_choice = classify_memory_profile_intents([

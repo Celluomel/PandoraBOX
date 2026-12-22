@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 from typing import Any
@@ -786,7 +787,24 @@ _MEMORY_SOURCE_ROLE_CENTROIDS: dict[str, tuple[Any, Any]] = {}
 _MEMORY_SOURCE_ROLE_MIN_SIMILARITY = 0.66
 _MEMORY_SOURCE_ROLE_MIN_MARGIN = 0.015
 _LAST_USER_QUESTION_MIN_SIMILARITY = 0.70
-_LAST_USER_QUESTION_MIN_MARGIN = 0.03
+_LAST_USER_QUESTION_MIN_MARGIN = 0.015
+
+
+def _is_last_user_question_recall_candidate(
+    similarity: float, margin: float,
+) -> bool:
+    """Check the semantic target score before retrieval-act corroboration."""
+    try:
+        score = float(similarity)
+        score_margin = float(margin)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return bool(
+        math.isfinite(score)
+        and math.isfinite(score_margin)
+        and score >= _LAST_USER_QUESTION_MIN_SIMILARITY
+        and score_margin >= _LAST_USER_QUESTION_MIN_MARGIN
+    )
 _PROFILE_SUBJECT_MIN_SIMILARITY = 0.62
 _PROFILE_SUBJECT_MIN_MARGIN = 0.03
 _PROFILE_QUERY_SHAPE_MIN_SIMILARITY = 0.62
@@ -1162,9 +1180,10 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             semantic_turn_kind = _semantic_turn_kind_route(
                 semantic_turn_kind_scores, embedding_space=actual_space,
             )
-            last_user_question_recall_candidate = bool(
-                last_question_score >= _LAST_USER_QUESTION_MIN_SIMILARITY
-                and last_question_margin >= _LAST_USER_QUESTION_MIN_MARGIN
+            last_user_question_recall_candidate = (
+                _is_last_user_question_recall_candidate(
+                    last_question_score, last_question_margin,
+                )
             )
             # A target match is only a candidate: messages that discuss short
             # questions can resemble the last-question prototype. Require the
