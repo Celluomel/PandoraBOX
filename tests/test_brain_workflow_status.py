@@ -353,6 +353,19 @@ class BrainWorkflowStatusTests(unittest.TestCase):
         self.assertGreater(loop._last_slow_cycle_at, 0.0)
         self.assertEqual(loop._slow_cycle_error_count, 1)
 
+    def test_internal_loop_syncs_dream_mode_from_sleep_phase(self):
+        loop = InternalThoughtLoop.__new__(InternalThoughtLoop)
+        economy = SimpleNamespace(set_dream_mode=Mock())
+        loop._ensure_resource_economy = Mock(return_value=economy)
+
+        loop._sync_dream_mode(SimpleNamespace(value="dream"))
+        loop._sync_dream_mode(SimpleNamespace(value="sleep"))
+
+        self.assertEqual(
+            [call.args[0] for call in economy.set_dream_mode.call_args_list],
+            [True, False],
+        )
+
     def test_accepted_human_turn_is_queued_but_blank_input_is_not(self):
         state = AppState.__new__(AppState)
         state.orchestrator = SimpleNamespace(notify_user_message=Mock())

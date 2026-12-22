@@ -2,9 +2,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import nullcontext
 import sys
 from types import ModuleType
 from types import SimpleNamespace as NS
+from unittest.mock import Mock, patch
 
 # Import the two lightweight modules without executing cognition/__init__.py,
 # which eagerly imports optional numerical runtime dependencies.
@@ -44,6 +46,124 @@ class _Workspace:
 
 
 class CognitiveStreamTests(unittest.TestCase):
+    def test_entering_dream_phase_queues_and_runs_one_dream_task(self):
+        now = 10_000.0
+        worker = NS(_run_task=Mock(return_value=True))
+        pressure = NS(
+            pressure=lambda _name: 0.0,
+            record_rest_cycle=Mock(),
+            satiate=Mock(),
+        )
+        organism = NS(
+            energy=NS(level=lambda: 80.0),
+            pressure=pressure,
+            ai_system=NS(background_worker=worker),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            manager = SleepCycleManager(
+                organism, str(Path(folder) / "sleep.json")
+            )
+            manager._state.phase = Phase.SLEEP.value
+            manager._state.phase_entered_at = now - 301.0
+            manager._state.last_user_activity = now - 901.0
+
+            with patch("core.sleep_cycle.time.time", return_value=now):
+                self.assertEqual(manager.tick(), Phase.DREAM)
+                self.assertEqual(manager.summary()["dream_task_status"], "queued")
+                with patch(
+                    "core.llm_scheduler.llm_scheduler.is_busy", return_value=False
+                ), patch(
+                    "core.llm_scheduler.llm_scheduler.sync_slot",
+                    return_value=nullcontext(True),
+                ):
+                    self.assertEqual(manager.run_pending(), ["dream_cycle"])
+
+                self.assertEqual(manager.summary()["dream_task_status"], "queued")
+                manager.record_dream_task_status("running")
+                manager.record_dream_task_status("completed", 3)
+                self.assertEqual(manager.summary()["dream_task_status"], "completed")
+                self.assertEqual(manager.summary()["dream_task_result_count"], 3)
+                self.assertEqual(manager.run_pending(), [])
+                manager.tick()
+
+        worker._run_task.assert_called_once_with("dream_cycle")
+
+    def test_dream_phase_persists_until_duration_or_critical_vitality(self):
+        now = 20_000.0
+        worker = NS(_run_task=Mock(return_value=True))
+        pressure = NS(
+            pressure=lambda _name: 0.0,
+            record_rest_cycle=Mock(),
+            satiate=Mock(),
+        )
+        organism = NS(
+            energy=NS(level=lambda: 80.0),
+            pressure=pressure,
+            ai_system=NS(background_worker=worker),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            manager = SleepCycleManager(
+                organism, str(Path(folder) / "sleep.json")
+            )
+            manager._state.phase = Phase.DREAM.value
+            manager._state.phase_entered_at = now - 500.0
+            manager._state.dream_started_at = now - 500.0
+            manager._state.last_user_activity = now - 900.0
+            with patch("core.sleep_cycle.time.time", return_value=now):
+                self.assertEqual(manager.tick(), Phase.DREAM)
+
+            pressure.pressure = lambda _name: 0.9
+            with patch("core.sleep_cycle.time.time", return_value=now + 1):
+                self.assertEqual(manager.tick(), Phase.SLEEP)
+
+            pressure.pressure = lambda _name: 0.0
+            manager._state.phase = Phase.DREAM.value
+            manager._state.phase_entered_at = now
+            manager._state.dream_started_at = now
+            with patch("core.sleep_cycle.time.time", return_value=now + 600.0):
+                self.assertEqual(manager.tick(), Phase.IDLE)
+
+    def test_restarted_dream_phase_requeues_a_lost_pending_task(self):
+        now = 30_000.0
+        worker = NS(_run_task=Mock(return_value=True))
+        pressure = NS(
+            pressure=lambda _name: 0.0,
+            record_rest_cycle=Mock(),
+            satiate=Mock(),
+        )
+        organism = NS(
+            energy=NS(level=lambda: 80.0),
+            pressure=pressure,
+            ai_system=NS(background_worker=worker),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sleep.json"
+            path.write_text(
+                '{"phase":"dream","phase_entered_at":29900.0,'
+                '"last_user_activity":28000.0,"dream_started_at":29900.0,'
+                '"last_dream_task_phase_entered_at":29900.0,'
+                '"last_dream_task_status":"queued"}',
+                encoding="utf-8",
+            )
+            manager = SleepCycleManager(organism, str(path))
+            with patch("core.sleep_cycle.time.time", return_value=now):
+                self.assertEqual(manager.tick(), Phase.DREAM)
+                self.assertEqual(manager._state.dream_started_at, 29_900.0)
+                self.assertEqual(manager.summary()["dream_task_status"], "queued")
+                with patch(
+                    "core.llm_scheduler.llm_scheduler.is_busy", return_value=False
+                ), patch(
+                    "core.llm_scheduler.llm_scheduler.sync_slot",
+                    return_value=nullcontext(True),
+                ):
+                    self.assertEqual(manager.run_pending(), ["dream_cycle"])
+                with patch(
+                    "core.sleep_cycle.time.time", return_value=now + 500.0
+                ):
+                    self.assertEqual(manager.tick(), Phase.IDLE)
+
+        worker._run_task.assert_called_once_with("dream_cycle")
+
     def test_sleep_phase_satiation_records_internal_transition_context(self):
         class Pressure:
             def __init__(self):

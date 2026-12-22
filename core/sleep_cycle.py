@@ -39,6 +39,7 @@ Persists phase and timing state to: data/persona/sleep_cycle.json
 
 import json
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -118,6 +119,13 @@ class SleepCycleState:
     cycles_completed:   int   = 0
     last_sleep_at:      Optional[float] = None
     last_dream_at:      Optional[float] = None
+    last_dream_task_phase_entered_at: Optional[float] = None
+    last_dream_task_started_at: Optional[float] = None
+    last_dream_task_completed_at: Optional[float] = None
+    last_dream_task_status: str = "not_scheduled"
+    last_dream_task_result_count: int = 0
+    last_dream_task_process_id: Optional[int] = None
+    last_dream_task_outcome: Dict[str, Any] = field(default_factory=dict)
 
 
 class SleepCycleManager:
@@ -187,7 +195,96 @@ class SleepCycleManager:
                 if min_elapsed >= MIN_PHASE_TIME:
                     self._transition_to(new_phase)
             self._save()
-            return Phase(self._state.phase)
+            phase = Phase(self._state.phase)
+        if phase == Phase.DREAM:
+            self._ensure_dream_cycle_queued()
+        return phase
+
+    def _ensure_dream_cycle_queued(self) -> bool:
+        """Queue one synchronous, phase-owned dream run per DREAM phase."""
+        ai_system = getattr(self._o, "ai_system", None)
+        worker = getattr(ai_system, "background_worker", None)
+        if worker is None or not callable(getattr(worker, "_run_task", None)):
+            with self._lock:
+                self._state.last_dream_task_status = "unavailable"
+                self._save()
+            return False
+
+        with self._lock:
+            if self._state.phase != Phase.DREAM.value:
+                return False
+            phase_entered_at = self._state.phase_entered_at
+            if (
+                self._state.last_dream_task_phase_entered_at == phase_entered_at
+                and (
+                    self._state.last_dream_task_status == "completed"
+                    or (
+                        self._state.last_dream_task_status in {"queued", "running"}
+                        and self._state.last_dream_task_process_id == os.getpid()
+                    )
+                )
+            ):
+                return False
+            already_pending = any(name == "dream_cycle" for name, _ in self._task_queue)
+            if not already_pending:
+                self._task_queue.append(
+                    ("dream_cycle", lambda: worker._run_task("dream_cycle"))
+                )
+            self._state.last_dream_task_phase_entered_at = phase_entered_at
+            self._state.last_dream_task_started_at = None
+            self._state.last_dream_task_completed_at = None
+            self._state.last_dream_task_result_count = 0
+            self._state.last_dream_task_outcome = {}
+            self._state.last_dream_task_status = "queued"
+            self._state.last_dream_task_process_id = os.getpid()
+            self._save()
+            return True
+
+    def record_dream_task_status(
+        self,
+        status: str,
+        result_count: int = 0,
+        outcome: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Persist the background worker's terminal/started dream receipt."""
+        safe_status = status if status in {
+            "queued", "running", "completed", "partial", "failed", "deferred"
+        } else "failed"
+        with self._lock:
+            self._state.last_dream_task_status = safe_status
+            self._state.last_dream_task_process_id = os.getpid()
+            if safe_status == "running":
+                self._state.last_dream_task_started_at = time.time()
+            elif safe_status in {"completed", "partial", "failed", "deferred"}:
+                self._state.last_dream_task_completed_at = time.time()
+            try:
+                count = int(result_count)
+            except (TypeError, ValueError, OverflowError):
+                count = 0
+            self._state.last_dream_task_result_count = max(0, min(1000, count))
+            if outcome is not None:
+                # Persist only bounded, JSON-safe stage receipts. Error text and
+                # user content are intentionally excluded from this status file.
+                stages = outcome.get("stages", {}) if isinstance(outcome, dict) else {}
+                safe_stages = {}
+                if isinstance(stages, dict):
+                    for name, receipt in list(stages.items())[:12]:
+                        if not isinstance(receipt, dict):
+                            continue
+                        safe_receipt = {}
+                        for key in ("status", "reason_code", "error_type", "result_count", "dream_type"):
+                            if key not in receipt:
+                                continue
+                            value = receipt.get(key)
+                            if isinstance(value, (str, int, float, bool)) or value is None:
+                                safe_receipt[key] = value
+                        safe_stages[str(name)[:80]] = safe_receipt
+                self._state.last_dream_task_outcome = {
+                    "status": str(outcome.get("status", safe_status))[:32],
+                    "failed_stages": [str(item)[:80] for item in outcome.get("failed_stages", [])[:12]],
+                    "stages": safe_stages,
+                }
+            self._save()
 
     def schedule(self, task_name: str, fn: Callable) -> bool:
         """
@@ -205,7 +302,7 @@ class SleepCycleManager:
     def run_pending(self) -> List[str]:
         """
         Execute queued tasks that are permitted in the current phase.
-        Returns list of executed task names.
+        Returns names of tasks dispatched to a worker or executed inline.
         Called from internal_loop slow cycle.
         """
         from core.llm_scheduler import llm_scheduler
@@ -241,13 +338,28 @@ class SleepCycleManager:
                 ) as acquired:
                     if acquired or task_name not in LLM_TASKS:
                         logger.debug(f"[SleepCycle] Running: {task_name} (phase={self._state.phase})")
-                        fn()
+                        result = fn()
                         executed.append(task_name)
                         with self._lock:
+                            if task_name == "dream_cycle":
+                                reported_status = "queued" if result else "failed"
+                                self._state.last_dream_task_status = (
+                                    reported_status
+                                    if reported_status in {"queued", "failed"}
+                                    else "failed"
+                                )
+                                self._state.last_dream_task_result_count = 0
+                                if reported_status == "failed":
+                                    self._state.last_dream_task_completed_at = time.time()
                             self._task_queue = [(n, f) for n, f in self._task_queue if n != task_name]
+                            self._save()
             except Exception as e:
                 logger.warning(f"[SleepCycle] Task {task_name!r} failed: {e}")
                 with self._lock:
+                    if task_name == "dream_cycle":
+                        self._state.last_dream_task_status = "failed"
+                        self._state.last_dream_task_completed_at = time.time()
+                        self._save()
                     self._task_queue = [(n, f) for n, f in self._task_queue if n != task_name]
 
         return executed
@@ -264,6 +376,13 @@ class SleepCycleManager:
                 "cycles_completed": self._state.cycles_completed,
                 "last_sleep":       self._state.last_sleep_at,
                 "last_dream":       self._state.last_dream_at,
+                "last_dream_phase_entered_at": self._state.last_dream_at,
+                "dream_task_status": self._state.last_dream_task_status,
+                "dream_task_phase_entered_at": self._state.last_dream_task_phase_entered_at,
+                "dream_task_started_at": self._state.last_dream_task_started_at,
+                "dream_task_completed_at": self._state.last_dream_task_completed_at,
+                "dream_task_result_count": self._state.last_dream_task_result_count,
+                "dream_task_outcome": dict(self._state.last_dream_task_outcome),
             }
 
     # ── Phase logic ───────────────────────────────────────────────────────────
@@ -281,6 +400,14 @@ class SleepCycleManager:
                 self._state.dream_started_at = now
             if now - self._state.dream_started_at >= DREAM_DURATION:
                 return Phase.IDLE
+            # A dream is a real phase, not only a transition marker. Keep it
+            # active for its configured duration unless critical vitality
+            # pressure below requires an early return to SLEEP.
+            if (
+                self._get_vitality_pressure() <= 0.85
+                and self._get_energy() >= DREAM_ENERGY_MIN
+            ):
+                return Phase.DREAM
 
         # ── Force SLEEP if vitality pressure is critical ─────────────────
         vitality_pressure = self._get_vitality_pressure()
@@ -406,9 +533,35 @@ class SleepCycleManager:
             # the way it should.
             self._state.phase              = d.get("phase", Phase.ACTIVE.value)
             self._state.phase_entered_at   = d.get("phase_entered_at", time.time())
+            self._state.dream_started_at   = d.get("dream_started_at")
             self._state.cycles_completed   = d.get("cycles_completed", 0)
             self._state.last_sleep_at      = d.get("last_sleep_at")
             self._state.last_dream_at      = d.get("last_dream_at")
+            self._state.last_dream_task_phase_entered_at = d.get(
+                "last_dream_task_phase_entered_at"
+            )
+            self._state.last_dream_task_started_at = d.get("last_dream_task_started_at")
+            self._state.last_dream_task_completed_at = d.get("last_dream_task_completed_at")
+            self._state.last_dream_task_status = str(
+                d.get("last_dream_task_status", "not_scheduled")
+            )
+            try:
+                self._state.last_dream_task_process_id = (
+                    int(d["last_dream_task_process_id"])
+                    if d.get("last_dream_task_process_id") is not None else None
+                )
+            except (TypeError, ValueError, OverflowError):
+                self._state.last_dream_task_process_id = None
+            try:
+                self._state.last_dream_task_result_count = max(
+                    0, min(1000, int(d.get("last_dream_task_result_count", 0)))
+                )
+            except (TypeError, ValueError, OverflowError):
+                self._state.last_dream_task_result_count = 0
+            raw_outcome = d.get("last_dream_task_outcome", {})
+            self._state.last_dream_task_outcome = (
+                raw_outcome if isinstance(raw_outcome, dict) else {}
+            )
             self._state.last_user_activity = d.get("last_user_activity", time.time())
         except Exception as e:
             logger.warning(f"[SleepCycle] Load error: {e}")

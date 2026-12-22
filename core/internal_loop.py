@@ -622,6 +622,12 @@ class InternalThoughtLoop:
             self._resource_economy = None
         return self._resource_economy
 
+    def _sync_dream_mode(self, phase: Any) -> None:
+        """Keep resource telemetry aligned with the sleep-cycle phase."""
+        economy = self._ensure_resource_economy()
+        if economy is not None:
+            economy.set_dream_mode(getattr(phase, "value", phase) == "dream")
+
     def _refresh_module_tick_probes(self, only_attr: str | None = None) -> None:
         """Attach bounded probes to known module entrypoints, without logging each tick."""
         for attr_name, (module_name, methods) in _TICK_PROBES.items():
@@ -3230,10 +3236,12 @@ class InternalThoughtLoop:
         if hasattr(o, 'sleep_cycle'):
             try:
                 phase = o.sleep_cycle.tick()
+                self._sync_dream_mode(phase)
                 executed = o.sleep_cycle.run_pending()
                 if executed:
-                    logger.info(f"[InternalLoop] Sleep phase {phase.value}: ran {executed}")
+                    logger.info(f"[InternalLoop] Sleep phase {phase.value}: dispatched {executed}")
             except Exception as _sc:
+                self._sync_dream_mode("active")
                 logger.debug(f"[InternalLoop] SleepCycle tick error: {_sc}")
 
         # ── Identity batch processing (SLEEP phase preferred, fallback in slow cycle) ──

@@ -1947,10 +1947,16 @@ class LifeEventDreamSystem:
         self.ai_system     = ai_system
         self.dream_history: List[Dict] = []
         self.last_dream_time: Optional[datetime.datetime] = None
+        self.last_run_receipt: Dict[str, Any] = {
+            "status": "not_run",
+            "stages": {},
+        }
 
     def run_dream_cycle(self) -> List[str]:
         logger.info("Starting dream cycle...")
+        started_at = time.time()
         insights: List[str] = []
+        stages: Dict[str, Dict[str, Any]] = {}
         try:
             should, dream_type = self._should_dream()
             if should and dream_type is not None:
@@ -1965,8 +1971,22 @@ class LifeEventDreamSystem:
                     "insights": len(result.get("insights", [])),
                 })
                 self.last_dream_time = datetime.datetime.now()
+                stages["life_event_dream"] = {
+                    "status": "completed",
+                    "result_count": len(result.get("insights", [])),
+                    "dream_type": dream_type.value,
+                }
+            else:
+                stages["life_event_dream"] = {
+                    "status": "skipped",
+                    "reason_code": "no_dream_selected",
+                }
         except Exception as e:
             logger.error(f"Dream cycle failed: {e}")
+            stages["life_event_dream"] = {
+                "status": "failed",
+                "error_type": type(e).__name__,
+            }
 
         # ── Semantic consolidation (Dream Cycle) ────────────────────────────
         try:
@@ -2002,8 +2022,18 @@ class LifeEventDreamSystem:
 
                 report = consolidator.consolidate()
                 logger.info(f"[DreamCycle] Semantic consolidation: {report}")
+                stages["semantic_consolidation"] = {"status": "completed"}
+            else:
+                stages["semantic_consolidation"] = {
+                    "status": "skipped",
+                    "reason_code": "semantic_memory_unavailable",
+                }
         except Exception as _e:
             logger.debug(f"[DreamCycle] Semantic consolidation error: {_e}")
+            stages["semantic_consolidation"] = {
+                "status": "failed",
+                "error_type": type(_e).__name__,
+            }
 
         # ── v46: Cognitive-state-driven dream synthesis ───────────────────────
         try:
@@ -2014,9 +2044,37 @@ class LifeEventDreamSystem:
                 from cognition.dream_synthesis import DreamSynthesisEngine
                 dse = DreamSynthesisEngine(organism, self.ai_system if hasattr(self,'ai_system') else self)
                 dream_result = dse.synthesise()
-                insights.extend(dream_result.get("insights", []))
+                synthesized = list(dream_result.get("insights", []) or [])
+                insights.extend(synthesized)
+                stages["dream_synthesis"] = {
+                    "status": "completed",
+                    "result_count": len(synthesized),
+                }
+            else:
+                stages["dream_synthesis"] = {
+                    "status": "skipped",
+                    "reason_code": "organism_unavailable",
+                }
         except Exception as _dse:
             logger.debug(f"[DreamCycle] DreamSynthesis error (non-fatal): {_dse}")
+            stages["dream_synthesis"] = {
+                "status": "failed",
+                "error_type": type(_dse).__name__,
+            }
+
+        failed_stages = [
+            name for name, receipt in stages.items()
+            if receipt.get("status") == "failed"
+        ]
+        overall_status = "partial" if failed_stages else "completed"
+        self.last_run_receipt = {
+            "status": overall_status,
+            "started_at": started_at,
+            "completed_at": time.time(),
+            "result_count": len(insights),
+            "failed_stages": failed_stages,
+            "stages": stages,
+        }
 
         return insights
 
@@ -2418,7 +2476,7 @@ class BackgroundWorker:
 
     def _run_task(self, task: str):
         """Alias for submit() — called from SleepCycle scheduled lambdas."""
-        self.submit(task)
+        return self.submit(task)
 
     def _run(self):
         while True:
@@ -2435,13 +2493,55 @@ class BackgroundWorker:
                 logger.error(f"BG worker error: {e}")
 
     def _execute(self, task: str):
+        sleep_cycle = getattr(
+            getattr(self.ai_system, "_organism", None), "sleep_cycle", None
+        )
+        if (
+            task in {"dream_cycle", "learning_cycle"}
+            and sleep_cycle is not None
+            and not sleep_cycle.can_run_task(task)
+        ):
+            if task == "dream_cycle":
+                sleep_cycle.record_dream_task_status("deferred")
+            logger.info(
+                "[BackgroundWorker] Deferred %s because its sleep phase ended before execution",
+                task,
+            )
+            return {"status": "deferred", "reason_code": "phase_changed_before_execution"}
+
+        if task == "dream_cycle" and sleep_cycle is not None:
+            sleep_cycle.record_dream_task_status("running")
         try:
             if task == "learning_cycle":
                 self.ai_system.learning_cycle.run_learning_cycle()
                 self._run_evolution()
             elif task == "dream_cycle":
-                self.ai_system.dream_system.run_dream_cycle()
+                insights = self.ai_system.dream_system.run_dream_cycle()
                 self._run_evolution()
+                result_count = max(0, min(1000, len(insights or [])))
+                outcome = getattr(
+                    self.ai_system.dream_system, "last_run_receipt", {}
+                )
+                outcome_status = (
+                    outcome.get("status") if isinstance(outcome, dict) else None
+                )
+                task_status = (
+                    outcome_status
+                    if outcome_status in {"completed", "partial", "failed"}
+                    else "completed"
+                )
+                if sleep_cycle is not None:
+                    sleep_cycle.record_dream_task_status(
+                        task_status, result_count, outcome=outcome
+                    )
+                return {
+                    "status": task_status,
+                    "result_count": result_count,
+                    "failed_stages": (
+                        outcome.get("failed_stages", [])
+                        if isinstance(outcome, dict) else []
+                    ),
+                }
             elif task == "emotional_regulation":
                 if hasattr(self.ai_system, 'emotional_state'):
                     self.ai_system.emotional_state.regulate()
@@ -2459,6 +2559,10 @@ class BackgroundWorker:
                 )
         except Exception as e:
             logger.error(f"BG task '{task}' failed: {e}")
+            if task == "dream_cycle":
+                if sleep_cycle is not None:
+                    sleep_cycle.record_dream_task_status("failed")
+                return {"status": "failed", "reason_code": "task_exception"}
 
     def _run_evolution(self):
         try:
@@ -3377,6 +3481,10 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
 
             # Heavy LLM tasks go through sleep cycle — execute only in SLEEP/DREAM phase
             _sleep = getattr(self, '_sleep_cycle', None)
+            if _sleep is None:
+                _sleep = getattr(
+                    getattr(self, "_organism", None), "sleep_cycle", None
+                )
 
             # Queue tasks based on interaction count for periodic maintenance
             # Guard: never fire on turn 0 (first message after boot)
@@ -3386,7 +3494,9 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
                     _sleep.schedule("dream_cycle",
                                     lambda: self.background_worker._run_task("dream_cycle"))
                 else:
-                    self.background_worker.submit("dream_cycle")
+                    logger.debug(
+                        "Skipping dream_cycle queue: sleep-phase scheduler unavailable"
+                    )
 
             if (self._interaction_count > 0
                     and self._interaction_count % self.config.surmoi_evaluation_frequency == 0):
@@ -3394,7 +3504,9 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
                     _sleep.schedule("learning_cycle",
                                     lambda: self.background_worker._run_task("learning_cycle"))
                 else:
-                    self.background_worker.submit("learning_cycle")
+                    logger.debug(
+                        "Skipping learning_cycle queue: sleep-phase scheduler unavailable"
+                    )
 
             # Periodic cleanup (every ~50 interactions)
             if self._interaction_count % 50 == 0:
@@ -3781,7 +3893,18 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
             note = self.emotional_state.update_from_time_gap(gap_h)
             # Also trigger dream/consolidation for long gaps
             if gap_h > 8 and self.background_worker:
-                self.background_worker.submit("dream_cycle")
+                sleep_cycle = getattr(
+                    getattr(self, "_organism", None), "sleep_cycle", None
+                )
+                if sleep_cycle is not None:
+                    sleep_cycle.schedule(
+                        "dream_cycle",
+                        lambda: self.background_worker._run_task("dream_cycle"),
+                    )
+                else:
+                    logger.debug(
+                        "Skipping long-gap dream queue: sleep-phase scheduler unavailable"
+                    )
             return note
 
         return ""
