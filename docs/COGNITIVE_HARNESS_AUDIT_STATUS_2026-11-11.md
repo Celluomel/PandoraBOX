@@ -12832,3 +12832,5 @@ La phase DREAM reste active jusqu’à `DREAM_DURATION`, sauf pression vitale cr
 **Limites.** La correction élimine la cause identifiée de consolidation ignorée quand `ai_system._organism` est présent. Elle ne prouve pas qu’une consolidation produit une amélioration cognitive ni qu’un insight change le comportement. Il faut relire les comptes de concepts/relations et le reçu de consolidation autour d’un cycle live, puis vérifier un effet aval persistant. Le changement est local et n’est pas chargé en live; Dream reste ouvert et le total global reste **3/10 pistes closes (30 %)**.
 
 **Git.** Correctif et test commités localement sous `cda2cc95` (`Resolve organism for dream consolidation`).
+
+**Contrôle runtime de cette reprise.** `scripts/restart_lumina_audit.ps1 -CheckOnly` échoue car un port Lumina configuré est occupé et son propriétaire n’est pas visible dans cette session. Cela ne prouve ni que Lumina est arrêtée ni que le correctif est chargé. Aucun redémarrage n’a été tenté.
