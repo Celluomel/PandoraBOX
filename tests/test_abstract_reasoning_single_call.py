@@ -66,16 +66,12 @@ def test_abstract_reasoning_gets_all_three_outputs_from_one_llm_call():
     assert "Semantic memory context" in prompt
     assert "World model context" in prompt
     assert "Candidate analogy domains" in prompt
+    assert "Return only one JSON object" in prompt
+    assert '"core_concept"' in prompt
     assert kwargs["max_tokens"] == 768
-    assert kwargs["_retry_structured_on_length"] is False
     assert kwargs["_allow_empty_stream_fallback"] is False
-    assert kwargs["json_schema"]["strict"] is True
-    assert kwargs["json_schema"]["schema"]["additionalProperties"] is False
-    assert set(kwargs["json_schema"]["schema"]["required"]) == {
-        "core_concept", "components", "best_analogy_domain", "structural_mapping",
-        "confidence", "derived_insight", "open_question", "causal_antecedent",
-        "causal_consequent", "prompt_note",
-    }
+    assert "json_schema" not in kwargs
+    assert "_stream_structured_output" not in kwargs
     assert result is not None
     assert result.method == "llm"
     assert result.core_concept == "identity continuity"
@@ -461,11 +457,16 @@ def test_are_explicit_foreground_call_runs_once_during_reserved_chat_turn():
             self.calls = 0
             self.roles = []
 
-        def _generate_messages_stream(self, *_args, **_kwargs):
+        def generate_background_result(self, *_args, **kwargs):
             self.calls += 1
             self.roles.append(current_llm_call_role.get())
-            yield {"type": "content", "text": json.dumps(response)}
-            yield {"type": "finish", "reason": "stop"}
+            assert kwargs["reasoning_format"] == "none"
+            return {
+                "text": json.dumps(response),
+                "status": "ok",
+                "completion_verified": True,
+                "provider_call_count": 1,
+            }
 
     provider = _Provider()
     llm = LLMManager(provider)
@@ -527,7 +528,10 @@ def test_are_does_not_promote_unverified_provider_fallback_into_cognitive_state(
         result = engine.reason("user-1", "How can identity persist through change?")
 
     assert result is not None and result.method == "unverified"
-    assert result.llm_call_count == 1
+    # Native inference failed and the manager made one explicit compatibility
+    # fallback. ARE still rejects that fallback because its completion
+    # evidence is unverified.
+    assert result.llm_call_count == 2
     assert result.reason_code == "provider_completion_unverified"
     assert result.completion_verified is False
     assert result.prompt_fragment == ""

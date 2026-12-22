@@ -53,34 +53,6 @@ logger = logging.getLogger(__name__)
 
 ARE_COOLDOWN_S             = 30  # min seconds between full LLM ARE runs per user
 
-ARE_RESPONSE_SCHEMA = {
-    "name": "abstract_reasoning_result",
-    "strict": True,
-    "schema": {
-        "type": "object",
-        "properties": {
-            "core_concept": {"type": "string"},
-            "components": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
-            "best_analogy_domain": {"type": "string"},
-            "structural_mapping": {"type": "string"},
-            "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-            "derived_insight": {"type": "string"},
-            "open_question": {"type": "string"},
-            "causal_antecedent": {"type": "string"},
-            "causal_consequent": {"type": "string"},
-            "prompt_note": {"type": "string"},
-        },
-        "required": [
-            "core_concept", "components", "best_analogy_domain",
-            "structural_mapping", "confidence", "derived_insight",
-            "open_question", "causal_antecedent", "causal_consequent",
-            "prompt_note",
-        ],
-        "additionalProperties": False,
-    },
-}
-
-
 @dataclass
 class ReasoningResult:
     """Output of one full ARE run."""
@@ -496,7 +468,7 @@ class AbstractReasoningEngine:
         dialogue_context: Optional[List[Dict[str, str]]] = None,
     ) -> Optional[ReasoningResult]:
         """
-        Run one structured inference with bounded, role-tagged dialogue context.
+        Run one JSON-contract inference with bounded, role-tagged dialogue context.
         Returns an explicit deferred/failed result when no usable inference
         can be attributed to this analysis attempt.
         """
@@ -558,13 +530,17 @@ Return only one JSON object with all of these fields:
 
             generate_result = getattr(self._llm, "generate_bare_result", None)
             if callable(generate_result):
+                # LM Studio's OpenAI-compatible structured-output route can
+                # spend the complete token budget in the hidden reasoning
+                # channel even when reasoning_format="none" is requested.
+                # The native LM Studio route used by generate_bare_result
+                # explicitly sends reasoning="off". Keep the JSON contract
+                # in this prompt and validate the parsed object below instead
+                # of forcing ARE through the structured-output endpoint.
                 completion = generate_result(
                     prompt, max_tokens=768, temperature=0.35,
                     _allow_interactive_turn=allow_interactive_turn,
                     _allow_empty_stream_fallback=False,
-                    json_schema=ARE_RESPONSE_SCHEMA,
-                    _stream_structured_output=True,
-                    _retry_structured_on_length=False,
                 )
                 completion = completion if isinstance(completion, dict) else {}
                 completion_status = str(completion.get("status") or "unverified").strip().casefold()
