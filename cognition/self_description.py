@@ -2978,6 +2978,11 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                     age_text = f", {max(0.0, age):.0f}s ago" if math.isfinite(age) else ""
                     if status == "legacy_backfilled":
                         provenance += ", recovered from bounded history"
+                    cause = _safe_affect_cause_context(update.get("cause_context"))
+                    if cause.get("origin"):
+                        provenance += f", internal origin={cause['origin']}"
+                    if cause.get("phase_from") and cause.get("phase_to"):
+                        provenance += f", phase={cause['phase_from']}->{cause['phase_to']}"
                     update_details.append(f"{name}: {provenance}{age_text}")
                 elif status == "baseline_only":
                     update_details.append(f"{name}: no channel-changing update recorded")
@@ -3110,6 +3115,11 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                         provenance += f", {max(0.0, age):.0f}s ago"
                     if status == "legacy_backfilled":
                         provenance += "; recovered from bounded history"
+                    cause = _safe_affect_cause_context(raw_update.get("cause_context"))
+                    if cause.get("origin"):
+                        provenance += f", internal origin={cause['origin']}"
+                    if cause.get("phase_from") and cause.get("phase_to"):
+                        provenance += f", phase={cause['phase_from']}->{cause['phase_to']}"
                     update_items.append(f"{name}: {provenance}")
                 elif status == "legacy_unattributed":
                     update_items.append(f"{name}: older update origin unavailable")
@@ -3156,7 +3166,7 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
     if str(language).casefold().startswith("fr"):
         if structured_evidence is not None:
             if no_event:
-                event_report = "Aucune appréciation n’apparaît dans la fenêtre d’événements fournie."
+                event_report = "Aucune appréciation affective complète n’apparaît dans la fenêtre d’événements fournie."
             elif causal_edges:
                 event_report = (
                     f"Dernière appréciation enregistrée : {event_text}. "
@@ -3184,7 +3194,7 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
         )
     if structured_evidence is not None:
         if no_event:
-            event_report = "No appraisal appears in the supplied event window."
+            event_report = "No complete affect appraisal appears in the supplied event window."
         elif causal_edges:
             event_report = (
                 f"Latest recorded appraisal: {event_text}. "
@@ -3369,6 +3379,9 @@ def affect_self_report_value_receipt(
                 raw = raw_update.get(key)
                 if isinstance(raw, str) and raw:
                     update_receipt[key] = raw[:limit]
+            safe_cause = _safe_affect_cause_context(raw_update.get("cause_context"))
+            if safe_cause:
+                update_receipt["cause_context"] = safe_cause
             channel_update_receipts[name] = update_receipt
         try:
             baseline = float(channel["baseline"])
@@ -4473,6 +4486,9 @@ def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = No
                     token = re.sub(r"[^A-Za-z0-9_.:-]", "_", raw_token.strip())[:limit]
                     if token:
                         update[key] = token
+            safe_cause = _safe_affect_cause_context(raw_update.get("cause_context"))
+            if safe_cause:
+                update["cause_context"] = safe_cause
             channel_update_receipts[name] = update
 
     safe_events = sanitize_affect_event_receipts(

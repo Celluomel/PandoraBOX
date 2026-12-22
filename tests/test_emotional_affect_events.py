@@ -621,6 +621,15 @@ class EmotionalAffectEventTests(unittest.TestCase):
                 "drive": "social", "origin": "sleep_phase_transition",
                 "phase_from": "idle", "phase_to": "sleep",
             })
+            snapshot = state.get_self_model_snapshot()
+            for channel_name in ("satisfaction", "relief"):
+                self.assertEqual(
+                    snapshot["channels"][channel_name]["update_receipt"]["cause_context"],
+                    {
+                        "drive": "social", "origin": "sleep_phase_transition",
+                        "phase_from": "idle", "phase_to": "sleep",
+                    },
+                )
             affect_context = affect_self_report_context(
                 state.get_current_values(), state.get_state_description(), latest
             )

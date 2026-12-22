@@ -2883,7 +2883,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             '"causal_attribution":{"causal_edges":[]}}'
         )
         incomplete_answer = render_detailed_affect_status(incomplete_event, language="en")
-        self.assertIn("No appraisal appears in the supplied event window.", incomplete_answer)
+        self.assertIn("No complete affect appraisal appears in the supplied event window.", incomplete_answer)
         self.assertNotIn("unspecified source", incomplete_answer)
 
     def test_detailed_affect_renderer_reports_baselines_and_update_receipts_without_calling_them_causes(self):
@@ -2905,6 +2905,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 "satisfaction": {
                     "status": "recorded", "age_seconds": 649.1,
                     "event_type": "self_influence", "source": "emotional_memory_residue",
+                    "cause_context": {
+                        "drive": "vitality", "origin": "sleep_phase_transition",
+                        "phase_from": "sleep", "phase_to": "dream",
+                        "private_text": "must not leak",
+                    },
                 },
                 "relief": {
                     "status": "recorded", "age_seconds": 649.1,
@@ -2920,9 +2925,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
 
         self.assertIn("satisfaction=0.71 (baseline=0.46, deviation=+0.25)", answer)
         self.assertIn("warmth=0.50 (baseline=0.49, deviation=+0.01)", answer)
-        self.assertIn("satisfaction: self_influence from emotional_memory_residue, 649s ago", answer)
+        self.assertIn("satisfaction: self_influence from emotional_memory_residue, 649s ago, internal origin=sleep_phase_transition, phase=sleep->dream", answer)
         self.assertIn("warmth: older update origin unavailable", answer)
-        self.assertIn("No appraisal appears in the supplied event window", answer)
+        self.assertIn("No complete affect appraisal appears in the supplied event window", answer)
+        self.assertNotIn("must not leak", answer)
         self.assertIn("do not establish an external trigger or complete cause", answer)
         self.assertNotIn("No recent affect-changing appraisal", answer)
 
@@ -2966,6 +2972,46 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("curiosity: prediction_review from prediction_system, 12s ago", answer)
         self.assertIn("warmth: older update origin unavailable", answer)
         self.assertIn("care: no channel-changing update recorded", answer)
+
+    def test_affect_update_receipt_carries_only_safe_internal_cause_context(self):
+        import json
+        from cognition.self_description import affect_self_report_value_receipt
+
+        receipt = affect_self_report_value_receipt(
+            {"relief": 0.63},
+            {
+                "channels": {
+                    "relief": {
+                        "value": 0.63, "baseline": 0.29, "deviation": 0.34,
+                        "update_receipt": {
+                            "status": "recorded", "event_type": "drive_satisfied",
+                            "source": "pressure_system", "event_id": "event:abc123",
+                            "cause_context": {
+                                "drive": "vitality", "origin": "sleep_phase_transition",
+                                "phase_from": "sleep", "phase_to": "dream",
+                                "private_text": "must not leak",
+                            },
+                        },
+                    },
+                },
+                "recent_events": [],
+            },
+            current_turn_id="affect-cause-route-test",
+        )
+
+        self.assertEqual(
+            receipt["channel_update_receipts"]["relief"]["cause_context"],
+            {
+                "drive": "vitality", "origin": "sleep_phase_transition",
+                "phase_from": "sleep", "phase_to": "dream",
+            },
+        )
+        answer = render_detailed_affect_status(
+            "AFFECT DATA (typed snapshot):\n" + json.dumps(receipt), language="en",
+        )
+        self.assertIn("internal origin=sleep_phase_transition", answer)
+        self.assertIn("phase=sleep->dream", answer)
+        self.assertNotIn("must not leak", answer)
 
     def test_typed_affect_snapshot_survives_oversized_learned_pattern_context(self):
         import json

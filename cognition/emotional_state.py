@@ -815,6 +815,24 @@ class EmotionalStateManager:
                     "time_decay", "baseline_recalibration", "self_influence",
                 }
             ][-limit:] if limit else []
+            cause_context_by_event_id: Dict[str, Dict[str, str]] = {}
+            for event in self._recent_affect_events:
+                if not isinstance(event, dict):
+                    continue
+                event_id = str(event.get("source_event_id") or "")[:96]
+                raw_context = event.get("cause_context")
+                if not event_id or not isinstance(raw_context, dict):
+                    continue
+                safe_context: Dict[str, str] = {}
+                for key in ("drive", "origin", "phase_from", "phase_to"):
+                    value = str(raw_context.get(key) or "").strip().casefold()
+                    limit_chars = 32 if key == "drive" else 48
+                    if value and len(value) <= limit_chars and all(
+                        char.isalnum() or char in "_.-" for char in value
+                    ):
+                        safe_context[key] = value
+                if safe_context:
+                    cause_context_by_event_id[event_id] = safe_context
             for event in causes:
                 history = event.get("interpretations", [])
                 if isinstance(history, list):
@@ -840,6 +858,9 @@ class EmotionalStateManager:
                         "turn_id": emo.last_change_turn_id,
                         "cycle_id": emo.last_change_cycle_id,
                         "event_id": emo.last_change_event_id,
+                        "cause_context": cause_context_by_event_id.get(
+                            str(emo.last_change_event_id or ""), {}
+                        ),
                     },
                 }
                 for name, emo in self.emotions.items()
