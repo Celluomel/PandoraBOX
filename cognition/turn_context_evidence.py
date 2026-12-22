@@ -3175,9 +3175,21 @@ def audit_safe_turn_summary(
             "delegated_choice", "uncertain", "unavailable",
         }:
             receipt["semantic_turn_kind"] = semantic_turn_kind
+        semantic_turn_kind_top_kind = str(
+            value.get("semantic_turn_kind_top_kind") or ""
+        )
+        if semantic_turn_kind_top_kind in {
+            "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
+            "decision", "self_report", "selection", "independent_topic",
+            "delegated_choice", "autobiographical_retrieval", "uncertain", "unavailable",
+        }:
+            receipt["semantic_turn_kind_top_kind"] = semantic_turn_kind_top_kind
         if value.get("semantic_turn_kind_source") == "cross_lingual_semantic_centroid":
             receipt["semantic_turn_kind_source"] = "cross_lingual_semantic_centroid"
-        for key in ("semantic_turn_kind_similarity", "semantic_turn_kind_margin"):
+        for key in (
+            "semantic_turn_kind_similarity", "semantic_turn_kind_top_similarity",
+            "semantic_turn_kind_margin",
+        ):
             number = value.get(key)
             if isinstance(number, (int, float)) and not isinstance(number, bool):
                 numeric = float(number)

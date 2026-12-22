@@ -53,6 +53,7 @@ from cognition.persona_bridge import (
     _factual_plan_route_requested,
     _body_observation_gate_applies,
     _select_affect_self_evidence_route,
+    _uncertain_dialogue_act_leads_over_social_affect,
     _body_observation_unavailable_response,
     _response_style_measurement,
 )
@@ -987,6 +988,30 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
             semantic_turn_kind={"status": "classified", "kind": selection_kind},
             affect_evidence_margin=0.031,
         )
+    # A high-similarity, near-threshold delegated-choice candidate remains
+    # relevant to routing even though the final act label is uncertain.
+    assert not _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={
+            "status": "uncertain", "kind": "uncertain",
+            "top_kind": "delegated_choice", "top_similarity": 0.7483,
+            "margin": 0.0186,
+        },
+        affect_evidence_margin=0.032,
+    )
+    assert _uncertain_dialogue_act_leads_over_social_affect({
+        "status": "uncertain", "top_kind": "follow_up",
+        "top_similarity": 0.7364,
+    })
+    assert not _uncertain_dialogue_act_leads_over_social_affect({
+        "status": "uncertain", "top_kind": "self_report",
+        "top_similarity": 0.6908,
+    })
+    assert not _uncertain_dialogue_act_leads_over_social_affect({
+        "status": "uncertain", "top_kind": "follow_up",
+        "top_similarity": 0.6199,
+    })
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
@@ -3327,6 +3352,8 @@ def test_turn_route_receipt_preserves_dialogue_act_and_relation_provenance():
         "explicit_memory_recall": False,
         "semantic_turn_kind_status": "classified",
         "semantic_turn_kind": "selection",
+        "semantic_turn_kind_top_kind": "delegated_choice",
+        "semantic_turn_kind_top_similarity": 0.7483,
         "semantic_turn_kind_source": "cross_lingual_semantic_centroid",
         "semantic_turn_kind_similarity": 0.81,
         "semantic_turn_kind_margin": 0.12,
@@ -3339,6 +3366,8 @@ def test_turn_route_receipt_preserves_dialogue_act_and_relation_provenance():
 
     assert receipt["semantic_turn_kind_status"] == "classified"
     assert receipt["semantic_turn_kind"] == "selection"
+    assert receipt["semantic_turn_kind_top_kind"] == "delegated_choice"
+    assert receipt["semantic_turn_kind_top_similarity"] == 0.7483
     assert receipt["semantic_turn_kind_source"] == "cross_lingual_semantic_centroid"
     assert receipt["semantic_turn_kind_similarity"] == 0.81
     assert receipt["semantic_turn_kind_margin"] == 0.12

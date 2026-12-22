@@ -938,14 +938,34 @@ def _select_affect_self_evidence_route(
         str(semantic_turn_kind.get("kind") or "").strip().casefold()
         if isinstance(semantic_turn_kind, dict) else ""
     )
+    semantic_top_kind = (
+        str(semantic_turn_kind.get("top_kind") or "").strip().casefold()
+        if isinstance(semantic_turn_kind, dict) else ""
+    )
+    try:
+        semantic_top_similarity = float(
+            semantic_turn_kind.get("top_similarity", float("nan"))
+            if isinstance(semantic_turn_kind, dict) else float("nan")
+        )
+    except (TypeError, ValueError, OverflowError):
+        semantic_top_similarity = float("nan")
     # A strong nearest-prototype match is still only one route signal. When
     # the independent cross-lingual speech-act classifier confidently says
     # this turn is asking Lumina to select or propose something, the affect
     # snapshot must not replace that conversational action. This is semantic
     # act arbitration, not a phrase or language filter.
-    if semantic_status == "classified" and semantic_kind in {
+    selection_act_leads = semantic_kind in {
         "selection", "delegated_choice",
-    }:
+    } and semantic_status == "classified"
+    if semantic_status == "uncertain" and semantic_top_kind in {
+        "selection", "delegated_choice",
+    } and math.isfinite(semantic_top_similarity) and semantic_top_similarity >= 0.62:
+        # A near-threshold act remains uncertain as a final classification,
+        # but its high-scoring selection candidate is still relevant evidence
+        # for route arbitration. Do not let a narrowly positive affect margin
+        # replace a delegated conversational choice.
+        selection_act_leads = True
+    if selection_act_leads:
         return False
     # A same-conversation follow-up can refer to an affect report without
     # being classified as a new self-report. A clearly separated semantic
@@ -974,6 +994,27 @@ def _select_affect_self_evidence_route(
         if evidence_margin - integration_margin < 0.05:
             return False
     return True
+
+
+def _uncertain_dialogue_act_leads_over_social_affect(
+    semantic_turn_kind: dict[str, Any] | None,
+) -> bool:
+    """Keep a strong non-affective dialogue-act candidate from becoming a status report."""
+    if not isinstance(semantic_turn_kind, dict):
+        return False
+    if str(semantic_turn_kind.get("status") or "").strip().casefold() != "uncertain":
+        return False
+    top_kind = str(semantic_turn_kind.get("top_kind") or "").strip().casefold()
+    if top_kind not in {
+        "follow_up", "selection", "delegated_choice", "topic",
+        "independent_topic", "instruction", "decision",
+    }:
+        return False
+    try:
+        similarity = float(semantic_turn_kind.get("top_similarity", float("nan")))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(similarity) and similarity >= 0.62
 
 
 def _affect_evidence_output_mode(
@@ -1178,6 +1219,7 @@ def _persist_safe_conversation_context_receipt(
             "turn_evidence_routing", "turn_evidence_routing_receipt",
             (
                 "semantic_turn_kind_status", "semantic_turn_kind",
+                "semantic_turn_kind_top_kind", "semantic_turn_kind_top_similarity",
                 "semantic_turn_kind_source", "semantic_turn_kind_similarity",
                 "semantic_turn_kind_margin", "adjacent_user_question_relation_status",
                 "conversation_antecedent_status", "conversation_antecedent_source_kind",
@@ -7706,6 +7748,14 @@ class PersonaBridge:
                 _prompt_source_provenance_intent.get("affect_self_integration_route") is True
                 and not peer_name
             )
+            _semantic_top_kind = str(
+                _effective_dialogue_turn_kind.get("top_kind") or ""
+            ).strip().casefold() if isinstance(_effective_dialogue_turn_kind, dict) else ""
+            if (
+                str(_effective_dialogue_turn_kind.get("status") or "").casefold() == "uncertain"
+                and _semantic_top_kind in {"selection", "delegated_choice"}
+            ):
+                _affect_self_integration_query = False
             _affect_historical_followup_query = bool(
                 _prompt_source_provenance_intent.get(
                     "affect_historical_followup_route"
@@ -7794,6 +7844,12 @@ class PersonaBridge:
                 and not _affect_historical_followup_query
             ):
                 _social_affect_status_query = True
+            _social_affect_status_query = bool(
+                _social_affect_status_query
+                and not _uncertain_dialogue_act_leads_over_social_affect(
+                    _effective_dialogue_turn_kind
+                )
+            )
             _current_focus_progress_evidence_query = bool(
                 _current_focus_progress_route_requested and _focus_route_allowed
             )
@@ -8022,16 +8078,24 @@ class PersonaBridge:
                         (_memory_profile_intent.get("semantic_turn_kind") or {}).get("kind")
                         or "unavailable"
                     ) if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict) else "unavailable",
+                    "semantic_turn_kind_top_kind": str(
+                        (_effective_dialogue_turn_kind or {}).get("top_kind")
+                        or "unavailable"
+                    ) if isinstance(_effective_dialogue_turn_kind, dict) else "unavailable",
                     "semantic_turn_kind_source": str(
                         (_memory_profile_intent.get("semantic_turn_kind") or {}).get("source")
                         or "unavailable"
                     ) if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict) else "unavailable",
                     "semantic_turn_kind_similarity": (
                         (
-                            (_memory_profile_intent.get("semantic_turn_kind") or {}).get("similarity")
-                            or (_memory_profile_intent.get("semantic_turn_kind") or {}).get("top_similarity")
+                            (_memory_profile_intent.get("semantic_turn_kind") or {}).get("top_similarity")
+                            or (_memory_profile_intent.get("semantic_turn_kind") or {}).get("similarity")
                         )
                         if isinstance(_memory_profile_intent.get("semantic_turn_kind"), dict) else None
+                    ),
+                    "semantic_turn_kind_top_similarity": (
+                        (_effective_dialogue_turn_kind or {}).get("top_similarity")
+                        if isinstance(_effective_dialogue_turn_kind, dict) else None
                     ),
                     "semantic_turn_kind_margin": (
                         (_memory_profile_intent.get("semantic_turn_kind") or {}).get("margin")
