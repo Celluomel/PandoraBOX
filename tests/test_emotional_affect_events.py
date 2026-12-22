@@ -535,7 +535,7 @@ class EmotionalAffectEventTests(unittest.TestCase):
                 sum(event.get("event_type") == "time_decay" for event in restored_events), 1
             )
 
-    def test_loading_a_decay_heavy_ring_compacts_samples_and_keeps_causal_events(self):
+    def test_loading_a_decay_heavy_ring_keeps_latest_sample_and_causal_events(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "emotion.json"
             decay_events = [
@@ -567,7 +567,8 @@ class EmotionalAffectEventTests(unittest.TestCase):
             causes = [event for event in events if event.get("event_type") == "drive_satisfied"]
             self.assertEqual(len(events), 2)
             self.assertEqual(len(decays), 1)
-            self.assertAlmostEqual(decays[0]["changes"]["satisfaction"], -0.019)
+            self.assertEqual(decays[0]["timestamp"], 19.0)
+            self.assertAlmostEqual(decays[0]["changes"]["satisfaction"], -0.001)
             self.assertEqual(len(causes), 1)
             self.assertEqual(causes[0]["turn_id"], "surviving-appraisal")
             self.assertEqual(causes[0]["cause_context"]["drive"], "understand")

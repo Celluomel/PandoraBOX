@@ -1475,12 +1475,13 @@ class EmotionalStateManager:
 
     @staticmethod
     def _compact_time_decay_events(events: list) -> list:
-        """Keep one cumulative decay receipt so polling cannot evict appraisals.
+        """Keep the latest decay sample so polling cannot evict appraisals.
 
-        Decay is a maintenance change, not a new appraisal. `last_updated_ts`
-        already records the decay clock; retaining every tiny decay sample in
-        the bounded causal-event ring used to crowd out the events that explain
-        why a channel departed from baseline.
+        Decay is a maintenance change, not a new appraisal. Summing samples
+        across intervening affect changes produces a value that is not the
+        change from any meaningful state interval and can exceed the channel's
+        range. `last_updated_ts` records the decay clock, so retain only the
+        latest sample in the bounded causal-event ring.
         """
         normalized = [dict(event) for event in events if isinstance(event, dict)]
         decay_events = [
@@ -1494,27 +1495,13 @@ class EmotionalStateManager:
                     return 0.0
                 return timestamp if math.isfinite(timestamp) else 0.0
 
-            cumulative: Dict[str, float] = {}
-            for event in decay_events:
-                for name, raw_delta in (event.get("changes") or {}).items():
-                    try:
-                        delta = float(raw_delta)
-                    except (TypeError, ValueError, OverflowError):
-                        continue
-                    if name in EMOTION_HALFLIFE_HOURS and math.isfinite(delta):
-                        cumulative[name] = cumulative.get(name, 0.0) + delta
             latest = max(
                 decay_events,
                 key=event_timestamp,
             )
-            merged = dict(latest)
-            merged["changes"] = {
-                name: round(max(-1.0, min(1.0, delta)), 4)
-                for name, delta in cumulative.items()
-            }
             normalized = [
                 event for event in normalized if event.get("event_type") != "time_decay"
-            ] + [merged]
+            ] + [latest]
             normalized.sort(key=event_timestamp)
         return normalized[-20:]
 
