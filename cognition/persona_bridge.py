@@ -1092,7 +1092,8 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
         "self_model_context", "personality_attractors_context",
         "abstract_reasoning_context",
         "affect_advisory_context", "affect_self_integration_context",
-        "affect_self_report_context", "session_archive_retrieval",
+        "affect_self_report_context", "affect_checkin_context",
+        "session_archive_retrieval",
         "turn_source_provenance_context", "body_observation_context",
         "external_research_context", "prior_turn_review_advisory_context",
         "prior_assistant_claim_provenance_context",
@@ -1121,7 +1122,10 @@ def _prompt_assembly_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
 def _affect_status_report_dependencies(stages: dict[str, Any]) -> tuple[str, ...]:
     """Link an affect report to the affect contexts actually injected this turn."""
     dependencies = ["affective_state"]
-    for name in ("affect_self_report_context", "affect_advisory_context"):
+    for name in (
+        "affect_self_report_context", "affect_self_integration_context",
+        "affect_checkin_context", "affect_advisory_context",
+    ):
         stage = stages.get(name)
         if (
             isinstance(stage, dict)
@@ -1232,11 +1236,27 @@ def _prompt_source_provenance(stages: dict[str, Any]) -> dict[str, Any]:
         "named_user_profile": "user_profile_context",
         "cognitive_workspace": "cognitive_prompt_context",
         "self_description": "self_description_context",
-        "affect_state": "affect_advisory_context",
+        # Affect has several independently injected routes. Checking only the
+        # qualitative advisory falsely marks structured self-report and
+        # check-in evidence as absent from the prompt.
+        "affect_state": (
+            "affect_advisory_context",
+            "affect_self_report_context",
+            "affect_self_integration_context",
+            "affect_checkin_context",
+        ),
         "live_body_observations": "body_observation_context",
     }
     sources = {}
-    for label, stage_name in source_stages.items():
+    for label, raw_stage_names in source_stages.items():
+        stage_names = (
+            raw_stage_names if isinstance(raw_stage_names, tuple)
+            else (raw_stage_names,)
+        )
+        stage_name = next(
+            (name for name in stage_names if name in dependencies),
+            next((name for name in stage_names if name in stages), stage_names[0]),
+        )
         stage = stages.get(stage_name)
         summary = stage.get("output_summary", {}) if isinstance(stage, dict) else {}
         body_source = label == "live_body_observations"
@@ -1248,11 +1268,15 @@ def _prompt_source_provenance(stages: dict[str, Any]) -> dict[str, Any]:
                 status = availability
             else:
                 status = "not_recorded_for_turn"
-        elif stage_name in dependencies:
+        elif any(name in dependencies for name in stage_names):
             status = "included_in_prompt"
-        elif isinstance(stage, dict) and stage.get("status") in {
+        elif any(
+            isinstance(stages.get(name), dict)
+            and stages[name].get("status") in {
             "empty", "skipped_by_scope", "skipped_unavailable", "not_selected",
-        }:
+            }
+            for name in stage_names
+        ):
             status = "not_included"
         else:
             status = "not_recorded_for_turn"

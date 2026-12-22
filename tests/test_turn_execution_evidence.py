@@ -2235,6 +2235,44 @@ def test_source_provenance_carries_live_observation_absence_into_prompt():
     assert "Configuration and remembered conversation do not establish current data flow" in rendered
 
 
+def test_source_provenance_recognizes_each_injected_affect_prompt_route():
+    for stage_name in (
+        "affect_advisory_context",
+        "affect_self_report_context",
+        "affect_self_integration_context",
+        "affect_checkin_context",
+    ):
+        stage = {
+            "status": "injected",
+            "output_fingerprint": "a" * 64,
+            "output_quality": "present",
+        }
+        provenance = _prompt_source_provenance({stage_name: stage})
+
+        assert stage_name in provenance["prompt_dependencies"]
+        assert provenance["sources"]["affect_state"] == {
+            "status": "included_in_prompt",
+            "stage": stage_name,
+            "output_quality": "present",
+        }
+
+
+def test_affect_report_dependencies_include_integrated_and_checkin_contexts():
+    stages = {
+        "affect_self_integration_context": {
+            "status": "injected", "output_fingerprint": "b" * 64,
+        },
+        "affect_checkin_context": {
+            "status": "injected", "output_fingerprint": "c" * 64,
+        },
+    }
+
+    assert _affect_status_report_dependencies(stages) == (
+        "affective_state", "affect_self_integration_context",
+        "affect_checkin_context", "turn_input",
+    )
+
+
 def test_current_observation_receipt_is_bounded_and_drops_private_fields():
     from cognition.turn_context_evidence import audit_safe_turn_summary
 
