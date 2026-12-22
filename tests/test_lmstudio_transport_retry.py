@@ -133,6 +133,34 @@ def test_structured_auxiliary_can_fail_closed_after_one_truncated_call():
     provider._generate_messages.assert_not_called()
 
 
+def test_empty_truncated_structured_stream_does_not_repeat_generic_fallback():
+    provider = LMStudioProvider(model="qwen")
+    streams = iter([
+        iter([{"type": "finish", "reason": "length"}]),
+        iter([{"type": "finish", "reason": "length"}]),
+    ])
+    provider._generate_messages_stream = Mock(
+        side_effect=lambda *_args, **_kwargs: next(streams),
+    )
+    provider._generate_messages = Mock(return_value="must not retry")
+
+    result = LLMManager(provider).generate_bare_result(
+        "dream synthesis",
+        json_schema={"type": "object"},
+        max_tokens=512,
+        _stream_structured_output=True,
+    )
+
+    assert result["text"] == ""
+    assert result["status"] == "empty"
+    assert result["reason"] == "output_token_limit_reached"
+    assert result["completion_reason"] == "length"
+    assert result["completion_verified"] is False
+    assert result["provider_call_count"] == 2
+    assert provider._generate_messages_stream.call_count == 2
+    provider._generate_messages.assert_not_called()
+
+
 def test_lmstudio_timeout_uses_short_connect_and_separate_generation_deadline():
     provider = LMStudioProvider(model="gemma")
     response = Mock(status_code=200)

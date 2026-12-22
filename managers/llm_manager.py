@@ -1378,6 +1378,15 @@ class LLMManager:
                 else:
                     provider_call_count += 1
                     text = self.provider._generate_messages(messages, **kwargs) or ""
+            if completion is not None and not str(text or "").strip():
+                # Structured streams already include one bounded retry with
+                # their finish reason. Re-running the generic empty-content
+                # fallback here repeats the original request without that
+                # provenance and can waste a third provider call after both
+                # structured attempts hit the token limit.
+                completion["text"] = str(text or "")
+                completion["provider_call_count"] = provider_call_count
+                return completion
             if connection_failure is not None:
                 return {
                     "text": "",
