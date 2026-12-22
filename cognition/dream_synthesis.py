@@ -71,8 +71,45 @@ class DreamSynthesisEngine:
         result = dse.synthesise()   # call during DREAM phase
     """
 
-    MAX_TOKENS  = 380
+    MAX_TOKENS  = 512
     TEMPERATURE = 0.88   # higher than normal — dreams should explore
+
+    RESPONSE_SCHEMA = {
+        "name": "dream_synthesis",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "narrative": {"type": "string", "maxLength": 400},
+                "insights": {
+                    "type": "array", "maxItems": 3,
+                    "items": {"type": "string", "maxLength": 180},
+                },
+                "resolved_questions": {
+                    "type": "array", "maxItems": 3,
+                    "items": {"type": "string", "maxLength": 120},
+                },
+                "new_principles": {
+                    "type": "array", "maxItems": 2,
+                    "items": {"type": "string", "maxLength": 160},
+                },
+                "open_question_activations": {
+                    "type": "object", "maxProperties": 3,
+                    "additionalProperties": {
+                        "type": "number", "minimum": 0, "maximum": 1,
+                    },
+                },
+                "integration_success": {
+                    "type": "number", "minimum": 0, "maximum": 1,
+                },
+            },
+            "required": [
+                "narrative", "insights", "resolved_questions", "new_principles",
+                "open_question_activations", "integration_success",
+            ],
+        },
+    }
 
     def __init__(self, organism: Any, ai_system: Any):
         self._o  = organism
@@ -312,10 +349,29 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                     logger.debug("[DreamSynthesis] no LLM adapter available")
                     self._last_llm_status = "llm_adapter_unavailable"
                     return ""
+                import inspect
+                response_kwargs = {
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": self.MAX_TOKENS,
+                    "temperature": self.TEMPERATURE,
+                }
+                try:
+                    parameters = inspect.signature(_llm.get_response).parameters
+                    accepts_extra = any(
+                        parameter.kind is inspect.Parameter.VAR_KEYWORD
+                        for parameter in parameters.values()
+                    )
+                except (TypeError, ValueError):
+                    parameters = {}
+                    accepts_extra = False
+                if accepts_extra or "json_schema" in parameters:
+                    response_kwargs["json_schema"] = self.RESPONSE_SCHEMA
+                if accepts_extra or "_stream_structured_output" in parameters:
+                    response_kwargs["_stream_structured_output"] = True
+                if accepts_extra or "_retry_structured_on_length" in parameters:
+                    response_kwargs["_retry_structured_on_length"] = True
                 result = _llm.get_response(
-                    messages    = [{"role": "user", "content": prompt}],
-                    max_tokens  = self.MAX_TOKENS,
-                    temperature = self.TEMPERATURE,
+                    **response_kwargs,
                 )
                 if isinstance(result, str) and result.strip():
                     self._last_llm_status = "completed"

@@ -299,6 +299,47 @@ def test_dream_synthesis_empty_provider_response_is_failed_not_empty_success():
     engine._apply.assert_not_called()
 
 
+def test_dream_llm_call_uses_enforced_schema_and_length_retry():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    llm = Mock()
+    llm.get_response.return_value = "{}"
+    engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace(llm=llm))
+
+    assert engine._llm_call("dream prompt") == "{}"
+
+    kwargs = llm.get_response.call_args.kwargs
+    assert kwargs["json_schema"] == engine.RESPONSE_SCHEMA
+    assert kwargs["_stream_structured_output"] is True
+    assert kwargs["_retry_structured_on_length"] is True
+    assert kwargs["max_tokens"] >= 512
+
+
+def test_standalone_enhanced_llm_maps_dream_schema_to_ollama_format():
+    from cognition.ai_system import EnhancedLLM
+
+    llm = EnhancedLLM.__new__(EnhancedLLM)
+    llm.config = SimpleNamespace(
+        model_name="test-model", max_retries=1, retry_delay=0,
+    )
+    llm.client = Mock()
+    llm.client.chat.return_value = {"message": {"content": "{}"}}
+    llm._repetition_boost = 0.0
+    llm._record_response = Mock()
+    schema = {
+        "name": "dream_synthesis",
+        "strict": True,
+        "schema": {"type": "object", "required": ["narrative"]},
+    }
+
+    result = llm.get_response(
+        [{"role": "user", "content": "dream"}], json_schema=schema,
+    )
+
+    assert result == "{}"
+    assert llm.client.chat.call_args.kwargs["format"] == schema["schema"]
+
+
 def test_dream_synthesis_malformed_or_non_object_json_is_failed_without_apply():
     from cognition.dream_synthesis import DreamSynthesisEngine
 

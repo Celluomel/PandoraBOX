@@ -495,6 +495,11 @@ class HealthDataTests(unittest.TestCase):
                 return 'theme result'
 
         adapter = ExternalLLMAdapter(Manager().generate_bare, 'test-model')
+        schema = {
+            'name': 'dream_synthesis',
+            'strict': True,
+            'schema': {'type': 'object', 'required': ['narrative']},
+        }
         result = adapter.get_response(
             [{'role': 'system', 'content': 'system'},
              {'role': 'user', 'content': 'prompt'}],
@@ -502,6 +507,9 @@ class HealthDataTests(unittest.TestCase):
             _audit_execution_id='narrative-compression-80-2',
             _audit_cycle_id='80',
             _audit_operation='narrative_theme_synthesis',
+            json_schema=schema,
+            _stream_structured_output=True,
+            _retry_structured_on_length=True,
         )
 
         self.assertEqual(result, 'theme result')
@@ -513,6 +521,9 @@ class HealthDataTests(unittest.TestCase):
                          'narrative-compression-80-2')
         self.assertEqual(calls['kwargs']['_audit_cycle_id'], '80')
         self.assertEqual(calls['kwargs']['_audit_operation'], 'narrative_theme_synthesis')
+        self.assertEqual(calls['kwargs']['json_schema'], schema)
+        self.assertTrue(calls['kwargs']['_stream_structured_output'])
+        self.assertTrue(calls['kwargs']['_retry_structured_on_length'])
 
     def test_streaming_deliberation_precedes_prompt_build(self):
         tree = ast.parse((ROOT / 'cognition/persona_bridge.py').read_text(encoding='utf-8'))

@@ -872,23 +872,34 @@ class EnhancedLLM:
         self, messages: List[Dict], temperature: float = 0.7,
         max_tokens: int = 1000, *, _audit_origin: str = "",
         _audit_execution_id: str = "", _audit_cycle_id: str = "",
-        _audit_operation: str = "",
+        _audit_operation: str = "", json_schema: Optional[Dict] = None,
     ) -> str:
         if not self.client:
             raise LLMError("Ollama not initialized")
         effective_temp = min(1.0, temperature + self._repetition_boost)
+        response_format = (
+            json_schema.get("schema")
+            if isinstance(json_schema, dict)
+            and isinstance(json_schema.get("schema"), dict)
+            else None
+        )
         for attempt in range(self.config.max_retries):
             try:
-                resp = self.client.chat(
-                    model=self.config.model_name,
-                    messages=messages,
-                    options={
+                request_kwargs = {
+                    "model": self.config.model_name,
+                    "messages": messages,
+                    "options": {
                         "temperature": effective_temp,
                         "num_predict": max_tokens,
                         "repeat_penalty": 1.25,  # Penalise token-level repetition
                         "top_k": 40,
                         "top_p": 0.9,
                     },
+                }
+                if response_format is not None:
+                    request_kwargs["format"] = response_format
+                resp = self.client.chat(
+                    **request_kwargs,
                 )
                 content = resp.get("message", {}).get("content", "").strip()
                 if not content:
@@ -2903,7 +2914,9 @@ class ExternalLLMAdapter:
         self, messages: List[Dict], temperature: float = 0.7,
         max_tokens: int = 1000, *, _audit_origin: str = "",
         _audit_execution_id: str = "", _audit_cycle_id: str = "",
-        _audit_operation: str = "",
+        _audit_operation: str = "", json_schema: Optional[Dict] = None,
+        _stream_structured_output: bool = False,
+        _retry_structured_on_length: bool = True,
     ) -> str:
         """
         Convert messages list → (prompt, system_prompt) and call the external fn.
@@ -2916,6 +2929,15 @@ class ExternalLLMAdapter:
         """
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
         user   = next((m["content"] for m in messages if m["role"] == "user"),   "")
+        structured_kwargs = {}
+        if isinstance(json_schema, dict):
+            structured_kwargs["json_schema"] = json_schema
+            structured_kwargs["_stream_structured_output"] = bool(
+                _stream_structured_output
+            )
+            structured_kwargs["_retry_structured_on_length"] = bool(
+                _retry_structured_on_length
+            )
         try:
             # Prefer generate_bare (no history side-effects) — added to LLMManager
             # for exactly this purpose. Fall back to plain generate if unavailable.
@@ -2929,12 +2951,14 @@ class ExternalLLMAdapter:
                     _audit_execution_id=_audit_execution_id,
                     _audit_cycle_id=_audit_cycle_id,
                     _audit_operation=_audit_operation,
+                    **structured_kwargs,
                 )
             else:
                 result = self._fn(
                     user, system,
                     temperature=temperature,
                     max_tokens=max_tokens,
+                    **structured_kwargs,
                 )
             if result:
                 self._recent_responses.append(result)
