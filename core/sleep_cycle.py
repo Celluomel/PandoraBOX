@@ -334,11 +334,22 @@ class SleepCycleManager:
             ps = getattr(self._o, 'pressure', None)
             if ps:
                 sleep_cycle_id = f"sleep:{self._state.cycles_completed + 1}"
+                cause_context = {
+                    "origin": "sleep_phase_transition",
+                    "phase_from": str(prev),
+                    "phase_to": str(target.value),
+                }
                 if target == Phase.SLEEP:
-                    ps.satiate("vitality", 0.20, cycle_id=sleep_cycle_id)
+                    ps.satiate(
+                        "vitality", 0.20, cycle_id=sleep_cycle_id,
+                        cause_context=cause_context,
+                    )
                 elif target == Phase.DREAM:
                     ps.record_rest_cycle(cycle_id=sleep_cycle_id)
-                    ps.satiate("epistemic", 0.15, cycle_id=sleep_cycle_id)
+                    ps.satiate(
+                        "epistemic", 0.15, cycle_id=sleep_cycle_id,
+                        cause_context=cause_context,
+                    )
         except Exception:
             pass
 

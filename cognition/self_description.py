@@ -35,6 +35,21 @@ AFFECT_SELF_REPORT_PROMPT_MARKER = "━━ AFFECT SELF-REPORT EVIDENCE ━━"
 AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS = 8000
 
 
+def _safe_affect_cause_context(value: Any) -> dict[str, str]:
+    """Keep only bounded categorical provenance, never event prose."""
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, str] = {}
+    for key in ("drive", "origin", "phase_from", "phase_to"):
+        raw = str(value.get(key) or "").strip().casefold()
+        limit = 32 if key == "drive" else 48
+        if raw and len(raw) <= limit and all(
+            char.isalnum() or char in "_.-" for char in raw
+        ):
+            result[key] = raw
+    return result
+
+
 # Semantic examples define intent boundaries, not trigger phrases. Nomic's
 # cross-lingual vectors are compared by nearest prototypes for adjacent affect
 # routes so one broad centroid cannot erase a clear analysis request.
@@ -3719,16 +3734,14 @@ def affect_self_report_prompt_context(
     def _model_event(event: Any) -> dict[str, Any] | None:
         if not isinstance(event, dict):
             return None
-        raw_cause_context = event.get("cause_context")
-        drive_tag = (
-            str(raw_cause_context.get("drive") or "")[:32]
-            if isinstance(raw_cause_context, dict) else ""
-        )
+        safe_cause_context = _safe_affect_cause_context(event.get("cause_context"))
+        drive_tag = safe_cause_context.get("drive", "")
         return {
             "operation_label": str(event.get("event_type") or "")[:80],
             "producer": str(event.get("source") or "")[:80],
             "event_ref": str(event.get("source_event_id") or "")[:128] or None,
             "cycle_id": str(event.get("cycle_id") or "")[:96] or None,
+            "cause_context": safe_cause_context,
             "age_seconds": event.get("age_seconds"),
             "channel_deltas": dict(event.get("changes", {}))
             if isinstance(event.get("changes"), dict) else {},
@@ -4075,6 +4088,11 @@ def affect_self_report_context(
                 char.isalnum() or char == "_" for char in drive
             ):
                 latest_text += f" (drive={drive})"
+            origin = str(cause_context.get("origin") or "").strip().casefold()
+            if origin and len(origin) <= 48 and all(
+                char.isalnum() or char in "_.-" for char in origin
+            ):
+                latest_text += f" (internal origin={origin})"
         if event_age is not None:
             try:
                 latest_text += f", {max(0.0, float(event_age)):.1f}s ago"
@@ -4100,20 +4118,29 @@ def affect_self_report_context(
         )
         baseline_suffix = f", baseline=[{event_baseline_text}]" if event_baseline_text else ""
         drive_tag = str(event.get("cause_context", {}).get("drive") or "").strip()
+        origin_tag = str(event.get("cause_context", {}).get("origin") or "").strip()
+        phase_from = str(event.get("cause_context", {}).get("phase_from") or "").strip()
+        phase_to = str(event.get("cause_context", {}).get("phase_to") or "").strip()
         drive_metadata = (
-            f", recorded_drive_tag={drive_tag} (metadata only; trigger not recorded)"
+            f", recorded_drive_tag={drive_tag} (modeled drive; no upstream trigger recorded)"
             if drive_tag else ""
+        )
+        trigger_metadata = (
+            f", recorded_internal_origin={origin_tag}"
+            + (f", phase_transition={phase_from}->{phase_to}" if phase_from and phase_to else "")
+            if origin_tag else ""
         )
         event_lines.append(
             "Recorded modeled-state update (not an independently verified external "
             "outcome): "
             f"operation={event['event_type']}, producer={event['source']}"
             f"{age_text}, changes=[{delta_text}]{baseline_suffix}"
-            f"{drive_metadata}"
+            f"{drive_metadata}{trigger_metadata}"
             f"{', turn=' + event['turn_id'] if event.get('turn_id') else ''}"
             f"{', current_turn_link=' + event['current_turn_link'] if event.get('current_turn_link') else ''}"
             f"{', cause_attribution=' + event['cause_attribution'] if event.get('cause_attribution') else ''}"
-            f"{'; drive tag is metadata only, trigger and goal outcome not recorded' if event.get('cause_attribution') == 'internal_drive_tag_only' else ''}"
+            f"{'; no upstream trigger recorded' if event.get('cause_attribution') == 'internal_drive_tag_only' else ''}"
+            f"{'; internal producer context is recorded, but no external cause or goal outcome is established' if event.get('cause_attribution') == 'recorded_internal_trigger_context' else ''}"
             f"{'; no trigger recorded' if event.get('cause_attribution') == 'no_cause_recorded' else ''}"
         )
     recent_text = "\n".join(event_lines) if event_lines else ""
@@ -4133,6 +4160,13 @@ def affect_self_report_context(
         and isinstance(event.get("cause_context"), dict)
         and event.get("cause_context", {}).get("drive")
     })
+    internal_origins = sorted({
+        str(event.get("cause_context", {}).get("origin") or "").strip().casefold()
+        for event in safe_events
+        if event.get("cause_attribution") == "recorded_internal_trigger_context"
+        and isinstance(event.get("cause_context"), dict)
+        and event.get("cause_context", {}).get("origin")
+    })
     if safe_events:
         causal_status_text = (
             "CAUSAL ATTRIBUTION STATUS: No cause or causal edge is established by these records. "
@@ -4141,6 +4175,12 @@ def affect_self_report_context(
                 + ". These tags identify modeled drives only; they do not identify an event trigger, "
                 "explain the whole affect profile, or prove a goal/task outcome. "
                 if drive_tags else ""
+            )
+            + (
+                "Recorded internal producer context: " + ", ".join(internal_origins)
+                + ". This records the software path or phase, but not an external cause, "
+                "the reason for that path, or a goal/task outcome. "
+                if internal_origins else ""
             )
             + "A recorded source or same-turn association is not a causal explanation. "
             "When asked for the cause, say that the cause is not established by the available records.\n"
@@ -4222,6 +4262,7 @@ def affect_self_report_context(
             "and `no_turn_id_recorded` means the log has no turn association. That value does not mean an external "
             "event occurred. `cause_attribution=no_cause_recorded` means no causal source is logged; "
             "`internal_drive_tag_only` names a modeled drive, not an external cause or user interaction. "
+            "`recorded_internal_trigger_context` names a bounded internal producer/phase; it does not explain why that transition occurred. "
             "`effect_relation=recorded_channel_delta_applied` means only that the listed channel deltas were "
             "applied during that operation; it does not establish why the operation occurred or explain the "
             "whole profile. `cause_context` identifies a trigger only when explicitly present; otherwise it is unknown. "
@@ -4245,7 +4286,8 @@ def affect_self_report_context(
             "explicitly records it. Event `current_turn_link=same_turn` means software association with this chat turn, "
             "not that the user caused it; `different_turn` means another turn, and `no_turn_id_recorded` means the "
             "log has no turn association, not that an external event occurred. `cause_attribution=no_cause_recorded` "
-            "means no causal source is logged; `internal_drive_tag_only` identifies only a modeled drive. "
+            "means no causal source is logged; `internal_drive_tag_only` identifies only a modeled drive; "
+            "`recorded_internal_trigger_context` identifies a bounded software origin or phase, not its upstream reason. "
             "`effect_relation=recorded_channel_delta_applied` means only that the listed channel deltas were "
             "applied during that operation; it does not establish why the operation occurred or explain the "
             "whole profile. `cause_context` identifies a trigger only when explicitly present; otherwise it is unknown. "
@@ -4806,11 +4848,7 @@ def sanitize_affect_event_receipts(
                 name for name, delta in changes.items() if delta != 0.0
             ),
             "baseline_changes": baseline_changes,
-            "cause_context": {
-                "drive": str(row.get("cause_context", {}).get("drive") or "").casefold()
-            } if isinstance(row.get("cause_context"), dict)
-            and re.fullmatch(r"[a-z0-9_]{1,32}", str(row.get("cause_context", {}).get("drive") or "").casefold())
-            else {},
+            "cause_context": _safe_affect_cause_context(row.get("cause_context")),
             "affect_update_link": (
                 "same_event_applied_channel_delta"
                 if source_event_id and has_channel_delta else
@@ -4892,12 +4930,14 @@ def sanitize_affect_event_receipts(
                 "different_turn"
             )
             event_receipt["cause_attribution"] = (
+                "recorded_internal_trigger_context"
+                if event_receipt["cause_context"].get("origin") else
                 "internal_drive_tag_only"
                 if event_receipt["cause_context"].get("drive")
                 else "no_cause_recorded"
             )
-            # The event schema currently records only a modeled drive tag;
-            # it has no external-cause reference or explicit causal edge.
+            # A categorical internal producer context does not establish an
+            # external cause or a causal edge to the current user turn.
             event_receipt["external_cause_recorded"] = False
             event_receipt["current_turn_causal_link"] = "not_established"
         result.append(event_receipt)

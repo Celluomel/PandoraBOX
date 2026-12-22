@@ -90,7 +90,14 @@ class AffectConceptLearningTests(unittest.TestCase):
             organism.event_bus = Bus()
             pressure = PressureSystem(organism, str(Path(folder) / "pressure.json"))
             pressure.reservoirs["social"].level = 0.8
-            pressure.satiate("social", amount=0.2, turn_id="turn-pressure", cycle_id="cycle-1")
+            pressure.satiate(
+                "social", amount=0.2, turn_id="turn-pressure", cycle_id="cycle-1",
+                cause_context={
+                    "origin": "sleep_phase_transition",
+                    "phase_from": "idle", "phase_to": "sleep",
+                    "user_text": "must not be persisted",
+                },
+            )
 
         event_type, payload, _source = organism.event_bus.events[0]
         appraisal = payload["affect_appraisal"]
@@ -103,6 +110,10 @@ class AffectConceptLearningTests(unittest.TestCase):
         self.assertNotEqual(appraisal["drive_pressure_before"], appraisal["drive_pressure_reduction"])
         self.assertIn("pressure_reservoir.social.", refs["drive_pressure_before"])
         self.assertIn("pressure_reservoir.social.", refs["drive_pressure_reduction"])
+        self.assertEqual(payload["cause_context"], {
+            "drive": "social", "origin": "sleep_phase_transition",
+            "phase_from": "idle", "phase_to": "sleep",
+        })
 
     def test_equal_pressure_appraisals_from_distinct_drives_do_not_merge(self):
         class Bus:

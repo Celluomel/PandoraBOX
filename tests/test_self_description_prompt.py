@@ -2137,12 +2137,16 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             profile,
             snapshot,
             [{
-                "event_type": "memory_intrusion",
-                "source": "memory_intrusion_system",
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
                 "timestamp": 100.0,
                 "turn_id": "turn-17",
                 "changes": {"curiosity": 0.022, "surprise": 0.024, "unknown_channel": 0.4},
-                "cause_context": {"drive": "curiosity", "user_text": "private"},
+                "cause_context": {
+                    "drive": "vitality", "origin": "sleep_phase_transition",
+                    "phase_from": "idle", "phase_to": "sleep",
+                    "user_text": "private",
+                },
                 "user_text": "private prose",
             }],
             {"event_type": "memory_intrusion", "source": "memory_intrusion_system"},
@@ -2170,19 +2174,22 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         })
         self.assertEqual(receipt["instant_affect"], {"valence": 0.18, "arousal": 0.64})
         self.assertEqual(receipt["slow_mood"], {"valence": 0.11, "arousal": 0.39})
-        self.assertEqual(receipt["recorded_events"][0]["event_type"], "memory_intrusion")
+        self.assertEqual(receipt["recorded_events"][0]["event_type"], "drive_satisfied")
         self.assertEqual(receipt["recorded_events"][0]["changes"], {
             "curiosity": 0.022, "surprise": 0.024,
         })
         self.assertEqual(receipt["recorded_events"][0]["turn_id"], "turn-17")
         self.assertEqual(receipt["recorded_events"][0]["current_turn_link"], "different_turn")
-        self.assertEqual(receipt["recorded_events"][0]["cause_attribution"], "internal_drive_tag_only")
+        self.assertEqual(receipt["recorded_events"][0]["cause_attribution"], "recorded_internal_trigger_context")
         self.assertIs(receipt["recorded_events"][0]["external_cause_recorded"], False)
         self.assertEqual(receipt["recorded_events"][0]["current_turn_causal_link"], "not_established")
-        self.assertEqual(receipt["recorded_events"][0]["cause_context"], {"drive": "curiosity"})
+        self.assertEqual(receipt["recorded_events"][0]["cause_context"], {
+            "drive": "vitality", "origin": "sleep_phase_transition",
+            "phase_from": "idle", "phase_to": "sleep",
+        })
         self.assertEqual(receipt["recorded_events"][0]["effect_relation"], "recorded_channel_delta_applied")
         self.assertEqual(receipt["recorded_events"][0]["effect_channels"], ["curiosity", "surprise"])
-        self.assertEqual(receipt["latest_recorded_event"]["event_type"], "memory_intrusion")
+        self.assertEqual(receipt["latest_recorded_event"]["event_type"], "drive_satisfied")
         self.assertNotIn("private", repr(receipt))
 
     def test_event_linked_interpretation_requires_complete_measured_appraisal(self):
@@ -2515,7 +2522,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("Interpret only the co-presence and contrast of measured dimensions", context)
         self.assertIn("no explanatory story is supported", context)
         self.assertIn("A later disclaimer does not repair an earlier unsupported explanation", context)
-        self.assertIn("recorded_drive_tag=coherence (metadata only; trigger not recorded)", context)
+        self.assertIn("recorded_drive_tag=coherence (modeled drive; no upstream trigger recorded)", context)
+        self.assertIn("no upstream trigger recorded", context)
 
     def test_affect_evidence_prompt_uses_typed_snapshot_and_disambiguates_baseline(self):
         import json
@@ -2582,7 +2590,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(payload["channel_values"]["relief"], 0.8)
         self.assertIn("not a cause or trigger", payload["semantics"]["drive_tag"])
         self.assertIn("before/after story", payload["semantics"]["interpretation_policy"])
-        self.assertNotIn("cause_context", payload["recorded_events"][0])
+        self.assertEqual(payload["recorded_events"][0]["cause_context"], {"drive": "coherence"})
         self.assertNotIn("cause_attribution", payload["recorded_events"][0])
         self.assertIn("CAUSE REPORT RULE", context)
         self.assertIn("do not invent a preceding event", context)
@@ -2675,7 +2683,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
 
         assert "cause_attribution=internal_drive_tag_only" in context
-        assert "drive tag is metadata only, trigger and goal outcome not recorded" in context
+        assert "no upstream trigger recorded" in context
         assert "CAUSAL ATTRIBUTION STATUS: No cause or causal edge is established" in context
         assert "CAUSAL EVIDENCE: status=not_established; causal_edges=[]" in context
         assert "Recorded internal drive tag(s): coherence" in context

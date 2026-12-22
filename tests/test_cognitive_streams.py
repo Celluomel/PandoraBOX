@@ -24,6 +24,7 @@ from core.cognitive_event_bus import (
     wire_cognitive_bus,
 )
 from cognition.pressure_system import CRITICAL_THRESHOLD, PressureSystem
+from core.sleep_cycle import Phase, SleepCycleManager
 
 
 class _Curiosity:
@@ -43,6 +44,32 @@ class _Workspace:
 
 
 class CognitiveStreamTests(unittest.TestCase):
+    def test_sleep_phase_satiation_records_internal_transition_context(self):
+        class Pressure:
+            def __init__(self):
+                self.calls = []
+
+            def satiate(self, *args, **kwargs):
+                self.calls.append((args, kwargs))
+
+        with tempfile.TemporaryDirectory() as folder:
+            pressure = Pressure()
+            manager = SleepCycleManager(
+                NS(pressure=pressure), str(Path(folder) / "sleep.json")
+            )
+            manager._state.phase = Phase.IDLE.value
+            manager._transition_to(Phase.SLEEP)
+
+        self.assertEqual(len(pressure.calls), 1)
+        args, kwargs = pressure.calls[0]
+        self.assertEqual(args, ("vitality", 0.20))
+        self.assertEqual(kwargs["cycle_id"], "sleep:1")
+        self.assertEqual(kwargs["cause_context"], {
+            "origin": "sleep_phase_transition",
+            "phase_from": "idle",
+            "phase_to": "sleep",
+        })
+
     def test_critical_pressure_reaches_curiosity_and_workspace(self):
         curiosity = _Curiosity()
         workspace = _Workspace()

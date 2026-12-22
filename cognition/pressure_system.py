@@ -296,6 +296,7 @@ class PressureSystem:
         cycle_id: Optional[int | str] = None,
         affect_eligible: bool = True,
         event_receipts: Optional[list[Dict[str, Any]]] = None,
+        cause_context: Optional[Dict[str, Any]] = None,
     ) -> float:
         """
         Reduce pressure for a drive after a satisfying action.
@@ -304,6 +305,17 @@ class PressureSystem:
         drive  : one of the 6 reservoir names
         amount : override satiation amount (default = reservoir's defined amount)
         """
+        safe_cause_context = {"drive": str(drive or "").casefold()[:32]}
+        if isinstance(cause_context, dict):
+            for key in ("origin", "phase_from", "phase_to"):
+                raw_value = cause_context.get(key)
+                if raw_value is None:
+                    continue
+                value = str(raw_value).strip().casefold()
+                if value and len(value) <= 48 and all(
+                    char.isalnum() or char in "_.-" for char in value
+                ):
+                    safe_cause_context[key] = value
         with self._lock:
             res = self.reservoirs.get(drive)
             if res is None:
@@ -333,6 +345,9 @@ class PressureSystem:
                         "source": "pressure_system",
                         "turn_id": str(turn_id or ""),
                         "cycle_id": str(cycle_id) if cycle_id is not None else None,
+                        # Keep only categorical producer context. Free text is
+                        # deliberately excluded from affect persistence.
+                        "cause_context": safe_cause_context,
                         # Reservoir movement is not automatically an affective
                         # appraisal. Callers that only record contact pass
                         # False; a measured outcome can still create its own
@@ -431,6 +446,7 @@ class PressureSystem:
             after = self.satiate(
                 drive, amount, turn_id=turn_id, cycle_id=cycle_id,
                 affect_eligible=False, event_receipts=event_receipts,
+                cause_context={"origin": "conversation_contact"},
             )
             pressure_changes[drive] = {
                 "before": round(before, 4),
@@ -468,15 +484,24 @@ class PressureSystem:
 
     def record_insight(self) -> None:
         """After resolving a curiosity or learning something meaningful."""
-        self.satiate("epistemic", 0.25)
+        self.satiate(
+            "epistemic", 0.25,
+            cause_context={"origin": "insight_recorded"},
+        )
 
     def record_rest_cycle(self, *, cycle_id: Optional[int | str] = None) -> None:
         """After a dream/reflection cycle — satiate vitality."""
-        self.satiate("vitality", 0.45, cycle_id=cycle_id)
+        self.satiate(
+            "vitality", 0.45, cycle_id=cycle_id,
+            cause_context={"origin": "rest_cycle"},
+        )
 
     def record_identity_affirmation(self) -> None:
         """After identity is confirmed (low violation ratio)."""
-        self.satiate("identity", 0.30)
+        self.satiate(
+            "identity", 0.30,
+            cause_context={"origin": "identity_affirmation"},
+        )
 
     # ── Queries ───────────────────────────────────────────────────────────────
 

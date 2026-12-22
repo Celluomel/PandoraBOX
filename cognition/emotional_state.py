@@ -445,11 +445,22 @@ class EmotionalStateManager:
         # wholesale in the affect record or inject them into a later prompt.
         cause_context: Dict[str, str] = {}
         if event_name in {"drive_satisfied", "tension_released"} and isinstance(context, dict):
-            drive = str(context.get("drive") or "").strip().casefold()
+            recorded_context = context.get("cause_context")
+            recorded_context = recorded_context if isinstance(recorded_context, dict) else context
+            drive = str(recorded_context.get("drive") or context.get("drive") or "").strip().casefold()
             if drive and len(drive) <= 32 and all(
                 char.isalnum() or char == "_" for char in drive
             ):
                 cause_context["drive"] = drive
+            # Preserve the structured producer/phase that caused a drive
+            # reduction. These are categorical provenance fields, not free
+            # text and not proof of an external cause.
+            for key in ("origin", "phase_from", "phase_to"):
+                value = str(recorded_context.get(key) or context.get(key) or "").strip().casefold()
+                if value and len(value) <= 48 and all(
+                    char.isalnum() or char in "_.-" for char in value
+                ):
+                    cause_context[key] = value
 
         with self._lock:
             now = time.time()
@@ -1400,11 +1411,14 @@ class EmotionalStateManager:
         safe_context = {}
         for key, value in (cause_context or {}).items():
             if key not in {
-                "drive", "valence", "arousal", "feedback", "gap_hours", "source", "trend",
+                "drive", "origin", "phase_from", "phase_to",
+                "valence", "arousal", "feedback", "gap_hours", "source", "trend",
             }:
                 continue
             candidate = str(value).strip().casefold()
-            max_length = 80 if key == "source" else 32
+            max_length = 80 if key == "source" else 48 if key in {
+                "origin", "phase_from", "phase_to",
+            } else 32
             if candidate and len(candidate) <= max_length and all(
                 char.isalnum() or char in "_.-" for char in candidate
             ):

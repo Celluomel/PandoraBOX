@@ -602,7 +602,14 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertEqual(
                 state.get_recent_affect_events(1)[0]["turn_id"], "turn-affect-42"
             )
-            payload = {"drive": "social", "amount": 0.1}
+            payload = {
+                "drive": "social", "amount": 0.1,
+                "cause_context": {
+                    "drive": "social", "origin": "sleep_phase_transition",
+                    "phase_from": "idle", "phase_to": "sleep",
+                    "user_text": "private trigger text",
+                },
+            }
             bus.emit(DRIVE_SATISFIED, payload, source="pressure_system")
             bus.emit(TENSION_RELEASED, payload, source="pressure_system")
 
@@ -610,7 +617,10 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertEqual(sum(e["event_type"] == "drive_satisfied" for e in events), 1)
             self.assertEqual(sum(e["event_type"] == "tension_released" for e in events), 0)
             latest = state.get_response_modifiers()["latest_affect_event"]
-            self.assertEqual(latest["cause_context"], {"drive": "social"})
+            self.assertEqual(latest["cause_context"], {
+                "drive": "social", "origin": "sleep_phase_transition",
+                "phase_from": "idle", "phase_to": "sleep",
+            })
             affect_context = affect_self_report_context(
                 state.get_current_values(), state.get_state_description(), latest
             )
@@ -618,6 +628,7 @@ class EmotionalAffectEventTests(unittest.TestCase):
             self.assertEqual(
                 bus.recent(1)[0].payload["affect_outcome"]["status"], "already_counted"
             )
+            self.assertNotIn("private", json.dumps(latest))
 
     def test_event_bus_does_not_invent_default_affect_salience(self):
         with tempfile.TemporaryDirectory() as folder:
