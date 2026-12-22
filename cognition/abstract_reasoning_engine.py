@@ -526,7 +526,12 @@ Return only one JSON object with all of these fields:
   "causal_antecedent": "empty unless the message/context provides causal evidence",
   "causal_consequent": "empty unless the message/context provides causal evidence",
   "prompt_note": "one concise response consideration, or empty"
-}}"""
+}}
+Keep the complete object compact: at most three components, each no longer
+than five words; keep the structural mapping, derived insight, and open
+question to at most 20 words each; keep prompt_note to at most 15 words.
+Leave both causal fields empty unless the supplied message or context directly
+supports that specific causal relation. Do not add prose outside the JSON."""
 
             generate_result = getattr(self._llm, "generate_bare_result", None)
             if callable(generate_result):
@@ -538,7 +543,7 @@ Return only one JSON object with all of these fields:
                 # in this prompt and validate the parsed object below instead
                 # of forcing ARE through the structured-output endpoint.
                 completion = generate_result(
-                    prompt, max_tokens=768, temperature=0.35,
+                    prompt, max_tokens=384, temperature=0.35,
                     _allow_interactive_turn=allow_interactive_turn,
                     _allow_empty_stream_fallback=False,
                 )

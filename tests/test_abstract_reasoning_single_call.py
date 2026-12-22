@@ -68,7 +68,9 @@ def test_abstract_reasoning_gets_all_three_outputs_from_one_llm_call():
     assert "Candidate analogy domains" in prompt
     assert "Return only one JSON object" in prompt
     assert '"core_concept"' in prompt
-    assert kwargs["max_tokens"] == 768
+    assert "at most three components" in prompt
+    assert "Do not add prose outside the JSON" in prompt
+    assert kwargs["max_tokens"] == 384
     assert kwargs["_allow_empty_stream_fallback"] is False
     assert "json_schema" not in kwargs
     assert "_stream_structured_output" not in kwargs
