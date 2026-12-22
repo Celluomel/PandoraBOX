@@ -1,4 +1,5 @@
 """Regression tests for pressure -> event bus -> cognitive reactions."""
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -145,10 +146,10 @@ class CognitiveStreamTests(unittest.TestCase):
                 '"last_dream_task_status":"queued"}',
                 encoding="utf-8",
             )
-            manager = SleepCycleManager(organism, str(path))
             with patch("core.sleep_cycle.time.time", return_value=now):
+                manager = SleepCycleManager(organism, str(path))
                 self.assertEqual(manager.tick(), Phase.DREAM)
-                self.assertEqual(manager._state.dream_started_at, 29_900.0)
+                self.assertEqual(manager._state.dream_started_at, now)
                 self.assertEqual(manager.summary()["dream_task_status"], "queued")
                 with patch(
                     "core.llm_scheduler.llm_scheduler.is_busy", return_value=False
@@ -160,9 +161,80 @@ class CognitiveStreamTests(unittest.TestCase):
                 with patch(
                     "core.sleep_cycle.time.time", return_value=now + 500.0
                 ):
+                    self.assertEqual(manager.tick(), Phase.DREAM)
+                with patch(
+                    "core.sleep_cycle.time.time", return_value=now + 700.0
+                ):
                     self.assertEqual(manager.tick(), Phase.IDLE)
 
         worker._run_task.assert_called_once_with("dream_cycle")
+
+    def test_restarted_expired_dream_rebases_before_retrying_old_failed_task(self):
+        now = 40_000.0
+        worker = NS(_run_task=Mock(return_value=True))
+        pressure = NS(
+            pressure=lambda _name: 0.0,
+            record_rest_cycle=Mock(),
+            satiate=Mock(),
+        )
+        organism = NS(
+            energy=NS(level=lambda: 80.0),
+            pressure=pressure,
+            ai_system=NS(background_worker=worker),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sleep.json"
+            path.write_text(
+                '{"phase":"dream","phase_entered_at":1000.0,'
+                '"last_user_activity":0.0,"dream_started_at":1000.0,'
+                '"last_dream_task_phase_entered_at":1000.0,'
+                '"last_dream_task_status":"failed",'
+                '"last_dream_task_process_id":1}',
+                encoding="utf-8",
+            )
+            with patch("core.sleep_cycle.time.time", return_value=now):
+                manager = SleepCycleManager(organism, str(path))
+                self.assertEqual(manager._state.dream_started_at, now)
+                self.assertEqual(manager.tick(), Phase.DREAM)
+                self.assertEqual(manager.summary()["dream_task_status"], "queued")
+                with patch(
+                    "core.llm_scheduler.llm_scheduler.is_busy", return_value=False
+                ), patch(
+                    "core.llm_scheduler.llm_scheduler.sync_slot",
+                    return_value=nullcontext(True),
+                ):
+                    self.assertEqual(manager.run_pending(), ["dream_cycle"])
+
+        worker._run_task.assert_called_once_with("dream_cycle")
+
+    def test_terminal_dream_failure_is_not_requeued_each_slow_tick(self):
+        now = 50_000.0
+        worker = NS(_run_task=Mock(return_value=True))
+        pressure = NS(
+            pressure=lambda _name: 0.0,
+            record_rest_cycle=Mock(),
+            satiate=Mock(),
+        )
+        organism = NS(
+            energy=NS(level=lambda: 80.0),
+            pressure=pressure,
+            ai_system=NS(background_worker=worker),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            manager = SleepCycleManager(
+                organism, str(Path(folder) / "sleep.json")
+            )
+            manager._state.phase = Phase.DREAM.value
+            manager._state.phase_entered_at = now
+            manager._state.dream_started_at = now
+            manager._state.last_dream_task_phase_entered_at = now
+            manager._state.last_dream_task_process_id = os.getpid()
+            manager._state.last_dream_task_status = "failed"
+            with patch("core.sleep_cycle.time.time", return_value=now + 1):
+                self.assertEqual(manager.tick(), Phase.DREAM)
+            self.assertEqual(manager.summary()["dream_task_status"], "failed")
+            self.assertEqual(manager.summary()["queued_tasks"], [])
+        worker._run_task.assert_not_called()
 
     def test_sleep_phase_satiation_records_internal_transition_context(self):
         class Pressure:

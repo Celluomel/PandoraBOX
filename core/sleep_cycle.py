@@ -154,6 +154,21 @@ class SleepCycleManager:
 
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._load()
+        if self._state.phase == Phase.DREAM.value:
+            same_phase_receipt = (
+                self._state.last_dream_task_phase_entered_at
+                == self._state.phase_entered_at
+            )
+            completed_for_phase = (
+                same_phase_receipt
+                and self._state.last_dream_task_status == "completed"
+            )
+            if not completed_for_phase:
+                # The persisted phase can outlive the process that owned its
+                # unfinished Dream task. Rebase its duration so the next slow
+                # tick can requeue that task before the stale Dream expires.
+                self._state.dream_started_at = time.time()
+                self._save()
         logger.info(f"[SleepCycle] Initialised — phase: {self._state.phase}")
 
     # ── Public API ────────────────────────────────────────────────────────────
@@ -216,13 +231,10 @@ class SleepCycleManager:
             phase_entered_at = self._state.phase_entered_at
             if (
                 self._state.last_dream_task_phase_entered_at == phase_entered_at
-                and (
-                    self._state.last_dream_task_status == "completed"
-                    or (
-                        self._state.last_dream_task_status in {"queued", "running"}
-                        and self._state.last_dream_task_process_id == os.getpid()
-                    )
-                )
+                and self._state.last_dream_task_process_id == os.getpid()
+                and self._state.last_dream_task_status in {
+                    "queued", "running", "completed", "partial", "failed", "deferred",
+                }
             ):
                 return False
             already_pending = any(name == "dream_cycle" for name, _ in self._task_queue)
