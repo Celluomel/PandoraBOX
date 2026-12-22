@@ -12820,3 +12820,15 @@ La phase DREAM reste active jusqu’à `DREAM_DURATION`, sauf pression vitale cr
 **Validation live et progression.** Aucun chargement live de cette modification n’est établi. La progression globale reste **3/10 pistes closes (30 %)**. La piste boucle interne reste ouverte, de même que Dream, dont l’exécution du worker a été observée mais dont l’effet cognitif utile n’est pas encore démontré.
 
 **Git.** Correctif et tests commités localement sous `bf980047` (`Require provenance for goal outcome dissonance`). Aucun push n’a été tenté, conformément au rejet d’auto-review déjà rencontré pour les opérations de publication.
+
+### Dream — raccordement réel de la mémoire sémantique — 22 décembre 2026
+
+**Cause racine confirmée.** L’initialisation de production place l’organisme dans `ai_system._organism` et `_organism_ref`. `LifeEventDreamSystem` ne possède pas de référence `_organism` propre. La synthèse Dream cherchait déjà le repli `ai_system._organism`, mais la consolidation sémantique ne cherchait que `self._organism`. Elle signalait donc `semantic_memory_unavailable` alors que le même cycle pouvait accéder à l’organisme et à sa mémoire sémantique pour la synthèse. Le reçu live historique où la consolidation était ignorée est cohérent avec ce défaut de câblage.
+
+**Correction locale.** `LifeEventDreamSystem._get_organism()` applique maintenant la résolution commune à la consolidation et à la synthèse. La consolidation accepte la mémoire sémantique seulement si l’objet existe. Un test reproduit l’initialisation réelle avec uniquement `ai_system._organism`; il confirme que le consolidateur reçoit le bon magasin sémantique, s’exécute, et que l’actualisation de l’aspiration et la synchronisation du self-model se produisent à chaque cycle.
+
+**Validation locale.** Les neuf suites Dream, workflow Brain, flux cognitifs, boucle interne, CDE, TTE, MetaThreadEvaluator et complétion d’objectif passent **197 tests**, avec 9 avertissements préexistants et 3 sous-tests. Le test isolé du scénario Dream a également passé 19 tests. `py_compile` et `git diff --check` passent.
+
+**Limites.** La correction élimine la cause identifiée de consolidation ignorée quand `ai_system._organism` est présent. Elle ne prouve pas qu’une consolidation produit une amélioration cognitive ni qu’un insight change le comportement. Il faut relire les comptes de concepts/relations et le reçu de consolidation autour d’un cycle live, puis vérifier un effet aval persistant. Le changement est local et n’est pas chargé en live; Dream reste ouvert et le total global reste **3/10 pistes closes (30 %)**.
+
+**Git.** Correctif et test commités localement sous `cda2cc95` (`Resolve organism for dream consolidation`).
