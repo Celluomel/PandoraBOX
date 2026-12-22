@@ -124,7 +124,7 @@ BASELINE_WEIGHTS: Dict[str, Dict[str, float]] = {
 # Floor for baseline values — even the most anxious persona has some floor
 BASELINE_FLOOR = 0.05
 BASELINE_CEIL  = 0.85
-EMOTIONAL_STATE_SCHEMA_VERSION = 4
+EMOTIONAL_STATE_SCHEMA_VERSION = 5
 
 
 def _safe_provenance_token(value: Any, limit: int = 128) -> Optional[str]:
@@ -1637,6 +1637,7 @@ class EmotionalStateManager:
             # (`last_cause_*` and `last_change_*`). Schema 4 is the first
             # canonical provenance format; migrate either layout explicitly.
             needs_provenance_migration = schema_version < 4
+            needs_regulation_cause_migration = schema_version < 5
             missing_change_names: set[str] = set()
             for name, saved in data.get("emotions", {}).items():
                 if name in self.emotions:
@@ -1731,6 +1732,74 @@ class EmotionalStateManager:
                 self._recent_affect_events != saved_affect_events[-20:]
                 if isinstance(saved_affect_events, list) else False
             )
+            regulation_causes_backfilled = False
+            for event in self._recent_affect_events:
+                if (
+                    not isinstance(event, dict)
+                    or event.get("event_type") != "affect_regulation"
+                    or event.get("source") != "emotional_state_regulator"
+                ):
+                    continue
+                context = event.get("cause_context")
+                if not isinstance(context, dict):
+                    context = {}
+                    event["cause_context"] = context
+                for key, value in {
+                    "reason": "baseline_deviation",
+                    "mechanism": "move_toward_baseline",
+                    "strong_threshold": "0.3",
+                    "strong_fraction": "0.15",
+                    "moderate_threshold": "0.15",
+                    "moderate_fraction": "0.05",
+                }.items():
+                    if not context.get(key):
+                        context[key] = value
+                        regulation_causes_backfilled = True
+                if not event.get("source_event_id"):
+                    event["source_event_id"] = f"affect-regulation:{uuid.uuid4().hex}"
+                    regulation_causes_backfilled = True
+
+            if needs_regulation_cause_migration or regulation_causes_backfilled:
+                # The event ledger is authoritative. Reconnect old per-channel
+                # receipts only when timestamp, producer, event type and channel
+                # delta all identify the exact retained regulator event.
+                for name, emotion in self.emotions.items():
+                    if (
+                        emotion.last_change_event_type != "affect_regulation"
+                        or emotion.last_change_source != "emotional_state_regulator"
+                        or emotion.last_change_event_id
+                        or emotion.last_change_ts is None
+                    ):
+                        continue
+                    matching_events = []
+                    for event in reversed(self._recent_affect_events):
+                        if (
+                            not isinstance(event, dict)
+                            or event.get("event_type") != "affect_regulation"
+                            or event.get("source") != "emotional_state_regulator"
+                        ):
+                            continue
+                        try:
+                            timestamp_matches = math.isclose(
+                                float(event.get("timestamp")),
+                                float(emotion.last_change_ts),
+                                rel_tol=0.0, abs_tol=0.0001,
+                            )
+                            delta = float((event.get("changes") or {}).get(name, 0.0))
+                        except (TypeError, ValueError, OverflowError):
+                            continue
+                        if timestamp_matches and abs(delta) >= 0.00005:
+                            matching_events.append(event)
+                    if len(matching_events) == 1:
+                        self._set_channel_change_receipt(emotion, matching_events[0])
+                        regulation_causes_backfilled = True
+                    elif len(matching_events) > 1:
+                        # The old snapshot does not contain a direct event ID.
+                        # If more than one retained event fits, keep the known
+                        # producer/type but explicitly withdraw causal linkage.
+                        emotion.last_change_event_id = None
+                        emotion.last_change_status = "legacy_unattributed"
+                        regulation_causes_backfilled = True
             if needs_provenance_migration:
                 # Backfill only from retained causal receipts. Never infer an
                 # origin from `last_updated_ts`, since decay also advances it.
@@ -1765,6 +1834,7 @@ class EmotionalStateManager:
             self._mood_arousal      = float(data.get("mood_arousal", self._mood_arousal))
             self._mood_last_updated = float(data.get("mood_last_updated", time.time()))
             if (needs_baseline_migration or needs_provenance_migration
+                    or needs_regulation_cause_migration or regulation_causes_backfilled
                     or affect_concepts_migrated or affect_events_compacted):
                 self._save()
             if needs_baseline_migration or needs_provenance_migration:
