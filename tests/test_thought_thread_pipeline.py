@@ -343,6 +343,8 @@ def test_tte_defers_goal_threads_missing_from_authoritative_active_snapshot(tmp_
         "active_goal_seed_count": 1,
         "active_goal_thread_count": 1,
         "stale_goal_threads_deferred": 1,
+        "goal_outcome_receipts_seen": 0,
+        "goal_threads_resolved_from_receipt": 0,
         "curiosity_seed_status": "below_activation_threshold",
         "curiosity_seed_thread_id": "",
         "curiosity_seed_source_turn_ids": [],
@@ -354,6 +356,79 @@ def test_tte_defers_goal_threads_missing_from_authoritative_active_snapshot(tmp_
     restored = ThoughtThreadEngine(str(store))
     assert restored.get_thread(obsolete.id).status is ThoughtThreadStatus.DEFERRED
     assert restored.get_thread(current.id).status is ThoughtThreadStatus.ACTIVE
+
+
+def test_tte_resolves_goal_thread_from_canonical_completion_receipt(tmp_path):
+    store = tmp_path / "threads.json"
+    engine = ThoughtThreadEngine(str(store))
+    thread = engine.spawn_thread(TTEContext(), {
+        "topic": "verified cognitive harness audit",
+        "goal": "Complete the audited criterion",
+        "source": "goal_engine",
+        "source_ref": "goal-audit-1",
+    })
+    receipt = {
+        "schema": "goal_completion.v1",
+        "goal_id": "goal-audit-1",
+        "status": "success",
+        "evidence_ref": "goal_completion:goal-audit-1:receipt-1",
+        "outcome_statement": "The canonical completion gate passed.",
+        "confidence": 1.0,
+        "verifier": "goal_completion_eligible",
+    }
+    context = TTEContext(world_state={
+        "goal_threads": [],
+        "completed_goal_outcomes": [receipt],
+    })
+
+    assert engine.step(context) == []
+
+    assert thread.status is ThoughtThreadStatus.COMPLETED
+    assert thread.current_state["verified_outcome"] == {
+        "status": "success",
+        "belief_statement": receipt["outcome_statement"],
+        "evidence_ref": receipt["evidence_ref"],
+        "confidence": 1.0,
+    }
+    assert engine.last_step_report["goal_outcome_receipts_seen"] == 1
+    assert engine.last_step_report["goal_threads_resolved_from_receipt"] == 1
+    persisted = json.loads(store.read_text(encoding="utf-8"))
+    assert persisted[thread.id]["current_state"]["verified_outcome"]["evidence_ref"] == (
+        receipt["evidence_ref"]
+    )
+    restored = ThoughtThreadEngine(str(store))
+    restored_thread = restored.get_thread(thread.id)
+    assert restored_thread.status is ThoughtThreadStatus.COMPLETED
+    assert restored_thread.current_state["verified_outcome"]["evidence_ref"] == (
+        receipt["evidence_ref"]
+    )
+
+
+def test_tte_does_not_resolve_goal_thread_from_unverified_status_or_receipt(tmp_path):
+    engine = ThoughtThreadEngine(str(tmp_path / "threads.json"))
+    thread = engine.spawn_thread(TTEContext(), {
+        "topic": "unverified goal outcome",
+        "source": "goal_engine",
+        "source_ref": "goal-unverified-1",
+    })
+    context = TTEContext(world_state={
+        "goal_threads": [],
+        "completed_goal_outcomes": [{
+            "schema": "goal_completion.v1",
+            "goal_id": "goal-unverified-1",
+            "status": "success",
+            "evidence_ref": "invented",
+            "outcome_statement": "An unverified caller claimed success.",
+            "confidence": 1.0,
+            "verifier": "llm",
+        }],
+    })
+
+    assert engine.step(context) == []
+
+    assert thread.status is ThoughtThreadStatus.DEFERRED
+    assert "verified_outcome" not in thread.current_state
+    assert engine.last_step_report["goal_threads_resolved_from_receipt"] == 0
 
 
 def test_tte_does_not_reconcile_goal_threads_when_snapshot_is_unavailable(tmp_path):

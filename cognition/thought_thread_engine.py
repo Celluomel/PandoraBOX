@@ -146,6 +146,8 @@ class ThoughtThreadEngine:
             "active_goal_seed_count": 0,
             "active_goal_thread_count": 0,
             "stale_goal_threads_deferred": 0,
+            "goal_outcome_receipts_seen": 0,
+            "goal_threads_resolved_from_receipt": 0,
             "curiosity_seed_status": "not_run",
             "curiosity_seed_thread_id": "",
             "curiosity_seed_source_turn_ids": [],
@@ -527,6 +529,44 @@ class ThoughtThreadEngine:
                 active_goal_refs.add(source_ref)
                 valid_goal_seeds.append(goal_seed)
 
+        # A persistent GoalEngine completion is a terminal outcome only when
+        # it carries the receipt written by the canonical B+A completion
+        # gate. Reconcile that receipt into the matching TTE thread before
+        # inactive goal threads are deferred below.
+        completed_outcomes = ctx.world_state.get("completed_goal_outcomes", [])
+        completed_outcomes = completed_outcomes if isinstance(completed_outcomes, list) else []
+        outcome_threads_resolved = 0
+        outcomes_by_goal = {
+            str(receipt.get("goal_id") or "").strip(): receipt
+            for receipt in completed_outcomes
+            if isinstance(receipt, dict) and str(receipt.get("goal_id") or "").strip()
+        }
+        for thread in threads:
+            if thread.source != "goal_engine" or not thread.source_ref:
+                continue
+            receipt = outcomes_by_goal.get(thread.source_ref)
+            if not isinstance(receipt, dict) or thread.status is ThoughtThreadStatus.COMPLETED:
+                continue
+            evidence_ref = str(receipt.get("evidence_ref") or "").strip()
+            statement = str(receipt.get("outcome_statement") or "").strip()
+            confidence = receipt.get("confidence")
+            if (
+                receipt.get("schema") != "goal_completion.v1"
+                or receipt.get("verifier") != "goal_completion_eligible"
+                or receipt.get("status") != "success"
+                or not evidence_ref or not statement
+                or not isinstance(confidence, (int, float))
+                or isinstance(confidence, bool)
+                or not 0.0 <= float(confidence) <= 1.0
+            ):
+                continue
+            self.resolve_thread(
+                thread, ctx, success=True, evidence_ref=evidence_ref,
+                outcome_statement=statement, outcome_confidence=float(confidence),
+            )
+            if thread.status is ThoughtThreadStatus.COMPLETED:
+                outcome_threads_resolved += 1
+
         for thread in threads:
             if thread.status not in (ThoughtThreadStatus.ACTIVE, ThoughtThreadStatus.ENGAGED):
                 continue
@@ -627,6 +667,8 @@ class ThoughtThreadEngine:
                     )
                 ),
                 "stale_goal_threads_deferred": stale_goal_threads_deferred,
+                "goal_outcome_receipts_seen": len(outcomes_by_goal),
+                "goal_threads_resolved_from_receipt": outcome_threads_resolved,
             }
 
         # ── Spawn from curiosity with Goal Fitness scoring ─────────────────
@@ -868,6 +910,14 @@ class ThoughtThreadEngine:
                     for goal in active_goals
                     if getattr(goal, "id", None) and getattr(goal, "topic", None)
                 ]
+                outcome_getter = getattr(
+                    goal_engine, "get_completed_goal_outcomes", None
+                )
+                if callable(outcome_getter):
+                    outcomes = outcome_getter()
+                    ctx.world_state["completed_goal_outcomes"] = (
+                        outcomes if isinstance(outcomes, list) else []
+                    )
         except Exception as e:
             logger.debug("[TTE] Active GoalEngine context unavailable: %s", e)
 
@@ -969,11 +1019,39 @@ class ThoughtThreadEngine:
                 except Exception as item_error:
                     rejected += 1
                     logger.warning("[TTE] Skipping invalid thread %s: %s", tid, item_error)
-            # Only keep non-completed threads
-            self._threads = {
-                tid: t for tid, t in self._threads.items()
-                if t.status not in (ThoughtThreadStatus.COMPLETED, ThoughtThreadStatus.FAILED)
+            # Keep runnable threads plus a bounded tail of terminal threads
+            # with a complete verified outcome. TTE/CDE consumers need these
+            # receipts after restart. Older completed threads without a
+            # verified outcome remain excluded as before.
+            runnable = {
+                tid: thread for tid, thread in self._threads.items()
+                if thread.status not in (
+                    ThoughtThreadStatus.COMPLETED, ThoughtThreadStatus.FAILED
+                )
             }
+            verified_terminal = []
+            for tid, thread in self._threads.items():
+                if thread.status not in (
+                    ThoughtThreadStatus.COMPLETED, ThoughtThreadStatus.FAILED
+                ):
+                    continue
+                outcome = thread.current_state.get("verified_outcome")
+                if not isinstance(outcome, dict):
+                    continue
+                confidence = outcome.get("confidence")
+                if (
+                    outcome.get("status") not in {"success", "failure"}
+                    or not str(outcome.get("evidence_ref") or "").strip()
+                    or not str(outcome.get("belief_statement") or "").strip()
+                    or not isinstance(confidence, (int, float))
+                    or isinstance(confidence, bool)
+                    or not 0.0 <= float(confidence) <= 1.0
+                ):
+                    continue
+                verified_terminal.append((tid, thread))
+            self._threads = dict(runnable)
+            for tid, thread in verified_terminal[-100:]:
+                self._threads[tid] = thread
             if rejected:
                 logger.warning(
                     "[TTE] Loaded %d valid thread(s); skipped %d invalid record(s)",

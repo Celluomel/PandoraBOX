@@ -152,6 +152,9 @@ class Goal:
     success_criteria_verified: bool = False
     success_criteria_evidence: str = ""
     success_criteria_verified_by: str = ""
+    # Canonical terminal receipt consumed by TTE. This is written only by
+    # record_goal_completion after the B+A gate and persistent write succeed.
+    completion_outcome: Dict[str, object] = field(default_factory=dict)
     
     created_at: str = field(default_factory=lambda: datetime.now().isoformat())
     
@@ -741,6 +744,11 @@ class GoalEngine:
                                         gdata.get("tension_level", 0.0) or 0.0),
                                 "status":        gdata.get("status", "active"),
                                 "completion":    float(gdata.get("completion", 0.0)),
+                                "completion_outcome": (
+                                    dict(gdata.get("completion_outcome", {}))
+                                    if isinstance(gdata.get("completion_outcome"), dict)
+                                    else {}
+                                ),
                                 # Preserve causal authority receipts when a
                                 # DAL-shaped goal needs the schema bridge.
                                 # Dropping them here makes valid goals look
@@ -768,7 +776,7 @@ class GoalEngine:
                             # records remain in the persisted history and are
                             # intentionally excluded from the bounded live pool.
                             bridged_status = str(_bridged["status"]).casefold()
-                            if bridged_status in {"archived", "merged"}:
+                            if bridged_status in {"completed", "archived", "merged"}:
                                 self._goal_history[gid] = Goal(**_bridged)
                             elif bridged_status not in {
                                 "completed", "abandoned", "low_quality", "archived", "merged",
@@ -1710,7 +1718,10 @@ class GoalEngine:
                 return True
         return False
     
-    def complete_goal(self, goal_id: str, completion: float = 1.0) -> bool:
+    def complete_goal(
+        self, goal_id: str, completion: float = 1.0,
+        completion_outcome: Optional[Dict[str, object]] = None,
+    ) -> bool:
         """Complete a goal, refusing unverified explicit user criteria."""
         with self._lock:
             if goal_id in self._goals:
@@ -1723,10 +1734,16 @@ class GoalEngine:
                     )
                     return False
                 previous_status, previous_completion = goal.status, goal.completion
+                previous_outcome = dict(getattr(goal, "completion_outcome", {}) or {})
                 goal.status = "completed"
                 goal.completion = max(0.0, min(1.0, float(completion)))
+                if isinstance(completion_outcome, dict):
+                    goal.completion_outcome = self._safe_completion_outcome(
+                        completion_outcome, goal.id
+                    )
                 if not self._save_goals():
                     goal.status, goal.completion = previous_status, previous_completion
+                    goal.completion_outcome = previous_outcome
                     return False
                 logger.info(f"Goal completed: {goal.topic}")
                 try:
@@ -1737,6 +1754,49 @@ class GoalEngine:
                     pass
                 return True
         return False
+
+    @staticmethod
+    def _safe_completion_outcome(
+        receipt: Dict[str, object], goal_id: str,
+    ) -> Dict[str, object]:
+        """Persist only the bounded fields of the canonical completion receipt."""
+        evidence_ref = str(receipt.get("evidence_ref") or "").strip()[:200]
+        statement = " ".join(str(receipt.get("outcome_statement") or "").split())[:500]
+        confidence = receipt.get("confidence")
+        if (
+            receipt.get("schema") != "goal_completion.v1"
+            or receipt.get("verifier") != "goal_completion_eligible"
+            or receipt.get("status") != "success"
+            or not evidence_ref
+            or not statement
+            or not isinstance(confidence, (int, float))
+            or isinstance(confidence, bool)
+            or not 0.0 <= float(confidence) <= 1.0
+        ):
+            return {}
+        return {
+            "schema": "goal_completion.v1",
+            "goal_id": str(goal_id)[:80],
+            "status": "success",
+            "evidence_ref": evidence_ref,
+            "outcome_statement": statement,
+            "confidence": float(confidence),
+            "verifier": str(receipt.get("verifier") or "")[:80],
+        }
+
+    def get_completed_goal_outcomes(self) -> List[Dict[str, object]]:
+        """Return verified canonical receipts for completed persistent goals."""
+        with self._lock:
+            outcomes = []
+            goals = list(self._goals.values()) + list(self._goal_history.values())
+            for goal in goals:
+                receipt = getattr(goal, "completion_outcome", None)
+                if goal.status != "completed" or not isinstance(receipt, dict):
+                    continue
+                safe = self._safe_completion_outcome(receipt, goal.id)
+                if safe:
+                    outcomes.append(safe)
+            return outcomes
 
     @staticmethod
     def _has_verified_success_criteria(goal: Goal) -> bool:

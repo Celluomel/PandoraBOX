@@ -44,6 +44,8 @@ from __future__ import annotations
 
 import logging
 import os
+import time
+import uuid
 from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -215,39 +217,60 @@ def record_goal_completion(
     gid = _gget(goal, "id", "")
     name = _gget(goal, "name") or _gget(goal, "topic") or gid or "goal"
 
-    # Defense in depth: callers must not bypass the criterion gate by writing
-    # directly to either GoalEngine or the legacy DAL representation.
-    if _gget(goal, "origin", "") == "user_requested_development":
-        eligible, gate_reason = goal_completion_eligible(
-            goal, load_current_tensions()
+    # Re-evaluate the exact completion gate at the canonical write boundary.
+    # Callers may provide a reason, but it is descriptive only and never
+    # substitutes for current action/tension/criterion evidence.
+    eligible, gate_reason = goal_completion_eligible(goal, load_current_tensions())
+    if not eligible:
+        logger.warning(
+            "Refusing goal completion for %s: %s", gid, gate_reason
         )
-        if not eligible:
-            logger.warning(
-                "Refusing explicit goal completion for %s: %s", gid, gate_reason
-            )
-            return False
+        return False
+
+    criterion_evidence = " ".join(str(
+        _gget(goal, "success_criteria_evidence", "") or ""
+    ).split())[:300]
+    statement = "Goal completion gate passed: %s." % gate_reason
+    if criterion_evidence:
+        statement += " Verified criterion evidence: %s." % criterion_evidence
+    completion_receipt = {
+        "schema": "goal_completion.v1",
+        "status": "success",
+        "evidence_ref": "goal_completion:%s:%s" % (gid, uuid.uuid4().hex[:16]),
+        "outcome_statement": statement[:500],
+        # This is confidence that the terminal record was written under the
+        # canonical gate, not a calibrated probability of broader success.
+        "confidence": 1.0,
+        "verifier": "goal_completion_eligible",
+        "recorded_at": time.time(),
+    }
 
     wrote = False
     # Prefer the object store when we have it (it does economy + persistence).
     if goal_engine is not None and hasattr(goal_engine, "complete_goal"):
         try:
-            wrote = goal_engine.complete_goal(gid, completion=1.0) is True
+            wrote = goal_engine.complete_goal(
+                gid, completion=1.0, completion_outcome=completion_receipt
+            ) is True
         except Exception as e:
             logger.debug("[Completion] goal_engine.complete_goal failed: %s" % e)
     if not wrote and dal is not None and hasattr(dal, "save_goal"):
         missing = object()
         original_status = _gget(goal, "status", missing)
         original_completion = _gget(goal, "completion", missing)
+        original_outcome = _gget(goal, "completion_outcome", missing)
         try:
             # Mark the goal completed in its own representation (dict or
             # object) so the persisted record reflects the completion.
             if isinstance(goal, dict):
                 goal["status"] = "completed"
                 goal["completion"] = 1.0
+                goal["completion_outcome"] = dict(completion_receipt)
             else:
                 try:
                     goal.status = "completed"
                     goal.completion = 1.0
+                    goal.completion_outcome = dict(completion_receipt)
                 except Exception:
                     pass
             wrote = dal.save_goal(goal) is True
@@ -270,6 +293,7 @@ def record_goal_completion(
                 for field, original in (
                     ("status", original_status),
                     ("completion", original_completion),
+                    ("completion_outcome", original_outcome),
                 ):
                     try:
                         if original is missing:
