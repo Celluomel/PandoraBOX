@@ -943,7 +943,12 @@ def _select_affect_self_evidence_route(
         evidence_margin = float(affect_evidence_margin)
     except (TypeError, ValueError, OverflowError):
         evidence_margin = float("nan")
-    strong_semantic_evidence = math.isfinite(evidence_margin) and evidence_margin >= 0.05
+    # The upstream evidence route already selected this candidate at its
+    # positive-similarity and +0.03 margin thresholds. Requiring +0.05 here
+    # was a second, incompatible veto: a route could be recorded as selected
+    # and still never receive its affect snapshot. Keep the corroboration
+    # floor aligned with the route's own semantic boundary.
+    strong_semantic_evidence = math.isfinite(evidence_margin) and evidence_margin >= 0.03
     if not classified_self_report and not prior_affect_review_advisory and not strong_semantic_evidence:
         return False
     if affect_integration_selected:

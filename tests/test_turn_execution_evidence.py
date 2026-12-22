@@ -980,19 +980,20 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         explicit_memory_recall=False,
         semantic_turn_kind={"status": "uncertain", "kind": "self_report"},
     )
-    # A strong independent semantic margin must survive an uncertain turn-kind
-    # classification; the second classifier is corroboration, not a veto.
+    # The route is selected upstream at a +0.03 margin. The downstream helper
+    # must preserve that same semantic decision instead of applying a second
+    # +0.05 veto to an otherwise selected affect-evidence route.
     assert _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
         semantic_turn_kind={"status": "uncertain", "kind": "instruction"},
-        affect_evidence_margin=0.0711,
+        affect_evidence_margin=0.0309,
     )
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
         semantic_turn_kind={"status": "uncertain", "kind": "instruction"},
-        affect_evidence_margin=0.0499,
+        affect_evidence_margin=0.0299,
     )
     assert _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
