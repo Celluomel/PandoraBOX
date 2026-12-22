@@ -12834,3 +12834,17 @@ La phase DREAM reste active jusqu’à `DREAM_DURATION`, sauf pression vitale cr
 **Git.** Correctif et test commités localement sous `cda2cc95` (`Resolve organism for dream consolidation`).
 
 **Contrôle runtime de cette reprise.** `scripts/restart_lumina_audit.ps1 -CheckOnly` échoue car un port Lumina configuré est occupé et son propriétaire n’est pas visible dans cette session. Cela ne prouve ni que Lumina est arrêtée ni que le correctif est chargé. Aucun redémarrage n’a été tenté.
+
+### Dream — preuve indépendante de l’effet de consolidation — reprise du 22 décembre 2026
+
+**Sortie auparavant perdue.** Même quand `SemanticConsolidator.consolidate()` retournait un rapport, `LifeEventDreamSystem` ne gardait que `status=completed`. Le worker et l’API de statut ne pouvaient donc pas montrer les comptes de concepts/relations, ni distinguer un changement relu d’une passe sans changement.
+
+**Correction locale.** Le reçu de consolidation inclut maintenant les compteurs bornés retournés par le consolidateur, les comptes de concepts et de relations relus avant/après, le nombre de mutations rapportées et `effect_status` (`readback_change_observed`, `readback_no_count_change` ou `report_only`). Un rapport de type inattendu est déclaré en échec. `SleepCycleManager` autorise et persiste uniquement ces champs scalaires, sans contenu de mémoire.
+
+**Scénario intégré.** Le test emploie une vraie base SQLite temporaire. Il crée un chemin `alpha → beta → gamma`, exécute la consolidation au moyen de l’organisme résolu depuis `ai_system._organism`, puis confirme par une lecture indépendante qu’une relation inférée `alpha → gamma` a été ajoutée. Il vérifie également les comptes avant/après et la persistance du reçu borné à travers le rechargement du cycle de sommeil. Cet effet démontre l’exécution du graphe, pas une amélioration cognitive ou comportementale.
+
+**Validation locale.** Les neuf suites Dream, workflow Brain, flux cognitifs, boucle interne, CDE, TTE, MetaThreadEvaluator et complétion d’objectif passent **197 tests**, avec 9 avertissements préexistants et 3 sous-tests. Le test Dream isolé passe 19 tests. `py_compile` et `git diff --check` passent. Pendant le lancement élargi, Python a imprimé une exception native Windows dans l’import FAISS (`0xc0000008`); pytest a néanmoins terminé avec code 0 et tous les 197 tests réussis. Cette anomalie native est conservée comme limite, pas ignorée comme preuve d’un test vert sans réserve.
+
+**Limites et suite.** Le code local sait maintenant relier un cycle Dream à un changement relu du graphe sémantique. Cette correction n’est pas chargée dans une instance live. Le contrôle sans redémarrage trouve un port occupé dont le propriétaire n’est pas visible; aucun redémarrage n’a eu lieu. Il faut relire un reçu de consolidation live du même PID, puis vérifier un effet cognitif aval durable. Dream reste ouvert; le total reste **3/10 pistes closes (30 %)**.
+
+**Git.** Reçu de consolidation, persistance et test d’intégration commités localement sous `d4daeb81` (`Persist dream consolidation readback receipts`).
