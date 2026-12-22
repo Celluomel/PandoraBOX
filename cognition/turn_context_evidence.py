@@ -3202,6 +3202,10 @@ def audit_safe_turn_summary(
             "recent_dialogue", "recent_assistant", "archive_summary", "unavailable",
         }:
             receipt["conversation_antecedent_source_kind"] = antecedent_source_kind
+        if isinstance(value.get("contextual_dialogue_selection_active"), bool):
+            receipt["contextual_dialogue_selection_active"] = value[
+                "contextual_dialogue_selection_active"
+            ]
         recovery_reason = str(value.get("social_affect_status_recovery_reason") or "")
         if recovery_reason in {
             "already_selected", "restored_after_focus_dialogue_deferral",

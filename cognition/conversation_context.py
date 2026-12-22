@@ -552,6 +552,20 @@ def provider_history_policy(
             "antecedent_status": status,
             "max_history_messages": 2,
         }
+    if adjacent_relation == "selected" and status in {
+        "selected", "ambiguous", "unavailable", "not_attempted", ""
+    }:
+        # A direct semantic link to the immediately preceding exchange is
+        # stronger evidence for local continuity than a separate archive
+        # lookup that returned several candidates. Keep the linked pair in
+        # provider history so an uncertain act can be resolved from the actual
+        # dialogue instead of receiving an empty scoped context.
+        return {
+            "include_recent_history": True,
+            "reason_code": "verified_adjacent_exchange_overrides_archive_scope",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 2,
+        }
     if linked_prior_affect_context:
         # A trace-linked source record was assembled from the immediately
         # preceding affect exchange. Keep that exact exchange available for

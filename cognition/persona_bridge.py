@@ -1181,6 +1181,7 @@ def _persist_safe_conversation_context_receipt(
                 "semantic_turn_kind_source", "semantic_turn_kind_similarity",
                 "semantic_turn_kind_margin", "adjacent_user_question_relation_status",
                 "conversation_antecedent_status", "conversation_antecedent_source_kind",
+                "contextual_dialogue_selection_active",
                 "affect_self_evidence_query", "social_affect_status_query",
                 "current_focus_dialogue_status", "current_focus_dialogue_reason",
             ),
@@ -7729,7 +7730,12 @@ class PersonaBridge:
                 peer_name=peer_name,
                 affect_integration_selected=_affect_self_integration_query,
                 explicit_memory_recall=_explicit_memory_recall,
-                semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                # Use the act after dialogue-contextual resolution. The raw
+                # classifier can be uncertain even when the immediately
+                # preceding exchange plus relation evidence has resolved this
+                # turn as a selection; passing the raw result here lets an
+                # affect similarity override that resolved conversation act.
+                semantic_turn_kind=_effective_dialogue_turn_kind,
                 prior_affect_review_advisory=_prior_affect_review_advisory,
                 affect_evidence_margin=(
                     _prompt_source_provenance_intent.get("affect_self_evidence_margin", 0.0)
@@ -8040,6 +8046,9 @@ class PersonaBridge:
                     "conversation_antecedent_source_kind": str(
                         _conversation_antecedent.get("source_kind") or "unavailable"
                     ) if isinstance(_conversation_antecedent, dict) else "unavailable",
+                    "contextual_dialogue_selection_active": bool(
+                        _contextual_selection_active
+                    ),
                     "prompt_source_provenance_query": bool(_prompt_source_provenance_query),
                     "prompt_source_provenance_intent_status": str(
                         _prompt_source_provenance_intent.get("status") or "unavailable"

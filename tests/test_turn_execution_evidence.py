@@ -3333,6 +3333,7 @@ def test_turn_route_receipt_preserves_dialogue_act_and_relation_provenance():
         "adjacent_user_question_relation_status": "selected",
         "conversation_antecedent_status": "selected",
         "conversation_antecedent_source_kind": "recent_dialogue",
+        "contextual_dialogue_selection_active": True,
         "private_query_text": "must not be copied",
     })
 
@@ -3344,6 +3345,7 @@ def test_turn_route_receipt_preserves_dialogue_act_and_relation_provenance():
     assert receipt["adjacent_user_question_relation_status"] == "selected"
     assert receipt["conversation_antecedent_status"] == "selected"
     assert receipt["conversation_antecedent_source_kind"] == "recent_dialogue"
+    assert receipt["contextual_dialogue_selection_active"] is True
     assert "private_query_text" not in repr(receipt)
     assert "must not be copied" not in repr(receipt)
 
@@ -4562,6 +4564,7 @@ def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp
                     "adjacent_user_question_relation_status": "selected",
                     "conversation_antecedent_status": "selected",
                     "conversation_antecedent_source_kind": "recent_dialogue",
+                    "contextual_dialogue_selection_active": True,
                     "affect_self_evidence_query": False,
                     "social_affect_status_query": False,
                     "current_focus_dialogue_status": "deferred_to_dialogue",
@@ -4612,6 +4615,7 @@ def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp
     assert record["turn_id"] == "turn-context-1"
     assert record["semantic_turn"]["kind"] == "follow_up"
     assert record["route_decision"]["adjacent_user_question_relation_status"] == "selected"
+    assert record["route_decision"]["contextual_dialogue_selection_active"] is True
     assert record["antecedent"]["selected_candidate_count"] == 1
     assert record["provider_history"]["provider_history_message_count"] == 2
     assert record["provider_history"]["history_message_limit"] == 2
