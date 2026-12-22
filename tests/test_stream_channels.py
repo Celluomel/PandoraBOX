@@ -55,6 +55,26 @@ def test_primary_output_filter_receipt_is_bounded_and_contains_no_text():
         "channel_removed_chars": 0,
         "channel_visible_chars": 12,
     }
+
+
+def test_progressive_output_receipt_exposes_only_bounded_delivery_metrics():
+    safe = audit_safe_turn_summary({
+        "type": "progressive_output_receipt",
+        "characters_released_before_finalization": 24,
+        "first_sentence_ms": 52.4,
+        "prefix_gate_blocked": False,
+        "final_safety_ran": True,
+        "private_text": "must not leak",
+    }, current_turn_id="turn-1")
+
+    assert safe == {
+        "type": "progressive_output_receipt",
+        "quality": "present",
+        "characters_released_before_finalization": 24,
+        "prefix_gate_blocked": False,
+        "final_safety_ran": True,
+        "first_sentence_ms": 52.4,
+    }
     assert not any("text" in key for key in safe)
 
 

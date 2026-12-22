@@ -575,6 +575,26 @@ def audit_safe_turn_summary(
                 receipt[key] = max(0, min(count, 1_000_000))
         return receipt
 
+    if value.get("type") == "progressive_output_receipt":
+        released = value.get("characters_released_before_finalization")
+        if not isinstance(released, int) or isinstance(released, bool):
+            released = 0
+        first_release_ms = safe_number(
+            value.get("first_sentence_ms"), low=0.0, high=600000.0,
+        )
+        blocked = value.get("prefix_gate_blocked")
+        final_safety_ran = value.get("final_safety_ran")
+        receipt = {
+            "type": "progressive_output_receipt",
+            "quality": "present" if first_release_ms is not None else "unverified",
+            "characters_released_before_finalization": max(0, min(released, 1_000_000)),
+            "prefix_gate_blocked": blocked if isinstance(blocked, bool) else None,
+            "final_safety_ran": final_safety_ran if isinstance(final_safety_ran, bool) else None,
+        }
+        if first_release_ms is not None:
+            receipt["first_sentence_ms"] = first_release_ms
+        return receipt
+
     if value.get("type") == "semantic_turn_classification_receipt":
         allowed_statuses = {"classified", "uncertain", "unavailable"}
         status = str(value.get("status") or "unavailable")

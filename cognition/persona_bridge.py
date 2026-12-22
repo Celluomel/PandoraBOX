@@ -15182,6 +15182,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 "progressive_output",
                 "completed" if not progressive_gate.blocked else "stopped_at_policy_or_channel_boundary",
                 output={
+                    "type": "progressive_output_receipt",
                     "characters_released_before_finalization": len(progressive_gate.delivered),
                     "first_sentence_ms": progressive_gate.first_release_ms,
                     "prefix_gate_blocked": progressive_gate.blocked,
