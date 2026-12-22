@@ -349,27 +349,19 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                     logger.debug("[DreamSynthesis] no LLM adapter available")
                     self._last_llm_status = "llm_adapter_unavailable"
                     return ""
-                import inspect
                 response_kwargs = {
                     "messages": [{"role": "user", "content": prompt}],
                     "max_tokens": self.MAX_TOKENS,
                     "temperature": self.TEMPERATURE,
                 }
-                try:
-                    parameters = inspect.signature(_llm.get_response).parameters
-                    accepts_extra = any(
-                        parameter.kind is inspect.Parameter.VAR_KEYWORD
-                        for parameter in parameters.values()
-                    )
-                except (TypeError, ValueError):
-                    parameters = {}
-                    accepts_extra = False
-                if accepts_extra or "json_schema" in parameters:
-                    response_kwargs["json_schema"] = self.RESPONSE_SCHEMA
-                if accepts_extra or "_stream_structured_output" in parameters:
-                    response_kwargs["_stream_structured_output"] = True
-                if accepts_extra or "_retry_structured_on_length" in parameters:
-                    response_kwargs["_retry_structured_on_length"] = True
+                # The Brain's ExternalLLMAdapter routes LM Studio structured
+                # streams through the OpenAI-compatible endpoint. Qwen can
+                # spend the whole output budget in hidden reasoning there,
+                # even with reasoning_format="none". An ordinary background
+                # call instead uses LM Studio's native endpoint with
+                # reasoning explicitly disabled. Keep the output contract
+                # strict at the consumer: _parse validates the complete JSON
+                # shape and types before any Dream effect is applied.
                 result = _llm.get_response(
                     **response_kwargs,
                 )
@@ -407,24 +399,33 @@ Respond ONLY with valid JSON (no markdown, no explanation):
             "narrative", "insights", "resolved_questions", "new_principles",
             "open_question_activations", "integration_success",
         }
-        if not required_fields.issubset(data):
+        if set(data) != required_fields:
             return {
                 "_parse_status": "failed",
                 "_reason_code": "provider_output_invalid_structure",
             }
 
-        def _string_list(key: str, limit: int) -> list[str]:
+        def _string_list(key: str, limit: int, max_length: int) -> list[str]:
             value = data.get(key, [])
-            if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            if (
+                not isinstance(value, list)
+                or len(value) > limit
+                or any(
+                    not isinstance(item, str) or len(item) > max_length
+                    for item in value
+                )
+            ):
                 raise ValueError(f"{key}_invalid")
-            return [item.strip() for item in value[:limit] if item.strip()]
+            return [item.strip() for item in value]
 
         narrative = data.get("narrative", "")
         activations = data.get("open_question_activations", {})
         integration_success = data.get("integration_success", 0.5)
         if (
             not isinstance(narrative, str)
+            or len(narrative) > 400
             or not isinstance(activations, dict)
+            or len(activations) > 3
             or any(not isinstance(key, str) for key in activations)
             or any(
                 isinstance(value, bool)
@@ -444,9 +445,9 @@ Respond ONLY with valid JSON (no markdown, no explanation):
             }
 
         try:
-            insights = _string_list("insights", 4)
-            resolved_questions = _string_list("resolved_questions", 20)
-            new_principles = _string_list("new_principles", 3)
+            insights = _string_list("insights", 3, 180)
+            resolved_questions = _string_list("resolved_questions", 3, 120)
+            new_principles = _string_list("new_principles", 2, 160)
         except ValueError:
             return {
                 "_parse_status": "failed",

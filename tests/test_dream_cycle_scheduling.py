@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, patch
 
@@ -299,7 +300,7 @@ def test_dream_synthesis_empty_provider_response_is_failed_not_empty_success():
     engine._apply.assert_not_called()
 
 
-def test_dream_llm_call_uses_enforced_schema_and_length_retry():
+def test_dream_llm_call_uses_native_background_path_and_local_json_validation():
     from cognition.dream_synthesis import DreamSynthesisEngine
 
     llm = Mock()
@@ -309,10 +310,70 @@ def test_dream_llm_call_uses_enforced_schema_and_length_retry():
     assert engine._llm_call("dream prompt") == "{}"
 
     kwargs = llm.get_response.call_args.kwargs
-    assert kwargs["json_schema"] == engine.RESPONSE_SCHEMA
-    assert kwargs["_stream_structured_output"] is True
-    assert kwargs["_retry_structured_on_length"] is True
     assert kwargs["max_tokens"] >= 512
+    assert "json_schema" not in kwargs
+    assert "_stream_structured_output" not in kwargs
+    assert "_retry_structured_on_length" not in kwargs
+
+
+def test_dream_external_adapter_uses_lmstudio_native_reasoning_off_endpoint():
+    from cognition.ai_system import ExternalLLMAdapter
+    from cognition.dream_synthesis import DreamSynthesisEngine
+    from managers.llm_manager import LLMManager, LMStudioProvider
+
+    raw = (
+        '{"narrative":"A bounded synthesis.","insights":[],'
+        '"resolved_questions":[],"new_principles":[],'
+        '"open_question_activations":{},"integration_success":0.5}'
+    )
+    response = Mock(status_code=200)
+    response.json.return_value = {
+        "output": [{"type": "message", "content": raw}],
+        "stats": {"total_output_tokens": 120},
+        "stop_reason": "stop",
+    }
+    provider = LMStudioProvider(
+        model="qwen", base_url="http://127.0.0.1:1234/v1",
+    )
+    adapter = ExternalLLMAdapter(LLMManager(provider).generate_bare, "qwen")
+    engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace(llm=adapter))
+
+    with patch("managers.llm_manager.requests.post", return_value=response) as post:
+        assert engine._llm_call("dream prompt") == raw
+
+    assert post.call_args.args[0] == "http://127.0.0.1:1234/api/v1/chat"
+    payload = post.call_args.kwargs["json"]
+    assert payload["reasoning"] == "off"
+    assert payload["max_output_tokens"] == engine.MAX_TOKENS
+    assert "response_format" not in payload
+    assert engine._parse(raw, {})["_parse_status"] == "completed"
+
+
+def test_dream_parser_enforces_local_schema_limits_before_apply():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace())
+    valid = {
+        "narrative": "A short synthesis.",
+        "insights": [],
+        "resolved_questions": [],
+        "new_principles": [],
+        "open_question_activations": {},
+        "integration_success": 0.5,
+    }
+    assert engine._parse(json.dumps(valid), {})["_parse_status"] == "completed"
+
+    for extra in (
+        {**valid, "unrequested_field": "must fail"},
+        {**valid, "insights": ["i"] * 4},
+        {**valid, "resolved_questions": ["q"] * 4},
+        {**valid, "new_principles": ["p"] * 3},
+        {**valid, "open_question_activations": {str(i): 0.5 for i in range(4)}},
+        {**valid, "narrative": "n" * 401},
+    ):
+        parsed = engine._parse(json.dumps(extra), {})
+        assert parsed["_parse_status"] == "failed"
+        assert parsed["_reason_code"] == "provider_output_invalid_structure"
 
 
 def test_standalone_enhanced_llm_maps_dream_schema_to_ollama_format():
