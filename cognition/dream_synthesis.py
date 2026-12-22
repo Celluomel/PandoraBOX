@@ -77,6 +77,11 @@ class DreamSynthesisEngine:
     def __init__(self, organism: Any, ai_system: Any):
         self._o  = organism
         self._ai = ai_system
+        self.last_run_receipt: Dict[str, Any] = {
+            "status": "not_run",
+            "reason_code": "not_started",
+        }
+        self._last_llm_status = "not_started"
 
     def synthesise(self) -> Dict:
         """
@@ -89,8 +94,31 @@ class DreamSynthesisEngine:
             context = self._harvest_context()
             prompt  = self._build_prompt(context)
             raw     = self._llm_call(prompt)
+            if not isinstance(raw, str) or not raw.strip():
+                reason_code = self._last_llm_status
+                self.last_run_receipt = {
+                    "status": "failed",
+                    "reason_code": reason_code,
+                }
+                return {"_dream_status": "failed", "reason_code": reason_code}
             result  = self._parse(raw, context)
+            parse_status = result.pop("_parse_status", "failed")
+            if parse_status != "completed":
+                reason_code = result.pop("_reason_code", "provider_output_invalid")
+                self.last_run_receipt = {
+                    "status": "failed",
+                    "reason_code": reason_code,
+                }
+                return {"_dream_status": "failed", "reason_code": reason_code}
             self._apply(result, context)
+            self.last_run_receipt = {
+                "status": "completed",
+                "result_count": len(result.get("insights", [])),
+                "resolved_count": len(result.get("resolved_questions", [])),
+                "principle_count": len(result.get("new_principles", [])),
+                "activation_count": len(result.get("open_question_activations", {})),
+                "narrative_present": bool(result.get("narrative")),
+            }
             logger.info(
                 f"[DreamSynthesis] Dream complete — "
                 f"{len(result.get('insights',[]))} insights, "
@@ -99,7 +127,15 @@ class DreamSynthesisEngine:
             return result
         except Exception as e:
             logger.debug(f"[DreamSynthesis] synthesise failed (non-fatal): {e}")
-            return {}
+            self.last_run_receipt = {
+                "status": "failed",
+                "reason_code": "synthesis_exception",
+                "error_type": type(e).__name__,
+            }
+            return {
+                "_dream_status": "failed",
+                "reason_code": "synthesis_exception",
+            }
 
     # ── Context harvest ───────────────────────────────────────────────────────
 
@@ -249,12 +285,14 @@ Respond ONLY with valid JSON (no markdown, no explanation):
         from core.llm_scheduler import llm_scheduler
 
         result = ""
+        self._last_llm_status = "provider_error"
         with llm_scheduler.sync_slot(
             priority    = 2,    # slightly higher than background — dream is a phase
             skip_if_busy= True,
             caller      = "dream_synthesis",
         ) as acquired:
             if not acquired:
+                self._last_llm_status = "llm_scheduler_busy"
                 return ""
             try:
                 # FIX (v111): the old call was
@@ -270,40 +308,102 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                 _llm = getattr(self._ai, "llm", None)
                 if _llm is None or not hasattr(_llm, "get_response"):
                     logger.debug("[DreamSynthesis] no LLM adapter available")
+                    self._last_llm_status = "llm_adapter_unavailable"
                     return ""
                 result = _llm.get_response(
                     messages    = [{"role": "user", "content": prompt}],
                     max_tokens  = self.MAX_TOKENS,
                     temperature = self.TEMPERATURE,
                 )
+                if isinstance(result, str) and result.strip():
+                    self._last_llm_status = "completed"
+                else:
+                    self._last_llm_status = "provider_empty_response"
             except Exception as e:
                 logger.debug(f"[DreamSynthesis] LLM call failed: {e}")
+                self._last_llm_status = "provider_error"
 
         return result or ""
 
     # ── Parse ─────────────────────────────────────────────────────────────────
 
     def _parse(self, raw: str, context: Dict) -> Dict:
+        import math
         try:
             import re
             # Strip markdown fences if present
             clean = re.sub(r"```json|```", "", raw).strip()
             data  = json.loads(clean)
-            return {
-                "narrative":               data.get("narrative", ""),
-                "insights":                data.get("insights", [])[:4],
-                "resolved_questions":      data.get("resolved_questions", []),
-                "new_principles":          data.get("new_principles", [])[:3],
-                "open_question_activations": data.get("open_question_activations", {}),
-                "integration_success":     float(data.get("integration_success", 0.5)),
-            }
         except Exception:
             return {
-                "narrative": raw[:200] if raw else "",
-                "insights": [], "resolved_questions": [],
-                "new_principles": [], "open_question_activations": {},
-                "integration_success": 0.3,
+                "_parse_status": "failed",
+                "_reason_code": "provider_output_invalid_json",
             }
+
+        if not isinstance(data, dict):
+            return {
+                "_parse_status": "failed",
+                "_reason_code": "provider_output_invalid_structure",
+            }
+        required_fields = {
+            "narrative", "insights", "resolved_questions", "new_principles",
+            "open_question_activations", "integration_success",
+        }
+        if not required_fields.issubset(data):
+            return {
+                "_parse_status": "failed",
+                "_reason_code": "provider_output_invalid_structure",
+            }
+
+        def _string_list(key: str, limit: int) -> list[str]:
+            value = data.get(key, [])
+            if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+                raise ValueError(f"{key}_invalid")
+            return [item.strip() for item in value[:limit] if item.strip()]
+
+        narrative = data.get("narrative", "")
+        activations = data.get("open_question_activations", {})
+        integration_success = data.get("integration_success", 0.5)
+        if (
+            not isinstance(narrative, str)
+            or not isinstance(activations, dict)
+            or any(not isinstance(key, str) for key in activations)
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                or not 0.0 <= float(value) <= 1.0
+                for value in activations.values()
+            )
+            or isinstance(integration_success, bool)
+            or not isinstance(integration_success, (int, float))
+            or not math.isfinite(float(integration_success))
+            or not 0.0 <= float(integration_success) <= 1.0
+        ):
+            return {
+                "_parse_status": "failed",
+                "_reason_code": "provider_output_invalid_structure",
+            }
+
+        try:
+            insights = _string_list("insights", 4)
+            resolved_questions = _string_list("resolved_questions", 20)
+            new_principles = _string_list("new_principles", 3)
+        except ValueError:
+            return {
+                "_parse_status": "failed",
+                "_reason_code": "provider_output_invalid_structure",
+            }
+
+        return {
+            "_parse_status": "completed",
+            "narrative": narrative,
+            "insights": insights,
+            "resolved_questions": resolved_questions,
+            "new_principles": new_principles,
+            "open_question_activations": activations,
+            "integration_success": float(integration_success),
+        }
 
     # ── Apply results ─────────────────────────────────────────────────────────
 

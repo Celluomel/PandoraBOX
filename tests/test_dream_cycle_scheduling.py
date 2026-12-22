@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, patch
 
-from cognition.ai_system import BackgroundWorker, EnhancedAISystem, LifeEventDreamSystem
+from cognition.ai_system import BackgroundWorker, DreamType, EnhancedAISystem, LifeEventDreamSystem
 from core.sleep_cycle import SleepCycleManager
 
 
@@ -149,6 +149,10 @@ def test_dream_cycle_receipt_preserves_internal_failure_as_partial():
     assert receipt["stages"]["dream_synthesis"] == {
         "status": "completed",
         "result_count": 1,
+        "resolved_count": 0,
+        "principle_count": 0,
+        "activation_count": 0,
+        "narrative_present": False,
     }
 
 
@@ -219,8 +223,222 @@ def test_dream_stage_receipt_survives_sleep_cycle_state_reload(tmp_path):
     assert summary["dream_task_outcome"] == {
         "status": "partial",
         "failed_stages": ["life_event_dream"],
+        "incomplete_stages": [],
         "stages": {
             "life_event_dream": {"status": "failed", "error_type": "RuntimeError"},
             "dream_synthesis": {"status": "completed", "result_count": 1},
         },
     }
+
+
+def test_dream_synthesis_empty_provider_response_is_failed_not_empty_success():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace())
+    engine._harvest_context = Mock(return_value={})
+    engine._build_prompt = Mock(return_value="dream prompt")
+    engine._llm_call = Mock(return_value="")
+    engine._last_llm_status = "provider_empty_response"
+    engine._apply = Mock()
+
+    result = engine.synthesise()
+
+    assert result == {
+        "_dream_status": "failed",
+        "reason_code": "provider_empty_response",
+    }
+    assert engine.last_run_receipt == {
+        "status": "failed",
+        "reason_code": "provider_empty_response",
+    }
+    engine._apply.assert_not_called()
+
+
+def test_dream_synthesis_malformed_or_non_object_json_is_failed_without_apply():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    cases = (
+        ("not json", "provider_output_invalid_json"),
+        ("[]", "provider_output_invalid_structure"),
+        ('{"insights":"one insight"}', "provider_output_invalid_structure"),
+        ('{"integration_success":1.7}', "provider_output_invalid_structure"),
+        ('{}', "provider_output_invalid_structure"),
+        (
+            '{"narrative":"","insights":"bad", "resolved_questions":[],'
+            '"new_principles":[],"open_question_activations":{},'
+            '"integration_success":0.5}',
+            "provider_output_invalid_structure",
+        ),
+    )
+    for raw, reason_code in cases:
+        engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace())
+        engine._harvest_context = Mock(return_value={})
+        engine._build_prompt = Mock(return_value="dream prompt")
+        engine._llm_call = Mock(return_value=raw)
+        engine._apply = Mock()
+
+        result = engine.synthesise()
+
+        assert result == {
+            "_dream_status": "failed",
+            "reason_code": reason_code,
+        }
+        assert engine.last_run_receipt["status"] == "failed"
+        engine._apply.assert_not_called()
+
+
+def test_dream_synthesis_valid_empty_json_is_completed_with_zero_outputs():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    engine = DreamSynthesisEngine(SimpleNamespace(), SimpleNamespace())
+    engine._harvest_context = Mock(return_value={})
+    engine._build_prompt = Mock(return_value="dream prompt")
+    engine._llm_call = Mock(return_value=(
+        '{"narrative":"","insights":[],"resolved_questions":[],'
+        '"new_principles":[],"open_question_activations":{},'
+        '"integration_success":0.5}'
+    ))
+    engine._apply = Mock()
+
+    result = engine.synthesise()
+
+    assert result == {
+        "narrative": "",
+        "insights": [],
+        "resolved_questions": [],
+        "new_principles": [],
+        "open_question_activations": {},
+        "integration_success": 0.5,
+    }
+    assert engine.last_run_receipt == {
+        "status": "completed",
+        "result_count": 0,
+        "resolved_count": 0,
+        "principle_count": 0,
+        "activation_count": 0,
+        "narrative_present": False,
+    }
+    engine._apply.assert_called_once()
+
+
+def test_synthesis_failure_is_preserved_in_aggregate_receipt():
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system._organism = SimpleNamespace()
+    dream_system.ai_system = SimpleNamespace()
+    dream_system.dream_history = []
+    dream_system.last_dream_time = None
+    dream_system._should_dream = Mock(return_value=(False, None))
+
+    with patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type:
+        engine_type.return_value.synthesise.return_value = {
+            "_dream_status": "failed",
+            "reason_code": "llm_scheduler_busy",
+        }
+        assert dream_system.run_dream_cycle() == []
+
+    receipt = dream_system.last_run_receipt
+    assert receipt["status"] == "partial"
+    assert receipt["failed_stages"] == ["dream_synthesis"]
+    assert receipt["stages"]["dream_synthesis"] == {
+        "status": "failed",
+        "reason_code": "llm_scheduler_busy",
+    }
+
+
+def test_life_event_empty_provider_response_is_failed_and_has_no_downstream_write():
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system._organism = SimpleNamespace()
+    dream_system.dream_history = []
+    dream_system.last_dream_time = None
+    dream_system._should_dream = Mock(return_value=(True, DreamType.CONFLICT_RESOLUTION))
+    dream_system._create_context = Mock(return_value={})
+    dream_system._process_dream = Mock(return_value={
+        "status": "failed",
+        "reason_code": "provider_empty_response",
+    })
+    dream_system._store_results = Mock()
+    dream_system._apply_to_evolution = Mock()
+
+    with patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type:
+        engine_type.return_value.synthesise.return_value = {
+            "narrative": "", "insights": [], "resolved_questions": [],
+            "new_principles": [], "open_question_activations": {},
+        }
+        assert dream_system.run_dream_cycle() == []
+
+    assert dream_system.last_run_receipt["status"] == "partial"
+    assert dream_system.last_run_receipt["failed_stages"] == ["life_event_dream"]
+    assert dream_system.last_run_receipt["stages"]["life_event_dream"] == {
+        "status": "failed",
+        "reason_code": "provider_empty_response",
+    }
+    dream_system._store_results.assert_not_called()
+    dream_system._apply_to_evolution.assert_not_called()
+
+
+def test_life_event_invalid_provider_structure_is_not_stored():
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system._organism = SimpleNamespace()
+    dream_system.dream_history = []
+    dream_system.last_dream_time = None
+    dream_system._should_dream = Mock(return_value=(True, DreamType.CONFLICT_RESOLUTION))
+    dream_system._create_context = Mock(return_value={"memories": []})
+    dream_system.ai_system = SimpleNamespace(
+        current_age=1.0,
+        life_stage="test",
+        emotional_state=SimpleNamespace(get_state_description=lambda: "neutral"),
+        personality=SimpleNamespace(get_personality_summary=lambda: "test"),
+    )
+    dream_system.llm = SimpleNamespace(
+        get_response=lambda *_args, **_kwargs: '{"key_insights":"bad shape"}'
+    )
+    dream_system._store_results = Mock()
+    dream_system._apply_to_evolution = Mock()
+
+    with patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type:
+        engine_type.return_value.synthesise.return_value = {
+            "narrative": "", "insights": [], "resolved_questions": [],
+            "new_principles": [], "open_question_activations": {},
+            "integration_success": 0.5,
+        }
+        assert dream_system.run_dream_cycle() == []
+
+    receipt = dream_system.last_run_receipt
+    assert receipt["stages"]["life_event_dream"] == {
+        "status": "failed",
+        "reason_code": "provider_output_invalid_structure",
+    }
+    dream_system._store_results.assert_not_called()
+    dream_system._apply_to_evolution.assert_not_called()
+
+
+def test_skipped_semantic_consolidation_makes_cycle_partial():
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system._organism = SimpleNamespace()
+    dream_system.ai_system = SimpleNamespace()
+    dream_system.dream_history = []
+    dream_system.last_dream_time = None
+    dream_system._should_dream = Mock(return_value=(True, DreamType.CONFLICT_RESOLUTION))
+    dream_system._create_context = Mock(return_value={})
+    dream_system._process_dream = Mock(return_value={
+        "status": "completed",
+        "dream_type": DreamType.CONFLICT_RESOLUTION,
+        "insights": [],
+        "new_principles": [],
+        "integration_success": 0.5,
+    })
+    dream_system._store_results = Mock()
+    dream_system._apply_to_evolution = Mock()
+
+    with patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type:
+        engine_type.return_value.synthesise.return_value = {
+            "narrative": "", "insights": [], "resolved_questions": [],
+            "new_principles": [], "open_question_activations": {},
+        }
+        assert dream_system.run_dream_cycle() == []
+
+    assert dream_system.last_run_receipt["status"] == "partial"
+    assert dream_system.last_run_receipt["failed_stages"] == []
+    assert dream_system.last_run_receipt["incomplete_stages"] == [
+        "semantic_consolidation"
+    ]

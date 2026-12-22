@@ -21,6 +21,7 @@ import time
 import json
 import logging
 import re
+import math
 import queue
 import threading
 import hashlib
@@ -1962,20 +1963,33 @@ class LifeEventDreamSystem:
             if should and dream_type is not None:
                 context = self._create_context(dream_type)
                 result  = self._process_dream(dream_type, context)
-                self._store_results(result)
-                self._apply_to_evolution(result)
-                insights.extend(result.get("insights", []))
-                self.dream_history.append({
-                    "timestamp": datetime.datetime.now().isoformat(),
-                    "type": dream_type.value,
-                    "insights": len(result.get("insights", [])),
-                })
-                self.last_dream_time = datetime.datetime.now()
-                stages["life_event_dream"] = {
-                    "status": "completed",
-                    "result_count": len(result.get("insights", [])),
-                    "dream_type": dream_type.value,
-                }
+                result_status = str(result.get("status", "completed"))
+                if result_status != "completed":
+                    stages["life_event_dream"] = {
+                        "status": "failed",
+                        "reason_code": str(
+                            result.get("reason_code", "dream_processing_failed")
+                        )[:80],
+                    }
+                    if result.get("error_type"):
+                        stages["life_event_dream"]["error_type"] = str(
+                            result["error_type"]
+                        )[:80]
+                else:
+                    self._store_results(result)
+                    self._apply_to_evolution(result)
+                    insights.extend(result.get("insights", []))
+                    self.dream_history.append({
+                        "timestamp": datetime.datetime.now().isoformat(),
+                        "type": dream_type.value,
+                        "insights": len(result.get("insights", [])),
+                    })
+                    self.last_dream_time = datetime.datetime.now()
+                    stages["life_event_dream"] = {
+                        "status": "completed",
+                        "result_count": len(result.get("insights", [])),
+                        "dream_type": dream_type.value,
+                    }
             else:
                 stages["life_event_dream"] = {
                     "status": "skipped",
@@ -2044,12 +2058,32 @@ class LifeEventDreamSystem:
                 from cognition.dream_synthesis import DreamSynthesisEngine
                 dse = DreamSynthesisEngine(organism, self.ai_system if hasattr(self,'ai_system') else self)
                 dream_result = dse.synthesise()
-                synthesized = list(dream_result.get("insights", []) or [])
-                insights.extend(synthesized)
-                stages["dream_synthesis"] = {
-                    "status": "completed",
-                    "result_count": len(synthesized),
-                }
+                synthesis_receipt = getattr(dse, "last_run_receipt", {})
+                if not isinstance(synthesis_receipt, dict):
+                    synthesis_receipt = {}
+                if isinstance(dream_result, dict) and dream_result.get("_dream_status") == "failed":
+                    stages["dream_synthesis"] = {
+                        "status": "failed",
+                        "reason_code": str(
+                            dream_result.get("reason_code", "synthesis_failed")
+                        )[:80],
+                    }
+                    if synthesis_receipt.get("error_type"):
+                        stages["dream_synthesis"]["error_type"] = str(
+                            synthesis_receipt["error_type"]
+                        )[:80]
+                    dream_result = {}
+                else:
+                    synthesized = list(dream_result.get("insights", []) or [])
+                    insights.extend(synthesized)
+                    stages["dream_synthesis"] = {
+                        "status": "completed",
+                        "result_count": len(synthesized),
+                        "resolved_count": int(synthesis_receipt.get("resolved_count", 0) or 0),
+                        "principle_count": int(synthesis_receipt.get("principle_count", 0) or 0),
+                        "activation_count": int(synthesis_receipt.get("activation_count", 0) or 0),
+                        "narrative_present": bool(synthesis_receipt.get("narrative_present", False)),
+                    }
             else:
                 stages["dream_synthesis"] = {
                     "status": "skipped",
@@ -2066,13 +2100,19 @@ class LifeEventDreamSystem:
             name for name, receipt in stages.items()
             if receipt.get("status") == "failed"
         ]
-        overall_status = "partial" if failed_stages else "completed"
+        incomplete_stages = [
+            name for name, receipt in stages.items()
+            if receipt.get("status") == "skipped"
+            and receipt.get("reason_code") != "no_dream_selected"
+        ]
+        overall_status = "partial" if failed_stages or incomplete_stages else "completed"
         self.last_run_receipt = {
             "status": overall_status,
             "started_at": started_at,
             "completed_at": time.time(),
             "result_count": len(insights),
             "failed_stages": failed_stages,
+            "incomplete_stages": incomplete_stages,
             "stages": stages,
         }
 
@@ -2198,20 +2238,86 @@ Respond ONLY with valid JSON:
                 {"role": "user",   "content": f"Memories:\n{mem_txt}"},
             ]
             raw  = self.llm.get_response(messages, temperature=0.4)
-            data = extract_json_from_text(raw) or {}
+            if not isinstance(raw, str) or not raw.strip():
+                return {
+                    "status": "failed",
+                    "reason_code": "provider_empty_response",
+                    "dream_type": dream_type,
+                }
+            data = extract_json_from_text(raw)
+            if not isinstance(data, dict):
+                return {
+                    "status": "failed",
+                    "reason_code": "provider_output_invalid_structure",
+                    "dream_type": dream_type,
+                }
+            required_fields = {
+                "dream_narrative", "key_insights", "resolved_conflicts",
+                "new_principles", "emotional_impact", "integration_success",
+            }
+            if not required_fields.issubset(data):
+                return {
+                    "status": "failed",
+                    "reason_code": "provider_output_invalid_structure",
+                    "dream_type": dream_type,
+                }
+            narrative = data.get("dream_narrative", "Dream processing completed.")
+            if not isinstance(narrative, str):
+                return {
+                    "status": "failed",
+                    "reason_code": "provider_output_invalid_structure",
+                    "dream_type": dream_type,
+                }
+
+            def _string_list(key: str) -> Optional[List[str]]:
+                value = data.get(key, [])
+                if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+                    return None
+                return [item.strip() for item in value if item.strip()]
+
+            insights = _string_list("key_insights")
+            resolved_conflicts = _string_list("resolved_conflicts")
+            new_principles = _string_list("new_principles")
+            if insights is None or resolved_conflicts is None or new_principles is None:
+                return {
+                    "status": "failed",
+                    "reason_code": "provider_output_invalid_structure",
+                    "dream_type": dream_type,
+                }
+
+            numeric_values: Dict[str, float] = {}
+            for key, default in (("emotional_impact", 0.5), ("integration_success", 0.5)):
+                value = data.get(key, default)
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value))
+                    or not 0.0 <= float(value) <= 1.0
+                ):
+                    return {
+                        "status": "failed",
+                        "reason_code": "provider_output_invalid_structure",
+                        "dream_type": dream_type,
+                    }
+                numeric_values[key] = float(value)
             return {
+                "status":              "completed",
                 "dream_type":          dream_type,
-                "narrative":           data.get("dream_narrative", "Dream processing completed."),
-                "insights":            data.get("key_insights", []),
-                "resolved_conflicts":  data.get("resolved_conflicts", []),
-                "new_principles":      data.get("new_principles", []),
-                "emotional_impact":    float(data.get("emotional_impact",    0.5)),
-                "integration_success": float(data.get("integration_success", 0.5)),
+                "narrative":           narrative,
+                "insights":            insights,
+                "resolved_conflicts":  resolved_conflicts,
+                "new_principles":      new_principles,
+                "emotional_impact":    numeric_values["emotional_impact"],
+                "integration_success": numeric_values["integration_success"],
             }
         except Exception as e:
             logger.error(f"_process_dream failed: {e}")
-            return {"dream_type": dream_type, "insights": [], "integration_success": 0.3,
-                    "new_principles": [], "emotional_impact": 0.3}
+            return {
+                "status": "failed",
+                "reason_code": "dream_processing_exception",
+                "error_type": type(e).__name__,
+                "dream_type": dream_type,
+            }
 
     def _store_results(self, r: Dict):
         try:

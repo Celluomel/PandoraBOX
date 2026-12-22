@@ -272,7 +272,11 @@ class SleepCycleManager:
                         if not isinstance(receipt, dict):
                             continue
                         safe_receipt = {}
-                        for key in ("status", "reason_code", "error_type", "result_count", "dream_type"):
+                        for key in (
+                            "status", "reason_code", "error_type", "result_count",
+                            "resolved_count", "principle_count", "activation_count",
+                            "narrative_present", "dream_type",
+                        ):
                             if key not in receipt:
                                 continue
                             value = receipt.get(key)
@@ -282,6 +286,9 @@ class SleepCycleManager:
                 self._state.last_dream_task_outcome = {
                     "status": str(outcome.get("status", safe_status))[:32],
                     "failed_stages": [str(item)[:80] for item in outcome.get("failed_stages", [])[:12]],
+                    "incomplete_stages": [
+                        str(item)[:80] for item in outcome.get("incomplete_stages", [])[:12]
+                    ],
                     "stages": safe_stages,
                 }
             self._save()
