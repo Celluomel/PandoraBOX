@@ -280,7 +280,13 @@ class SleepCycleManager:
                               "merges", "pruned", "purged", "spread", "caps_updated",
                               "elapsed_ms", "concept_count_before", "concept_count_after",
                               "relation_count_before", "relation_count_after",
-                              "reported_mutations",
+                              "reported_mutations", "memory_writes_attempted",
+                              "memory_writes_returned_failure", "candidate_hypothesis_count",
+                              "memory_writes_readback_verified",
+                              "memory_writes_readback_unavailable",
+                              "memory_writes_readback_mismatch", "evolution_status",
+                              "resolved_question_candidates", "question_evidence_status",
+                              "principle_candidates_unintegrated",
                         ):
                             if key not in receipt:
                                 continue

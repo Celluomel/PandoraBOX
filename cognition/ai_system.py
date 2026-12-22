@@ -1987,8 +1987,8 @@ class LifeEventDreamSystem:
                             result["error_type"]
                         )[:80]
                 else:
-                    self._store_results(result)
-                    self._apply_to_evolution(result)
+                    storage_receipt = self._store_results(result)
+                    evolution_receipt = self._apply_to_evolution(result)
                     insights.extend(result.get("insights", []))
                     self.dream_history.append({
                         "timestamp": datetime.datetime.now().isoformat(),
@@ -2000,6 +2000,30 @@ class LifeEventDreamSystem:
                         "status": "completed",
                         "result_count": len(result.get("insights", [])),
                         "dream_type": dream_type.value,
+                        "effect_status": str(
+                            storage_receipt.get("effect_status", "unreported")
+                            if isinstance(storage_receipt, dict) else "unreported"
+                        )[:40],
+                        "memory_writes_attempted": max(0, min(1000, int(
+                            storage_receipt.get("memory_writes_attempted", 0)
+                            if isinstance(storage_receipt, dict) else 0
+                        ))),
+                        "memory_writes_returned_success": max(0, min(1000, int(
+                            storage_receipt.get("memory_writes_returned_success", 0)
+                            if isinstance(storage_receipt, dict) else 0
+                        ))),
+                        "memory_writes_returned_failure": max(0, min(1000, int(
+                            storage_receipt.get("memory_writes_returned_failure", 0)
+                            if isinstance(storage_receipt, dict) else 0
+                        ))),
+                        "candidate_hypothesis_count": max(0, min(1000, int(
+                            storage_receipt.get("candidate_hypothesis_count", 0)
+                            if isinstance(storage_receipt, dict) else 0
+                        ))),
+                        "evolution_status": str(
+                            evolution_receipt.get("status", "unreported")
+                            if isinstance(evolution_receipt, dict) else "unreported"
+                        )[:40],
                     }
             else:
                 stages["life_event_dream"] = {
@@ -2165,6 +2189,12 @@ class LifeEventDreamSystem:
                         if isinstance(synthesis_receipt.get("effects"), dict) else 0,
                         "memory_writes_returned_success": max(0, min(1000, int(synthesis_receipt.get("effects", {}).get("memory_writes_returned_success", 0) or 0)))
                         if isinstance(synthesis_receipt.get("effects"), dict) else 0,
+                        "resolved_question_candidates": max(0, min(1000, int(synthesis_receipt.get("effects", {}).get("resolved_question_candidates", 0) or 0)))
+                        if isinstance(synthesis_receipt.get("effects"), dict) else 0,
+                        "question_evidence_status": str(synthesis_receipt.get("effects", {}).get("question_evidence_status", "unreported"))[:48]
+                        if isinstance(synthesis_receipt.get("effects"), dict) else "unreported",
+                        "principle_candidates_unintegrated": max(0, min(1000, int(synthesis_receipt.get("effects", {}).get("principle_candidates_unintegrated", 0) or 0)))
+                        if isinstance(synthesis_receipt.get("effects"), dict) else 0,
                     }
             else:
                 stages["dream_synthesis"] = {
@@ -2193,6 +2223,25 @@ class LifeEventDreamSystem:
             and dream_stage.get("effect_status") != "effect_call_returned"
         ):
             incomplete_stages.append("dream_synthesis_effects")
+        if (
+            dream_stage.get("status") == "completed"
+            and (
+                dream_stage.get("resolved_question_candidates", 0) > 0
+                or dream_stage.get("principle_candidates_unintegrated", 0) > 0
+            )
+        ):
+            incomplete_stages.append("dream_synthesis_unverified_candidates")
+        event_dream_stage = stages.get("life_event_dream", {})
+        if (
+            event_dream_stage.get("status") == "completed"
+            and event_dream_stage.get("effect_status") != "readback_verified"
+        ):
+            incomplete_stages.append("life_event_dream_effects")
+        if (
+            event_dream_stage.get("status") == "completed"
+            and event_dream_stage.get("evolution_status") != "independently_verified"
+        ):
+            incomplete_stages.append("life_event_dream_evolution")
         overall_status = "partial" if failed_stages or incomplete_stages else "completed"
         self.last_run_receipt = {
             "status": overall_status,
@@ -2207,58 +2256,15 @@ class LifeEventDreamSystem:
         return insights
 
     def _apply_to_evolution(self, result: Dict):
-        evo = self.ai_system.evolution_engine
-        dt  = result.get("dream_type", DreamType.PATTERN_DISCOVERY)
-        success = float(result.get("integration_success", 0.5))
-        type_exp = {
-            DreamType.EMOTIONAL_REGULATION:  "dream_emotional_regulation",
-            DreamType.CONFLICT_RESOLUTION:   "dream_conflict_resolved",
-            DreamType.IDENTITY_CONSOLIDATION:"dream_identity_consolidated",
-            DreamType.PATTERN_DISCOVERY:     "dream_pattern_discovered",
-            DreamType.RELATIONSHIP_PROCESSING:"dream_relationship_growth",
+        # The provider's integration_success is a self-rating, not an observed
+        # outcome. Keep dream candidates available for later evaluation, while
+        # refusing to turn that score into personality or affect changes.
+        return {
+            "status": "deferred_unverified",
+            "reason_code": "independent_dream_outcome_unavailable",
+            "personality_effects": 0,
+            "affect_effects": 0,
         }
-        exp = type_exp.get(dt)
-        if exp:
-            evo.queue_experience(exp, intensity=success)
-        if success > 0.7 and result.get("insights"):
-            evo.queue_experience("insight_formed", intensity=0.8)
-        if result.get("new_principles"):
-            evo.queue_experience("principle_formed", intensity=0.9)
-
-        # Update emotional state from dream outcome
-        ems = self.ai_system.emotional_state
-        if success > 0.6:
-            ems.update_from_interaction("Positive", "Low", intensity=success * 0.5)
-        else:
-            ems.update_from_interaction("Neutral", "Low", intensity=0.3)
-
-        # Successful regulation dreams shift the emotion *baselines*, not just values.
-        # This is the mechanism by which dreams produce lasting mood change rather
-        # than a transient bump that decays by the next conversation.
-        if dt == DreamType.EMOTIONAL_REGULATION and success > 0.65:
-            changes = ems.adjust_baselines(
-                {"anxiety": -0.015 * success, "satisfaction": 0.010 * success},
-                source="dream_emotional_regulation",
-            )
-            logger.debug(
-                "Dream baseline shift: %s (success=%.2f)", changes, success,
-            )
-        elif dt == DreamType.RELATIONSHIP_PROCESSING and success > 0.65:
-            changes = ems.adjust_baselines(
-                {"warmth": 0.010 * success},
-                source="dream_relationship_processing",
-            )
-            logger.debug(
-                "Dream baseline shift: %s (success=%.2f)", changes, success,
-            )
-        elif dt == DreamType.IDENTITY_CONSOLIDATION and success > 0.65:
-            changes = ems.adjust_baselines(
-                {"confidence": 0.008 * success},
-                source="dream_identity_consolidation",
-            )
-            logger.debug(
-                "Dream baseline shift: %s (success=%.2f)", changes, success,
-            )
 
     def _should_dream(self) -> Tuple[bool, Optional[DreamType]]:
         try:
@@ -2408,16 +2414,94 @@ Respond ONLY with valid JSON:
             }
 
     def _store_results(self, r: Dict):
-        try:
-            ms = self.memory_system
-            dt = r.get("dream_type", DreamType.PATTERN_DISCOVERY)
-            ms.add_memory(f"Dream ({dt.value}): {r.get('narrative','')}", 0.7, "dream", "Neutral", "Low", memory_tier="event")
-            for ins in r.get("insights", []):
-                ms.add_memory(ins, 0.8, "principle", "Positive", "Low", memory_tier="cognitive")
-            for pr in r.get("new_principles", []):
-                ms.add_memory(f"Principle: {pr}", 0.9, "principle", "Positive", "Low", memory_tier="cognitive")
-        except Exception as e:
-            logger.error(f"_store_results: {e}")
+        receipt = {
+            "status": "no_outputs",
+            "effect_status": "no_outputs",
+            "memory_writes_attempted": 0,
+            "memory_writes_returned_success": 0,
+            "memory_writes_returned_failure": 0,
+            "memory_writes_readback_verified": 0,
+            "memory_writes_readback_unavailable": 0,
+            "memory_writes_readback_mismatch": 0,
+            "candidate_hypothesis_count": 0,
+        }
+        dt = r.get("dream_type", DreamType.PATTERN_DISCOVERY)
+        dt_value = dt.value if isinstance(dt, DreamType) else str(dt)[:64]
+        writes = []
+        narrative = str(r.get("narrative", "") or "").strip()
+        if narrative:
+            writes.append((
+                f"Dream ({dt_value}): {narrative}", 0.7, "dream", "Neutral", "Low", "event"
+            ))
+        candidates = []
+        candidates.extend(
+            ("Dream candidate hypothesis (unvalidated): " + item.strip())
+            for item in r.get("insights", [])
+            if isinstance(item, str) and item.strip()
+        )
+        candidates.extend(
+            ("Dream candidate principle (unvalidated): " + item.strip())
+            for item in r.get("new_principles", [])
+            if isinstance(item, str) and item.strip()
+        )
+        receipt["candidate_hypothesis_count"] = min(1000, len(candidates))
+        writes.extend(
+            (candidate, 0.38, "hypothesis", "Neutral", "Low", "cognitive")
+            for candidate in candidates
+        )
+        if not writes:
+            return receipt
+
+        add_memory = getattr(self.memory_system, "add_memory", None)
+        if not callable(add_memory):
+            receipt.update(status="failed", effect_status="memory_unavailable")
+            receipt["memory_writes_returned_failure"] = min(1000, len(writes))
+            return receipt
+
+        for text, impact, memory_type, valence, arousal, tier in writes[:1000]:
+            receipt["memory_writes_attempted"] += 1
+            try:
+                stored = add_memory(
+                    text, impact, memory_type, valence, arousal,
+                    memory_tier=tier,
+                )
+            except Exception as exc:
+                logger.warning("[DreamCycle] Candidate memory write failed (%s)", type(exc).__name__)
+                stored = False
+            if stored is True:
+                receipt["memory_writes_returned_success"] += 1
+                persistence = getattr(self.memory_system, "persistence", None)
+                reader = getattr(persistence, "get_all_memories", None)
+                if not callable(reader):
+                    receipt["memory_writes_readback_unavailable"] += 1
+                    continue
+                try:
+                    rows = reader(tier=tier, memory_type=memory_type, limit=1)
+                    if not isinstance(rows, list):
+                        receipt["memory_writes_readback_unavailable"] += 1
+                    elif any(
+                        isinstance(row, dict) and row.get("text") == text
+                        for row in rows
+                    ):
+                        receipt["memory_writes_readback_verified"] += 1
+                    else:
+                        receipt["memory_writes_readback_mismatch"] += 1
+                except Exception as exc:
+                    logger.debug(
+                        "[DreamCycle] Candidate memory readback unavailable (%s)",
+                        type(exc).__name__,
+                    )
+                    receipt["memory_writes_readback_unavailable"] += 1
+            else:
+                receipt["memory_writes_returned_failure"] += 1
+
+        if receipt["memory_writes_readback_verified"] == len(writes):
+            receipt.update(status="completed", effect_status="readback_verified")
+        elif receipt["memory_writes_returned_success"]:
+            receipt.update(status="partial", effect_status="write_acknowledged_readback_unverified")
+        else:
+            receipt.update(status="failed", effect_status="no_write_acknowledgement")
+        return receipt
 
     # ── Memory query helpers ──────────────────────────────────────────────
 

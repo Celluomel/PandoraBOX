@@ -429,6 +429,8 @@ Respond ONLY with valid JSON (no markdown, no explanation):
             "memory_writes_returned_failure": 0,
             "memory_system_unavailable": 0,
             "question_evidence_updates": 0,
+            "resolved_question_candidates": 0,
+            "question_evidence_status": "no_candidates",
             "principle_record_calls_returned": 0,
             "principle_candidates_unintegrated": 0,
             "activation_updates": 0,
@@ -455,25 +457,14 @@ Respond ONLY with valid JSON (no markdown, no explanation):
 
         integration_success = result.get("integration_success", 0.5)
 
-        # Epistemic grounding rate from EpistemicIntegrityEngine
+        # A global recent grounding rate is not evidence about this dream's
+        # sources, and the provider's integration_success is only a self-rating.
+        # Keep belief formation disabled until a source-linked dream receipt is
+        # supplied by an independent validator.
         grounding_rate = None
-        try:
-            are = getattr(
-                getattr(self._o, "_loop", None),
-                "_autonomous_reflection", None
-            )
-            if are and hasattr(are, "_epistemic"):
-                grounding_rate = are._epistemic._recent_grounding_rate()
-        except Exception:
-            pass
-
-        # Combined confidence gate — dreams must clear this to form beliefs
-        epistemic_confidence = (
-            integration_success * grounding_rate if grounding_rate is not None else 0.0
-        )
-        BELIEF_INTEGRATION_THRESHOLD = 0.45
-        may_form_beliefs = epistemic_confidence >= BELIEF_INTEGRATION_THRESHOLD
-        grounding_label = f"{grounding_rate:.2f}" if grounding_rate is not None else "unmeasured"
+        epistemic_confidence = 0.0
+        may_form_beliefs = False
+        grounding_label = "dream_specific_evidence_unavailable"
 
         logger.debug(
             f"[DreamSynthesis] Epistemic gate: "
@@ -508,24 +499,18 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                     0.38, "hypothesis", "Neutral", "Low",
                 )
 
-        # 3. Resolved questions → reduce uncertainty (always — evidence is evidence)
+        # 3. Resolved questions are candidates until backed by a distinct
+        # evidence_ref. Generated text itself is not evidence for the question.
         resolved = result.get("resolved_questions", [])
         if resolved:
-            try:
-                ts = getattr(self._o, "thought_stream", None)
-                oqs = getattr(ts, "_open_questions", [])
-                for oq in oqs:
-                    for r in resolved:
-                        r_lower    = r.lower()
-                        oq_concept = oq.linked_concept.lower()
-                        if oq_concept in r_lower or r_lower in oq_concept:
-                            oq.add_evidence()
-                            receipt["question_evidence_updates"] += 1
-                            if may_form_beliefs:
-                                oq.add_evidence()   # extra credit if validated
-                                receipt["question_evidence_updates"] += 1
-            except Exception as exc:
-                receipt["question_update_error_type"] = type(exc).__name__
+            receipt["resolved_question_candidates"] = min(1000, len(resolved))
+            receipt["question_evidence_status"] = "candidate_only_no_evidence_ref"
+            for candidate in resolved[:1000]:
+                if isinstance(candidate, str) and candidate.strip():
+                    _write_memory(
+                        f"Dream candidate resolution (unverified): {candidate.strip()}",
+                        0.38, "hypothesis", "Neutral", "Low",
+                    )
 
         # 4. New principles → NarrativeIdentity only if gate passes
         if may_form_beliefs:
@@ -545,7 +530,8 @@ Respond ONLY with valid JSON (no markdown, no explanation):
                 except Exception as exc:
                     receipt["principle_record_error_type"] = type(exc).__name__
         else:
-            # Log as candidate principles — available for next validation cycle
+            # Keep candidate principles out of the identity record until a
+            # source-linked validator reports an independent outcome.
             for principle in result.get("new_principles", []):
                 logger.info(
                     f"[DreamSynthesis] Candidate principle (not yet integrated): "

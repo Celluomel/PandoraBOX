@@ -156,6 +156,9 @@ def test_dream_cycle_receipt_preserves_internal_failure_as_partial():
         "effect_status": "unreported",
         "effect_count": 0,
         "memory_writes_returned_success": 0,
+        "resolved_question_candidates": 0,
+        "question_evidence_status": "unreported",
+        "principle_candidates_unintegrated": 0,
     }
     assert "dream_synthesis_effects" in receipt["incomplete_stages"]
 
@@ -216,12 +219,17 @@ def test_dream_stage_receipt_survives_sleep_cycle_state_reload(tmp_path):
                 "life_event_dream": {
                     "status": "failed",
                     "error_type": "RuntimeError",
+                    "memory_writes_readback_verified": 1,
+                    "evolution_status": "deferred_unverified",
                     "private_text": "must not persist",
                 },
                 "dream_synthesis": {
                     "status": "completed", "result_count": 1,
                     "effect_status": "effect_call_returned", "effect_count": 1,
                     "memory_writes_returned_success": 1,
+                    "resolved_question_candidates": 2,
+                    "question_evidence_status": "candidate_only_no_evidence_ref",
+                    "principle_candidates_unintegrated": 1,
                 },
                 "semantic_consolidation": {
                     "status": "completed", "effect_status": "readback_change_observed",
@@ -242,11 +250,18 @@ def test_dream_stage_receipt_survives_sleep_cycle_state_reload(tmp_path):
         "failed_stages": ["life_event_dream"],
         "incomplete_stages": [],
         "stages": {
-            "life_event_dream": {"status": "failed", "error_type": "RuntimeError"},
+            "life_event_dream": {
+                "status": "failed", "error_type": "RuntimeError",
+                "memory_writes_readback_verified": 1,
+                "evolution_status": "deferred_unverified",
+            },
             "dream_synthesis": {
                 "status": "completed", "result_count": 1,
                 "effect_status": "effect_call_returned", "effect_count": 1,
                 "memory_writes_returned_success": 1,
+                "resolved_question_candidates": 2,
+                "question_evidence_status": "candidate_only_no_evidence_ref",
+                "principle_candidates_unintegrated": 1,
             },
             "semantic_consolidation": {
                 "status": "completed", "effect_status": "readback_change_observed",
@@ -541,7 +556,8 @@ def test_skipped_semantic_consolidation_makes_cycle_partial():
     assert dream_system.last_run_receipt["status"] == "partial"
     assert dream_system.last_run_receipt["failed_stages"] == []
     assert dream_system.last_run_receipt["incomplete_stages"] == [
-        "semantic_consolidation", "dream_synthesis_effects"
+        "semantic_consolidation", "dream_synthesis_effects",
+        "life_event_dream_effects", "life_event_dream_evolution",
     ]
 
 
@@ -583,4 +599,195 @@ def test_dream_consolidation_resolves_organism_and_reads_back_semantic_effect(tm
     assert any(
         relation.target == "gamma" and relation.rel_type.startswith("inferred_")
         for relation in semantic_memory.get_related("alpha")
+    )
+
+
+def test_life_event_dream_stores_insights_as_unvalidated_hypotheses():
+    memory = SimpleNamespace(add_memory=Mock(return_value=True))
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system.memory_system = memory
+
+    receipt = dream_system._store_results({
+        "dream_type": DreamType.PATTERN_DISCOVERY,
+        "narrative": "A pattern emerged.",
+        "insights": ["A may connect to B."],
+        "new_principles": ["Check the connection against evidence."],
+    })
+
+    assert receipt == {
+        "status": "partial",
+        "effect_status": "write_acknowledged_readback_unverified",
+        "memory_writes_attempted": 3,
+        "memory_writes_returned_success": 3,
+        "memory_writes_returned_failure": 0,
+        "memory_writes_readback_verified": 0,
+        "memory_writes_readback_unavailable": 3,
+        "memory_writes_readback_mismatch": 0,
+        "candidate_hypothesis_count": 2,
+    }
+    calls = memory.add_memory.call_args_list
+    assert calls[0].args[2] == "dream"
+    assert calls[0].kwargs["memory_tier"] == "event"
+    for call in calls[1:]:
+        assert call.args[2] == "hypothesis"
+        assert call.args[3:5] == ("Neutral", "Low")
+        assert call.kwargs["memory_tier"] == "cognitive"
+        assert "unvalidated" in call.args[0]
+
+
+def test_life_event_dream_receipt_distinguishes_failed_memory_write():
+    memory = SimpleNamespace(add_memory=Mock(return_value=False))
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system.memory_system = memory
+
+    receipt = dream_system._store_results({
+        "dream_type": DreamType.CONFLICT_RESOLUTION,
+        "narrative": "A narrative.",
+        "insights": [],
+        "new_principles": [],
+    })
+
+    assert receipt["effect_status"] == "no_write_acknowledgement"
+    assert receipt["memory_writes_attempted"] == 1
+    assert receipt["memory_writes_returned_success"] == 0
+    assert receipt["memory_writes_returned_failure"] == 1
+
+
+def test_life_event_dream_requires_independent_memory_readback():
+    rows = []
+
+    class Memory:
+        persistence = None
+
+        def __init__(self):
+            self.persistence = SimpleNamespace(get_all_memories=self.read_latest)
+
+        def add_memory(self, text, impact, memory_type, valence, arousal, *, memory_tier):
+            rows.append({"text": text, "memory_type": memory_type, "memory_tier": memory_tier})
+            return True
+
+        def read_latest(self, *, tier, memory_type, limit):
+            assert limit == 1
+            return [
+                row for row in reversed(rows)
+                if row["memory_tier"] == tier and row["memory_type"] == memory_type
+            ][:1]
+
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system.memory_system = Memory()
+
+    receipt = dream_system._store_results({
+        "dream_type": DreamType.PATTERN_DISCOVERY,
+        "narrative": "A pattern emerged.",
+        "insights": ["A may connect to B."],
+        "new_principles": [],
+    })
+
+    assert receipt["effect_status"] == "readback_verified"
+    assert receipt["memory_writes_returned_success"] == 2
+    assert receipt["memory_writes_readback_verified"] == 2
+    assert receipt["memory_writes_readback_mismatch"] == 0
+
+
+def test_llm_self_rated_dream_success_does_not_change_affect_or_personality():
+    evolution = SimpleNamespace(queue_experience=Mock())
+    affect = SimpleNamespace(
+        update_from_interaction=Mock(), adjust_baselines=Mock()
+    )
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system.ai_system = SimpleNamespace(
+        evolution_engine=evolution, emotional_state=affect
+    )
+
+    receipt = dream_system._apply_to_evolution({
+        "dream_type": DreamType.EMOTIONAL_REGULATION,
+        "integration_success": 0.99,
+        "insights": ["An unverified insight."],
+        "new_principles": ["An unverified principle."],
+    })
+
+    assert receipt == {
+        "status": "deferred_unverified",
+        "reason_code": "independent_dream_outcome_unavailable",
+        "personality_effects": 0,
+        "affect_effects": 0,
+    }
+    evolution.queue_experience.assert_not_called()
+    affect.update_from_interaction.assert_not_called()
+    affect.adjust_baselines.assert_not_called()
+
+
+def test_dream_synthesis_does_not_reuse_global_grounding_or_invent_question_evidence():
+    from cognition.dream_synthesis import DreamSynthesisEngine
+
+    add_memory = Mock(return_value=True)
+    recent_grounding = Mock(return_value=1.0)
+    add_evidence = Mock(return_value=True)
+    record_chapter = Mock()
+    organism = SimpleNamespace(
+        _loop=SimpleNamespace(
+            _autonomous_reflection=SimpleNamespace(
+                _epistemic=SimpleNamespace(_recent_grounding_rate=recent_grounding)
+            )
+        ),
+        thought_stream=SimpleNamespace(
+            _open_questions=[SimpleNamespace(
+                linked_concept="source-linked question", add_evidence=add_evidence
+            )]
+        ),
+        narrative_identity=SimpleNamespace(record_chapter=record_chapter),
+    )
+    engine = DreamSynthesisEngine(
+        organism, SimpleNamespace(memory_system=SimpleNamespace(add_memory=add_memory))
+    )
+
+    receipt = engine._apply({
+        "narrative": "A dream narrative.",
+        "insights": ["An insight."],
+        "resolved_questions": ["source-linked question has an answer"],
+        "new_principles": ["A new principle."],
+        "open_question_activations": {},
+        "integration_success": 1.0,
+    }, {})
+
+    recent_grounding.assert_not_called()
+    add_evidence.assert_not_called()
+    record_chapter.assert_not_called()
+    assert receipt["resolved_question_candidates"] == 1
+    assert receipt["question_evidence_status"] == "candidate_only_no_evidence_ref"
+    assert receipt["question_evidence_updates"] == 0
+    assert receipt["principle_candidates_unintegrated"] == 1
+    assert any(
+        "Dream candidate resolution (unverified)" in call.args[0]
+        and call.args[2] == "hypothesis"
+        for call in add_memory.call_args_list
+    )
+
+
+def test_dream_cycle_reports_unverified_question_candidates_as_incomplete():
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    dream_system._organism = SimpleNamespace()
+    dream_system.ai_system = SimpleNamespace()
+    dream_system.dream_history = []
+    dream_system.last_dream_time = None
+    dream_system._should_dream = Mock(return_value=(False, None))
+
+    with patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type:
+        engine_type.return_value.synthesise.return_value = {"insights": []}
+        engine_type.return_value.last_run_receipt = {
+            "status": "completed",
+            "result_count": 0,
+            "effect_status": "effect_call_returned",
+            "effects": {
+                "effect_count": 1,
+                "resolved_question_candidates": 1,
+                "question_evidence_status": "candidate_only_no_evidence_ref",
+                "principle_candidates_unintegrated": 0,
+            },
+        }
+        dream_system.run_dream_cycle()
+
+    assert dream_system.last_run_receipt["status"] == "partial"
+    assert "dream_synthesis_unverified_candidates" in (
+        dream_system.last_run_receipt["incomplete_stages"]
     )
