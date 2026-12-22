@@ -12872,3 +12872,11 @@ La phase DREAM reste active jusqu’à `DREAM_DURATION`, sauf pression vitale cr
 **Limites.** Le correctif empêche une promotion non fondée, mais aucun validateur indépendant par rêve ni parcours aval de promotion des hypothèses n’est encore établi. Il ne prouve donc pas que Dream améliore les décisions ou le comportement. Les changements ne sont pas chargés en live; le PID et les reçus d’un cycle live restent à établir. La piste Dream reste ouverte et le total global reste **3/10 pistes closes (30 %)**.
 
 **Git.** Correctif, tests et rapport regroupés dans un commit local d’audit uniquement. Les fichiers Body et les artefacts non suivis restent hors staging. Aucun push n’a été effectué.
+
+### Dream — seconde passe transversale après correction de provenance — 22 décembre 2026
+
+La synthèse Dream principale ne confond plus un taux de grounding global récent avec une preuve liée au cycle courant. Les résolutions produites restent des hypothèses mémoire tant qu’elles n’ont pas de référence indépendante; `OpenQuestion.add_evidence()` n’est appelé sur aucune résolution générée par le LLM. Les principes restent hors identité narrative sans ancrage spécifique. Le reçu distingue candidats de résolution et absence de mise à jour des compteurs d’évidence. Les nouveaux champs restent présents après rechargement du statut SleepCycle.
+
+**Validation élargie.** Les suites `test_dream_cycle_scheduling.py`, `test_brain_workflow_status.py`, `test_cognitive_streams.py`, `test_internal_loop_cycle_evidence.py`, `test_internal_loop_thought_queue.py`, `test_cognitive_dissonance_lifecycle.py`, `test_thought_thread_pipeline.py`, `test_meta_thread_evaluator.py`, `test_goal_action_resolution_feedback.py`, `test_goal_completion_deadlock.py` et `test_goal_completion_write_evidence.py` passent **211 tests**, 9 avertissements préexistants et 3 sous-tests. Le groupe Dream/affect ciblé passe **69 tests**. Compilation ciblée et `git diff --check` passent.
+
+**État d’audit.** Les changements sont locaux et committés, mais pas chargés dans un runtime vérifié. Aucun cycle live, effet comportemental en aval ni promotion ultérieure d’une hypothèse Dream n’est prouvé. Le Dream reste partiellement instrumenté et la piste reste ouverte. Progression globale inchangée à **3/10 (30 %)**.
