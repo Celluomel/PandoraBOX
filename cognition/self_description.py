@@ -5115,12 +5115,20 @@ def trace_grounded_architecture_answer(
         ))
         manifest_text = ""
         if isinstance(manifest, dict) and manifest.get("status") == "injected":
-            manifest_text = (
-                f" Module manifest: {int(manifest.get('observed_count', 0) or 0)} of "
-                f"{int(manifest.get('module_count', 0) or 0)} registered modules had observed ticks, "
-                f"{int(manifest.get('tick_count', 0) or 0)} ticks, "
-                f"{int(manifest.get('error_count', 0) or 0)} instrumented errors."
-            )
+            if french:
+                manifest_text = (
+                    f" Manifeste du processus : {int(manifest.get('observed_count', 0) or 0)} module(s) sur "
+                    f"{int(manifest.get('module_count', 0) or 0)} avec au moins un tick observé, "
+                    f"{int(manifest.get('tick_count', 0) or 0)} ticks et "
+                    f"{int(manifest.get('error_count', 0) or 0)} erreur(s) instrumentée(s)."
+                )
+            else:
+                manifest_text = (
+                    f" Module manifest: {int(manifest.get('observed_count', 0) or 0)} of "
+                    f"{int(manifest.get('module_count', 0) or 0)} registered modules had observed ticks, "
+                    f"{int(manifest.get('tick_count', 0) or 0)} ticks, "
+                    f"{int(manifest.get('error_count', 0) or 0)} instrumented errors."
+                )
         else:
             manifest_text = " No usable module-tick manifest was recorded for this turn."
         stage_text = ", ".join(observed_stages) if observed_stages else "no selected stage receipt"

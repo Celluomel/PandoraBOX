@@ -104,6 +104,22 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("37 of 43", answer)
         self.assertIn("180 ticks", answer)
         self.assertIn("does not prove semantic answer accuracy", answer)
+        french_answer = trace_grounded_architecture_answer(
+            "Quels modules du processus cognitif actif ont enregistré des ticks ?",
+            {
+                "stages": {},
+                "context_sources": {
+                    "module_tick_manifest": {
+                        "status": "injected", "module_count": 43,
+                        "observed_count": 37, "tick_count": 180,
+                        "error_count": 0,
+                    },
+                },
+            },
+            runtime_execution_evidence_intent=True,
+        )
+        self.assertIn("Manifeste du processus", french_answer)
+        self.assertIn("37 module(s) sur 43", french_answer)
 
     def test_runtime_execution_semantic_route_rejects_general_architecture_question(self):
         class SemanticEmbedder:
