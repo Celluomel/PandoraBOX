@@ -126,6 +126,7 @@ class CognitiveDissonanceEngine:
         self._legacy_invalidated_event_count = 0
         self._last_persistence_status = "not_attempted"
         self._prediction_detector_status = "not_run"
+        self._goal_outcome_detector_status = "not_run"
         self._belief_evidence_detector_status = "not_run"
         self._load_failed = False
         if self._path is None:
@@ -146,6 +147,7 @@ class CognitiveDissonanceEngine:
             "event_store_status": self._last_persistence_status,
             "event_store_event_count": len(self._events),
             "prediction_detector_status": self._prediction_detector_status,
+            "goal_outcome_detector_status": self._goal_outcome_detector_status,
             "belief_evidence_detector_status": self._belief_evidence_detector_status,
             "identity_action_detector_status": "not_run",
             "legacy_invalidated_event_count": 0,
@@ -273,7 +275,7 @@ class CognitiveDissonanceEngine:
         # 1. IDENTITY_VS_ACTION: check each thread's actual behaviour
         candidates.extend(self._detect_identity_vs_action(ctx))
 
-        # 2. GOAL_VS_OUTCOME: check thread predictions vs current_state outcomes
+        # 2. GOAL_VS_OUTCOME: require an attributable prediction/observation pair.
         candidates.extend(self._detect_goal_vs_outcome(ctx))
 
         # 3. BELIEF_VS_EVIDENCE: world model causal beliefs vs recent events
@@ -625,6 +627,7 @@ class CognitiveDissonanceEngine:
             "event_store_status": self._last_persistence_status,
             "event_store_event_count": len(self._events),
             "prediction_detector_status": self._prediction_detector_status,
+            "goal_outcome_detector_status": self._goal_outcome_detector_status,
             "belief_evidence_detector_status": self._belief_evidence_detector_status,
             "identity_action_detector_status": str(
                 getattr(self, "_identity_action_detector_status", "unreported")
@@ -792,20 +795,81 @@ class CognitiveDissonanceEngine:
         return []
 
     def _detect_goal_vs_outcome(self, ctx: CDEContext) -> List[DissonanceEvent]:
-        """Check if any thread's predicted outcome differs from current_state."""
-        events = []
+        """Compare a recorded prediction with a later, verified observation.
+
+        Legacy string fields are insufficient evidence. Both receipts must
+        identify the same goal, use distinct evidence references, and be
+        chronologically ordered. This detector remains inactive until a
+        production source records both receipts.
+        """
+        events: List[DissonanceEvent] = []
+        candidates = 0
+        rejected = 0
         for thread in ctx.threads:
-            predicted = thread.current_state.get("predicted_outcome")
-            actual    = thread.current_state.get("actual_outcome")
-            if predicted and actual and predicted != actual:
-                events.append(DissonanceEvent(
-                    id          = uuid.uuid4().hex[:12],
-                    type        = DissonanceEventType.GOAL_VS_OUTCOME,
-                    thread_id   = thread.id,
-                    predicted   = {"value": predicted},
-                    actual      = {"value": actual},
-                    intensity   = min(0.9, thread.dissonance + 0.3),
-                ))
+            state = getattr(thread, "current_state", None)
+            if not isinstance(state, dict):
+                continue
+            prediction = state.get("predicted_outcome")
+            actual = state.get("actual_outcome")
+            if prediction is None and actual is None:
+                continue
+            candidates += 1
+            if not isinstance(prediction, dict) or not isinstance(actual, dict):
+                rejected += 1
+                continue
+
+            goal_ref = str(getattr(thread, "source_ref", "") or "").strip()
+            prediction_goal = str(prediction.get("goal_id") or "").strip()
+            actual_goal = str(actual.get("goal_id") or "").strip()
+            predicted_value = " ".join(str(prediction.get("expected_outcome") or "").split())
+            actual_value = " ".join(str(actual.get("observed_outcome") or "").split())
+            prediction_ref = str(prediction.get("evidence_ref") or "").strip()
+            actual_ref = str(actual.get("evidence_ref") or "").strip()
+            predicted_at = prediction.get("recorded_at")
+            observed_at = actual.get("recorded_at")
+            valid_times = (
+                isinstance(predicted_at, (int, float)) and not isinstance(predicted_at, bool)
+                and math.isfinite(float(predicted_at))
+                and isinstance(observed_at, (int, float)) and not isinstance(observed_at, bool)
+                and math.isfinite(float(observed_at))
+            )
+            if not (
+                prediction.get("schema") == "goal_outcome_prediction.v1"
+                and actual.get("schema") == "goal_outcome_observation.v1"
+                and goal_ref and prediction_goal == goal_ref and actual_goal == goal_ref
+                and predicted_value and actual_value
+                and prediction_ref and actual_ref and prediction_ref != actual_ref
+                and valid_times and float(observed_at) > float(predicted_at)
+                and str(actual.get("verifier") or "").strip()
+            ):
+                rejected += 1
+                continue
+
+            if predicted_value.casefold() == actual_value.casefold():
+                continue
+            raw_dissonance = getattr(thread, "dissonance", 0.0)
+            dissonance = (
+                float(raw_dissonance)
+                if isinstance(raw_dissonance, (int, float))
+                and not isinstance(raw_dissonance, bool)
+                and math.isfinite(float(raw_dissonance))
+                else 0.0
+            )
+            events.append(DissonanceEvent(
+                id=uuid.uuid4().hex[:12],
+                type=DissonanceEventType.GOAL_VS_OUTCOME,
+                thread_id=str(getattr(thread, "id", "") or "") or None,
+                evidence_ref=actual_ref,
+                predicted={"value": predicted_value, "evidence_ref": prediction_ref},
+                actual={"value": actual_value, "evidence_ref": actual_ref},
+                intensity=min(0.9, max(0.0, dissonance) + 0.3),
+            ))
+        self._goal_outcome_detector_status = (
+            "verified_prediction_outcome_mismatch_detected" if events
+            else "unavailable_no_production_receipts" if candidates == 0
+            else "rejected_unverified_or_unlinked_receipts" if rejected
+            else "verified_prediction_outcome_matched"
+        )
         return events
 
     def _detect_belief_vs_evidence(self, ctx: CDEContext) -> List[DissonanceEvent]:

@@ -21,6 +21,67 @@ def _event(*, intensity=0.5, event_id="event-a"):
     )
 
 
+def test_goal_outcome_detector_rejects_unproven_legacy_strings():
+    engine = CognitiveDissonanceEngine()
+    thread = SimpleNamespace(
+        id="goal-thread", source_ref="goal-1", dissonance=0.2,
+        current_state={"predicted_outcome": "success", "actual_outcome": "failure"},
+    )
+
+    assert engine._detect_goal_vs_outcome(CDEContext(threads=[thread])) == []
+    assert engine._goal_outcome_detector_status == "rejected_unverified_or_unlinked_receipts"
+
+
+def test_goal_outcome_detector_requires_same_goal_distinct_refs_and_order():
+    engine = CognitiveDissonanceEngine()
+    thread = SimpleNamespace(
+        id="goal-thread", source_ref="goal-1", dissonance=0.2,
+        current_state={
+            "predicted_outcome": {
+                "schema": "goal_outcome_prediction.v1", "goal_id": "goal-1",
+                "expected_outcome": "success", "evidence_ref": "plan:goal-1",
+                "recorded_at": 10.0,
+            },
+            "actual_outcome": {
+                "schema": "goal_outcome_observation.v1", "goal_id": "goal-1",
+                "observed_outcome": "failure", "evidence_ref": "verify:goal-1",
+                "recorded_at": 12.0, "verifier": "scenario_observer",
+            },
+        },
+    )
+
+    events = engine._detect_goal_vs_outcome(CDEContext(threads=[thread]))
+
+    assert len(events) == 1
+    assert events[0].type is DissonanceEventType.GOAL_VS_OUTCOME
+    assert events[0].thread_id == "goal-thread"
+    assert events[0].evidence_ref == "verify:goal-1"
+    assert events[0].predicted["evidence_ref"] == "plan:goal-1"
+    assert engine._goal_outcome_detector_status == "verified_prediction_outcome_mismatch_detected"
+
+
+def test_goal_outcome_detector_rejects_mismatched_goal_or_non_later_observation():
+    engine = CognitiveDissonanceEngine()
+    thread = SimpleNamespace(
+        id="goal-thread", source_ref="goal-1", dissonance=0.2,
+        current_state={
+            "predicted_outcome": {
+                "schema": "goal_outcome_prediction.v1", "goal_id": "goal-1",
+                "expected_outcome": "success", "evidence_ref": "plan:goal-1",
+                "recorded_at": 10.0,
+            },
+            "actual_outcome": {
+                "schema": "goal_outcome_observation.v1", "goal_id": "goal-2",
+                "observed_outcome": "failure", "evidence_ref": "verify:goal-1",
+                "recorded_at": 9.0, "verifier": "scenario_observer",
+            },
+        },
+    )
+
+    assert engine._detect_goal_vs_outcome(CDEContext(threads=[thread])) == []
+    assert engine._goal_outcome_detector_status == "rejected_unverified_or_unlinked_receipts"
+
+
 def test_low_intensity_event_is_deferred_not_resolved_or_learned():
     engine = CognitiveDissonanceEngine()
     event = _event(intensity=0.2)
