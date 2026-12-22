@@ -533,3 +533,37 @@ def test_skipped_semantic_consolidation_makes_cycle_partial():
     assert dream_system.last_run_receipt["incomplete_stages"] == [
         "semantic_consolidation", "dream_synthesis_effects"
     ]
+
+
+def test_dream_consolidation_resolves_organism_from_live_ai_system_wiring():
+    dream_system = LifeEventDreamSystem.__new__(LifeEventDreamSystem)
+    aspiration = SimpleNamespace(
+        on_dream_cycle=Mock(), sync_from_self_model=Mock()
+    )
+    semantic_memory = object()
+    organism = SimpleNamespace(
+        semantic_memory=semantic_memory,
+        aspirational_self=aspiration,
+        self_model=object(),
+    )
+    dream_system.ai_system = SimpleNamespace(
+        _organism=organism, memory_system=object()
+    )
+    dream_system.dream_history = []
+    dream_system.last_dream_time = None
+    dream_system._should_dream = Mock(return_value=(False, None))
+
+    with (
+        patch("cognition.semantic_consolidator.SemanticConsolidator") as consolidator_type,
+        patch("cognition.dream_synthesis.DreamSynthesisEngine") as engine_type,
+    ):
+        consolidator_type.return_value.consolidate.return_value = {"spread": 2}
+        engine_type.return_value.synthesise.return_value = {"insights": []}
+        dream_system.run_dream_cycle()
+
+    consolidator_type.assert_called_once()
+    assert consolidator_type.call_args.args[0] is semantic_memory
+    consolidator_type.return_value.consolidate.assert_called_once_with()
+    aspiration.on_dream_cycle.assert_called_once_with()
+    aspiration.sync_from_self_model.assert_called_once_with(organism.self_model)
+    assert dream_system.last_run_receipt["stages"]["semantic_consolidation"]["status"] == "completed"

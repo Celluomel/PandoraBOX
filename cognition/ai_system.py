@@ -1953,6 +1953,17 @@ class LifeEventDreamSystem:
             "stages": {},
         }
 
+    def _get_organism(self):
+        """Resolve the organism reference used by live AI-system wiring."""
+        organism = getattr(self, "_organism", None)
+        if organism is not None:
+            return organism
+        ai_system = getattr(self, "ai_system", None)
+        organism = getattr(ai_system, "_organism", None)
+        if organism is not None:
+            return organism
+        return getattr(ai_system, "_organism_ref", None)
+
     def run_dream_cycle(self) -> List[str]:
         logger.info("Starting dream cycle...")
         started_at = time.time()
@@ -2004,8 +2015,8 @@ class LifeEventDreamSystem:
 
         # ── Semantic consolidation (Dream Cycle) ────────────────────────────
         try:
-            organism = getattr(self, '_organism', None)
-            if organism and hasattr(organism, 'semantic_memory'):
+            organism = self._get_organism()
+            if organism is not None and getattr(organism, 'semantic_memory', None) is not None:
                 from cognition.semantic_consolidator import SemanticConsolidator
                 consolidator = getattr(self, '_semantic_consolidator', None)
                 if consolidator is None:
@@ -2051,9 +2062,7 @@ class LifeEventDreamSystem:
 
         # ── v46: Cognitive-state-driven dream synthesis ───────────────────────
         try:
-            organism = getattr(self, '_organism', None)
-            if organism is None:
-                organism = getattr(getattr(self, 'ai_system', None), '_organism', None)
+            organism = self._get_organism()
             if organism is not None:
                 from cognition.dream_synthesis import DreamSynthesisEngine
                 dse = DreamSynthesisEngine(organism, self.ai_system if hasattr(self,'ai_system') else self)
