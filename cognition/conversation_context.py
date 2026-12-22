@@ -1540,6 +1540,49 @@ def arbitrate_focus_route_with_dialogue(
     return result
 
 
+def restore_focus_suppressed_social_affect_route(
+    social_affect_route: bool,
+    focus_dialogue_arbitration: Any,
+    semantic_route_arbitration: Any,
+) -> dict[str, Any]:
+    """Restore a proven social-affect candidate when dialogue rejects focus.
+
+    The multilingual router can suppress a social-affect route in favor of a
+    stronger current-focus match. The conversation-level speech-act resolver
+    runs later and may defer that focus match back to dialogue. In that case,
+    preserve the earlier arbitration receipt and restore only the route that
+    it explicitly says was suppressed by current focus.
+    """
+    result = {
+        "route": bool(social_affect_route),
+        "restored": False,
+        "reason_code": "already_selected" if social_affect_route else "no_prior_focus_suppression",
+    }
+    if social_affect_route:
+        return result
+    if not isinstance(focus_dialogue_arbitration, dict) or str(
+        focus_dialogue_arbitration.get("status") or ""
+    ).casefold() != "deferred_to_dialogue":
+        result["reason_code"] = "focus_not_deferred_to_dialogue"
+        return result
+    if not isinstance(semantic_route_arbitration, list):
+        return result
+    was_suppressed_by_focus = any(
+        isinstance(decision, dict)
+        and decision.get("suppressed_route") == "social_affect_status"
+        and decision.get("retained_route") == "current_cognitive_focus"
+        and decision.get("reason_code") == "clearer_semantic_intent"
+        for decision in semantic_route_arbitration
+    )
+    if was_suppressed_by_focus:
+        result.update(
+            route=True,
+            restored=True,
+            reason_code="restored_after_focus_dialogue_deferral",
+        )
+    return result
+
+
 def arbitrate_focus_projection_to_dialogue(
     semantic_turn_kind: Any,
     *,

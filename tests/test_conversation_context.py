@@ -1,6 +1,7 @@
 from cognition.conversation_context import (
     arbitrate_abstract_reasoning_with_dialogue,
     arbitrate_focus_route_with_dialogue,
+    restore_focus_suppressed_social_affect_route,
     should_resolve_semantic_adjacent_user_question,
     resolve_contextual_dialogue_selection,
     arbitrate_focus_projection_to_dialogue,
@@ -3014,3 +3015,40 @@ def test_whole_answer_match_survives_weaker_sentence_scores():
     )
     assert result["status"] == "selected"
     assert result["matched_answer_segment_index"] is None
+
+
+def test_social_affect_route_is_restored_when_later_dialogue_arbitration_defers_focus():
+    recovered = restore_focus_suppressed_social_affect_route(
+        False,
+        {"status": "deferred_to_dialogue", "reason_code": "classified_non_self_report_act"},
+        [{
+            "suppressed_route": "social_affect_status",
+            "retained_route": "current_cognitive_focus",
+            "reason_code": "clearer_semantic_intent",
+            "positive_score_margin": 0.0899,
+        }],
+    )
+    assert recovered == {
+        "route": True,
+        "restored": True,
+        "reason_code": "restored_after_focus_dialogue_deferral",
+    }
+
+
+def test_social_affect_route_is_not_restored_without_both_causal_receipts():
+    suppression = [{
+        "suppressed_route": "social_affect_status",
+        "retained_route": "current_cognitive_focus",
+        "reason_code": "clearer_semantic_intent",
+    }]
+    assert not restore_focus_suppressed_social_affect_route(
+        False, {"status": "kept"}, suppression,
+    )["route"]
+    assert not restore_focus_suppressed_social_affect_route(
+        False,
+        {"status": "deferred_to_dialogue"},
+        [{**suppression[0], "retained_route": "affect_self_evidence"}],
+    )["route"]
+    assert restore_focus_suppressed_social_affect_route(
+        True, {"status": "deferred_to_dialogue"}, suppression,
+    )["reason_code"] == "already_selected"

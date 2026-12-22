@@ -3138,6 +3138,40 @@ def audit_safe_turn_summary(
             receipt["affect_history_memory_route_reason"] = history_memory_reason
         if isinstance(value.get("social_affect_status_query"), bool):
             receipt["social_affect_status_query"] = value["social_affect_status_query"]
+        if isinstance(
+            value.get("social_affect_status_route_recovered_after_focus_deferral"), bool
+        ):
+            receipt["social_affect_status_route_recovered_after_focus_deferral"] = value[
+                "social_affect_status_route_recovered_after_focus_deferral"
+            ]
+        focus_dialogue_status = str(value.get("current_focus_dialogue_status") or "")
+        if focus_dialogue_status in {
+            "not_applicable", "kept", "deferred_to_dialogue", "unavailable",
+        }:
+            receipt["current_focus_dialogue_status"] = focus_dialogue_status
+        focus_dialogue_reason = str(value.get("current_focus_dialogue_reason") or "")
+        if focus_dialogue_reason in {
+            "focus_route_not_selected", "no_preceding_exchange",
+            "speech_act_unavailable", "classified_non_self_report_act",
+            "classified_delegated_conversation_choice",
+            "classified_independent_topic_is_not_focus_report",
+            "uncertain_non_self_report_act_leads_semantically",
+            "unavailable_act_same_question_topic_continues_dialogue",
+            "unavailable_act_prior_answer_relation_selected",
+            "focus_self_report_repeats_prior_question_topic", "classified_follow_up",
+            "classified_turn_semantically_relates_to_prior_question",
+            "current_turn_semantically_relates_to_prior_question",
+            "ambiguous_act_without_selected_dialogue_relation",
+            "speech_act_not_ambiguous", "semantic_turn_relation_rejected",
+        }:
+            receipt["current_focus_dialogue_reason"] = focus_dialogue_reason
+        recovery_reason = str(value.get("social_affect_status_recovery_reason") or "")
+        if recovery_reason in {
+            "already_selected", "restored_after_focus_dialogue_deferral",
+            "focus_not_deferred_to_dialogue", "no_prior_focus_suppression",
+            "not_checked",
+        }:
+            receipt["social_affect_status_recovery_reason"] = recovery_reason
         if isinstance(value.get("current_cognitive_focus_query"), bool):
             receipt["current_cognitive_focus_query"] = value["current_cognitive_focus_query"]
         for key in (

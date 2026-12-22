@@ -3213,6 +3213,43 @@ def test_memory_profile_intent_receipt_preserves_scores_and_drops_untrusted_text
     assert "private_query" not in repr(receipt)
 
 
+def test_affect_route_recovery_and_focus_deferral_are_preserved_in_safe_receipt():
+    receipt = audit_safe_turn_summary({
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": False,
+        "closed_world_report": False,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": False,
+        "social_affect_status_query": True,
+        "social_affect_status_intent": "social_affect_status_intent",
+        "social_affect_status_route_recovered_after_focus_deferral": True,
+        "social_affect_status_recovery_reason": "restored_after_focus_dialogue_deferral",
+        "current_focus_dialogue_status": "deferred_to_dialogue",
+        "current_focus_dialogue_reason": "classified_non_self_report_act",
+        "semantic_route_arbitration": [{
+            "suppressed_route": "social_affect_status",
+            "retained_route": "current_cognitive_focus",
+            "positive_score_margin": 0.0899,
+            "reason_code": "clearer_semantic_intent",
+        }],
+        "private_query": "must not be persisted",
+    })
+
+    assert receipt["social_affect_status_query"] is True
+    assert receipt["social_affect_status_route_recovered_after_focus_deferral"] is True
+    assert receipt["social_affect_status_recovery_reason"] == (
+        "restored_after_focus_dialogue_deferral"
+    )
+    assert receipt["current_focus_dialogue_status"] == "deferred_to_dialogue"
+    assert receipt["current_focus_dialogue_reason"] == "classified_non_self_report_act"
+    assert receipt["semantic_route_arbitration"][0]["retained_route"] == (
+        "current_cognitive_focus"
+    )
+    assert "private_query" not in repr(receipt)
+
+
 def test_memory_profile_stage_receipt_keeps_arbitration_provenance_safely():
     receipt = audit_safe_turn_summary({
         "type": "memory_profile_intent_receipt",

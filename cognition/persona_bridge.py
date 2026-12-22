@@ -226,6 +226,7 @@ from cognition.conversation_context import (
     should_resolve_semantic_adjacent_user_question,
     resolve_contextual_dialogue_selection,
     arbitrate_focus_route_with_dialogue,
+    restore_focus_suppressed_social_affect_route,
     arbitrate_focus_projection_to_dialogue,
     previous_round_continuity_capsule,
     should_attach_previous_round_capsule,
@@ -7518,7 +7519,18 @@ class PersonaBridge:
         _software_architecture_query = False
         _global_workspace_state_query = False
         _current_cognitive_focus_query = False
+        _current_focus_route_requested = False
         _current_focus_progress_evidence_query = False
+        _focus_route_dialogue_arbitration: dict[str, Any] = {
+            "route": False,
+            "status": "unavailable",
+            "reason_code": "router_unavailable",
+        }
+        _social_affect_route_recovery: dict[str, Any] = {
+            "route": False,
+            "restored": False,
+            "reason_code": "not_checked",
+        }
         _active_goal_plan_state_query = False
         _active_goal_execution_report_query = False
         _active_goal_progress_interpretation_query = False
@@ -7650,6 +7662,18 @@ class PersonaBridge:
             _current_cognitive_focus_query = bool(
                 _current_focus_route_requested and _focus_route_allowed
             )
+            _social_affect_route_recovery = restore_focus_suppressed_social_affect_route(
+                _social_affect_status_query,
+                _focus_route_dialogue_arbitration,
+                _prompt_source_provenance_intent.get("semantic_route_arbitration"),
+            )
+            if (
+                _social_affect_route_recovery.get("restored")
+                and not peer_name
+                and not _affect_self_integration_query
+                and not _affect_historical_followup_query
+            ):
+                _social_affect_status_query = True
             _current_focus_progress_evidence_query = bool(
                 _current_focus_progress_route_requested and _focus_route_allowed
             )
@@ -7939,6 +7963,19 @@ class PersonaBridge:
                     ),
                     "current_focus_route_requested": _current_focus_route_requested,
                     "current_focus_route": _current_cognitive_focus_query,
+                    "current_focus_dialogue_status": str(
+                        _focus_route_dialogue_arbitration.get("status") or "unavailable"
+                    ),
+                    "current_focus_dialogue_reason": str(
+                        _focus_route_dialogue_arbitration.get("reason_code") or "unavailable"
+                    ),
+                    "social_affect_status_route_recovered_after_focus_deferral": bool(
+                        _social_affect_route_recovery.get("restored")
+                        and _social_affect_status_query
+                    ),
+                    "social_affect_status_recovery_reason": str(
+                        _social_affect_route_recovery.get("reason_code") or "unavailable"
+                    ),
                     "current_focus_progress_evidence_query": _current_focus_progress_evidence_query,
                     "active_goal_plan_state_query": _active_goal_plan_state_query,
                     "active_goal_execution_report_query": _active_goal_execution_report_query,
@@ -8099,7 +8136,10 @@ class PersonaBridge:
                     ),
                     "social_affect_status_query": _social_affect_status_query,
                     "social_affect_status_intent": str(
-                        _prompt_source_provenance_intent.get("social_affect_status") or "unavailable"
+                        "social_affect_status_intent"
+                        if _social_affect_route_recovery.get("restored")
+                        and _social_affect_status_query
+                        else _prompt_source_provenance_intent.get("social_affect_status") or "unavailable"
                     ),
                     "social_affect_status_positive_similarity": _prompt_source_provenance_intent.get(
                         "social_affect_status_positive_similarity"
