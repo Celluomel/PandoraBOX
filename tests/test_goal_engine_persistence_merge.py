@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+from threading import Event, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from core.data.access import data_access_transaction
 from cognition.goal_engine import Goal, GoalEngine
 from cognition.goal_quality_filter import GoalQualityFilter
 
@@ -171,6 +173,44 @@ def test_loader_rebases_future_lifecycle_counter_but_preserves_creation_provenan
         assert engine._goals["legacy-dormant"].last_active == 10
         assert engine._cycle_counter - engine._goals["legacy-dormant"].last_active == 2
         assert save.call_count == 0
+
+
+def test_goal_engine_save_serializes_with_data_access_writers(tmp_path):
+    path = tmp_path / "goals.json"
+    path.write_text(json.dumps({
+        "cycle_counter": 2,
+        "goals": {
+            "live": {
+                "id": "live", "topic": "shared persistence test",
+                "origin": "test", "priority": 0.6, "energy": 0.6,
+                "created_cycle": 1, "last_active": 1, "status": "active",
+            },
+        },
+    }), encoding="utf-8")
+    engine = GoalEngine(None, persistence_file=str(path))
+    started = Event()
+    finished = Event()
+    result = []
+
+    def save_from_goal_engine():
+        started.set()
+        result.append(engine._save_goals())
+        finished.set()
+
+    def replace_in_fixture(src, dst):
+        Path(dst).write_bytes(Path(src).read_bytes())
+        Path(src).unlink()
+
+    with patch("os.replace", side_effect=replace_in_fixture):
+        worker = Thread(target=save_from_goal_engine)
+        with data_access_transaction():
+            worker.start()
+            assert started.wait(1.0)
+            assert not finished.wait(0.05)
+        worker.join(timeout=2.0)
+
+    assert not worker.is_alive()
+    assert result == [True]
 
 
 def test_legacy_active_goal_without_source_is_preserved_but_deferred(tmp_path):

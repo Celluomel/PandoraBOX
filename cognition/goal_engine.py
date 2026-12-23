@@ -838,7 +838,17 @@ class GoalEngine:
             return after
     
     def _save_goals(self) -> bool:
-        """Atomically persist live goals without erasing DAL-owned metadata."""
+        """Atomically persist goals under the shared persona-data write lock."""
+        try:
+            from core.data.access import data_access_transaction
+            with data_access_transaction():
+                return self._save_goals_transaction()
+        except Exception as e:
+            logger.error(f"Failed to acquire shared goal persistence transaction: {e}")
+            return False
+
+    def _save_goals_transaction(self) -> bool:
+        """Persist live goals without racing DAL writers or erasing their metadata."""
         try:
             self._persistence_file.parent.mkdir(parents=True, exist_ok=True)
             existing_data = {}

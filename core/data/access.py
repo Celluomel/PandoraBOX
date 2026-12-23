@@ -30,6 +30,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -42,6 +43,18 @@ from core.data.schemas import (
 logger = logging.getLogger(__name__)
 
 _LOCK = threading.RLock()          # global lock shared by all instances
+
+
+@contextmanager
+def data_access_transaction():
+    """Serialize compound file operations with every DataAccess writer.
+
+    A few domain engines must merge richer records than the DAL's public
+    helpers expose. They can hold this transaction while reading and replacing
+    a canonical file, preventing collision on the shared ``*.tmp`` path.
+    """
+    with _LOCK:
+        yield
 
 
 class DataAccess:
