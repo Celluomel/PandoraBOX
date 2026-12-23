@@ -709,6 +709,22 @@ _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "Quais são os valores atuais dos canais de calor e satisfação, as respetivas referências, diferenças e última alteração documentada com a sua fonte? Se a causa inicial não estiver registada, não a infiras.",
 )
 _AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES = (
+    # Context-dependent follow-ups often refer to the affect claim in the
+    # immediately preceding answer without naming it again. Keep these as
+    # semantic examples in the same Nomic route bank, rather than requiring
+    # a language-specific trigger phrase or a long-form request for proof.
+    "What event or source is behind that feeling you just described?",
+    "What event or source caused the feeling you mentioned in your last answer?",
+    "What record, if any, explains the feeling you just said you had?",
+    "Quelle source ou quel événement explique ce sentiment que tu viens de décrire ?",
+    "Quel événement est à l’origine du sentiment que tu viens d’évoquer ?",
+    "Quelle donnée explique le sentiment dont tu viens de parler, s’il y en a une ?",
+    "¿Qué evento o fuente explica el sentimiento que acabas de describir?",
+    "¿Qué dato explica el sentimiento que acabas de mencionar, si existe?",
+    "Welche Quelle oder welches Ereignis erklärt das Gefühl, das du gerade beschrieben hast?",
+    "Was erklärt das Gefühl, das du gerade erwähnt hast, falls dazu etwas aufgezeichnet ist?",
+    "Que evento ou fonte explica o sentimento que acabaste de descrever?",
+    "Que registo explica o sentimento de que acabaste de falar, se existir?",
     "What evidence did you have for saying that your anxiety had dropped?",
     "What data supported the claim about your feelings in your previous answer?",
     "You said earlier that you felt relieved; what record supported that statement?",

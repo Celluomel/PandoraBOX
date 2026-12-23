@@ -1636,9 +1636,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "baseline, écart, dernier changement documenté et source. Si l’origine "
             "initiale n’est pas enregistrée, dis-le; ne l’infère pas."
         )
-        historical_query = (
+        historical_queries = (
+            "What event or source is behind that feeling?",
+            "Quelle source ou quel événement explique ce sentiment que tu viens de décrire ?",
+            "¿Qué evento o fuente explica el sentimiento que acabas de describir?",
+            "Welche Quelle oder welches Ereignis erklärt das Gefühl, das du gerade beschrieben hast?",
+            "Que evento ou fonte explica o sentimento que acabaste de descrever?",
             "Tu as dit plus tôt que tu ressentais du soulagement. Quelles données "
-            "soutenaient cette affirmation dans ta réponse précédente ?"
+            "soutenaient cette affirmation dans ta réponse précédente ?",
         )
 
         class AffectScopeEmbedder:
@@ -1672,23 +1677,26 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         current = classify_prompt_source_provenance_intent(
             current_query, embedder=AffectScopeEmbedder("current"),
         )
-        historical = classify_prompt_source_provenance_intent(
-            historical_query, embedder=AffectScopeEmbedder("historical"),
-        )
-
         self.assertIn("affect_self_evidence_route", current, repr(current))
-        self.assertIn("affect_historical_followup_route", historical, repr(historical))
         self.assertTrue(current["affect_self_evidence_route"])
         self.assertFalse(current["affect_historical_followup_route"])
         self.assertEqual(
             current["affect_self_evidence_status"], "affect_self_evidence_intent",
         )
-        self.assertFalse(historical["affect_self_evidence_route"])
-        self.assertTrue(historical["affect_historical_followup_route"])
-        self.assertEqual(
-            historical["affect_historical_followup_status"],
-            "historical_affect_followup_intent",
-        )
+        for historical_query in historical_queries:
+            with self.subTest(query=historical_query):
+                historical = classify_prompt_source_provenance_intent(
+                    historical_query, embedder=AffectScopeEmbedder("historical"),
+                )
+                self.assertIn(
+                    "affect_historical_followup_route", historical, repr(historical),
+                )
+                self.assertFalse(historical["affect_self_evidence_route"])
+                self.assertTrue(historical["affect_historical_followup_route"])
+                self.assertEqual(
+                    historical["affect_historical_followup_status"],
+                    "historical_affect_followup_intent",
+                )
 
     def test_stronger_affect_snapshot_suppresses_uncertain_focus_progress_renderer(self):
         import numpy as np
