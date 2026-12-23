@@ -697,7 +697,16 @@ class GoalEngine:
                             )
                         except (TypeError, ValueError):
                             last_active_cycle = self._cycle_counter
-                        if last_active_cycle < 0 or last_active_cycle > self._cycle_counter:
+                        terminal_history = persisted_status in {
+                            "completed", "abandoned", "low_quality",
+                        }
+                        if (
+                            last_active_cycle < 0
+                            or (
+                                last_active_cycle > self._cycle_counter
+                                and not terminal_history
+                            )
+                        ):
                             rebased_goal_cycles += 1
                             last_active_cycle = max(
                                 0, min(last_active_cycle, self._cycle_counter)

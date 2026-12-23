@@ -176,6 +176,41 @@ def test_loader_rebases_future_lifecycle_counter_but_preserves_creation_provenan
         assert save.call_count == 0
 
 
+def test_loader_preserves_future_lifecycle_counters_for_terminal_history(tmp_path):
+    path = tmp_path / "goals.json"
+    engine = GoalEngine(None, persistence_file=str(tmp_path / "empty.json"))
+    path.write_text(json.dumps({
+        "cycle_counter": 10,
+        "goals": {
+            "completed-history": {
+                "id": "completed-history", "topic": "completed record",
+                "origin": "test", "priority": 0.5, "energy": 0.5,
+                "created_cycle": 5000, "last_active": 5000,
+                "status": "completed",
+            },
+            "abandoned-history": {
+                "id": "abandoned-history", "topic": "abandoned record",
+                "origin": "test", "priority": 0.5, "energy": 0.5,
+                "created_cycle": 5001, "last_active": 5001,
+                "status": "abandoned",
+            },
+        },
+    }), encoding="utf-8")
+    engine._persistence_file = path
+    engine._goals.clear()
+    engine._cycle_counter = 0
+
+    with patch.object(engine, "_save_goals", wraps=engine._save_goals) as save:
+        engine._load_goals()
+
+    persisted = json.loads(path.read_text(encoding="utf-8"))
+    assert engine._goals["completed-history"].last_active == 5000
+    assert engine._goals["abandoned-history"].last_active == 5001
+    assert persisted["goals"]["completed-history"]["created_cycle"] == 5000
+    assert persisted["goals"]["abandoned-history"]["created_cycle"] == 5001
+    assert save.call_count == 0
+
+
 def test_goal_engine_save_serializes_with_data_access_writers(tmp_path):
     path = tmp_path / "goals.json"
     path.write_text(json.dumps({
