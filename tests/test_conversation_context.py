@@ -460,6 +460,12 @@ def test_continuity_contract_does_not_treat_a_bare_checkin_as_consent_or_resume(
     assert "not exact phrases or language" in RECENT_DIALOGUE_INSTRUCTIONS
 
 
+def test_continuity_contract_answers_repeated_question_instead_of_describing_prior_reply():
+    assert "repeats or rephrases a question" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "treat it as a renewed request for the answer" in RECENT_DIALOGUE_INSTRUCTIONS
+    assert "do not merely describe what it asserted" in RECENT_DIALOGUE_INSTRUCTIONS
+
+
 def test_social_turn_scope_note_preserves_history_but_limits_current_answer():
     social = {"status": "classified", "kind": "social"}
     note = current_turn_scope_instruction(social)

@@ -134,13 +134,16 @@ def test_abstract_reasoning_is_run_before_prompt_build_and_peer_scoped_out():
     calls = [node for node in ast.walk(method) if isinstance(node, ast.Call)]
     are_call = next(
         node for node in calls
-        if isinstance(node.func, ast.Attribute) and node.func.attr == "to_thread"
+        if isinstance(node.func, ast.Name) and node.func.id == "_await_foreground_chat_work"
         and any(isinstance(arg, ast.Attribute) and arg.attr == "reason" for arg in node.args)
     )
     prompt_call = next(
         node for node in calls
-        if isinstance(node.func, ast.Attribute) and node.func.attr == "to_thread"
-        and any(isinstance(arg, ast.Attribute) and arg.attr == "_build_prompt_and_cache" for arg in node.args)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "run_in_executor"
+        and any(
+            isinstance(child, ast.Name) and child.id == "_run_prompt_context_worker"
+            for arg in node.args for child in ast.walk(arg)
+        )
     )
     assert are_call.lineno < prompt_call.lineno
     method_source = ast.get_source_segment(source.read_text(encoding="utf-8"), method)
@@ -178,14 +181,14 @@ def test_workspace_uncertainty_scope_crosses_prompt_worker_boundary():
         if isinstance(node, ast.AsyncFunctionDef)
         and node.name == "_stream_with_full_lifecycle"
     )
-    worker_call = next(
+    worker_partial = next(
         node for node in ast.walk(lifecycle)
         if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "to_thread"
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "partial"
         and any(
-            isinstance(arg, ast.Attribute)
-            and arg.attr == "_build_prompt_and_cache"
+            isinstance(arg, ast.Name)
+            and arg.id == "_run_prompt_context_worker"
             for arg in node.args
         )
     )
@@ -194,7 +197,7 @@ def test_workspace_uncertainty_scope_crosses_prompt_worker_boundary():
         and isinstance(keyword.value, ast.Call)
         and isinstance(keyword.value.func, ast.Name)
         and keyword.value.func.id == "_should_include_workspace_uncertainty_context"
-        for keyword in worker_call.keywords
+        for keyword in worker_partial.keywords
     )
 
     builder = next(
@@ -230,14 +233,14 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
         if isinstance(node, ast.AsyncFunctionDef)
         and node.name == "_stream_with_full_lifecycle"
     )
-    worker_call = next(
+    worker_partial = next(
         node for node in ast.walk(lifecycle)
         if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "to_thread"
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "partial"
         and any(
-            isinstance(arg, ast.Attribute)
-            and arg.attr == "_build_prompt_and_cache"
+            isinstance(arg, ast.Name)
+            and arg.id == "_run_prompt_context_worker"
             for arg in node.args
         )
     )
@@ -245,13 +248,13 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
         keyword.arg == "suppress_focus_dialogue_memory"
         and isinstance(keyword.value, ast.Name)
         and keyword.value.id == "_suppress_focus_dialogue_memory"
-        for keyword in worker_call.keywords
+        for keyword in worker_partial.keywords
     )
     assert any(
         keyword.arg == "suppress_current_focus_context"
         and isinstance(keyword.value, ast.Name)
         and keyword.value.id == "_suppress_current_focus_context"
-        for keyword in worker_call.keywords
+        for keyword in worker_partial.keywords
     )
     assert any(
         isinstance(node, ast.Assign)
