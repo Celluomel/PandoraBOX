@@ -206,6 +206,7 @@ from cognition.conversation_context import (
     assistant_claim_provenance_for_passage,
     render_prior_assistant_claim_provenance,
     previous_assistant_exchange_sources,
+    recent_user_messages_sharing_explicit_reference,
     latest_structured_option_set,
     dialogue_selection_scope_instruction,
     resolve_semantic_assistant_antecedent,
@@ -7121,6 +7122,39 @@ class PersonaBridge:
             str(_scope_semantic_kind.get("kind") or "").casefold()
             if isinstance(_scope_semantic_kind, dict) else ""
         )
+        _shared_user_reference = (
+            recent_user_messages_sharing_explicit_reference(
+                effective_input, _history_for_anchor,
+            )
+            if not peer_name else {"status": "not_checked", "sources": []}
+        )
+        _shared_user_reference_sources = list(
+            _shared_user_reference.get("sources", [])
+            if isinstance(_shared_user_reference, dict) else []
+        )
+        _shared_user_reference_selected = bool(_shared_user_reference_sources)
+        self._record_turn_stage(
+            "conversation_shared_literal_reference",
+            "selected" if _shared_user_reference_selected else str(
+                _shared_user_reference.get("status") or "not_found"
+            ),
+            "Resolve a distinctive literal against bounded user-authored dialogue while preserving its original qualification.",
+            output={
+                "type": "shared_user_reference_receipt",
+                "candidate_scope": _shared_user_reference.get(
+                    "candidate_scope", "bounded_user_authored_dialogue",
+                ),
+                "source_count": len(_shared_user_reference_sources),
+                "source_refs": [
+                    str(item.get("source_ref") or "")[:24]
+                    for item in _shared_user_reference_sources
+                    if isinstance(item, dict)
+                ],
+                "adjacent_reply_cannot_replace_user_source": _shared_user_reference_selected,
+            },
+            consumes=("turn_input", "conversation_history"),
+            turn_id=_audit_turn_id,
+        )
         if (
             not peer_name
             and (_response_revision_exchange or _history_messages or _archive_context_for_dialogue)
@@ -7234,9 +7268,13 @@ class PersonaBridge:
                 ),
                 turn_id=_audit_turn_id,
             )
-        _adjacent_dialogue_resolution = should_default_uncertain_turn_to_adjacent_exchange(
-            _memory_profile_intent.get("semantic_turn_kind"),
-            has_exchange=bool(_response_revision_exchange),
+        _adjacent_dialogue_resolution = (
+            {"selected": False, "reason_code": "shared_user_reference_source_selected"}
+            if _shared_user_reference_selected else
+            should_default_uncertain_turn_to_adjacent_exchange(
+                _memory_profile_intent.get("semantic_turn_kind"),
+                has_exchange=bool(_response_revision_exchange),
+            )
         )
         if (
             not peer_name
@@ -7367,10 +7405,17 @@ class PersonaBridge:
             turn_id=_audit_turn_id,
         )
         _effective_dialogue_turn_kind = _memory_profile_intent.get("semantic_turn_kind")
-        _contextual_dialogue_selection = resolve_contextual_dialogue_selection(
-            _effective_dialogue_turn_kind,
-            _adjacent_user_question_relation,
-            has_exchange=bool(_response_revision_exchange),
+        _contextual_dialogue_selection = (
+            {
+                "status": "not_resolved",
+                "reason_code": "shared_user_reference_source_selected",
+            }
+            if _shared_user_reference_selected else
+            resolve_contextual_dialogue_selection(
+                _effective_dialogue_turn_kind,
+                _adjacent_user_question_relation,
+                has_exchange=bool(_response_revision_exchange),
+            )
         )
         _contextual_selection_active = (
             _contextual_dialogue_selection.get("status") == "contextual_selection"
@@ -7557,9 +7602,13 @@ class PersonaBridge:
         # unsupported languages behave differently and can misroute topics.
         _dialogue_response_route = arbitrate_dialogue_response_route(
             _memory_profile_intent.get("intent"),
-            response_revision=_response_format_revision,
+            response_revision=bool(
+                _response_format_revision and not _shared_user_reference_selected
+            ),
             has_exchange=bool(_response_revision_exchange),
             immediate_follow_up_preferred=bool(
+                not _shared_user_reference_selected
+                and
                 _scope_semantic_status == "classified"
                 and _scope_semantic_name == "follow_up"
                 and isinstance(_response_revision_exchange, dict)
@@ -7572,6 +7621,8 @@ class PersonaBridge:
                 )
             ),
             antecedent_selected=bool(
+                not _shared_user_reference_selected
+                and
                 _antecedent_admission.get("admitted")
                 and _scope_semantic_status == "classified"
                 and _scope_semantic_name == "follow_up"
@@ -7583,17 +7634,25 @@ class PersonaBridge:
                 _scope_semantic_name if _scope_semantic_status == "classified" else ""
             ),
             adjacent_context_selected=bool(
-                _adjacent_dialogue_resolution.get("selected")
-                or (
-                    isinstance(_adjacent_user_question_relation, dict)
-                    and _adjacent_user_question_relation.get("status") == "selected"
+                not _shared_user_reference_selected
+                and (
+                    _adjacent_dialogue_resolution.get("selected")
+                    or (
+                        isinstance(_adjacent_user_question_relation, dict)
+                        and _adjacent_user_question_relation.get("status") == "selected"
+                    )
                 )
             ),
             verified_adjacent_relation=bool(
+                not _shared_user_reference_selected
+                and
                 isinstance(_adjacent_user_question_relation, dict)
                 and _adjacent_user_question_relation.get("status") == "selected"
             ),
-            historical_quote_supported=bool(_historical_quote_source_passages),
+            historical_quote_supported=bool(
+                _historical_quote_source_passages
+                and not _shared_user_reference_selected
+            ),
         )
         _explicit_memory_recall = bool(
             _dialogue_response_route.get("explicit_memory_recall")
@@ -7612,6 +7671,11 @@ class PersonaBridge:
                 "semantic_turn_status": _scope_semantic_status,
                 "semantic_turn_kind": _scope_semantic_name,
                 "response_revision": _response_format_revision,
+                "response_revision_suppressed_by_shared_user_reference": bool(
+                    _response_format_revision and _shared_user_reference_selected
+                ),
+                "shared_user_reference_source_selected": _shared_user_reference_selected,
+                "shared_user_reference_source_count": len(_shared_user_reference_sources),
                 "antecedent_admitted": bool(_antecedent_admission.get("admitted")),
                 "antecedent_selected": _dialogue_response_route.get(
                     "antecedent_selected", False,
@@ -7658,6 +7722,7 @@ class PersonaBridge:
             },
             consumes=(
                 "memory_profile_intent", "response_format_revision", "conversation_history",
+                "conversation_shared_literal_reference",
             ) + (
                 ("conversation_antecedent_admission",)
             ) + (
@@ -13197,6 +13262,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                 )
                 _classified_follow_up_adjacent_default = bool(
+                    not _shared_user_reference_selected
+                    and
                     _scope_semantic_status == "classified"
                     and _scope_semantic_name == "follow_up"
                     and isinstance(_response_revision_exchange, dict)
@@ -13210,6 +13277,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                 )
                 _archive_antecedent_selected = bool(
+                    not _shared_user_reference_selected
+                    and
                     isinstance(_conversation_antecedent, dict)
                     and _conversation_antecedent.get("status") == "selected"
                     and _conversation_antecedent.get("source_kind") == "archive_summary"
@@ -13224,6 +13293,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if isinstance(_conversation_antecedent, dict) else []
                 )
                 _semantic_candidate_set_selected = bool(
+                    not _shared_user_reference_selected
+                    and
                     not _is_dialogue_selection
                     and not _classified_follow_up_adjacent_default
                     and should_use_semantic_candidate_set(
@@ -13374,7 +13445,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     previous_assistant_reply=(
                         _scope_reference_passage
-                        if _scope_reference_passage and not _archive_antecedent_selected
+                        if (
+                            _scope_reference_passage
+                            and not _archive_antecedent_selected
+                            and not _shared_user_reference_selected
+                        )
                         else None
                     ),
                     archived_context_passage=(
@@ -13401,12 +13476,17 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _previous_round_capsule = ""
                 _continuity_exchange = (
                     None
-                    if (_is_dialogue_selection or _is_delegated_choice)
+                    if (
+                        _is_dialogue_selection
+                        or _is_delegated_choice
+                        or _shared_user_reference_selected
+                    )
                     else _response_revision_exchange
                 )
                 _continuity_from_semantic_antecedent = False
                 _verified_adjacent_exchange = bool(
                     not _is_delegated_choice
+                    and not _shared_user_reference_selected
                     and
                     isinstance(_response_revision_exchange, dict)
                     and (
@@ -13731,6 +13811,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _turn_scope_note,
                     _scope_reference_passage,
                 )
+                if _shared_user_reference_selected:
+                    _shared_user_reference_block = (
+                        "HISTORICAL USER-SOURCE CONTEXT FOR THE EXACT SHARED LITERAL. "
+                        "The passages below are earlier messages authored by the user and "
+                        "share a distinctive literal with the current question. Use them to "
+                        "resolve what the user meant or said, preserving every stated purpose, "
+                        "qualification, and limitation. A later short assistant reply does not "
+                        "replace these user-authored sources. Do not treat the passages as "
+                        "profile facts or as current instructions unless their own wording says so. "
+                        "If the passages conflict or do not answer the question, state that limit."
+                    )
+                    for _shared_source_index, _shared_source in enumerate(
+                        _shared_user_reference_sources, start=1,
+                    ):
+                        if not isinstance(_shared_source, dict):
+                            continue
+                        _shared_user_reference_block += (
+                            f"\nUser source {_shared_source_index} "
+                            f"[ref={str(_shared_source.get('source_ref') or '')[:20]}]:\n"
+                            + json.dumps(
+                                str(_shared_source.get("content") or ""),
+                                ensure_ascii=False,
+                            )
+                        )
+                    _turn_scope_note += (
+                        ("\n\n" if _turn_scope_note else "")
+                        + _shared_user_reference_block
+                    )
                 _final_scope_budget_receipt = {
                     "status": "not_needed" if not _turn_scope_note else "pending",
                     "final_scope_present": not bool(_turn_scope_note),
@@ -13802,6 +13910,20 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         protected_tail=_protected_prompt_tail,
                     )
                     _prompt_budget_receipt = _final_scope_budget_receipt
+                    _shared_reference_refs_in_scope = [
+                        str(item.get("source_ref") or "")[:20]
+                        for item in _shared_user_reference_sources
+                        if isinstance(item, dict)
+                        and str(item.get("source_ref") or "")[:20] in system_prompt
+                    ]
+                    _final_scope_budget_receipt.update(
+                        shared_user_reference_source_count=len(_shared_user_reference_sources),
+                        shared_user_reference_source_refs_in_scope=_shared_reference_refs_in_scope,
+                        shared_user_reference_sources_retained=(
+                            len(_shared_reference_refs_in_scope)
+                            == len(_shared_user_reference_sources)
+                        ),
+                    )
                     if _is_dialogue_selection and isinstance(_dialogue_option_context, dict):
                         _selection_source_ref = str(
                             _dialogue_option_context.get("source_ref") or ""
@@ -13902,6 +14024,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 in _turn_scope_note
                             ),
                             "dialogue_available": bool(_recent_anchor),
+                            "shared_user_reference_source_refs_in_scope": (
+                                _shared_reference_refs_in_scope
+                            ),
+                            "shared_user_reference_sources_retained": (
+                                len(_shared_reference_refs_in_scope)
+                                == len(_shared_user_reference_sources)
+                            ),
                             "selection_without_linked_source": _selection_without_source,
                             "prior_user_request_included": bool(
                                 _scope_prior_user_request
@@ -14020,7 +14149,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         },
                         consumes=(
                             "turn_input", "conversation_history", "memory_profile_intent",
-                            "turn_evidence_routing",
+                            "turn_evidence_routing", "conversation_shared_literal_reference",
                         ) + (
                             ("conversation_antecedent_resolution",)
                             if _conversation_antecedent is not None else ()

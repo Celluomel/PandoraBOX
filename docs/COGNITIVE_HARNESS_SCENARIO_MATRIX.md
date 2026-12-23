@@ -659,3 +659,9 @@ Une demande de présentation courte a déclenché `_llm_should_search` après qu
 ### Recherche mémoire sous contention d’embedding — 23 décembre 2026
 
 Le runtime `34776` a journalisé `quality embedding request already in progress` puis le shutdown a signalé un flush FAISS non confirmé. Cause code reproduite par inspection : `_embed()` invalidait de façon permanente le modèle et l’index pour toute exception. Le correctif préserve l’index, marque les insertions SQL sans vecteur, réessaie la réconciliation et fait du fallback lexical une décision locale au seul appel concerné. **434 tests ciblés passent**. Le redémarrage contrôlé s’est arrêté après la fermeture du PID, avec les ports libres et sans force-kill; la nouvelle version n’est pas encore chargée. Valider en live que la contention ne désactive pas FAISS pour les tours suivants et que le flush/reload conserve la correspondance SQLite-index. Piste mémoire ouverte, **3/10**.
+
+### Question sur une source utilisateur ancienne après une réponse adjacente courte — 23 décembre 2026
+
+| Scénario | Dernière preuve live | Cause racine / correctif local | Validation et preuve restante |
+|---|---|---|---|
+| Retrouver la finalité donnée à un identifiant après plusieurs échanges | Le tour `0f6d8a2c-2337-4670-80b6-720aecaa1779` retrouve la source utilisateur par FAISS mais route vers la révision de la dernière réponse de 14 caractères; la finalité utilisateur n’est donc pas transmise au modèle. | Recherche bornée, indépendante de la langue, des passages utilisateur contenant le même identifiant opaque; l’arbitrage adjacent est subordonné, la qualification utilisateur est jointe au prompt système final et son maintien est inscrit dans les reçus de budget. | Correctif local validé par **505 tests** ciblés, compilation et diff-check. En attente du commit, du redémarrage audit contrôlé et du rejeu live pour prouver réponse, reçus de portée et causalité sur un même `turn_id`. Piste ouverte, global `3/10`. |

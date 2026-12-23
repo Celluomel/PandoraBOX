@@ -2060,6 +2060,81 @@ def recent_dialogue_messages(
     return [{"role": role, "content": content} for role, content in selected]
 
 
+_EXPLICIT_REFERENCE_LITERAL_RE = re.compile(
+    r"(?<!\w)(?=[A-Za-z0-9][A-Za-z0-9._:-]{7,}(?!\w))"
+    r"(?=[A-Za-z0-9._:-]*\d)[A-Za-z0-9]+(?:[._:-][A-Za-z0-9]+)*(?!\w)",
+    re.IGNORECASE,
+)
+
+
+def recent_user_messages_sharing_explicit_reference(
+    current_input: str,
+    history: Any,
+    *,
+    max_messages: int = 48,
+    max_sources: int = 4,
+    max_source_chars: int = 900,
+) -> dict[str, Any]:
+    """Find earlier user passages sharing an exact, distinctive literal.
+
+    This is a narrow reference-resolution aid for opaque identifiers and
+    values, not a topic or language classifier. It preserves all matching
+    user-authored passages in conversation order so a later question or
+    assistant reply cannot replace the original qualification.
+    """
+    query = str(current_input or "").strip()
+    if not query or not isinstance(history, (list, tuple)):
+        return {"status": "not_found", "sources": []}
+    current_literals = {
+        value.casefold()
+        for value in _EXPLICIT_REFERENCE_LITERAL_RE.findall(query)
+    }
+    if not current_literals:
+        return {"status": "not_found", "sources": []}
+
+    message_limit = max(0, int(max_messages))
+    recent = list(history)[-message_limit:] if message_limit else []
+    normalized_query = " ".join(query.casefold().split())
+    for index in range(len(recent) - 1, -1, -1):
+        item = recent[index]
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("role") or "").casefold().strip() != "user":
+            continue
+        if " ".join(str(item.get("content") or "").casefold().split()) == normalized_query:
+            del recent[index]
+        break
+
+    sources: list[dict[str, Any]] = []
+    for item in recent:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("role") or "").casefold().strip() != "user":
+            continue
+        content = " ".join(str(item.get("content") or "").split()).strip()
+        matched = sorted({
+            value for value in _EXPLICIT_REFERENCE_LITERAL_RE.findall(content)
+            if value.casefold() in current_literals
+        })
+        if not matched:
+            continue
+        source_ref = hashlib.sha256(
+            content.encode("utf-8", errors="replace")
+        ).hexdigest()[:20]
+        sources.append({
+            "source_ref": source_ref,
+            "content": content[:max(1, int(max_source_chars))],
+            "matched_reference_count": len(matched),
+        })
+    sources = sources[-max(1, min(8, int(max_sources))):]
+    return {
+        "status": "selected" if sources else "not_found",
+        "sources": sources,
+        "source_count": len(sources),
+        "candidate_scope": "bounded_user_authored_dialogue",
+    }
+
+
 def resolve_semantic_assistant_antecedent(
     current_input: str,
     history: Any,

@@ -35,7 +35,68 @@ from cognition.conversation_context import (
     provider_history_policy,
     should_suppress_episodic_memory_for_focus_dialogue,
     admit_semantic_dialogue_antecedent,
+    recent_user_messages_sharing_explicit_reference,
 )
+
+
+def test_shared_explicit_reference_retains_all_prior_user_sources_in_order():
+    history = [
+        {
+            "role": "user",
+            "content": (
+                "For this dialogue-only test, remember ZEPHYR-84-KITE; "
+                "it is not a profile fact."
+            ),
+        },
+        {"role": "assistant", "content": "ZEPHYR-84-KITE"},
+        {
+            "role": "user",
+            "content": "What exact marker did I ask you to remember? ZEPHYR-84-KITE",
+        },
+        {"role": "assistant", "content": "ZEPHYR-84-KITE"},
+        {"role": "user", "content": "What purpose did I give ZEPHYR-84-KITE?"},
+    ]
+
+    result = recent_user_messages_sharing_explicit_reference(
+        history[-1]["content"], history,
+    )
+
+    assert result["status"] == "selected"
+    assert result["source_count"] == 2
+    assert "not a profile fact" in result["sources"][0]["content"]
+    assert "What exact marker" in result["sources"][1]["content"]
+    assert all("assistant" not in source["content"].casefold() for source in result["sources"])
+
+
+def test_shared_explicit_reference_does_not_match_an_unrelated_value_or_topic():
+    history = [
+        {"role": "user", "content": "The audit marker was ZEPHYR-84-KITE."},
+        {"role": "assistant", "content": "Noted."},
+    ]
+
+    result = recent_user_messages_sharing_explicit_reference(
+        "What did I say about the audit marker ORBIT-22-ASH?", history,
+    )
+
+    assert result["status"] == "not_found"
+    assert result["source_count"] == 0
+    assert result["sources"] == []
+
+
+def test_shared_user_reference_prevents_adjacent_reply_from_becoming_route_authority():
+    # The caller supplies adjacent_context_selected=False when a matching
+    # historical user source exists. This models the arbitration contract.
+    result = arbitrate_dialogue_response_route(
+        "uncertain",
+        response_revision=False,
+        has_exchange=True,
+        semantic_dialogue_act="topic",
+        adjacent_context_selected=False,
+        verified_adjacent_relation=False,
+    )
+
+    assert result["route"] == "normal_conversation"
+    assert result["reason_code"] == "no_sourced_response_revision"
 
 
 def test_abstract_reasoning_defers_ambiguous_contextual_followup_to_primary_dialogue():
