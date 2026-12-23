@@ -592,11 +592,34 @@ class ResolutionEngine:
             )
             turn_token = set_current_turn_id(source_turn_id)
             try:
-                result = self._ai.get_response(
-                    messages   = [{"role": "user", "content": prompt}],
-                    max_tokens = MAX_TOKENS,
-                    temperature= 0.55,
-                ) or ""
+                messages = [{"role": "user", "content": prompt}]
+                # The production CognitiveOrganism exposes EnhancedAISystem,
+                # whose get_response() accepts a user-input string. Its `llm`
+                # adapter is the message-based provider contract used by
+                # structured/internal cognition. Calling the outer method
+                # with `messages=` raises TypeError before any LLM call.
+                llm_adapter = getattr(self._ai, "llm", None)
+                llm_get_response = getattr(llm_adapter, "get_response", None)
+                if callable(llm_get_response):
+                    result = llm_get_response(
+                        messages=messages,
+                        max_tokens=MAX_TOKENS,
+                        temperature=0.55,
+                        _audit_origin="cognition.resolution_engine._resolve_with_llm",
+                        _audit_execution_id=(
+                            uncertainty_id or f"resolution-cycle-{slow_cycle}"
+                        ),
+                        _audit_cycle_id=str(slow_cycle),
+                        _audit_operation=operation,
+                    ) or ""
+                else:
+                    # Preserve compatibility with legacy adapters that expose
+                    # only the message-based outer contract.
+                    result = self._ai.get_response(
+                        messages=messages,
+                        max_tokens=MAX_TOKENS,
+                        temperature=0.55,
+                    ) or ""
             except Exception as e:
                 logger.debug(f"[ResolutionEngine] LLM failed: {e}")
                 return self._unavailable_attempt(

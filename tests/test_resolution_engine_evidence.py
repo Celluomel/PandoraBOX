@@ -476,8 +476,8 @@ def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypa
 
     observed = {}
 
-    class AI:
-        def get_response(self, **_kwargs):
+    class LLMAdapter:
+        def get_response(self, **kwargs):
             observed.update({
                 "turn_id": current_turn_id.get(),
                 "role": current_llm_call_role.get(),
@@ -485,9 +485,20 @@ def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypa
                 "execution_id": current_llm_call_execution_id.get(),
                 "cycle_id": current_llm_call_cycle_id.get(),
                 "operation": current_llm_call_operation.get(),
+                "audit_origin": kwargs.get("_audit_origin"),
+                "audit_execution_id": kwargs.get("_audit_execution_id"),
+                "audit_cycle_id": kwargs.get("_audit_cycle_id"),
+                "audit_operation": kwargs.get("_audit_operation"),
+                "messages": kwargs.get("messages"),
             })
             return '{"conclusion":"Supported","confidence":0.8,' \
                 '"supporting_evidence_refs":["memory:71"]}'
+
+    class AI:
+        llm = LLMAdapter()
+
+        def get_response(self, **_kwargs):
+            raise AssertionError("production outer user-input contract must not be used")
 
     monkeypatch.setattr(scheduler_module, "llm_scheduler", Scheduler())
     engine = ResolutionEngine.__new__(ResolutionEngine)
@@ -502,14 +513,21 @@ def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypa
     )
 
     assert attempt is not None and attempt.outcome == "resolved"
-    assert observed == {
+    assert {key: value for key, value in observed.items() if key != "messages"} == {
         "turn_id": "source-turn-88",
         "role": "background",
         "origin": "cognition.resolution_engine._resolve_with_llm",
         "execution_id": "uncertainty:test",
         "cycle_id": "88",
         "operation": "workspace_uncertainty_resolution",
+        "audit_origin": "cognition.resolution_engine._resolve_with_llm",
+        "audit_execution_id": "uncertainty:test",
+        "audit_cycle_id": "88",
+        "audit_operation": "workspace_uncertainty_resolution",
     }
+    assert len(observed["messages"]) == 1
+    assert observed["messages"][0]["role"] == "user"
+    assert "What remains uncertain?" in observed["messages"][0]["content"]
     assert current_turn_id.get() == ""
     assert current_llm_call_role.get() == ""
     assert current_llm_call_origin.get() == ""
