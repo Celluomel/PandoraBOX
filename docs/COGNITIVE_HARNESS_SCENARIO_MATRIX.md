@@ -723,3 +723,11 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | Cause | L’ancienne migration ne distinguait pas états vivants et terminalisés. Le fichier temporaire récent ne révèle pas son writer. | Attribution du writer non prouvée; le rapport retire l’affirmation que ThoughtGoalLinker l’a causé. |
 | Correction | Préserver `last_active` futur pour `completed`, `abandoned` et `low_quality`; garder la normalisation pour les états non terminaux. Sérialiser aussi le repli ThoughtGoalLinker sous le verrou DataAccess. | Code local, non chargé live. |
 | Validation | Sept suites GoalEngine/complétion/DAL/ThoughtGoalLinker : **61 passés**, 9 avertissements préexistants, incluant la migration active, la préservation terminale et les deux chemins de verrou. | Le PID `16100` charge `95480b8d`; redémarrage encore requis pour charger le filtre terminal. Global inchangé à **3/10**. |
+
+### Continuité conversationnelle — contexte adjacent
+
+| Étape | Preuve / changement | Statut |
+|---|---|---|
+| Tour observé | PID `6632`, SHA `3e01f051`: tour `0704be4c-d188-4ea7-84b3-217a0722da18` classé `topic`; relation adjacente `related_topic_only`; antécédent `ambiguous`; 0 message d’historique transmis. Réponse générée avec un finding inventé. | Défaut causal de contexte prouvé; aucune source antérieure ne permettait à Lumina d’affirmer ce finding. |
+| Correction locale | `provider_history_policy` fournit deux messages adjacents quand le tour est `classified/topic` et la relation sémantique `related_topic_only`. Aucun acte délégué ni acte incertain n’est modifié. | Code local, non chargé live. |
+| Validation | Quatre suites continuité/tour/recherche : **400 passés**, 9 avertissements préexistants. Un premier essai trop large a échoué, puis la condition a été restreinte à `kind=topic` avant le passage vert. | À confirmer live par un fait fourni au tour précédent, un rappel au suivant, reçu `history_message_limit=2`, réponse fidèle et pas de recherche inutile. Global inchangé à **3/10**. |

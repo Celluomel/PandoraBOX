@@ -569,6 +569,22 @@ def provider_history_policy(
             "antecedent_status": status or "not_attempted",
             "max_history_messages": 2,
         }
+    if (
+        adjacent_relation == "related_topic_only"
+        and semantic_status == "classified"
+        and semantic_kind == "topic"
+    ):
+        # Topic overlap is weaker than an answer-to-question link, but it is
+        # still evidence that the immediately preceding exchange may clarify
+        # a request about the current discussion. Do not send an empty history
+        # just because the antecedent resolver could not select one archive
+        # record; keep only the adjacent pair as conditional provider context.
+        return {
+            "include_recent_history": True,
+            "reason_code": "related_adjacent_topic_keeps_exchange_available",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 2,
+        }
     if linked_prior_affect_context:
         # A trace-linked source record was assembled from the immediately
         # preceding affect exchange. Keep that exact exchange available for

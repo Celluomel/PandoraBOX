@@ -1055,6 +1055,18 @@ def test_verified_adjacent_exchange_keeps_provider_history_when_archive_is_ambig
     assert policy["max_history_messages"] == 2
 
 
+def test_related_adjacent_topic_keeps_exchange_when_antecedent_is_ambiguous():
+    policy = provider_history_policy(
+        "ambiguous",
+        {"status": "classified", "kind": "topic"},
+        adjacent_question_relation_status="related_topic_only",
+    )
+
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "related_adjacent_topic_keeps_exchange_available"
+    assert policy["max_history_messages"] == 2
+
+
 def test_unavailable_dialogue_resolution_preserves_native_history():
     for status in ("", "unavailable", "embedding_failed", "not_attempted"):
         policy = provider_history_policy(status)
