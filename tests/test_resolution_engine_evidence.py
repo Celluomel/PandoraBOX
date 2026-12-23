@@ -548,6 +548,7 @@ def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypa
                 "audit_execution_id": kwargs.get("_audit_execution_id"),
                 "audit_cycle_id": kwargs.get("_audit_cycle_id"),
                 "audit_operation": kwargs.get("_audit_operation"),
+                "max_tokens": kwargs.get("max_tokens"),
                 "messages": kwargs.get("messages"),
             })
             return '{"resolution_status":"resolved",' \
@@ -585,6 +586,7 @@ def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypa
         "audit_execution_id": "uncertainty:test",
         "audit_cycle_id": "88",
         "audit_operation": "workspace_uncertainty_resolution",
+        "max_tokens": 320,
     }
     assert len(observed["messages"]) == 1
     assert observed["messages"][0]["role"] == "user"

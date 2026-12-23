@@ -75,7 +75,7 @@ MAX_AGE_DAYS              = 14.0  # questions older than this are archived regar
 HIGH_CONFIDENCE_THRESHOLD = 0.65
 MED_CONFIDENCE_THRESHOLD  = 0.40
 MAX_RESOLUTION_LOG        = 100
-MAX_TOKENS                = 200
+MAX_TOKENS                = 320
 
 
 def _validated_resolution_outcome(
@@ -578,8 +578,8 @@ class ResolutionEngine:
             f"Respond ONLY with JSON:\n"
             f'{{"resolution_status": "resolved" or "insufficient", '
             f'"conclusion": "...", "confidence": 0.6, '
-            f'"supporting_evidence_refs": ["one exact ref from the evidence list"], '
-            f'"reasoning": "brief explanation"}}\n\n'
+            f'"supporting_evidence_refs": ["one exact ref from the evidence list"]}}\n'
+            f"Keep the conclusion to one short sentence and the complete JSON under 80 words.\n\n"
             f"Confidence guide: 0.7+ = well-supported, 0.4–0.7 = tentative, "
             f"<0.4 = insufficient evidence."
         )
