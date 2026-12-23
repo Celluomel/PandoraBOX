@@ -542,13 +542,22 @@ def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
         result = background_result(
             prompt_text, max_tokens=semantic_budget, temperature=0.1,
             _audit_origin="cognition.semantic_extractor._parse",
+            # A user turn may arrive after this post-response extraction has
+            # acquired the serialized provider. Cancel that background stream
+            # so it cannot make the next visible answer wait behind learning.
+            # SemanticExtractor treats the cancellation as provider contention
+            # and requeues the same turn after the provider becomes idle.
+            _cancel_on_interactive_turn=True,
             audit_turn_id=audit_turn_id,
         )
         if not isinstance(result, dict):
             raise RuntimeError("semantic learning provider returned no result receipt")
-        if result.get("status") == "deferred":
+        if result.get("status") == "deferred" or (
+            result.get("status") == "cancelled"
+            and result.get("reason") == "interactive_turn_started"
+        ):
             raise _SemanticLearningDeferred(
-                "semantic learning provider is busy",
+                "semantic learning yielded to an interactive turn",
                 wait_for_idle=wait_for_provider_idle,
             )
         if result.get("status") != "ok":

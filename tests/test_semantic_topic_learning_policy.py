@@ -536,6 +536,38 @@ def test_semantic_learning_marks_provider_contention_for_queue_retry():
     assert receipt["_wait_for_provider_idle"] == manager.wait_for_background_idle
 
 
+def test_semantic_learning_cancels_inflight_call_for_new_user_turn_and_requeues():
+    class Manager:
+        def __init__(self):
+            self.kwargs = None
+
+        def generate_bare_result(self, prompt, **kwargs):
+            self.kwargs = kwargs
+            return {
+                "status": "cancelled",
+                "reason": "interactive_turn_started",
+                "provider_call_count": 1,
+            }
+
+        def wait_for_background_idle(self):
+            return True
+
+    manager = Manager()
+    learning_fn = _resolve_semantic_extractor_llm_fn(
+        SimpleNamespace(), manager.generate_bare_result,
+    )
+
+    try:
+        learning_fn("extract from the completed exchange")
+    except RuntimeError as exc:
+        assert getattr(exc, "semantic_learning_deferred", False) is True
+        assert exc.wait_for_idle == manager.wait_for_background_idle
+    else:
+        raise AssertionError("interactive cancellation was treated as learning failure")
+
+    assert manager.kwargs["_cancel_on_interactive_turn"] is True
+
+
 def test_deferred_semantic_turn_yields_worker_to_next_queued_turn():
     class ImmediateTimer:
         def __init__(self, _delay, callback):
