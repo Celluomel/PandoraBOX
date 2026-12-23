@@ -1303,9 +1303,19 @@ def recent_dialogue_semantic_recall_source_result(
         return None
     score, recency, source_text = ranked[0]
     source_key = hashlib.sha256(source_text.encode("utf-8", errors="replace")).hexdigest()
+    exact_value = (
+        _unique_distinct_value_literal(source_text)
+        if exact_value_recall else None
+    )
+    if exact_value_recall and exact_value is None:
+        # A value-shaped source is not enough when it contains multiple
+        # distinct literals. Keep the evidence available for generation, but
+        # do not silently turn an exact-value request into a whole-message
+        # answer or guess which literal was intended.
+        return None
     return {
-        "answer": f'User-authored conversation source (verbatim): “{source_text[:800]}”',
-        "status": "supported_recent_dialogue_source",
+        "answer": exact_value or f'User-authored conversation source (verbatim): “{source_text[:800]}”',
+        "status": "supported_exact_value" if exact_value_recall else "supported_recent_dialogue_source",
         "source_ref": hashlib.sha256(
             f"recent-user-dialogue:{recency}:{source_key}".encode("utf-8")
         ).hexdigest()[:20],
@@ -1314,6 +1324,7 @@ def recent_dialogue_semantic_recall_source_result(
         "semantic_similarity": round(score, 4),
         "candidate_count": len(ranked),
         "selection_method": "nomic_query_source_similarity",
+        "target_shape": "exact_value" if exact_value_recall else "general_history",
     }
 
 

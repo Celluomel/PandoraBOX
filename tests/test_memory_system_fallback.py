@@ -1741,14 +1741,14 @@ class MemorySystemFallbackTests(unittest.TestCase):
         self.assertEqual([memory["id"] for memory in merged], [8, 6])
         self.assertEqual(merged[0]["memory_type"], "user_message")
 
-    def test_encoder_failure_disables_broken_vector_path_and_falls_back(self):
+    def test_encoder_failure_uses_lexical_fallback_without_destroying_faiss_state(self):
         system = self._system(embedder=_BrokenEmbedder(), index=_Index())
 
         result = system.retrieve_memories("configured Coqui speaker file")
 
         self.assertEqual(result[0]["id"], 2)
-        self.assertIsNone(system.embedding_model)
-        self.assertIsNone(system.faiss_index)
+        self.assertIsNotNone(system.embedding_model)
+        self.assertIsNotNone(system.faiss_index)
 
     def test_source_recall_preserves_user_statement_over_conflicting_lumina_reply(self):
         query = "What relationship and direction did we define between Lumina and Flux?"

@@ -9576,6 +9576,7 @@ class PersonaBridge:
         )
         if _explicit_memory_recall and not peer_name:
             _recall_target_supports_extraction = False
+            _recall_target_receipt_recorded = False
             _last_user_question_recall = bool(
                 _memory_profile_intent.get("last_user_question_recall")
             )
@@ -9616,6 +9617,7 @@ class PersonaBridge:
                             consumes=("turn_input",),
                             turn_id=_audit_turn_id,
                         )
+                        _recall_target_receipt_recorded = True
                         _recall_target_supports_extraction = (
                             recall_target_supports_extractive_source(_recall_target)
                         )
@@ -9706,8 +9708,12 @@ class PersonaBridge:
                         "selection_method": _recent_recall_result.get("selection_method"),
                         "semantic_similarity": _recent_recall_result.get("semantic_similarity"),
                         "candidate_count": _recent_recall_result.get("candidate_count"),
+                        "target_shape": _recent_recall_result.get("target_shape"),
                     },
-                    consumes=("conversation_history", "turn_input"),
+                    consumes=(
+                        "conversation_history", "turn_input",
+                        *(('memory_recall_target_shape',) if _recall_target_receipt_recorded else ()),
+                    ),
                     turn_id=_audit_turn_id,
                 )
             elif (
@@ -10378,6 +10384,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _memory_recall_result.get("source_type") == "recent_user_dialogue"
                     else ("memory_retrieval", "turn_input")
                 )
+            if _recall_target_receipt_recorded:
+                _consumes = (*_consumes, "memory_recall_target_shape")
             self._record_turn_stage(
                 "memory_recall_answer", str(_memory_recall_result.get("status") or "unverified"),
                 _detail,
@@ -10387,6 +10395,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "relevance": _memory_recall_result.get("relevance"),
                     "semantic_similarity": _memory_recall_result.get("semantic_similarity"),
                     "selection_method": _memory_recall_result.get("selection_method"),
+                    "target_shape": _memory_recall_result.get("target_shape")
+                    or (
+                        _recall_target.get("kind")
+                        if _recall_target_receipt_recorded
+                        and isinstance(_recall_target, dict)
+                        else None
+                    ),
                     "status": _memory_recall_result.get("status"),
                     "answer_sha256": hashlib.sha256(
                         _deterministic_response.encode("utf-8", errors="replace")

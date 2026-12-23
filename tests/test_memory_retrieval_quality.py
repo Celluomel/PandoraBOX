@@ -738,7 +738,9 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             exact_value_recall=True,
         )
         self.assertIsNotNone(selected)
-        self.assertIn("ambre-loutre-47", selected["answer"])
+        self.assertEqual(selected["status"], "supported_exact_value")
+        self.assertEqual(selected["answer"], "ambre-loutre-47")
+        self.assertEqual(selected["target_shape"], "exact_value")
         absent = recent_dialogue_semantic_recall_source_result(
             "Quel est le numéro de série exact de la théière imaginaire que j'aurais mentionnée ?",
             history,
@@ -750,6 +752,29 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             exact_value_recall=True,
         )
         self.assertIsNone(absent)
+
+    def test_recent_semantic_exact_value_recall_does_not_return_ambiguous_source_verbatim(self):
+        query = "What exact marker did I ask you to remember?"
+        history = [{
+            "role": "user",
+            "content": "For the test, remember marker amber-kite-842 and backup code cobalt-19.",
+        }]
+
+        selected = recent_dialogue_semantic_recall_source_result(
+            query,
+            history,
+            embedder=_SemanticSourceMatchEmbedder(),
+            profile_intent_classifier=lambda texts: [
+                {"status": "intent_uncertain", "intent": "uncertain"}
+                for _ in texts
+            ],
+            exact_value_recall=True,
+        )
+
+        # A broad whole-message answer would conceal that the requested
+        # value could not be uniquely projected from this otherwise relevant
+        # user-authored source.
+        self.assertIsNone(selected)
 
     def test_recent_semantic_recall_keeps_source_after_multiple_follow_up_turns(self):
         source = (
