@@ -182,7 +182,9 @@ class ResolutionEngine:
             # Examine each such source on the next slow cycle. Once it has a
             # persisted attempt, normal cadence and source-lane fairness apply.
             if pending_turn_source:
-                self._attempt_workspace_uncertainty(slow_cycle)
+                self._attempt_workspace_uncertainty(
+                    slow_cycle, prefer_uninvestigated_turn_source=True,
+                )
                 return
             workspace_first = (slow_cycle // RESOLVE_EVERY_N) % 2 == 0
             if workspace_first and self._attempt_workspace_uncertainty(slow_cycle):
@@ -291,7 +293,9 @@ class ResolutionEngine:
         self._save()
         return True
 
-    def _attempt_workspace_uncertainty(self, slow_cycle: int) -> bool:
+    def _attempt_workspace_uncertainty(
+        self, slow_cycle: int, *, prefer_uninvestigated_turn_source: bool = False,
+    ) -> bool:
         """Investigate one exact GlobalWorkspace source and keep it open.
 
         Workspace records have independent origins. This path records an
@@ -316,13 +320,21 @@ class ResolutionEngine:
             if not isinstance(record, dict) or record.get("status") != "open":
                 continue
             turn_bound = bool(str(record.get("turn_id") or "").strip())
+            attempts = record.get("investigation_attempts") or []
+            # A turn-linked source that triggered the expedited path must be
+            # the source investigated. General origin fairness can otherwise
+            # select an older autonomous source and silently consume the
+            # expedited opportunity without producing the promised receipt.
+            if prefer_uninvestigated_turn_source and (
+                not turn_bound or attempts
+            ):
+                continue
             try:
                 age_hours = (now - float(record.get("created_at", now))) / 3600.0
             except (TypeError, ValueError, OverflowError):
                 age_hours = 0.0
             if age_hours < MIN_AGE_TO_RESOLVE_HOURS and not turn_bound:
                 continue
-            attempts = record.get("investigation_attempts") or []
             last_cycle = -1
             last_time = 0.0
             if attempts and isinstance(attempts[-1], dict):

@@ -451,6 +451,53 @@ def test_new_turn_linked_source_is_examined_on_next_slow_cycle(monkeypatch, tmp_
     assert len(record["investigation_attempts"]) == 1
 
 
+def test_expedited_turn_source_is_not_displaced_by_recent_autonomous_service(
+    monkeypatch, tmp_path,
+):
+    monkeypatch.setattr("cognition.resolution_engine.RESOLVE_EVERY_N", 5)
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    user_source = workspace.record_uncertainty(
+        source_type="user_exchange:uncertainty",
+        source_module="semantic_extractor", source_ref="source-turn-priority",
+        turn_id="source-turn-priority", question="What remains unresolved from this exchange?",
+        salience=0.4,
+    )
+    autonomous = workspace.record_uncertainty(
+        source_type="decision_reasoning_limit", source_module="intention_reasoner",
+        source_ref="recent-autonomous-service",
+        question="What reasoning limit remains unresolved?", salience=0.99,
+    )
+    # Model a previously served autonomous lane. General lane fairness would
+    # choose the user source next, but any newer autonomous receipt currently
+    # wins the timestamp ordering and consumes the expedited tick instead.
+    auto_record = next(
+        item for item in workspace._state.uncertainty_sources
+        if item["uncertainty_id"] == autonomous["uncertainty_id"]
+    )
+    auto_record["investigation_attempts"] = [{
+        "attempt_id": "resolution:prior-autonomous",
+        "timestamp": __import__("time").time(),
+        "slow_cycle": 30,
+        "outcome": "insufficient",
+    }]
+
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._o = SimpleNamespace(workspace=workspace)
+    engine._state = ResolutionState()
+    engine._lock = __import__("threading").RLock()
+    engine._save = lambda: None
+    selected = []
+    engine._gather_evidence = lambda question: selected.append(question.source_ref) or []
+
+    engine.tick(31)
+
+    state = workspace.get_state()
+    by_id = {item["uncertainty_id"]: item for item in state.uncertainty_sources}
+    assert selected == ["source-turn-priority"]
+    assert len(by_id[user_source["uncertainty_id"]]["investigation_attempts"]) == 1
+    assert len(by_id[autonomous["uncertainty_id"]]["investigation_attempts"]) == 1
+
+
 def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypatch):
     from core import llm_scheduler as scheduler_module
     from core.turn_execution_context import current_turn_id
