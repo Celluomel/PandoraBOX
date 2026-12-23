@@ -928,6 +928,11 @@ class EnhancedMemorySystem:
         self.config = config
         self._lock = threading.RLock()
         self._counter = 0
+        # A temporary refusal from the shared quality embedder must not make
+        # the persistent vector space unavailable. Keep DB/index reconciliation
+        # separate from whether the current in-memory index snapshot is saved.
+        self._index_reconcile_required = False
+        self._index_snapshot_dirty = False
         self._init_embedding_model()
         self.faiss_index = self._load_or_build_index()
 
@@ -975,9 +980,12 @@ class EnhancedMemorySystem:
                 raise ValueError("Embedding model returned an invalid vector")
             return vector
         except Exception as exc:
-            self.embedding_model = None
-            self.faiss_index = None
-            raise RuntimeError(f"Embedding failed; switching memory retrieval to lexical search: {exc}") from exc
+            # Embedding calls can be declined while another module owns the
+            # shared LM Studio request lock. That is a per-call fallback, not
+            # evidence that the model or the already loaded FAISS index is
+            # permanently invalid. The caller chooses lexical fallback for
+            # this operation and may retry later.
+            raise RuntimeError(f"Memory embedding unavailable for this operation: {exc}") from exc
 
     def _encode_memory_vectors(self, texts, *, batch_size: int = 32) -> np.ndarray:
         """Encode memory vectors in the exact space declared by the index."""
@@ -1268,6 +1276,7 @@ class EnhancedMemorySystem:
                 # replace, its checksum will fail and startup safely rebuilds.
                 temporary.replace(target)
                 manifest_temporary.replace(manifest_target)
+            self._index_snapshot_dirty = False
             return True
         except Exception as e:
             for temp_path in (temporary, manifest_temporary):
@@ -1309,11 +1318,17 @@ class EnhancedMemorySystem:
                         vec = self._embed(memory_embedding_text(text, memory_type)).flatten()
                         self.faiss_index.add_with_ids(vec.reshape(1,-1), np.array([mid], dtype=np.int64))
                     except Exception as index_error:
-                        self.faiss_index = None
-                        logger.warning(f"Memory persisted but vector index update failed: {index_error}")
+                        self._index_reconcile_required = True
+                        logger.warning(
+                            "Memory persisted; vector index reconciliation is pending: %s",
+                            index_error,
+                        )
+                else:
+                    self._index_reconcile_required = True
                 self._counter += 1
                 if self._counter % self.config.faiss.save_interval == 0:
-                    self._save_index()
+                    if not self._save_index():
+                        self._index_snapshot_dirty = True
                 return True
             except Exception as e:
                 logger.error(f"add_memory failed: {e}")
@@ -1349,7 +1364,21 @@ class EnhancedMemorySystem:
         memories: List[Dict[str, Any]] = []
         limit = limit or self.config.max_memory_retrieval
         try:
-            if self.embedding_model is None or self.faiss_index is None:
+            if getattr(self, "_index_reconcile_required", False):
+                with self._lock:
+                    index = self.faiss_index
+                    reconciled = bool(
+                        index is not None
+                        and self._synchronize_index_with_memory_db(index)
+                    )
+                    if reconciled:
+                        self._index_reconcile_required = False
+                    else:
+                        backend = "lexical"
+                        fallback_reason = "pending_index_reconciliation"
+            if backend == "lexical":
+                pass
+            elif self.embedding_model is None or self.faiss_index is None:
                 backend, fallback_reason = "lexical", "embedding_or_index_unavailable"
             elif self.faiss_index.ntotal == 0:
                 backend, fallback_reason = "lexical", "empty_vector_index"
@@ -3214,11 +3243,22 @@ class EnhancedAISystem:
         return max(0.0, elapsed_days * self.config.age_units_per_day)
 
     def flush_memory_index(self) -> bool:
-        """Persist the in-memory FAISS delta before a graceful process exit."""
+        """Reconcile SQLite and persist FAISS before a graceful process exit."""
         memory = getattr(self, "memory_system", None)
         if memory is None:
             return False
-        return bool(memory._save_index())
+        index = getattr(memory, "faiss_index", None)
+        if getattr(memory, "_index_reconcile_required", False):
+            synchronize = getattr(memory, "_synchronize_index_with_memory_db", None)
+            if index is None or not callable(synchronize) or not synchronize(index):
+                return False
+            memory._index_reconcile_required = False
+        saved = bool(memory._save_index())
+        if saved:
+            memory._index_snapshot_dirty = False
+        else:
+            memory._index_snapshot_dirty = True
+        return saved
 
     @property
     def life_stage(self) -> str:

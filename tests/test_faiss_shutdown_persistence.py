@@ -430,3 +430,84 @@ def test_enhanced_ai_system_delegates_index_flush():
 
     assert system.flush_memory_index() is True
     system.memory_system._save_index.assert_called_once_with()
+
+
+def test_transient_embedding_contention_does_not_invalidate_loaded_index():
+    class BusyEmbedder:
+        def encode_strict_with_metadata(self, _texts, **_kwargs):
+            raise RuntimeError("quality embedding request already in progress")
+
+    memory = EnhancedMemorySystem.__new__(EnhancedMemorySystem)
+    memory.embedding_dim = 3
+    memory.embedding_model = BusyEmbedder()
+    memory.faiss_index = object()
+
+    try:
+        memory._embed("a query")
+    except RuntimeError as exc:
+        assert "request already in progress" in str(exc)
+    else:
+        raise AssertionError("transient contention must be surfaced to the caller")
+
+    assert memory.embedding_model is not None
+    assert memory.faiss_index is not None
+
+
+def test_retrieval_uses_one_call_lexical_fallback_and_keeps_faiss_for_retry():
+    index = SimpleNamespace(ntotal=1)
+    memory = EnhancedMemorySystem.__new__(EnhancedMemorySystem)
+    memory.embedding_dim = 3
+    memory.embedding_model = object()
+    memory.faiss_index = index
+    memory.config = SimpleNamespace(max_memory_retrieval=4)
+    memory._embed = Mock(side_effect=RuntimeError("request already in progress"))
+    memory._retrieve_lexically = Mock(return_value=[{"text": "recent exchange"}])
+
+    memories, receipt = memory.retrieve_memories_with_receipt("follow-up")
+
+    assert memories == [{"text": "recent exchange"}]
+    assert receipt["backend"] == "lexical"
+    assert receipt["fallback_reason"] == "vector_error:RuntimeError"
+    assert memory.faiss_index is index
+    assert memory.embedding_model is not None
+    memory._retrieve_lexically.assert_called_once()
+
+
+def test_memory_persisted_during_embedding_contention_marks_index_for_reconcile():
+    index = SimpleNamespace(add_with_ids=Mock())
+    memory = EnhancedMemorySystem.__new__(EnhancedMemorySystem)
+    memory._lock = RLock()
+    memory._counter = 0
+    memory._index_reconcile_required = False
+    memory.faiss_index = index
+    memory.persistence = SimpleNamespace(add_memory=Mock(return_value=41))
+    memory.config = SimpleNamespace(faiss=SimpleNamespace(save_interval=100))
+    memory._embed = Mock(side_effect=RuntimeError("request already in progress"))
+
+    assert memory.add_memory("retain this exchange", owner_user_id="fred") is True
+
+    memory.persistence.add_memory.assert_called_once()
+    memory._embed.assert_called_once()
+    index.add_with_ids.assert_not_called()
+    assert memory.faiss_index is index
+    assert memory._index_reconcile_required is True
+
+
+def test_shutdown_reconciles_pending_sqlite_rows_before_saving_index():
+    index = object()
+    memory = SimpleNamespace(
+        faiss_index=index,
+        _index_reconcile_required=True,
+        _index_snapshot_dirty=True,
+        _synchronize_index_with_memory_db=Mock(return_value=True),
+        _save_index=Mock(return_value=True),
+    )
+    system = EnhancedAISystem.__new__(EnhancedAISystem)
+    system.memory_system = memory
+
+    assert system.flush_memory_index() is True
+
+    memory._synchronize_index_with_memory_db.assert_called_once_with(index)
+    memory._save_index.assert_called_once_with()
+    assert memory._index_reconcile_required is False
+    assert memory._index_snapshot_dirty is False
