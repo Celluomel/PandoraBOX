@@ -2106,6 +2106,7 @@ def recent_user_messages_sharing_explicit_reference(
         break
 
     sources: list[dict[str, Any]] = []
+    seen_source_refs: set[str] = set()
     for item in recent:
         if not isinstance(item, dict):
             continue
@@ -2121,6 +2122,9 @@ def recent_user_messages_sharing_explicit_reference(
         source_ref = hashlib.sha256(
             content.encode("utf-8", errors="replace")
         ).hexdigest()[:20]
+        if source_ref in seen_source_refs:
+            continue
+        seen_source_refs.add(source_ref)
         sources.append({
             "source_ref": source_ref,
             "content": content[:max(1, int(max_source_chars))],

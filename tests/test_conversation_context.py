@@ -83,6 +83,22 @@ def test_shared_explicit_reference_does_not_match_an_unrelated_value_or_topic():
     assert result["sources"] == []
 
 
+def test_shared_explicit_reference_deduplicates_repeated_identical_user_passages():
+    repeated = "What exact marker did I ask you to remember? ZEPHYR-84-KITE"
+    result = recent_user_messages_sharing_explicit_reference(
+        "What purpose did I give ZEPHYR-84-KITE?",
+        [
+            {"role": "user", "content": "Only for this test, not a profile fact: ZEPHYR-84-KITE."},
+            {"role": "user", "content": repeated},
+            {"role": "assistant", "content": "ZEPHYR-84-KITE"},
+            {"role": "user", "content": repeated},
+        ],
+    )
+
+    assert result["source_count"] == 2
+    assert result["sources"][1]["content"] == repeated
+
+
 def test_shared_user_reference_prevents_adjacent_reply_from_becoming_route_authority():
     # The caller supplies adjacent_context_selected=False when a matching
     # historical user source exists. This models the arbitration contract.
