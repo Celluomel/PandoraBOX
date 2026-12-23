@@ -35,19 +35,26 @@ def test_workspace_mention_does_not_count_as_open_question_evidence(monkeypatch)
 
 
 def test_resolution_evidence_keeps_semantic_retrieval_reference_without_word_overlap():
-    memory_system = SimpleNamespace(
-        retrieve_memories_with_receipt=lambda _query, limit: (
+    queries = []
+
+    def retrieve(query, limit):
+        queries.append(query)
+        return (
             [{"id": 71, "text": "A stored observation about object handling.", "relevance": 0.73}],
             {"backend": "faiss", "embedding_model": "nomic-v1.5"},
         )
+
+    memory_system = SimpleNamespace(
+        retrieve_memories_with_receipt=retrieve
     )
     engine = ResolutionEngine.__new__(ResolutionEngine)
     engine._o = SimpleNamespace(ai_system=SimpleNamespace(
         semantic_memory=None, memory_system=memory_system,
     ))
-    question = _OpenQuestion(
+    question = SimpleNamespace(
         text="Can the system grasp an object?",
         linked_concept="gripper",
+        source_evidence="I do not know whether the gripper can hold the object.",
     )
 
     evidence = engine._gather_evidence(question)
@@ -58,6 +65,8 @@ def test_resolution_evidence_keeps_semantic_retrieval_reference_without_word_ove
         "content": "A stored observation about object handling.",
         "relevance": 0.73,
     }]
+    assert "Can the system grasp an object?" in queries[0]
+    assert "I do not know whether the gripper can hold the object." in queries[0]
 
 
 def test_resolution_outcome_requires_a_cited_retrieved_reference():
@@ -554,6 +563,7 @@ def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypa
         SimpleNamespace(
             text="What remains uncertain?", linked_concept="uncertainty",
             uncertainty_id="uncertainty:test", turn_id="source-turn-88",
+            source_evidence="I do not know whether the prior explanation was supported.",
         ),
         [{"reference": "memory:71", "source": "memory", "content": "Evidence"}],
         88,
@@ -575,6 +585,8 @@ def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypa
     assert len(observed["messages"]) == 1
     assert observed["messages"][0]["role"] == "user"
     assert "What remains uncertain?" in observed["messages"][0]["content"]
+    assert "I do not know whether the prior explanation was supported." in observed["messages"][0]["content"]
+    assert "it is not evidence that any proposed answer is true" in observed["messages"][0]["content"]
     assert current_turn_id.get() == ""
     assert current_llm_call_role.get() == ""
     assert current_llm_call_origin.get() == ""

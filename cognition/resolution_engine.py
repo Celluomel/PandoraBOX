@@ -388,6 +388,7 @@ class ResolutionEngine:
             source_ref=str(source.get("source_ref") or ""),
             turn_id=str(source.get("turn_id") or ""),
             source_cycle_id=source.get("cycle_id"),
+            source_evidence=str(source.get("evidence") or "").strip()[:2000],
         )
         evidence = self._gather_evidence(investigation)
         attempt_id = f"resolution:{uuid.uuid4().hex}"
@@ -458,7 +459,14 @@ class ResolutionEngine:
         or reflection prose are not treated as evidence.
         """
         concept = str(getattr(question, "linked_concept", "") or "").strip()
-        query = str(getattr(question, "text", "") or concept).strip()
+        source_statement = str(
+            getattr(question, "source_evidence", "") or ""
+        ).strip()[:2000]
+        query_parts = [
+            str(getattr(question, "text", "") or concept).strip(),
+            source_statement,
+        ]
+        query = "\n".join(part for part in query_parts if part)
         evidence: List[Dict[str, Any]] = []
         if not query:
             return evidence
@@ -541,14 +549,27 @@ class ResolutionEngine:
             f"relevance={item.get('relevance')} content={item.get('content')}"
             for item in evidence
         )
+        source_statement = str(
+            getattr(oq, "source_evidence", "") or ""
+        ).strip()[:2000]
+        source_context = (
+            "Original source statement (this defines the uncertainty; it is not "
+            "evidence that any proposed answer is true):\n"
+            f"{source_statement}\n\n"
+            if source_statement else ""
+        )
 
         prompt = (
             f"You are {get_persona_name()}'s resolution process, investigating an open question.\n\n"
             f"Open question: {oq.text}\n"
             f"Related concept: {oq.linked_concept}\n"
+            f"{source_context}"
             f"Evidence gathered:\n{evidence_text}\n\n"
             f"Task: Based on this evidence, attempt a conclusion.\n"
             f"Be honest about confidence. Do not overclaim.\n"
+            f"Resolve the actual uncertainty described in the source statement. If the "
+            f"source/evidence does not contain the alternatives or facts needed to answer, "
+            f"return an empty conclusion, confidence below 0.40, and no supporting refs.\n"
             f"Cite only exact references from the evidence list; if none supports the conclusion, cite [].\n"
             f"Respond ONLY with JSON:\n"
             f'{{"conclusion": "...", "confidence": 0.6, '
