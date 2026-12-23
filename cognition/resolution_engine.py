@@ -161,7 +161,10 @@ class ResolutionEngine:
 
     def tick(self, slow_cycle: int) -> None:
         """Investigate one ThoughtStream question or Workspace source."""
-        if slow_cycle % RESOLVE_EVERY_N != 0 or slow_cycle == 0:
+        if slow_cycle == 0:
+            return
+        pending_turn_source = self._has_uninvestigated_turn_source()
+        if slow_cycle % RESOLVE_EVERY_N != 0 and not pending_turn_source:
             return
         # v50: gate check — resolution requires an LLM synthesis call;
         # skip when cognitive_energy is critically low.
@@ -174,6 +177,13 @@ class ResolutionEngine:
         except Exception:
             pass
         try:
+            # A user-linked uncertainty has an explicit source turn and should
+            # not wait behind the low-frequency autonomous-resolution cadence.
+            # Examine each such source on the next slow cycle. Once it has a
+            # persisted attempt, normal cadence and source-lane fairness apply.
+            if pending_turn_source:
+                self._attempt_workspace_uncertainty(slow_cycle)
+                return
             workspace_first = (slow_cycle // RESOLVE_EVERY_N) % 2 == 0
             if workspace_first and self._attempt_workspace_uncertainty(slow_cycle):
                 return
@@ -183,6 +193,25 @@ class ResolutionEngine:
                 self._attempt_workspace_uncertainty(slow_cycle)
         except Exception as e:
             logger.debug(f"[ResolutionEngine] tick error (non-fatal): {e}")
+
+    def _has_uninvestigated_turn_source(self) -> bool:
+        """Whether an open, user-turn-linked source has no investigation receipt."""
+        workspace = getattr(self._o, "workspace", None)
+        get_state = getattr(workspace, "get_state", None)
+        if not callable(get_state):
+            return False
+        try:
+            state = get_state()
+            records = getattr(state, "uncertainty_sources", [])
+        except Exception:
+            return False
+        return any(
+            isinstance(record, dict)
+            and record.get("status") == "open"
+            and bool(str(record.get("turn_id") or "").strip())
+            and not (record.get("investigation_attempts") or [])
+            for record in (records or [])
+        )
 
     # ── Candidate selection ───────────────────────────────────────────────────
 
@@ -339,6 +368,7 @@ class ResolutionEngine:
         if not uncertainty_id or not question_text:
             return False
         investigation = SimpleNamespace(
+            uncertainty_id=uncertainty_id,
             text=question_text,
             linked_concept=question_text,
             source_module=str(source.get("source_module") or ""),
@@ -524,6 +554,43 @@ class ResolutionEngine:
         ) as acquired:
             if not acquired:
                 return self._unavailable_attempt(oq, evidence, slow_cycle, "scheduler_busy")
+            # This is background work, but it is causally derived from the
+            # originating turn (when one exists). Preserve that relationship
+            # and the slow-cycle operation across the provider boundary. The
+            # audit logger records it as causal_parent_turn_id, never as the
+            # foreground user response for that turn.
+            from core.turn_execution_context import set_current_turn_id
+            from managers.llm_manager import (
+                current_llm_call_cycle_id,
+                current_llm_call_execution_id,
+                current_llm_call_operation,
+                current_llm_call_origin,
+                current_llm_call_role,
+            )
+            source_turn_id = str(
+                getattr(oq, "turn_id", "")
+                or getattr(oq, "uncertainty_turn_id", "")
+                or ""
+            )
+            uncertainty_id = str(getattr(oq, "uncertainty_id", "") or "")
+            operation = (
+                "workspace_uncertainty_resolution"
+                if uncertainty_id else "thought_stream_resolution"
+            )
+            context_tokens = (
+                (current_llm_call_role, current_llm_call_role.set("background")),
+                (current_llm_call_origin, current_llm_call_origin.set(
+                    "cognition.resolution_engine._resolve_with_llm"
+                )),
+                (current_llm_call_execution_id, current_llm_call_execution_id.set(
+                    uncertainty_id or f"resolution-cycle-{slow_cycle}"
+                )),
+                (current_llm_call_cycle_id, current_llm_call_cycle_id.set(
+                    str(slow_cycle)
+                )),
+                (current_llm_call_operation, current_llm_call_operation.set(operation)),
+            )
+            turn_token = set_current_turn_id(source_turn_id)
             try:
                 result = self._ai.get_response(
                     messages   = [{"role": "user", "content": prompt}],
@@ -535,6 +602,11 @@ class ResolutionEngine:
                 return self._unavailable_attempt(
                     oq, evidence, slow_cycle, f"llm_error:{type(e).__name__}"
                 )
+            finally:
+                from core.turn_execution_context import current_turn_id
+                current_turn_id.reset(turn_token)
+                for context_var, token in reversed(context_tokens):
+                    context_var.reset(token)
 
         if not str(result or "").strip():
             return self._unavailable_attempt(oq, evidence, slow_cycle, "empty_response")

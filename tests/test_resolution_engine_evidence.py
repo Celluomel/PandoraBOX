@@ -415,6 +415,109 @@ def test_workspace_source_class_fairness_prevents_reasoner_queue_starvation(monk
     assert selected == [True, False]
 
 
+def test_new_turn_linked_source_is_examined_on_next_slow_cycle(monkeypatch, tmp_path):
+    monkeypatch.setattr("cognition.resolution_engine.RESOLVE_EVERY_N", 5)
+    workspace = GlobalWorkspace(uncertainty_path=tmp_path / "ledger.json")
+    source = workspace.record_uncertainty(
+        source_type="user_exchange:uncertainty",
+        source_module="semantic_extractor", source_ref="turn-next-cycle",
+        turn_id="turn-next-cycle", question="What remains unresolved from this exchange?",
+        salience=0.6,
+    )
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._o = SimpleNamespace(workspace=workspace)
+    engine._state = ResolutionState()
+    engine._lock = __import__("threading").RLock()
+    engine._save = lambda: None
+    engine._gather_evidence = lambda _question: []
+
+    # Cycle 31 is outside the normal five-cycle cadence. A new user-linked
+    # source must be investigated immediately, then not retried on cycle 32
+    # merely because the source correctly remains open.
+    engine.tick(31)
+    record = next(
+        item for item in workspace.get_state().uncertainty_sources
+        if item["uncertainty_id"] == source["uncertainty_id"]
+    )
+    assert record["status"] == "open"
+    assert len(record["investigation_attempts"]) == 1
+    assert record["investigation_attempts"][0]["slow_cycle"] == 31
+
+    engine.tick(32)
+    record = next(
+        item for item in workspace.get_state().uncertainty_sources
+        if item["uncertainty_id"] == source["uncertainty_id"]
+    )
+    assert len(record["investigation_attempts"]) == 1
+
+
+def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypatch):
+    from core import llm_scheduler as scheduler_module
+    from core.turn_execution_context import current_turn_id
+    from managers.llm_manager import (
+        current_llm_call_cycle_id,
+        current_llm_call_execution_id,
+        current_llm_call_operation,
+        current_llm_call_origin,
+        current_llm_call_role,
+    )
+
+    class OpenSlot:
+        def __enter__(self):
+            return True
+
+        def __exit__(self, *_args):
+            return False
+
+    class Scheduler:
+        def sync_slot(self, **kwargs):
+            assert kwargs["caller"] == "resolution_engine"
+            return OpenSlot()
+
+    observed = {}
+
+    class AI:
+        def get_response(self, **_kwargs):
+            observed.update({
+                "turn_id": current_turn_id.get(),
+                "role": current_llm_call_role.get(),
+                "origin": current_llm_call_origin.get(),
+                "execution_id": current_llm_call_execution_id.get(),
+                "cycle_id": current_llm_call_cycle_id.get(),
+                "operation": current_llm_call_operation.get(),
+            })
+            return '{"conclusion":"Supported","confidence":0.8,' \
+                '"supporting_evidence_refs":["memory:71"]}'
+
+    monkeypatch.setattr(scheduler_module, "llm_scheduler", Scheduler())
+    engine = ResolutionEngine.__new__(ResolutionEngine)
+    engine._ai = AI()
+    attempt = engine._resolve_with_llm(
+        SimpleNamespace(
+            text="What remains uncertain?", linked_concept="uncertainty",
+            uncertainty_id="uncertainty:test", turn_id="source-turn-88",
+        ),
+        [{"reference": "memory:71", "source": "memory", "content": "Evidence"}],
+        88,
+    )
+
+    assert attempt is not None and attempt.outcome == "resolved"
+    assert observed == {
+        "turn_id": "source-turn-88",
+        "role": "background",
+        "origin": "cognition.resolution_engine._resolve_with_llm",
+        "execution_id": "uncertainty:test",
+        "cycle_id": "88",
+        "operation": "workspace_uncertainty_resolution",
+    }
+    assert current_turn_id.get() == ""
+    assert current_llm_call_role.get() == ""
+    assert current_llm_call_origin.get() == ""
+    assert current_llm_call_execution_id.get() == ""
+    assert current_llm_call_cycle_id.get() == ""
+    assert current_llm_call_operation.get() == ""
+
+
 def test_resolution_engine_uses_five_slow_cycle_cadence_and_alternates_lanes(monkeypatch):
     from cognition import resolution_engine as module
 
