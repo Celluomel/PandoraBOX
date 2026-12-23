@@ -80,7 +80,10 @@ MAX_TOKENS                = 200
 
 def _validated_resolution_outcome(
     confidence: float, cited_refs: List[Any], available_refs: List[str],
+    resolution_status: str,
 ) -> tuple[str, List[str]]:
+    if str(resolution_status or "").strip().lower() != "resolved":
+        return "insufficient", []
     available = {str(ref).strip() for ref in available_refs if str(ref).strip()}
     supporting = list(dict.fromkeys(
         str(ref).strip() for ref in cited_refs
@@ -569,10 +572,12 @@ class ResolutionEngine:
             f"Be honest about confidence. Do not overclaim.\n"
             f"Resolve the actual uncertainty described in the source statement. If the "
             f"source/evidence does not contain the alternatives or facts needed to answer, "
-            f"return an empty conclusion, confidence below 0.40, and no supporting refs.\n"
+            f"set resolution_status to insufficient, leave supporting refs empty, and explain "
+            f"briefly what is missing. Do not mark an unanswerable question resolved.\n"
             f"Cite only exact references from the evidence list; if none supports the conclusion, cite [].\n"
             f"Respond ONLY with JSON:\n"
-            f'{{"conclusion": "...", "confidence": 0.6, '
+            f'{{"resolution_status": "resolved" or "insufficient", '
+            f'"conclusion": "...", "confidence": 0.6, '
             f'"supporting_evidence_refs": ["one exact ref from the evidence list"], '
             f'"reasoning": "brief explanation"}}\n\n'
             f"Confidence guide: 0.7+ = well-supported, 0.4–0.7 = tentative, "
@@ -671,13 +676,18 @@ class ResolutionEngine:
             import re, json as _json
             clean = re.sub(r"```json|```", "", result).strip()
             data  = _json.loads(clean)
+            resolution_status = str(data.get("resolution_status") or "").strip().lower()
+            if resolution_status not in {"resolved", "insufficient"}:
+                return self._unavailable_attempt(
+                    oq, evidence, slow_cycle, "invalid_resolution_status"
+                )
             conclusion = data.get("conclusion", "")
             confidence = float(data.get("confidence", 0.0))
             cited_refs = data.get("supporting_evidence_refs", [])
             if not isinstance(cited_refs, list):
                 cited_refs = []
             outcome, supporting_refs = _validated_resolution_outcome(
-                confidence, cited_refs, evidence_refs,
+                confidence, cited_refs, evidence_refs, resolution_status,
             )
 
             return ResolutionAttempt(

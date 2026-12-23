@@ -71,14 +71,17 @@ def test_resolution_evidence_keeps_semantic_retrieval_reference_without_word_ove
 
 def test_resolution_outcome_requires_a_cited_retrieved_reference():
     assert _validated_resolution_outcome(
-        0.95, ["memory:invented"], ["memory:71"],
+        0.95, ["memory:invented"], ["memory:71"], "resolved",
     ) == ("insufficient", [])
     assert _validated_resolution_outcome(
-        0.70, ["memory:71"], ["memory:71"],
+        0.70, ["memory:71"], ["memory:71"], "resolved",
     ) == ("resolved", ["memory:71"])
     assert _validated_resolution_outcome(
-        0.50, ["memory:71"], ["memory:71"],
+        0.50, ["memory:71"], ["memory:71"], "resolved",
     ) == ("tentative", ["memory:71"])
+    assert _validated_resolution_outcome(
+        0.95, ["memory:71"], ["memory:71"], "insufficient",
+    ) == ("insufficient", [])
 
 
 def test_resolution_engine_investigates_without_mention_count(monkeypatch):
@@ -547,7 +550,8 @@ def test_workspace_resolution_provider_call_keeps_parent_turn_and_cycle(monkeypa
                 "audit_operation": kwargs.get("_audit_operation"),
                 "messages": kwargs.get("messages"),
             })
-            return '{"conclusion":"Supported","confidence":0.8,' \
+            return '{"resolution_status":"resolved",' \
+                '"conclusion":"Supported","confidence":0.8,' \
                 '"supporting_evidence_refs":["memory:71"]}'
 
     class AI:
