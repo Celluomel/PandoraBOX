@@ -7141,6 +7141,9 @@ class PersonaBridge:
             "Resolve a distinctive literal against bounded user-authored dialogue while preserving its original qualification.",
             output={
                 "type": "shared_user_reference_receipt",
+                "status": "selected" if _shared_user_reference_selected else str(
+                    _shared_user_reference.get("status") or "not_found"
+                ),
                 "candidate_scope": _shared_user_reference.get(
                     "candidate_scope", "bounded_user_authored_dialogue",
                 ),
