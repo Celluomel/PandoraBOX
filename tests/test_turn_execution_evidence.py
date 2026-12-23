@@ -2476,6 +2476,59 @@ def test_conversation_scope_receipt_preserves_adjacent_exchange_provenance():
     assert "private assistant answer" not in repr(summary)
 
 
+def test_shared_user_reference_audit_receipts_expose_only_bounded_causal_fields():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    source_ref = "a" * 20
+    shared = audit_safe_turn_summary({
+        "type": "shared_user_reference_receipt",
+        "status": "selected",
+        "candidate_scope": "bounded_user_authored_dialogue",
+        "source_count": 1,
+        "source_refs": [source_ref],
+        "adjacent_reply_cannot_replace_user_source": True,
+        "private_passage": "do not expose this text",
+    })
+    route = audit_safe_turn_summary({
+        "type": "dialogue_route_arbitration_receipt",
+        "route": "normal_conversation",
+        "reason_code": "no_sourced_response_revision",
+        "shared_user_reference_source_selected": True,
+        "shared_user_reference_source_count": 1,
+        "response_revision_suppressed_by_shared_user_reference": True,
+    })
+    scope = audit_safe_turn_summary({
+        "type": "conversation_turn_scope_receipt",
+        "context_source": "shared_user_reference",
+        "shared_user_reference_selected": True,
+        "adjacent_reply_suppressed_by_shared_reference": True,
+        "shared_user_reference_sources_retained": True,
+        "shared_user_reference_source_refs_in_scope": [source_ref],
+        "private_passage": "do not expose this text",
+    })
+    budget = audit_safe_turn_summary({
+        "type": "final_turn_scope_budget_receipt",
+        "final_scope_present": True,
+        "protected_tail_preserved": True,
+        "shared_user_reference_source_count": 1,
+        "shared_user_reference_source_refs_in_scope": [source_ref],
+        "shared_user_reference_sources_retained": True,
+        "private_passage": "do not expose this text",
+    })
+
+    assert shared["source_refs"] == [source_ref]
+    assert shared["adjacent_reply_cannot_replace_user_source"] is True
+    assert route["route"] == "normal_conversation"
+    assert route["shared_user_reference_source_selected"] is True
+    assert route["response_revision_suppressed_by_shared_user_reference"] is True
+    assert scope["shared_user_reference_source_refs_in_scope"] == [source_ref]
+    assert scope["shared_user_reference_sources_retained"] is True
+    assert scope["context_source"] == "shared_user_reference"
+    assert budget["shared_user_reference_sources_retained"] is True
+    assert budget["shared_user_reference_source_refs_in_scope"] == [source_ref]
+    assert "do not expose this text" not in repr((shared, scope, budget))
+
+
 def test_conversation_scope_receipt_proves_unlinked_selection_request_context():
     from cognition.turn_context_evidence import audit_safe_turn_summary
 

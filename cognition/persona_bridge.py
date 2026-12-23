@@ -13809,8 +13809,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                 _turn_scope_note = ensure_resolved_antecedent_in_scope(
                     _turn_scope_note,
-                    _scope_reference_passage,
+                    "" if _shared_user_reference_selected else _scope_reference_passage,
                 )
+                if _shared_user_reference_selected:
+                    # Several earlier branches may have selected the adjacent
+                    # assistant answer before the exact user-source relation
+                    # was known. Clear that candidate at the final scope
+                    # boundary so it cannot be reinserted by a helper below.
+                    _scope_reference_passage = ""
+                    _scope_reference_source_ref = ""
+                    _scope_reference_policy = "shared_user_source_selected"
                 if _shared_user_reference_selected:
                     _shared_user_reference_block = (
                         "HISTORICAL USER-SOURCE CONTEXT FOR THE EXACT SHARED LITERAL. "
@@ -13851,6 +13859,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if (
                         isinstance(_conversation_antecedent, dict)
                         and _conversation_antecedent.get("status") == "selected"
+                        and not _shared_user_reference_selected
                         and not _verified_adjacent_exchange
                         and not _classified_follow_up_adjacent_default
                     ):
@@ -14024,6 +14033,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 in _turn_scope_note
                             ),
                             "dialogue_available": bool(_recent_anchor),
+                            "shared_user_reference_selected": _shared_user_reference_selected,
+                            "adjacent_reply_suppressed_by_shared_reference": (
+                                _shared_user_reference_selected
+                            ),
                             "shared_user_reference_source_refs_in_scope": (
                                 _shared_reference_refs_in_scope
                             ),
@@ -14061,10 +14074,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 if isinstance(_adjacent_user_question_relation, dict) else ""
                             ),
                             "context_source": (
-                                "verified_adjacent_exchange"
-                                if _verified_adjacent_exchange else (
-                                    "semantic_candidate_set" if _semantic_candidate_set_selected
-                                    else "retrieved_antecedent_or_native_scope"
+                                "shared_user_reference"
+                                if _shared_user_reference_selected else (
+                                    "verified_adjacent_exchange"
+                                    if _verified_adjacent_exchange else (
+                                        "semantic_candidate_set" if _semantic_candidate_set_selected
+                                        else "retrieved_antecedent_or_native_scope"
+                                    )
                                 )
                             ),
                             "archive_summary_included": _scope_archive_included,

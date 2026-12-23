@@ -742,7 +742,16 @@ def audit_safe_turn_summary(
             "antecedent_selected": value.get("antecedent_selected") is True,
             "adjacent_context_selected": value.get("adjacent_context_selected") is True,
             "historical_quote_supported": value.get("historical_quote_supported") is True,
+            "shared_user_reference_source_selected": (
+                value.get("shared_user_reference_source_selected") is True
+            ),
+            "response_revision_suppressed_by_shared_user_reference": (
+                value.get("response_revision_suppressed_by_shared_user_reference") is True
+            ),
         }
+        source_count = value.get("shared_user_reference_source_count")
+        if isinstance(source_count, int) and not isinstance(source_count, bool):
+            receipt["shared_user_reference_source_count"] = max(0, min(source_count, 8))
         adjacent_reason = str(value.get("adjacent_context_reason_code") or "")
         if adjacent_reason in {
             "adjacent_exchange_not_selected", "no_preceding_exchange",
@@ -970,10 +979,18 @@ def audit_safe_turn_summary(
         for key in (
             "dialogue_available", "prior_assistant_reply_included",
             "archive_summary_included", "selection_without_linked_source",
-            "prior_user_request_included",
+            "prior_user_request_included", "shared_user_reference_selected",
+            "adjacent_reply_suppressed_by_shared_reference",
+            "shared_user_reference_sources_retained",
         ):
             if isinstance(value.get(key), bool):
                 receipt[key] = value[key]
+        shared_refs = value.get("shared_user_reference_source_refs_in_scope")
+        if isinstance(shared_refs, list):
+            receipt["shared_user_reference_source_refs_in_scope"] = [
+                ref for ref in shared_refs[:8]
+                if isinstance(ref, str) and re.fullmatch(r"[a-f0-9]{20}", ref)
+            ]
         candidate_count = value.get("retrieved_candidate_count")
         if isinstance(candidate_count, int) and not isinstance(candidate_count, bool):
             receipt["retrieved_candidate_count"] = max(0, min(candidate_count, 3))
@@ -1006,7 +1023,7 @@ def audit_safe_turn_summary(
         context_source = str(value.get("context_source") or "")
         if context_source in {
             "verified_adjacent_exchange", "semantic_candidate_set",
-            "retrieved_antecedent_or_native_scope",
+            "retrieved_antecedent_or_native_scope", "shared_user_reference",
         }:
             receipt["context_source"] = context_source
         relation_status = str(value.get("adjacent_exchange_relation_status") or "")
@@ -1058,6 +1075,54 @@ def audit_safe_turn_summary(
         }:
             receipt["reference_policy"] = policy
         return receipt
+
+    if value.get("type") == "shared_user_reference_receipt":
+        status = str(value.get("status") or "unavailable")
+        if status not in {"selected", "not_found", "not_checked"}:
+            status = "unavailable"
+        refs = value.get("source_refs")
+        safe_refs = [
+            ref for ref in refs[:8]
+            if isinstance(ref, str) and re.fullmatch(r"[a-f0-9]{20}", ref)
+        ] if isinstance(refs, list) else []
+        count = value.get("source_count")
+        if not isinstance(count, int) or isinstance(count, bool):
+            count = len(safe_refs)
+        scope = str(value.get("candidate_scope") or "")
+        if scope != "bounded_user_authored_dialogue":
+            scope = "unavailable"
+        return {
+            "type": "shared_user_reference_receipt",
+            "quality": "present" if status in {"selected", "not_found"} else "unverified",
+            "status": status,
+            "candidate_scope": scope,
+            "source_count": max(0, min(count, 8)),
+            "source_refs": safe_refs,
+            "adjacent_reply_cannot_replace_user_source": (
+                value.get("adjacent_reply_cannot_replace_user_source") is True
+            ),
+        }
+
+    if value.get("type") == "final_turn_scope_budget_receipt":
+        refs = value.get("shared_user_reference_source_refs_in_scope")
+        safe_refs = [
+            ref for ref in refs[:8]
+            if isinstance(ref, str) and re.fullmatch(r"[a-f0-9]{20}", ref)
+        ] if isinstance(refs, list) else []
+        count = value.get("shared_user_reference_source_count")
+        if not isinstance(count, int) or isinstance(count, bool):
+            count = 0
+        return {
+            "type": "final_turn_scope_budget_receipt",
+            "quality": "present",
+            "final_scope_present": value.get("final_scope_present") is True,
+            "protected_tail_preserved": value.get("protected_tail_preserved") is True,
+            "shared_user_reference_source_count": max(0, min(count, 8)),
+            "shared_user_reference_source_refs_in_scope": safe_refs,
+            "shared_user_reference_sources_retained": (
+                value.get("shared_user_reference_sources_retained") is True
+            ),
+        }
 
     if value.get("type") == "provider_history_context_receipt":
         def bounded_count(key: str, *, maximum: int) -> int | None:
