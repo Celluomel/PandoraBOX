@@ -12,6 +12,18 @@
 
 **Date de mise à jour :** 23 décembre 2026. Le nom `...2026-11-11.md` conserve la date de création.
 
+### Recherche externe inutile sur récupération autobiographique — 23 décembre 2026
+
+**Trace live et correction de l’interprétation du contrôle.** Le tour `aa6a6a1a-2947-43ed-9c79-a26ece690aa8`, reçu sur le PID 7600 avec le code `f44f16b00a5c88bc3c03be80b2ed2ce188c05bb7`, a été classé par Nomic `autobiographical_retrieval` (similarité 0,6526, marge 0,0332). J’avais d’abord traité l’absence de source d’incertitude comme un faux négatif. Ce contrôle n’était pas un positif valide : le message donnait déjà le résultat `status=green`, puis demandait quel était le résultat. Ne pas enregistrer une incertitude source était donc cohérent avec les faits du message. Aucun seuil d’incertitude n’est modifié sur cette base.
+
+**Défaut causal observé dans le même tour.** Malgré la route sémantique `autobiographical_retrieval`, la politique de recherche externe ne court-circuitait que `social`, `retrieval` et `self_report`. Lumina a donc dépensé un appel LLM auxiliaire de décision (291,81 ms), lancé RSS/DDG/Bing, puis écarté les cinq résultats comme non pertinents. La recherche a duré environ 4,6 s sans résultat injecté utile, avant la génération primaire (2,971 s). Cette recherche ne pouvait pas vérifier un fait déjà fourni comme source dans l’échange; le défaut était l’omission de ce type sémantique dans la politique de non-recherche.
+
+**Correction locale et validation.** `autobiographical_retrieval` rejoint les autres actes sémantiques résolus qui ne lancent pas le juge externe; le test vérifie qu’un message de rappel autobiographique retourne `False` même avec des reçus de recherche et qu’aucun appel au juge n’a lieu. Les six suites de routage, mémoire, preuves de tour, attribution LLM, boucle interne et admission Workspace passent **408 tests**, avec 9 avertissements préexistants et 3 sous-tests. `py_compile` et `git diff --check` passent.
+
+**Limite live.** Le processus observé charge encore `f44f16b0`; ce correctif n’est pas encore chargé. Les appels HTTP de contrôle `/status`, `/health` et LM Studio ont expiré dans cet environnement, donc je ne peux pas établir l’état live actuel ni redémarrer sans l’inventaire runtime exigé. Le critère live après chargement est que ce même type de route produise `upstream_semantic_act_no_external_search`, zéro appel au juge, zéro recherche, puis une réponse fondée sur l’échange. Progrès global inchangé à **3/10 pistes closes (30 %)**.
+
+**Suite de l’audit.** Reprendre la validation de la qualité du suivi conversationnel et de l’assemblage historique, puis relier les écritures post-réponse à leur consommation au tour suivant. Ne pas utiliser le tour de contrôle contradictoire comme preuve positive d’admission d’incertitude.
+
 ### Dream — sortie JSON invalide sur exécution live — 22 décembre 2026
 
 **Preuve runtime.** Le PID 30540 a exécuté un cycle Dream identifié par PID et horodatages du worker. Le reçu terminal était `partial`, avec `dream_synthesis.status=failed` et `reason_code=provider_output_invalid_json`. Dans le même cycle, les écritures mémoire de `life_event_dream` ont été relues (`7/7`, `readback_verified`) et la consolidation a signalé un changement de comptes relus. Ce résultat prouve que le worker Dream s’exécute, pas que la synthèse narrative a fonctionné. La sortie brute et le `finish_reason` n’étaient pas conservés, donc on ne peut pas distinguer une prose hors JSON d’une réponse tronquée.

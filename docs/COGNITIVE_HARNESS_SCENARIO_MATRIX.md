@@ -705,3 +705,12 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | Planification et provider | PID `7600`, SHA chargé `f44f16b00a5c88bc3c03be80b2ed2ce188c05bb7`, cycle d’exécution 21096. Appel `workspace_uncertainty_resolution`, `causal_parent_turn_id` exact, provider `ok`, réponse complète, 100 tokens, 1,262 ms. | Le tick accéléré sélectionne bien la source du tour; le budget 320 évite la troncature observée au plafond 200. |
 | Sortie et effet | Reçu du même `uncertainty_id` et `source_turn_id`: `outcome=insufficient`, confiance 0,9, `supporting_evidence_refs=[]`, conclusion expliquant que les interprétations X/Y ne sont pas définies, registre toujours `open`. | Le statut structuré empêche qu’une confiance élevée ou des IDs retrouvés transforment une abstention en candidate de résolution. |
 | Tests locaux et limites | Six suites de résolution/workspace/semantic learning/attribution/internal loop/admission: **197 passés**, 9 avertissements préexistants. Compilation et `git diff --check` passent. | Succès démontré pour l’insuffisance sans alternatives, pas encore pour une résolution positive soutenue, un statut JSON absent/invalide, ni un échec/retry fournisseur. La piste globale reste ouverte à **3/10**. |
+
+### Recherche externe sur récupération autobiographique — 23 décembre 2026
+
+| Étape | Preuve / changement | Statut |
+|---|---|---|
+| Route sémantique live | Le tour `aa6a6a1a-2947-43ed-9c79-a26ece690aa8` a `semantic_turn_kind=autobiographical_retrieval`, similarity 0,6526, margin 0,0332. Le message donnait lui-même la réponse annoncée; l’absence d’admission d’incertitude n’est donc pas un défaut démontré. | Route visible dans le reçu live PID 7600, code `f44f16b0`. |
+| Recherche déclenchée | Un juge auxiliaire a pris 291,81 ms, puis RSS/DDG/Bing ont duré environ 4,6 s; cinq résultats ont été écartés comme non pertinents. La génération primaire a ensuite pris 2,971 s. | Défaut live observé : le type autobiographical retrieval manquait dans la liste des routes qui écartent la recherche externe. |
+| Correction | Le type sémantique autobiographical retrieval est maintenant explicitement non-éligible au juge Web. | Local, non chargé en live. |
+| Validation | Test de route sans appel au juge et six suites : **408 tests passés**, 9 avertissements préexistants, 3 sous-tests. | Appels HTTP de contrôle expirés dans l’environnement courant; validation live après chargement manquante. Progression globale inchangée à **3/10**. |

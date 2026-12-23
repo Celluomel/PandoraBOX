@@ -406,6 +406,24 @@ def test_search_receipt_preserves_resolved_route_reason_and_explicit_skip():
     )
 
 
+def test_autobiographical_retrieval_skips_external_search_judge():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "YES")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "What did I say in this conversation?",
+        activity_receipts=[{"query": "earlier search", "sources": []}],
+        decision_details=details,
+        semantic_turn_kind={
+            "status": "classified", "kind": "autobiographical_retrieval",
+        },
+    ) is False
+    assert calls == []
+    assert details["reason"] == "upstream_semantic_act_no_external_search"
+    assert details["semantic_turn_kind"] == "autobiographical_retrieval"
+
+
 def test_always_mode_does_not_override_an_explicit_semantic_no_from_the_judge():
     bridge = _bridge(lambda *args, **kwargs: "NO")
     details = {}

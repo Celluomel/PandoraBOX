@@ -22501,10 +22501,14 @@ Memory honesty — two distinct cases:
         if (
             str(semantic_kind.get("status") or "").casefold() == "classified"
             and str(semantic_kind.get("kind") or "").casefold()
-            in {"social", "retrieval", "self_report"}
+            in {
+                "social", "retrieval", "autobiographical_retrieval", "self_report",
+            }
         ):
             # The cross-lingual semantic act router has already established
-            # that this turn is social, a recall request, or a self-report.
+            # that this turn is social, a personal-history retrieval request,
+            # or a self-report. Personal-history retrieval uses conversation
+            # and profile evidence; external search cannot substantiate it.
             # Re-running an LLM search judge on these resolved routes adds a
             # second authority without new evidence. History/receipts and
             # current self-state remain available to their own prompt routes.
