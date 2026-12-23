@@ -3023,11 +3023,17 @@ class GoalActionExecutor:
                 logger.debug(
                     "[GoalActionExecutor] deferred prediction closure failed: %s", exc
                 )
-        reason_code = (
-            "provider_transport_unavailable"
-            if "provider transport unavailable" in str(reason).casefold()
-            else "provider_busy_or_deferred"
-        )
+        normalized_reason = str(reason or "").casefold()
+        if "provider transport unavailable" in normalized_reason:
+            reason_code = "provider_transport_unavailable"
+        elif "interactive turn active" in normalized_reason or "interactive turn" in normalized_reason:
+            reason_code = "deferred_interactive_turn"
+        elif "provider busy" in normalized_reason:
+            reason_code = "deferred_provider_busy"
+        elif "scheduler busy" in normalized_reason:
+            reason_code = "deferred_scheduler_busy"
+        else:
+            reason_code = "deferred_unclassified"
         self._record_async_cycle_evidence(
             cycle_id,
             f"goal_action_executor.{action_type}",

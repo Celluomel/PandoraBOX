@@ -94,6 +94,35 @@ class GoalActionResolutionFeedbackTests(unittest.TestCase):
         self.assertNotIn("success", kwargs["metrics"])
         self.assertFalse(kwargs["metrics"]["goal_state_persisted"])
 
+    def test_deferred_goal_action_preserves_bounded_contention_cause(self):
+        cases = (
+            ("interactive turn active", "deferred_interactive_turn"),
+            ("provider busy", "deferred_provider_busy"),
+            ("scheduler busy", "deferred_scheduler_busy"),
+            ("provider transport unavailable: timeout", "provider_transport_unavailable"),
+            ("opaque wait result", "deferred_unclassified"),
+        )
+        for reason, expected_code in cases:
+            with self.subTest(reason=reason):
+                record = Mock(return_value=True)
+                executor = GoalActionExecutor.__new__(GoalActionExecutor)
+                executor._pending_predictions = {}
+                executor._o = SimpleNamespace(
+                    _loop=SimpleNamespace(record_async_cycle_stage=record)
+                )
+
+                executor._defer_async_action(
+                    SimpleNamespace(id="goal-1"), "self_question", reason,
+                    execution_id="exec-1", cycle_id=7,
+                )
+
+                _args, kwargs = record.call_args
+                self.assertEqual(kwargs["metrics"]["reason_code"], expected_code)
+                self.assertEqual(
+                    kwargs["output"]["reason_code"], expected_code
+                )
+                self.assertNotIn("success", kwargs["metrics"])
+
     def test_terminal_plan_outcome_is_forwarded_to_tte_with_goal_provenance(self):
         recorded = []
         planner = SimpleNamespace(

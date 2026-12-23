@@ -11,19 +11,20 @@ _ESCAPED_CHANNEL_MARKER = re.compile(
     r"\\+\s*(</?(?:think|analysis)>)", re.IGNORECASE,
 )
 _PAIRED_PRIVATE_BLOCK = re.compile(
-    r"<(think|analysis)>[\s\S]*?</\1\s*>", re.IGNORECASE,
+    r"<(think|analysis|tool_call)>[\s\S]*?</\1\s*>", re.IGNORECASE,
 )
-_PRIVATE_OPEN = re.compile(r"<(?:think|analysis)>[\s\S]*$", re.IGNORECASE)
-_PRIVATE_CLOSE = re.compile(r"</(?:think|analysis)\s*>", re.IGNORECASE)
+_PRIVATE_OPEN = re.compile(r"<(?:think|analysis|tool_call)>[\s\S]*$", re.IGNORECASE)
+_PRIVATE_CLOSE = re.compile(r"</(?:think|analysis|tool_call)\s*>", re.IGNORECASE)
 STREAM_PRIVATE_OPEN_PATTERN = (
-    r"<(?:think|analysis)>|<\|channel\|>|\[INST\]|<<SYS>>|<\|im_start\|>"
+    r"<(?:think|analysis|tool_call)>|<\|channel\|>|\[INST\]|<<SYS>>|<\|im_start\|>"
 )
 STREAM_PRIVATE_CLOSE_PATTERN = (
-    r"\\?</(?:think|analysis)>|\\?<\|/channel\|>|\\?\[/INST\]|"
+    r"\\?</(?:think|analysis|tool_call)>|\\?<\|/channel\|>|\\?\[/INST\]|"
     r"\\?<</SYS>>|\\?<\|im_end\|>"
 )
 STREAM_PRIVATE_MARKERS = (
     "<think>", "</think>", "<analysis>", "</analysis>",
+    "<tool_call>", "</tool_call>",
     "<|channel|>", "<|/channel|>", "[INST]", "[/INST]",
     "<<SYS>>", "<</SYS>>", "<|im_start|>", "<|im_end|>",
 )

@@ -110,8 +110,13 @@ def test_stream_filter_keeps_private_markers_whole_across_every_chunk_boundary()
             second, pending = hold_partial_private_marker_suffix(sample[split_at:], pending)
             reconstructed = first + second + pending
             assert reconstructed == sample
-            if marker in {"<think>", "<analysis>"}:
-                closer = "</think>" if marker == "<think>" else "</analysis>"
+            closers = {
+                "<think>": "</think>",
+                "<analysis>": "</analysis>",
+                "<tool_call>": "</tool_call>",
+            }
+            if marker in closers:
+                closer = closers[marker]
                 reasoning_sample = f"prefix{marker}private reasoning{closer}visible answer"
                 expected = "prefixvisible answer"
                 for reasoning_split in range(1, len(reasoning_sample)):
@@ -122,6 +127,37 @@ def test_stream_filter_keeps_private_markers_whole_across_every_chunk_boundary()
                         reasoning_sample[reasoning_split:], carry
                     )
                     assert strip_private_reasoning(left + right + carry) == expected
+
+
+def test_stream_parser_consumes_tool_call_channel_without_releasing_its_content():
+    public, private, in_private, pending, orphaned = consume_private_stream_chunk(
+        "<tool_call><function=Inner process>private prompt content</tool_call>answer"
+    )
+    assert "".join(public) == "answer"
+    assert private == ["<function=Inner process>private prompt content"]
+    assert not in_private
+    assert pending == ""
+    assert orphaned == ""
+
+
+def test_stream_parser_holds_unclosed_tool_call_content_until_stream_end():
+    public, private, in_private, pending, orphaned = consume_private_stream_chunk(
+        "<tool_call><function=Inner process>private prompt content"
+    )
+    assert not "".join(public)
+    assert private == []
+    assert in_private
+    assert pending == "<function=Inner process>private prompt content"
+    assert orphaned == ""
+
+
+def test_non_stream_sanitizer_removes_closed_or_unclosed_tool_call_content():
+    assert strip_private_reasoning(
+        "<tool_call>private prompt content</tool_call>answer"
+    ) == "answer"
+    assert strip_private_reasoning(
+        "<tool_call>private prompt content"
+    ) == ""
 
 
 def test_stream_parser_consumes_multiple_private_blocks_in_one_chunk():
