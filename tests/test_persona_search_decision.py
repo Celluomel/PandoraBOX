@@ -419,6 +419,15 @@ def test_autobiographical_retrieval_skips_external_search_judge():
             "status": "classified", "kind": "autobiographical_retrieval",
         },
     ) is False
+    assert bridge._llm_should_search(
+        "What did I say in this conversation?",
+        always_eligible_topics=True,
+        activity_receipts=[{"query": "earlier search", "sources": []}],
+        decision_details=details,
+        semantic_turn_kind={
+            "status": "classified", "kind": "autobiographical_retrieval",
+        },
+    ) is False
     assert calls == []
     assert details["reason"] == "upstream_semantic_act_no_external_search"
     assert details["semantic_turn_kind"] == "autobiographical_retrieval"
