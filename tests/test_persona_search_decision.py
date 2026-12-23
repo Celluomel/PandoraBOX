@@ -55,6 +55,15 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         )
         for call in calls
     )
+    assert all(
+        any(
+            keyword.arg == "assistant_self_profile_query"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "_assistant_self_profile_query"
+            for keyword in call.keywords
+        )
+        for call in calls
+    )
 
 
 def test_research_dialogue_context_uses_explicit_dialogue_scope():
@@ -198,6 +207,26 @@ def test_resolved_social_or_history_act_cannot_be_promoted_to_required_sources()
     assert details["category"] == "advisory"
     assert details["semantic_judge_called"] is True
     assert len(calls) == 1
+
+
+def test_resolved_assistant_self_profile_skips_redundant_search_judge():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "REQUIRED")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "In one short sentence, what are you called?",
+        always_eligible_topics=True,
+        activity_receipts=[{"query": "older research", "sources": []}],
+        assistant_self_profile_query=True,
+        decision_details=details,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+    ) is False
+    assert calls == []
+    assert details["category"] == "none"
+    assert details["semantic_judge_called"] is False
+    assert details["assistant_self_profile_query"] is True
+    assert details["reason"] == "resolved_assistant_self_profile_no_external_search"
 
 
 def test_research_judge_receives_recent_dialogue_as_context_not_as_new_request():

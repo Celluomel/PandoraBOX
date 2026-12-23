@@ -17836,6 +17836,7 @@ Memory honesty — two distinct cases:
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
+                        assistant_self_profile_query=_assistant_self_profile_query,
                     )
                     _search_judged = bool(
                         _research_decision_details.get("semantic_judge_called")
@@ -17847,6 +17848,7 @@ Memory honesty — two distinct cases:
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
+                        assistant_self_profile_query=_assistant_self_profile_query,
                     )
                     _search_judged = bool(
                         _research_decision_details.get("semantic_judge_called")
@@ -17870,6 +17872,12 @@ Memory honesty — two distinct cases:
                         "semantic_turn_kind": _research_decision_details.get(
                             "semantic_turn_kind", "uncertain"
                         ),
+                        "assistant_self_profile_query": bool(
+                            _research_decision_details.get(
+                                "assistant_self_profile_query",
+                                _assistant_self_profile_query,
+                            )
+                        ),
                         "source_requirement_corroborated": bool(
                             _research_decision_details.get("source_requirement_corroborated")
                         ),
@@ -17879,7 +17887,7 @@ Memory honesty — two distinct cases:
                         ),
                     },
                     consumes=tuple(
-                        ["turn_input"]
+                        ["turn_input", "memory_profile_intent"]
                         + (["conversation_history"] if _research_dialogue_context else [])
                         + (
                             ["conditional_prior_affect_scope_preflight"]
@@ -17966,6 +17974,12 @@ Memory honesty — two distinct cases:
                         "semantic_turn_kind": _research_decision_details.get(
                             "semantic_turn_kind", "uncertain"
                         ),
+                        "assistant_self_profile_query": bool(
+                            _research_decision_details.get(
+                                "assistant_self_profile_query",
+                                _assistant_self_profile_query,
+                            )
+                        ),
                         "source_requirement_corroborated": bool(
                             _research_decision_details.get("source_requirement_corroborated")
                         ),
@@ -17979,7 +17993,7 @@ Memory honesty — two distinct cases:
                         **({"error_type": _research_decision_error_type}
                            if _research_decision_error_type else {}),
                     },
-                    consumes=("turn_input",),
+                    consumes=("turn_input", "memory_profile_intent"),
                     turn_id=audit_turn_id,
                 )
             _research_source_count = sum(
@@ -22227,6 +22241,7 @@ Memory honesty — two distinct cases:
         recent_dialogue: str = "",
         decision_details: dict[str, Any] | None = None,
         semantic_turn_kind: dict[str, Any] | None = None,
+        assistant_self_profile_query: bool = False,
     ) -> bool:
         """
         Ask the LLM whether research is required, useful, or irrelevant.
@@ -22271,6 +22286,7 @@ Memory honesty — two distinct cases:
                     "sources_required": category == "required",
                     "semantic_turn_kind_status": semantic_kind_status,
                     "semantic_turn_kind": semantic_kind_name,
+                    "assistant_self_profile_query": bool(assistant_self_profile_query),
                     "source_requirement_corroborated": requirement_corroborated,
                     "semantic_judge_called": semantic_judge_invoked,
                     "reason": reason if token else "invalid_or_empty_judge_output",
@@ -22300,6 +22316,7 @@ Memory honesty — two distinct cases:
                     "sources_required": False,
                     "semantic_turn_kind_status": "classified",
                     "semantic_turn_kind": str(kind.get("kind") or "uncertain"),
+                    "assistant_self_profile_query": bool(assistant_self_profile_query),
                     "source_requirement_corroborated": False,
                     "semantic_judge_called": semantic_judge_invoked,
                     "reason": reason,
@@ -22310,6 +22327,14 @@ Memory honesty — two distinct cases:
         semantic_kind = (
             semantic_turn_kind if isinstance(semantic_turn_kind, dict) else {}
         )
+        if assistant_self_profile_query:
+            _record_decision(
+                "NO", reason="resolved_assistant_self_profile_no_external_search",
+            )
+            logger.info(
+                "_llm_should_search skipped judge for resolved assistant self-profile route"
+            )
+            return False
         if (
             str(semantic_kind.get("status") or "").casefold() == "classified"
             and str(semantic_kind.get("kind") or "").casefold()

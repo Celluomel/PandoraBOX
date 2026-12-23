@@ -6014,6 +6014,7 @@ def test_linked_prior_affect_scope_suppresses_search_judge_with_causal_receipt()
     ))
     assert "conditional_prior_affect_scope_preflight" in dependencies
     assert "external_search_suppression_receipt" in dependencies
+    assert "memory_profile_intent" in dependencies
 
 
 def test_conversation_scope_consumes_an_injected_continuity_capsule():

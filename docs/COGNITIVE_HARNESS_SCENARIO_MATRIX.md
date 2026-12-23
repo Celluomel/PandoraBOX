@@ -645,3 +645,8 @@ La trace `e972ad26-c032-424b-95d4-6560054d1f11` montre une relation adjacente s�
 ### Contrats de prompt et continuité — validation élargie — 23 décembre 2026
 
 Les tests AST de `test_outcome_stage_effect_receipts.py` ont été réalignés sur la frontière d’exécution réelle (`run_in_executor` + `_run_prompt_context_worker` + `partial`), en conservant les vérifications d’ordre ARE/prompt et de paramètres transférés. Avec les tests de contexte et les reçus d’exécution, **388 tests passent**. La question répétée reste à rejouer dans un processus qui a chargé la consigne corrigée.
+
+
+### Question sur l’identité de Lumina — juge de recherche redondant — 23 décembre 2026
+
+Une demande de présentation courte a déclenché `_llm_should_search` après que la route d’acte Nomic est restée incertaine (`social` en tête, marge 0,0242). L’ancien reçu ne conserve pas le résultat du routeur de sujet (`assistant_self_profile_query`), donc ce tour ne prouve pas que le routeur aurait pu trancher. Correction locale: transmettre ce signal sémantique à la recherche et sauter le juge seulement s’il a classé Lumina comme sujet. Le reçu de recherche consomme `memory_profile_intent` et enregistre le booléen. **428 tests passent**. Rejeu live requis; le scénario reste ouvert.
