@@ -13052,3 +13052,12 @@ Le lot élargi a d’abord révélé trois tests AST qui exigeaient l’ancien a
 
 
 **Précision de provenance du skip recherche.** Le reçu `research_decision` expose maintenant `assistant_self_profile_query` et consomme explicitement le reçu amont `memory_profile_intent`, y compris quand l’évaluation échoue. Cette liaison est testée dans `test_turn_execution_evidence.py`; elle permettra d’attribuer l’absence de juge à une route de sujet réellement résolue, plutôt qu’à une absence d’appel non expliquée. `py_compile` passe et `git diff --check` est propre.
+
+
+### Contrôle runtime après correction du juge de recherche — 23 décembre 2026
+
+**État rapporté et état attribuable.** Fred a confirmé que Lumina répondait après le redémarrage du PC. En revanche, depuis cette session d’audit, `scripts/restart_lumina_audit.ps1 -CheckOnly` échoue car un port configuré est occupé par un PID que cette session ne peut pas inventorier. L’endpoint `/status` n’a donc pas livré de PID, de `launch_revision` ni de configuration d’audit vérifiables. Ces faits ne se contredisent pas : l’échange utilisateur prouve qu’une interface répond dans l’environnement de Fred, tandis que le contrôle local ne peut attribuer cette instance. Aucune action de démarrage ou d’arrêt n’a été faite.
+
+**Validation locale consolidée.** Le correctif de routage recherche/profil est commité et poussé sous `083c9a817b96bce26957bde621cff5294c184eba`. Les cinq suites liées au tour conversationnel, au profil, au routage de recherche et aux reçus passent **428 tests**, avec 9 avertissements préexistants; compilation ciblée et diff-check passent. `HEAD` et `origin/main` sont égaux, divergence `0/0`.
+
+**Limite et suite.** Le reçu attendu (`memory_profile_intent` classé assistant comme sujet → `research_decision` consommateur du reçu → `assistant_self_profile_query=true` → `semantic_judge_called=false` → génération primaire) est couvert localement, pas observé dans le processus ayant répondu à Fred. Le prochain chargement live doit grouper le correctif avec les autres changements cognitifs, identifier le PID et `launch_revision` par `/status`, puis rejouer une question de présentation, une question indépendante exigeant des sources et un suivi conversationnel. Globalement, aucune piste n’est fermée par ce lot; progression maintenue à **3/10 pistes closes (30 %)**.
