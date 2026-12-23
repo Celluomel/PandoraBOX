@@ -453,14 +453,19 @@ class ThoughtGoalLinker:
             return
         except Exception:
             pass
-        # Fallback: atomic raw write
+        # Fallback: keep the canonical file transaction serialized with DAL
+        # writers too. This path is reached specifically when a DAL write
+        # fails, so leaving it outside the shared lock can race a concurrent
+        # save on the same goals.tmp path and can restore stale lifecycle data.
         import os
         goals_file = self.persona_dir / 'goals.json'
         tmp = goals_file.with_suffix('.tmp')
         clean = {k: v for k, v in data.items() if k != '_dal'}
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(clean, f, indent=2, ensure_ascii=False)
-        os.replace(tmp, goals_file)
+        from core.data.access import data_access_transaction
+        with data_access_transaction():
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(clean, f, indent=2, ensure_ascii=False)
+            os.replace(tmp, goals_file)
 
 if __name__ == "__main__":
     print("="*70)

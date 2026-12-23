@@ -7,6 +7,7 @@ from unittest.mock import patch
 from core.data.access import data_access_transaction
 from cognition.goal_engine import Goal, GoalEngine
 from cognition.goal_quality_filter import GoalQualityFilter
+from cognition.thought_goal_linker import ThoughtGoalLinker
 
 
 def _trusted_source(kind="autonomous_motivation", method="goal_engine.derive_motivations", ref="autonomous_domain:test"):
@@ -211,6 +212,38 @@ def test_goal_engine_save_serializes_with_data_access_writers(tmp_path):
 
     assert not worker.is_alive()
     assert result == [True]
+
+
+def test_thought_goal_linker_fallback_serializes_with_data_access_writers(tmp_path):
+    goals_path = tmp_path / "goals.json"
+    goals_path.write_text(json.dumps({"cycle_counter": 1, "goals": {}}), encoding="utf-8")
+    linker = ThoughtGoalLinker(persona_dir=str(tmp_path))
+    started = Event()
+    finished = Event()
+
+    def replace_in_fixture(src, dst):
+        Path(dst).write_bytes(Path(src).read_bytes())
+        Path(src).unlink()
+
+    def save_with_forced_dal_failure():
+        started.set()
+        linker._save_goals_data({
+            "cycle_counter": 1,
+            "goals": {"goal-a": {"id": "goal-a", "name": "serialized fallback"}},
+        })
+        finished.set()
+
+    with patch("core.data.access.DataAccess.save_goal", side_effect=OSError("forced DAL failure")), \
+         patch("os.replace", side_effect=replace_in_fixture):
+        worker = Thread(target=save_with_forced_dal_failure)
+        with data_access_transaction():
+            worker.start()
+            assert started.wait(1.0)
+            assert not finished.wait(0.05)
+        worker.join(timeout=2.0)
+
+    assert not worker.is_alive()
+    assert finished.is_set()
 
 
 def test_legacy_active_goal_without_source_is_preserved_but_deferred(tmp_path):
