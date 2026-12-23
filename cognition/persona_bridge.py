@@ -21523,24 +21523,24 @@ Memory honesty — two distinct cases:
         goal_verification_intent: bool = False,
     ) -> dict | None:
         if goal_write_intent:
-            is_french = bool(re.search(
-                r"\b(?:créer|crée|ajouter|enregistrer|sauvegarder|objectif|critère)\b",
-                str(user_text or "").casefold(),
-            ))
             topic, criteria = self._parse_explicit_goal_request(user_text)
             if not topic:
-                return {
-                    "handled": True,
-                    "status": "needs_goal_title",
-                    "response": (
-                        "Je n'ai pas créé d'objectif : indique son titre explicitement, par exemple « créer un objectif : améliorer… », pour éviter d'en inventer la portée. Aucun changement persistant n'a été fait."
-                        if is_french else
-                        "I did not create a goal: to avoid inventing its scope, provide an explicit title such as 'create a goal: improve …'. No persistent change was made."
-                    ),
-                }
+                # Semantic intent may be borderline or confused with asking
+                # what a prior user passage said. A deterministic mutation
+                # handler owns the turn only when the user supplied a
+                # structurally parseable title. Otherwise let normal dialogue
+                # answer or ask for clarification in the user's language.
+                return None
             engine = getattr(self._system, "goal_engine", None) if self._system is not None else None
             create = getattr(engine, "create_user_requested_goal", None)
             turn_id = str(getattr(self, "_last_turn_trace", {}).get("turn_id") or "")
+            try:
+                from managers.settings_manager import config as app_config
+                is_french = str(
+                    getattr(app_config, "RESPONSE_LANGUAGE", "auto") or "auto"
+                ).casefold().startswith("fr")
+            except Exception:
+                is_french = False
             if not callable(create) or not turn_id:
                 return {
                     "handled": True,

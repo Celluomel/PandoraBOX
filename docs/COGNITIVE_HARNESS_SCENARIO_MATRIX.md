@@ -675,3 +675,9 @@ Le runtime `34776` a journalisé `quality embedding request already in progress`
 | Scénario | Dernière preuve | Cause / correction | Critère restant |
 |---|---|---|---|
 | Question française sur la finalité d’un marqueur mentionné plus tôt | La source utilisateur est sélectionnée et la réponse adjacente exclue sur le même tour. La sortie « You avez dit… » code-switch malgré la configuration locale `RESPONSE_LANGUAGE=fr`; la valeur effective live n’est pas encore attribuée. Trois sources étaient comptées, avec deux hashes identiques. | Déduplication locale des passages strictement identiques par hash de contenu, sans filtre linguistique; les passages distincts restent disponibles. | 540 tests / 20 sous-tests passent, compilation et diff-check passent. Charger le correctif, vérifier le nombre de sources unique en live et inspecter la langue effective du processus avant de conclure sur la cause du code-switching. Piste ouverte, global 3/10. |
+
+### Garde d’objectif et question de rappel historique — 23 décembre 2026
+
+| Scénario | Dernière preuve | Cause / correction locale | Critère restant |
+|---|---|---|---|
+| Question sur le but donné à un marqueur historique | Deux rejeux live sous PID `13952` ont sélectionné à tort `goal_persistence_write` (0,7959 vs 0,7117, marge 0,0842). Le reçu montre `goal_write_gate=blocked` et la réponse transactionnelle déterministe; la génération principale et la source dialogue n’ont pas été exécutées. | Une route sémantique peut être faussement positive. Le handler de mutation exige désormais un titre analysable et rend le tour au dialogue sans titre; le contrat n’utilise pas de détecteur de formulations. La réponse transactionnelle suit le réglage `RESPONSE_LANGUAGE`. | 646 tests / 37 sous-tests passent. Après chargement, rejouer et vérifier génération normale, source historique sélectionnée, conservation du contexte, absence de veto transactionnel et déduplication live. Piste ouverte, global 3/10. |

@@ -103,6 +103,22 @@ def test_explicit_goal_handler_executes_transaction_and_returns_verified_receipt
     assert stored["goals"][result["goal_write"]["id"]]["source_user_id"] == "fred"
 
 
+def test_borderline_goal_route_cannot_take_over_historical_dialogue_question():
+    bridge = PersonaBridge.__new__(PersonaBridge)
+    bridge._system = None
+    bridge._last_turn_trace = {"turn_id": "turn-historical-marker-1"}
+    question = (
+        "À quoi ai-je dit que le marqueur AUDIT-DLG-DEC23-6F2A9C servirait, "
+        "et quel statut lui ai-je donné ?"
+    )
+
+    # Even when semantic arbitration supplies a false-positive write signal,
+    # an unparseable historical question has no authority to block dialogue.
+    assert bridge._explicit_goal_write_gate(
+        question, user_id="fred", goal_write_intent=True,
+    ) is None
+
+
 def test_goal_verification_handler_requires_resolved_semantic_route():
     bridge = PersonaBridge.__new__(PersonaBridge)
     bridge._system = None
