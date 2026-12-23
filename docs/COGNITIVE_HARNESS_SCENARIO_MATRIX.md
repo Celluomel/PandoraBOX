@@ -714,3 +714,12 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | Recherche déclenchée | Un juge auxiliaire a pris 291,81 ms, puis RSS/DDG/Bing ont duré environ 4,6 s; cinq résultats ont été écartés comme non pertinents. La génération primaire a ensuite pris 2,971 s. | Défaut live observé : le type autobiographical retrieval manquait dans la liste des routes qui écartent la recherche externe. |
 | Correction | Le type sémantique autobiographical retrieval est maintenant explicitement non-éligible au juge Web, en mode courant comme en mode `always`. | Local, non chargé en live. |
 | Validation | Test de route sans appel au juge et six suites : **408 tests passés**, 9 avertissements préexistants, 3 sous-tests. | Appels HTTP de contrôle expirés dans l’environnement courant; validation live après chargement manquante. Progression globale inchangée à **3/10**. |
+
+### Cycle de vie des objectifs — rebase persistée des compteurs legacy — 23 décembre 2026
+
+| Étape | Preuve / changement | Statut |
+|---|---|---|
+| État persistant live | `cycle_counter=365`; 355 records ont `last_active` futur, maximum 2393. Les rechargements émettent de nouveau l’avertissement de rebase. | Incohérence live observée; l’état de l’utilisateur n’a pas été modifié. |
+| Cause | `_load_goals` bornait `last_active` en mémoire et `_save_goals` n’était pas appelé pour cette migration. Chaque reload relisait donc les mêmes valeurs. | Rechargements documentés dans le journal; cause confirmée par le chemin de code. |
+| Correction | Le chargement sauvegarde la normalisation une fois; les cycles ultérieurs relisent `last_active` déjà borné. | Code local, non chargé live. |
+| Validation | Test de cycle de vie + huit suites GoalEngine/action : **75 tests passés**, 9 avertissements préexistants, 5 sous-tests. Lot élargi des chemins de tour, mémoire, attribution et objectifs : **483 tests passés**, 9 avertissements, 8 sous-tests. Conservation de `created_cycle`; âge de deux cycles après progression/reload. | `os.replace` substitué par un adaptateur fichier dans ce test, car le renommage pytest est refusé par la sandbox Windows. Rejouer le test live après chargement. Global inchangé à **3/10**. |

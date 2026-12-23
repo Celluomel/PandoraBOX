@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -144,11 +145,32 @@ def test_loader_rebases_future_lifecycle_counter_but_preserves_creation_provenan
         },
     }), encoding="utf-8")
 
-    engine = GoalEngine(None, persistence_file=str(path))
+    # The Windows sandbox denies atomic replacement in pytest's private temp
+    # directory. Keep this test about migration semantics, while replacing
+    # the standard-library rename with equivalent test-local file persistence.
+    def replace_in_fixture(src, dst):
+        Path(dst).write_bytes(Path(src).read_bytes())
+        Path(src).unlink()
 
-    loaded = engine._goals["legacy-dormant"]
-    assert loaded.last_active == 10
-    assert loaded.created_cycle == 5000
+    with patch("os.replace", side_effect=replace_in_fixture):
+        engine = GoalEngine(None, persistence_file=str(path))
+
+        loaded = engine._goals["legacy-dormant"]
+        assert loaded.last_active == 10
+        assert loaded.created_cycle == 5000
+        persisted = json.loads(path.read_text(encoding="utf-8"))
+        assert persisted["goals"]["legacy-dormant"]["last_active"] == 10
+        assert persisted["goals"]["legacy-dormant"]["created_cycle"] == 5000
+
+        # Advance only the GoalEngine cycle domain. A reload must preserve the
+        # normalized last_active value instead of rebasing it and erasing age.
+        engine._cycle_counter = 12
+        assert engine._save_goals()
+        with patch.object(engine, "_save_goals", wraps=engine._save_goals) as save:
+            engine.reload_from_disk()
+        assert engine._goals["legacy-dormant"].last_active == 10
+        assert engine._cycle_counter - engine._goals["legacy-dormant"].last_active == 2
+        assert save.call_count == 0
 
 
 def test_legacy_active_goal_without_source_is_preserved_but_deferred(tmp_path):

@@ -4,7 +4,7 @@
 
 **Dernière preuve live attribuable — 23 décembre 2026 :** Lumina audit PID `7600`, SHA chargé `f44f16b00a5c88bc3c03be80b2ed2ce188c05bb7`, audit actif, prêt, `/next/` HTTP 200; ports 8080, 8765 et 8786. Le tour de test `37ae50a9-baa6-4096-b07b-5170018cfd2a` a persisté la source `uncertainty:42cc16f2f58048f5ac0a913aa9e227ce`. Au cycle 21096, l’appel interne est `workspace_uncertainty_resolution`, provider `ok` en 1,262 ms, sortie complète (100 tokens), avec le même `causal_parent_turn_id`. Le reçu dit `insufficient`, confiance 0,9, références de soutien vides, et laisse la source `open`. Ce succès vérifie le scénario d’incertitude non déterminable sur un cas, pas toute la qualité du harnais ni les résolutions positives.
 
-**Révision Git au 23 décembre 2026 :** HEAD local et `origin/main` sont alignés à `0d60f7460b967e797444302b5754d42955117556`. Les changements cognitifs/audit ont été commités et poussés. Les modifications Body/firmware, scripts et artefacts préexistants restent hors de ces commits.
+**Révision Git au 23 décembre 2026 :** HEAD local et `origin/main` sont alignés à `bd4e51b6c00c4277ee3df5af1db795bf184bfab8`. Les changements cognitifs/audit ont été commités et poussés. Les modifications Body/firmware, scripts et artefacts préexistants restent hors de ces commits.
 
 **Matrice scénario → modules → sorties → effets :** [`COGNITIVE_HARNESS_SCENARIO_MATRIX.md`](COGNITIVE_HARNESS_SCENARIO_MATRIX.md). Elle distingue preuves locales, live et manquantes.
 
@@ -23,6 +23,16 @@
 **Limite live.** Le processus observé charge encore `f44f16b0`; ce correctif n’est pas encore chargé. Les appels HTTP de contrôle `/status`, `/health` et LM Studio ont expiré dans cet environnement, donc je ne peux pas établir l’état live actuel ni redémarrer sans l’inventaire runtime exigé. Le critère live après chargement est que ce même type de route produise `upstream_semantic_act_no_external_search`, zéro appel au juge, zéro recherche, puis une réponse fondée sur l’échange. Progrès global inchangé à **3/10 pistes closes (30 %)**.
 
 **Suite de l’audit.** Reprendre la validation de la qualité du suivi conversationnel et de l’assemblage historique, puis relier les écritures post-réponse à leur consommation au tour suivant. Ne pas utiliser le tour de contrôle contradictoire comme preuve positive d’admission d’incertitude.
+
+### Cycle de vie des objectifs — migration des compteurs legacy — 23 décembre 2026
+
+**État live observé et impact.** `data/persona/goals.json` contient un `cycle_counter=365`, mais **355 enregistrements** ont `last_active` au-delà de cette horloge, jusqu’à 2393. Le journal live montre cette rebase répétée lors de rechargements du GoalEngine. Les âges de dormance calculés après rebase ne peuvent pas accumuler les cycles précédant le prochain rechargement; les valeurs persistées étant relues intactes, le même écart réapparaît.
+
+**Cause et correction locale.** Le chargeur corrigeait déjà les valeurs futures en mémoire, mais ne persistait pas la migration. Après normalisation, GoalEngine écrit maintenant le registre canonique via sa sauvegarde atomique existante. Les records archivés restent préservés, `created_cycle` demeure inchangé, et la normalisation n’est réappliquée qu’aux valeurs réellement futures.
+
+**Validation locale.** Le test de migration vérifie la valeur relue sur disque, la conservation de `created_cycle=5000`, puis deux cycles d’âge après rechargement sans seconde sauvegarde de migration. Neuf suites GoalEngine/complétion/exécution d’action passent **75 tests**; le lot élargi couvrant également routage, mémoire, preuves de tour et attribution LLM passe **483 tests**, avec 9 avertissements préexistants et 8 sous-tests. Le test remplace `os.replace` par une écriture fixture locale, car la sandbox Windows refuse le renommage dans le répertoire temporaire pytest; la primitive `os.replace` est par ailleurs testée indépendamment sous la racine du dépôt. `py_compile` et `git diff --check` passent.
+
+**Limite et validation live requise.** Le JSON utilisateur n’a pas été modifié pendant cet audit. Au prochain chargement, vérifier une seule migration des compteurs `last_active` futurs, la conservation des archives et métadonnées, l’absence d’avertissement répété au rechargement suivant, puis confirmer qu’un objectif dormant vieillit effectivement à mesure que le compteur GoalEngine progresse. Les endpoints live ont expiré dans cet environnement; le correctif n’est pas chargé. Aucun track complet n’est fermé; progression globale reste **3/10 pistes closes (30 %)**.
 
 ### Dream — sortie JSON invalide sur exécution live — 22 décembre 2026
 

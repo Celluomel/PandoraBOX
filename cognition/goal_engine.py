@@ -795,6 +795,21 @@ class GoalEngine:
                         "ahead of its persisted cycle %d",
                         rebased_goal_cycles, self._cycle_counter,
                     )
+                    # The runtime clamp above is a one-time migration from
+                    # legacy producers that stored a different cycle domain.
+                    # If the normalized value is not persisted, every reload
+                    # rereads the same future counters and resets goal age to
+                    # the current cycle again, so dormancy never accumulates.
+                    if self._save_goals():
+                        logger.info(
+                            "GoalEngine persisted lifecycle counter normalization "
+                            "for %d live goal(s)",
+                            rebased_goal_cycles,
+                        )
+                    else:
+                        logger.error(
+                            "GoalEngine could not persist lifecycle counter normalization"
+                        )
                 logger.info(f"Loaded {len(self._goals)} goals from disk (cycle {self._cycle_counter})")
         except Exception as e:
             logger.error(f"Failed to load goals: {e}")
