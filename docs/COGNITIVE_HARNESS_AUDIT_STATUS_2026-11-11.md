@@ -4,7 +4,7 @@
 
 **Dernière preuve live attribuable — 23 décembre 2026 :** Lumina audit PID `7600`, SHA chargé `f44f16b00a5c88bc3c03be80b2ed2ce188c05bb7`, audit actif, prêt, `/next/` HTTP 200; ports 8080, 8765 et 8786. Le tour de test `37ae50a9-baa6-4096-b07b-5170018cfd2a` a persisté la source `uncertainty:42cc16f2f58048f5ac0a913aa9e227ce`. Au cycle 21096, l’appel interne est `workspace_uncertainty_resolution`, provider `ok` en 1,262 ms, sortie complète (100 tokens), avec le même `causal_parent_turn_id`. Le reçu dit `insufficient`, confiance 0,9, références de soutien vides, et laisse la source `open`. Ce succès vérifie le scénario d’incertitude non déterminable sur un cas, pas toute la qualité du harnais ni les résolutions positives.
 
-**Révision Git au 23 décembre 2026 :** HEAD local et `origin/main` sont alignés à `bd4e51b6c00c4277ee3df5af1db795bf184bfab8`. Les changements cognitifs/audit ont été commités et poussés. Les modifications Body/firmware, scripts et artefacts préexistants restent hors de ces commits.
+**Révision Git au 23 décembre 2026 :** HEAD local et `origin/main` sont alignés à `8687da0035b154c35ef9e7c15a064741b6de286f`. Les changements cognitifs/audit ont été commités et poussés. Les modifications Body/firmware, scripts et artefacts préexistants restent hors de ces commits.
 
 **Matrice scénario → modules → sorties → effets :** [`COGNITIVE_HARNESS_SCENARIO_MATRIX.md`](COGNITIVE_HARNESS_SCENARIO_MATRIX.md). Elle distingue preuves locales, live et manquantes.
 
