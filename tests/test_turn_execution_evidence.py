@@ -938,6 +938,28 @@ def test_profile_receipt_summary_keeps_redacted_disk_readback_counts():
     assert "concept" not in repr(receipt).casefold()
 
 
+def test_research_receipt_preserves_semantic_commitment_short_circuit_reason():
+    receipt = audit_safe_turn_summary({
+        "type": "research_decision_receipt",
+        "mode": "always",
+        "category": "none",
+        "search_recommended": False,
+        "sources_required": False,
+        "semantic_judge_called": False,
+        "semantic_turn_kind_status": "uncertain",
+        "semantic_turn_kind": "uncertain",
+        "continuing_commitment_candidate": True,
+        "source_requirement_corroborated": False,
+        "reason": "semantic_continuing_commitment_no_external_search",
+        "private_text": "must not be retained",
+    })
+
+    assert receipt["continuing_commitment_candidate"] is True
+    assert receipt["reason"] == "semantic_continuing_commitment_no_external_search"
+    assert receipt["semantic_judge_called"] is False
+    assert "private_text" not in repr(receipt)
+
+
 def test_workspace_context_receipt_with_its_own_status_cannot_break_prompt_build():
     bridge = _bridge()
     bridge._record_turn_context_source(

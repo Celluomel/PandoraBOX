@@ -68,6 +68,15 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         )
         for call in calls
     )
+    assert all(
+        any(
+            keyword.arg == "continuing_commitment_candidate"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "_user_commitment_candidate"
+            for keyword in call.keywords
+        )
+        for call in calls
+    )
     timing_markers = [
         node for node in ast.walk(function)
         if isinstance(node, ast.Call)
@@ -192,6 +201,7 @@ def test_semantic_external_evidence_route_requires_sources_without_second_llm_ca
         always_eligible_topics=True,
         activity_receipts=[],
         decision_details=details,
+        continuing_commitment_candidate=True,
         semantic_turn_kind={
             "status": "classified", "kind": "external_research_required",
             "source": "cross_lingual_semantic_centroid",
@@ -202,8 +212,32 @@ def test_semantic_external_evidence_route_requires_sources_without_second_llm_ca
     assert details["sources_required"] is True
     assert details["source_requirement_corroborated"] is True
     assert details["semantic_judge_called"] is False
+    assert details["continuing_commitment_candidate"] is True
     assert details["reason"] == "semantic_external_evidence_required"
     assert calls == []
+
+
+def test_semantic_continuing_commitment_skips_research_judge_for_uncertain_instruction():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "ADVISORY")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "Merci. Dis-moi simplement si tu es prête à continuer l’audit.",
+        always_eligible_topics=True,
+        decision_details=details,
+        continuing_commitment_candidate=True,
+        semantic_turn_kind={
+            "status": "uncertain", "kind": "uncertain",
+            "top_kind": "instruction", "top_similarity": 0.7536,
+            "margin": 0.0084, "source": "cross_lingual_semantic_centroid",
+        },
+    ) is False
+    assert calls == []
+    assert details["category"] == "none"
+    assert details["semantic_judge_called"] is False
+    assert details["continuing_commitment_candidate"] is True
+    assert details["reason"] == "semantic_continuing_commitment_no_external_search"
 
 
 def test_external_evidence_act_is_a_semantic_prototype_not_a_phrase_rule():

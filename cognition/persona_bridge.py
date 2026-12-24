@@ -18176,6 +18176,7 @@ Memory honesty — two distinct cases:
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
+                        continuing_commitment_candidate=_user_commitment_candidate,
                         assistant_self_profile_query=_assistant_self_profile_query,
                     )
                     self._record_turn_stage(
@@ -18208,6 +18209,7 @@ Memory honesty — two distinct cases:
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
+                        continuing_commitment_candidate=_user_commitment_candidate,
                         assistant_self_profile_query=_assistant_self_profile_query,
                     )
                     self._record_turn_stage(
@@ -18245,6 +18247,11 @@ Memory honesty — two distinct cases:
                         ),
                         "semantic_turn_kind": _research_decision_details.get(
                             "semantic_turn_kind", "uncertain"
+                        ),
+                        "continuing_commitment_candidate": bool(
+                            _research_decision_details.get(
+                                "continuing_commitment_candidate"
+                            )
                         ),
                         "assistant_self_profile_query": bool(
                             _research_decision_details.get(
@@ -18347,6 +18354,11 @@ Memory honesty — two distinct cases:
                         ),
                         "semantic_turn_kind": _research_decision_details.get(
                             "semantic_turn_kind", "uncertain"
+                        ),
+                        "continuing_commitment_candidate": bool(
+                            _research_decision_details.get(
+                                "continuing_commitment_candidate"
+                            )
                         ),
                         "assistant_self_profile_query": bool(
                             _research_decision_details.get(
@@ -22615,6 +22627,7 @@ Memory honesty — two distinct cases:
         recent_dialogue: str = "",
         decision_details: dict[str, Any] | None = None,
         semantic_turn_kind: dict[str, Any] | None = None,
+        continuing_commitment_candidate: bool = False,
         assistant_self_profile_query: bool = False,
     ) -> bool:
         """
@@ -22664,6 +22677,9 @@ Memory honesty — two distinct cases:
                     "semantic_turn_kind_status": semantic_kind_status,
                     "semantic_turn_kind": semantic_kind_name,
                     "assistant_self_profile_query": bool(assistant_self_profile_query),
+                    "continuing_commitment_candidate": bool(
+                        continuing_commitment_candidate
+                    ),
                     "source_requirement_corroborated": requirement_corroborated,
                     "semantic_judge_called": semantic_judge_invoked,
                     "reason": reason if token else "invalid_or_empty_judge_output",
@@ -22729,6 +22745,9 @@ Memory honesty — two distinct cases:
                     "semantic_turn_kind_status": "classified",
                     "semantic_turn_kind": "external_research_required",
                     "assistant_self_profile_query": False,
+                    "continuing_commitment_candidate": bool(
+                        continuing_commitment_candidate
+                    ),
                     "source_requirement_corroborated": True,
                     "semantic_judge_called": False,
                     "reason": "semantic_external_evidence_required",
@@ -22737,6 +22756,25 @@ Memory honesty — two distinct cases:
                 "_llm_should_search selected required external evidence from semantic route"
             )
             return True
+        if (
+            continuing_commitment_candidate
+            and str(semantic_kind.get("status") or "").casefold() == "uncertain"
+            and str(semantic_kind.get("top_kind") or "").casefold()
+            in {"instruction", "social"}
+        ):
+            # The independent Nomic commitment route already identifies this
+            # as a user intention to continue an existing task. When the broad
+            # dialogue-act centroid is uncertain but its leading candidate is
+            # instruction/social, a second LLM judge and external search add no
+            # evidence. An explicitly resolved external-research act above
+            # retains priority.
+            _record_decision(
+                "NO", reason="semantic_continuing_commitment_no_external_search",
+            )
+            logger.info(
+                "_llm_should_search skipped judge for semantic continuing-commitment turn"
+            )
+            return False
         if (
             str(semantic_kind.get("status") or "").casefold() == "classified"
             and str(semantic_kind.get("kind") or "").casefold()

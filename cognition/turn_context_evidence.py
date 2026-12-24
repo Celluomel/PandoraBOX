@@ -1703,6 +1703,7 @@ def audit_safe_turn_summary(
             "decision_path_unavailable", "decision_path_error", "disabled", "skipped_by_policy",
             "skipped_explicit_user_opt_out", "research_disabled",
             "required_without_semantic_act_corroboration",
+            "semantic_continuing_commitment_no_external_search",
         }:
             reason = "unknown"
         semantic_turn_kind_status = str(
@@ -1733,6 +1734,9 @@ def audit_safe_turn_summary(
             "semantic_judge_called": bool(value.get("semantic_judge_called")),
             "semantic_turn_kind_status": semantic_turn_kind_status,
             "semantic_turn_kind": semantic_turn_kind,
+            "continuing_commitment_candidate": bool(
+                value.get("continuing_commitment_candidate")
+            ),
             "source_requirement_corroborated": source_requirement_corroborated,
             "mode": mode,
             "reason": reason,
