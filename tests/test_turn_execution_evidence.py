@@ -4860,6 +4860,7 @@ def test_audit_mode_persists_stage_timing_without_turn_content(tmp_path):
             {
                 "stage": "prompt_assembly", "status": "completed",
                 "monotonic_ns": 1_020_000_000,
+                "duration_ms": 42.375,
                 "private_prompt": "must not be persisted",
             },
             {
@@ -4887,6 +4888,7 @@ def test_audit_mode_persists_stage_timing_without_turn_content(tmp_path):
         {
             "stage": "prompt_assembly", "status": "completed",
             "elapsed_ms": 20.0, "gap_ms": 20.0,
+            "duration_ms": 42.375,
         },
         {
             "stage": "primary_generation", "status": "completed",
@@ -4905,7 +4907,9 @@ def test_finished_turn_trace_schedules_one_audit_timing_receipt():
         "cognition.persona_bridge._persist_safe_turn_timing_receipt", return_value=True,
     ) as persist:
         turn_id = bridge._start_turn_trace("fred", turn_id="turn-timing-integration")
-        bridge._record_turn_stage("prompt_assembly", "completed", turn_id=turn_id)
+        bridge._record_turn_stage(
+            "prompt_assembly", "completed", turn_id=turn_id, duration_ms=12.5,
+        )
         bridge._finish_turn_trace("completed", turn_id)
         bridge._finish_turn_trace("completed", turn_id)
 
@@ -4914,6 +4918,7 @@ def test_finished_turn_trace_schedules_one_audit_timing_receipt():
     assert args[0] == turn_id
     assert args[1]["completed_monotonic_ns"] >= args[1]["started_monotonic_ns"]
     assert args[1]["stage_events"][0]["stage"] == "prompt_assembly"
+    assert args[1]["stage_events"][0]["duration_ms"] == 12.5
     assert "user_id" not in args[1]
 
 

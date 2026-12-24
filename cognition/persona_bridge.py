@@ -1328,6 +1328,13 @@ def _persist_safe_turn_timing_receipt(
             "status": stage_status,
             "elapsed_ms": round((event_ns - started_ns) / 1_000_000, 3),
             "gap_ms": round(max(0, event_ns - previous_ns) / 1_000_000, 3),
+            **(
+                {"duration_ms": round(float(event["duration_ms"]), 3)}
+                if isinstance(event.get("duration_ms"), (int, float))
+                and math.isfinite(float(event["duration_ms"]))
+                and float(event["duration_ms"]) >= 0
+                else {}
+            ),
         })
         previous_ns = event_ns
 
@@ -4148,6 +4155,7 @@ class PersonaBridge:
         error_type: str = "", error_symbol: str = "", diagnostic_ref: str = "",
         output: Any = _TURN_OUTPUT_UNSET,
         consumes: tuple[str, ...] | list[str] = (), side_effect_only: bool = False,
+        duration_ms: float | None = None,
     ) -> None:
         with self._turn_trace_lock:
             trace = getattr(self, "_last_turn_trace", None)
@@ -4181,6 +4189,12 @@ class PersonaBridge:
             if diagnostic_ref:
                 # Safe code-location breadcrumb; never include exception text or prompt data.
                 stage["diagnostic_ref"] = str(diagnostic_ref)[:180]
+            if (
+                isinstance(duration_ms, (int, float))
+                and math.isfinite(float(duration_ms))
+                and duration_ms >= 0
+            ):
+                stage["duration_ms"] = round(float(duration_ms), 3)
             if output is not _TURN_OUTPUT_UNSET:
                 fingerprint, summary = _turn_output_evidence(
                     output, current_turn_id=turn_id,
@@ -4211,6 +4225,7 @@ class PersonaBridge:
                 **({"monotonic_ns": stage["monotonic_ns"]}
                    if "monotonic_ns" in stage else {}),
                 **({"cycle_id": stage["cycle_id"]} if "cycle_id" in stage else {}),
+                **({"duration_ms": stage["duration_ms"]} if "duration_ms" in stage else {}),
                 "output_fingerprint": stage.get("output_fingerprint"),
                 "consumes": list(stage.get("consumes", [])),
             })
@@ -16281,6 +16296,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             else:
                 self._record_turn_stage("recursive_deliberation", "skipped_no_cycle")
             if cycle_data is not None and decision is not None:
+                _prompt_additions_started = time.perf_counter()
                 try:
                     _prompt_source_receipts: list[dict[str, Any]] = []
                     organism_block = self._organism._build_prompt_additions(
@@ -16458,6 +16474,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "communication_calibrator_context",
                         ),
                         turn_id=audit_turn_id,
+                        duration_ms=(time.perf_counter() - _prompt_additions_started) * 1000.0,
                     )
                     has_factual_plan_context = (
                         "[Cognitive telemetry - factual self-report]" in organism_block
@@ -16477,6 +16494,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "cognitive_prompt_context", "failed", str(exc),
                         error_type=type(exc).__name__,
                         turn_id=audit_turn_id,
+                        duration_ms=(time.perf_counter() - _prompt_additions_started) * 1000.0,
                     )
                     logger.exception("Cognitive prompt context assembly failed")
             else:
@@ -18070,14 +18088,33 @@ Memory honesty — two distinct cases:
             # Live hardware/camera evidence is scoped to human turns. Peer LLM
             # dialogue uses its pair transcript and shared cognition, never the
             # operator's camera/face data or private Body telemetry.
-            system_prompt, _body_context, _local_camera_grounding = self._append_live_evidence_context(
-                system_prompt, peer_name, audit_turn_id=audit_turn_id,
-                user_input=user_input,
-                body_observations=_body_observations,
-                body_sensor_scope=_body_sensor_scope,
-                body_observation_intent=_body_observation_intent,
-                explicit_memory_recall=_semantic_explicit_memory_recall,
-                defer_body_context_to_protected_tail=_body_current_observation_turn,
+            _live_evidence_context_started = time.perf_counter()
+            try:
+                system_prompt, _body_context, _local_camera_grounding = self._append_live_evidence_context(
+                    system_prompt, peer_name, audit_turn_id=audit_turn_id,
+                    user_input=user_input,
+                    body_observations=_body_observations,
+                    body_sensor_scope=_body_sensor_scope,
+                    body_observation_intent=_body_observation_intent,
+                    explicit_memory_recall=_semantic_explicit_memory_recall,
+                    defer_body_context_to_protected_tail=_body_current_observation_turn,
+                )
+            except Exception as exc:
+                self._record_turn_stage(
+                    "live_evidence_context_assembly", "failed",
+                    output={"type": "live_evidence_context_timing_receipt"},
+                    consumes=("turn_input",),
+                    turn_id=audit_turn_id,
+                    error_type=type(exc).__name__,
+                    duration_ms=(time.perf_counter() - _live_evidence_context_started) * 1000.0,
+                )
+                raise
+            self._record_turn_stage(
+                "live_evidence_context_assembly", "completed",
+                output={"type": "live_evidence_context_timing_receipt"},
+                consumes=("turn_input",),
+                turn_id=audit_turn_id,
+                duration_ms=(time.perf_counter() - _live_evidence_context_started) * 1000.0,
             )
 
             system_prompt = self._append_cognitive_prompt_context(
