@@ -8942,11 +8942,12 @@ class PersonaBridge:
                 workspace_state=_global_workspace_state_query,
                 active_goal_plan_state=_active_goal_plan_state_query,
                 semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
-                has_recent_dialogue=bool(_response_revision_exchange),
+                has_recent_dialogue=bool(_history_messages),
                 adjacent_dialogue_relation_selected=bool(
                     isinstance(_adjacent_user_question_relation, dict)
                     and _adjacent_user_question_relation.get("status") == "selected"
                 ),
+                continuing_commitment_candidate=_user_commitment_candidate,
             )
             # Nomic routes by semantic similarity, not a token/phrase list.
             # Only likely or boundary action-choice turns pay for the existing

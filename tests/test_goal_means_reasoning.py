@@ -169,6 +169,25 @@ class GoalMeansReasoningTests(unittest.TestCase):
             adjacent_dialogue_relation_selected=True,
         ) == ""
 
+    def test_goal_means_yields_to_semantic_continuing_commitment_only_with_dialogue(self):
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind={"status": "uncertain", "top_kind": "instruction"},
+            has_recent_dialogue=True,
+            continuing_commitment_candidate=True,
+        ) == "skipped_continuing_commitment_dialogue_scope"
+
+        # A fresh action decision must keep the existing practical validator.
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind={"status": "uncertain", "top_kind": "decision"},
+            has_recent_dialogue=True,
+            continuing_commitment_candidate=False,
+        ) == ""
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind={"status": "uncertain", "top_kind": "instruction"},
+            has_recent_dialogue=False,
+            continuing_commitment_candidate=True,
+        ) == ""
+
     def test_semantic_router_uses_vector_margin_and_routes_uncertainty_to_analysis(self):
         class FakeEmbedder:
             embedding_space_id = "test-semantic-space"
@@ -511,6 +530,8 @@ class GoalMeansReasoningTests(unittest.TestCase):
         self.assertIn("current_focus=_current_cognitive_focus_query", source)
         self.assertIn("focus_progress=_current_focus_progress_evidence_query", source)
         self.assertIn("workspace_state=_global_workspace_state_query", source)
+        self.assertIn("has_recent_dialogue=bool(_history_messages)", source)
+        self.assertIn("continuing_commitment_candidate=_user_commitment_candidate", source)
         self.assertIn("_goal_means_scope_skip_status", source)
         self.assertIn('"skipped_source_backed_report_scope"', source)
         self.assertIn("goal_means_pre_response_analysis", source)
