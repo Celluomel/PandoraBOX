@@ -18163,6 +18163,12 @@ Memory honesty — two distinct cases:
                     # "Always" means every eligible topic, not every utterance.
                     # The upstream semantic act route can resolve non-research
                     # turns without asking a second model to repeat that decision.
+                    self._record_turn_stage(
+                        "research_judge", "started",
+                        "Semantic research eligibility evaluation started.",
+                        consumes=("turn_input", "memory_profile_intent"),
+                        turn_id=audit_turn_id,
+                    )
                     _do_search = self._llm_should_search(
                         user_input,
                         activity_receipts=_prior_research_receipts,
@@ -18172,10 +18178,30 @@ Memory honesty — two distinct cases:
                         semantic_turn_kind=semantic_turn_kind,
                         assistant_self_profile_query=_assistant_self_profile_query,
                     )
+                    self._record_turn_stage(
+                        "research_judge", "completed",
+                        output={
+                            "type": "research_judge_timing_receipt",
+                            "semantic_judge_called": bool(
+                                _research_decision_details.get("semantic_judge_called")
+                            ),
+                            "category": str(
+                                _research_decision_details.get("category") or "none"
+                            ),
+                        },
+                        consumes=("turn_input", "memory_profile_intent"),
+                        turn_id=audit_turn_id,
+                    )
                     _search_judged = bool(
                         _research_decision_details.get("semantic_judge_called")
                     )
                 else:  # auto
+                    self._record_turn_stage(
+                        "research_judge", "started",
+                        "Semantic research eligibility evaluation started.",
+                        consumes=("turn_input", "memory_profile_intent"),
+                        turn_id=audit_turn_id,
+                    )
                     _do_search = self._llm_should_search(
                         user_input,
                         activity_receipts=_prior_research_receipts,
@@ -18183,6 +18209,20 @@ Memory honesty — two distinct cases:
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
                         assistant_self_profile_query=_assistant_self_profile_query,
+                    )
+                    self._record_turn_stage(
+                        "research_judge", "completed",
+                        output={
+                            "type": "research_judge_timing_receipt",
+                            "semantic_judge_called": bool(
+                                _research_decision_details.get("semantic_judge_called")
+                            ),
+                            "category": str(
+                                _research_decision_details.get("category") or "none"
+                            ),
+                        },
+                        consumes=("turn_input", "memory_profile_intent"),
+                        turn_id=audit_turn_id,
                     )
                     _search_judged = bool(
                         _research_decision_details.get("semantic_judge_called")

@@ -68,6 +68,24 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         )
         for call in calls
     )
+    timing_markers = [
+        node for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and len(node.args) >= 2
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "research_judge"
+        and isinstance(node.args[1], ast.Constant)
+    ]
+    starts = [node for node in timing_markers if node.args[1].value == "started"]
+    completions = [node for node in timing_markers if node.args[1].value == "completed"]
+    assert len(starts) == len(completions) == len(calls)
+    for call in calls:
+        assert any(
+            start.lineno < call.lineno < completion.lineno
+            for start in starts for completion in completions
+        )
 
 
 def test_research_dialogue_context_uses_explicit_dialogue_scope():
