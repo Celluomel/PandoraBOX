@@ -1714,7 +1714,7 @@ def audit_safe_turn_summary(
         if semantic_turn_kind not in {
             "topic", "decision", "follow_up", "feedback", "social", "instruction",
             "retrieval", "self_report", "selection", "independent_topic",
-            "delegated_choice", "uncertain",
+            "delegated_choice", "external_research_required", "uncertain",
         }:
             semantic_turn_kind = "uncertain"
         source_requirement_corroborated = bool(
@@ -2610,6 +2610,30 @@ def audit_safe_turn_summary(
                     "channel_deltas": deltas,
                     "link_status": link_status,
                 }
+                source = str(raw_event.get("source") or "")
+                if re.fullmatch(r"[a-zA-Z0-9_.:-]{1,80}", source):
+                    safe_event["source"] = source
+                cause_context = _safe_affect_cause_context(
+                    raw_event.get("cause_context")
+                )
+                if cause_context or isinstance(raw_event.get("cause_context"), Mapping):
+                    safe_event["cause_context"] = cause_context
+                cause_attribution = str(raw_event.get("cause_attribution") or "")
+                if cause_attribution in {
+                    "recorded_internal_trigger_context", "internal_drive_tag_only",
+                    "no_cause_recorded", "cause_recorded", "unknown",
+                }:
+                    safe_event["cause_attribution"] = cause_attribution
+                external_cause_recorded = raw_event.get("external_cause_recorded")
+                if isinstance(external_cause_recorded, bool):
+                    safe_event["external_cause_recorded"] = external_cause_recorded
+                for field_name in ("current_turn_link", "current_turn_causal_link"):
+                    link_value = str(raw_event.get(field_name) or "")
+                    if link_value in {
+                        "no_turn_id_recorded", "linked_to_current_turn", "not_established",
+                        "same_turn", "different_turn", "established", "unknown",
+                    }:
+                        safe_event[field_name] = link_value
                 for field_name in ("turn_id", "cycle_id"):
                     token = str(raw_event.get(field_name) or "")
                     if re.fullmatch(r"[A-Za-z0-9_-]{1,96}", token):
@@ -3280,7 +3304,7 @@ def audit_safe_turn_summary(
         if semantic_turn_kind in {
             "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
             "decision", "self_report", "selection", "independent_topic",
-            "delegated_choice", "uncertain", "unavailable",
+            "delegated_choice", "external_research_required", "uncertain", "unavailable",
         }:
             receipt["semantic_turn_kind"] = semantic_turn_kind
         semantic_turn_kind_top_kind = str(
@@ -3950,7 +3974,7 @@ def audit_safe_turn_summary(
             if act_kind in {
                 "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
                 "decision", "self_report", "selection", "independent_topic",
-                "delegated_choice", "uncertain",
+                "delegated_choice", "external_research_required", "uncertain",
             }:
                 receipt["semantic_turn_kind"] = act_kind
             for source_key, target_key in (

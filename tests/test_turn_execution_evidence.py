@@ -1977,6 +1977,81 @@ def test_historical_affect_source_evidence_accepts_integrated_affect_context_sta
     assert "No event in this source window" in block
 
 
+def test_historical_affect_source_evidence_preserves_compact_social_event_appraisals():
+    exchange = {
+        "trace_linked": True,
+        "turn_id": "social-source-turn",
+        "fingerprint": "a" * 64,
+    }
+    trace = {
+        "turn_id": "social-source-turn",
+        "scope": "human",
+        "status": "completed",
+        "stages": {
+            "affect_self_report_context": {
+                "status": "injected",
+                "output_fingerprint": "b" * 64,
+                "output_summary": {
+                    "type": "affect_self_report_context_receipt",
+                    "context_mode": "compact_social_checkin_snapshot",
+                    "source": "EmotionalStateManager.affective_profile",
+                    "channel_values": {"relief": 0.44, "satisfaction": 0.59},
+                    "event_appraisals": [{
+                        "event_ref": "event:sleep-dream-7",
+                        "event_type": "drive_satisfied",
+                        "source": "pressure_system",
+                        "turn_id": None,
+                        "cycle_id": "sleep_813",
+                        "age_seconds": 2800.0,
+                        "appraisal": {
+                            "drive_pressure_before": 0.3093,
+                            "drive_pressure_reduction": 0.15,
+                        },
+                        "measurement_refs": {
+                            "drive_pressure_before": "pressure_reservoir.epistemic.level_before",
+                            "drive_pressure_reduction": "pressure_reservoir.epistemic.level_delta",
+                        },
+                        "channel_deltas": {
+                            "relief": 0.021,
+                            "satisfaction": 0.0137,
+                        },
+                        "link_status": "same_event_applied_channel_delta",
+                        "cause_context": {
+                            "drive": "epistemic",
+                            "origin": "sleep_phase_transition",
+                            "phase_from": "sleep",
+                            "phase_to": "dream",
+                        },
+                        "cause_attribution": "recorded_internal_trigger_context",
+                        "external_cause_recorded": False,
+                        "current_turn_link": "no_turn_id_recorded",
+                        "current_turn_causal_link": "not_established",
+                    }],
+                },
+            }
+        },
+    }
+
+    receipt, block = _historical_affect_source_evidence(exchange, trace)
+
+    assert receipt["status"] == "linked_source_record"
+    assert receipt["event_count"] == 1
+    assert receipt["recorded_channel_delta_event_count"] == 1
+    assert receipt["cause_recording_status"] == "recorded_internal_trigger_contexts"
+    event = receipt["events"][0]
+    assert event["effect_relation"] == "recorded_channel_delta_applied"
+    assert event["recorded_drive_tag"] == "epistemic"
+    assert event["recorded_cause_context"] == {
+        "drive": "epistemic",
+        "origin": "sleep_phase_transition",
+        "phase_from": "sleep",
+        "phase_to": "dream",
+    }
+    assert "linked to channel deltas" in block
+    assert "not as the sole or complete cause" in block
+    assert "but no event in this source window has an established causal link" in block
+
+
 def test_persona_bridge_passes_archive_candidate_provenance_to_antecedent_admission():
     source = inspect.getsource(PersonaBridge._stream_with_full_lifecycle)
     tree = ast.parse(inspect.cleandoc(source))

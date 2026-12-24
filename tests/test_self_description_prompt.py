@@ -1926,6 +1926,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(projection["event_appraisals"], [{
             "event_ref": "event:22",
             "event_type": "surprise_detected",
+            "source": "predictive_mind",
             "turn_id": "turn-22",
             "cycle_id": "cycle-23",
             "age_seconds": 0.0,
@@ -1936,6 +1937,11 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             },
             "channel_deltas": {"curiosity": 0.04, "relief": 0.02},
             "link_status": "same_event_applied_channel_delta",
+            "cause_context": {},
+            "cause_attribution": "no_cause_recorded",
+            "external_cause_recorded": False,
+            "current_turn_link": "not_established",
+            "current_turn_causal_link": "not_established",
         }])
         self.assertEqual(projection["temporal_evidence"], {
             "status": "latest_per_channel_change_receipts",

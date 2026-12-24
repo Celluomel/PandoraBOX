@@ -11,6 +11,10 @@ from cognition.persona_bridge import (
     _research_decision_reason,
     _required_research_preempts_prompt_source_route,
 )
+from cognition.profile_flow import (
+    _SEMANTIC_TURN_KIND_EXAMPLES,
+    _semantic_turn_kind_route,
+)
 
 
 def _bridge(classifier):
@@ -158,6 +162,54 @@ def test_research_decision_distinguishes_required_sources_from_advisory_search()
     ) is True
     assert details["category"] == "advisory"
     assert details["sources_required"] is False
+
+
+def test_semantic_external_evidence_route_requires_sources_without_second_llm_call():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "NO")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "Quelles sont les nouvelles en France aujourd’hui ?",
+        always_eligible_topics=True,
+        activity_receipts=[],
+        decision_details=details,
+        semantic_turn_kind={
+            "status": "classified", "kind": "external_research_required",
+            "source": "cross_lingual_semantic_centroid",
+            "similarity": 0.81, "margin": 0.12,
+        },
+    ) is True
+    assert details["category"] == "required"
+    assert details["sources_required"] is True
+    assert details["source_requirement_corroborated"] is True
+    assert details["semantic_judge_called"] is False
+    assert details["reason"] == "semantic_external_evidence_required"
+    assert calls == []
+
+
+def test_external_evidence_act_is_a_semantic_prototype_not_a_phrase_rule():
+    examples = _SEMANTIC_TURN_KIND_EXAMPLES["external_research_required"]
+    assert len(examples) >= 5
+    assert any("aujourd’hui" in example for example in examples)
+    assert any("today" in example for example in examples)
+    assert any("noticias" in example for example in examples)
+    assert any("Nachrichten" in example for example in examples)
+
+    routed = _semantic_turn_kind_route({
+        "external_research_required": 0.81,
+        "topic": 0.67,
+        "instruction": 0.61,
+    }, embedding_space="nomic_v1.5")
+    assert routed["status"] == "classified"
+    assert routed["kind"] == "external_research_required"
+    assert routed["source"] == "cross_lingual_semantic_centroid"
+
+    ambiguous = _semantic_turn_kind_route({
+        "external_research_required": 0.70,
+        "topic": 0.69,
+    }, embedding_space="nomic_v1.5")
+    assert ambiguous["status"] == "uncertain"
 
 
 def test_required_research_judgment_without_resolved_semantic_act_cannot_veto_answer():

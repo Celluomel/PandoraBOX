@@ -431,6 +431,17 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Que signifie le harnais cognitif ?",
         "Was bedeutet der kognitive Lernrahmen?",
     ),
+    # A distinct semantic act for turns whose answer must be supported by
+    # external evidence. This route is language-independent and intentionally
+    # separate from broad topic classification.
+    "external_research_required": (
+        "Find today's news in France using web research and cite only sources actually retrieved.",
+        "Quelles sont les nouvelles en France aujourd’hui ? Utilise une recherche web et cite seulement les sources réellement consultées.",
+        "Find the latest research on Angelman syndrome and cite the papers you actually consulted.",
+        "Welche aktuellen Nachrichten gibt es in Frankreich? Nutze externe Quellen und nenne nur tatsächlich abgerufene Quellen.",
+        "¿Cuáles son las noticias de hoy en Francia? Busca fuentes externas y cita solo las fuentes consultadas.",
+        "Quais são as notícias de hoje na França? Pesquise fontes externas e cite somente as fontes realmente consultadas.",
+    ),
     "follow_up": (
         "Why?",
         "Why is that?",

@@ -2199,6 +2199,39 @@ def _historical_affect_source_evidence(
         # Direct source: the immediately preceding completed answer was
         # generated from this exact affect snapshot.
         raw_events = context_receipt.get("recorded_events")
+        if not isinstance(raw_events, list):
+            # Compact social check-ins preserve validated event appraisals but
+            # intentionally omit the larger raw event journal. Re-project the
+            # typed appraisal links into the same bounded historical schema so
+            # a follow-up can name recorded channel contributors accurately.
+            raw_appraisals = context_receipt.get("event_appraisals")
+            if isinstance(raw_appraisals, list):
+                raw_events = []
+                for appraisal in raw_appraisals[:8]:
+                    if not isinstance(appraisal, dict):
+                        continue
+                    raw_events.append({
+                        "event_type": appraisal.get("event_type"),
+                        "source": appraisal.get("source"),
+                        "turn_id": appraisal.get("turn_id"),
+                        "cycle_id": appraisal.get("cycle_id"),
+                        "source_event_id": appraisal.get("event_ref"),
+                        "age_seconds": appraisal.get("age_seconds"),
+                        "changes": appraisal.get("channel_deltas"),
+                        "appraisal": appraisal.get("appraisal"),
+                        "appraisal_measurement_refs": appraisal.get("measurement_refs"),
+                        "affect_update_link": appraisal.get("link_status"),
+                        "effect_relation": (
+                            "recorded_channel_delta_applied"
+                            if appraisal.get("link_status") == "same_event_applied_channel_delta"
+                            else "unknown"
+                        ),
+                        "cause_context": appraisal.get("cause_context"),
+                        "cause_attribution": appraisal.get("cause_attribution"),
+                        "external_cause_recorded": appraisal.get("external_cause_recorded"),
+                        "current_turn_link": appraisal.get("current_turn_link"),
+                        "current_turn_causal_link": appraisal.get("current_turn_causal_link"),
+                    })
         raw_snapshot = {
             "source": context_receipt.get("source"),
             "channel_values": context_receipt.get("channel_values"),
@@ -2298,7 +2331,7 @@ def _historical_affect_source_evidence(
             for key, allowed in (
                 ("event_type", {"affect_regulation", "affect_appraisal", "affect_update", "drive_satisfied"}),
                 ("effect_relation", {"recorded_channel_delta_applied", "recorded_channel_update", "unknown"}),
-                ("cause_attribution", {"no_cause_recorded", "internal_drive_tag_only", "cause_recorded", "unknown"}),
+                ("cause_attribution", {"recorded_internal_trigger_context", "no_cause_recorded", "internal_drive_tag_only", "cause_recorded", "unknown"}),
                 ("current_turn_link", {"no_turn_id_recorded", "linked_to_current_turn", "not_established", "unknown"}),
                 ("current_turn_causal_link", {"not_established", "established", "unknown"}),
             ):
@@ -2307,6 +2340,18 @@ def _historical_affect_source_evidence(
                     event[key] = value
             cause_context = raw.get("cause_context")
             if isinstance(cause_context, dict):
+                recorded_context = {}
+                for context_key in (
+                    "drive", "origin", "phase_from", "phase_to", "reason", "mechanism",
+                ):
+                    context_value = str(cause_context.get(context_key) or "").casefold()
+                    limit = 32 if context_key in {"drive", "reason"} else 48
+                    if context_value and len(context_value) <= limit and all(
+                        char.isalnum() or char in "_.-" for char in context_value
+                    ):
+                        recorded_context[context_key] = context_value
+                if recorded_context:
+                    event["recorded_cause_context"] = recorded_context
                 drive = str(cause_context.get("drive") or "").casefold()
                 if re.fullmatch(r"[a-z0-9_]{1,32}", drive):
                     event["recorded_drive_tag"] = drive
@@ -2335,6 +2380,11 @@ def _historical_affect_source_evidence(
         cause_status = "events_without_recorded_cause"
     elif all(item.get("cause_attribution") == "internal_drive_tag_only" for item in events):
         cause_status = "internal_drive_tags_only"
+    elif all(
+        item.get("cause_attribution") == "recorded_internal_trigger_context"
+        for item in events
+    ):
+        cause_status = "recorded_internal_trigger_contexts"
     elif len({item.get("cause_attribution", "unknown") for item in events}) > 1:
         cause_status = "mixed_recorded_attribution"
     else:
@@ -2345,6 +2395,10 @@ def _historical_affect_source_evidence(
         context_fingerprint = ""
     events_with_causal_link = [
         item for item in events if item.get("current_turn_causal_link") == "established"
+    ]
+    events_with_channel_delta = [
+        item for item in events
+        if item.get("effect_relation") == "recorded_channel_delta_applied"
     ]
     causal_link_count = len(events_with_causal_link)
     projected = {
@@ -2361,6 +2415,7 @@ def _historical_affect_source_evidence(
         "context_fingerprint": context_fingerprint or None,
         "modeled_affect_snapshot": snapshot,
         "event_count": len(events),
+        "recorded_channel_delta_event_count": len(events_with_channel_delta),
         "cause_recording_status": cause_status,
         "events": events,
     }
@@ -2382,6 +2437,11 @@ def _historical_affect_source_evidence(
             "events_with_established_causal_link": events_with_causal_link,
         }
     causal_link_summary = (
+        f"{len(events_with_channel_delta)} recorded event(s) are linked to channel deltas, "
+        "but no event in this source window has an established causal link to the complete "
+        "reported affect state or to the current user turn. Report those deltas as logged "
+        "contributors to named channels only, not as the sole or complete cause of the profile. "
+        if causal_link_count == 0 and events_with_channel_delta else
         "No event in this source window has an established causal link to the "
         "reported affect state. The source window therefore provides no event "
         "that supports the requested causal attribution. "
@@ -22442,7 +22502,10 @@ Memory honesty — two distinct cases:
             semantic_kind_name = str(semantic_kind.get("kind") or "uncertain")
             requirement_corroborated = bool(
                 semantic_kind_status == "classified"
-                and semantic_kind_name in {"topic", "decision", "follow_up", "feedback"}
+                and semantic_kind_name in {
+                    "topic", "decision", "follow_up", "feedback",
+                    "external_research_required",
+                }
             )
             # A single LLM judge is advisory evidence, not sufficient authority
             # to make a no-results response a deterministic refusal. Preserve
@@ -22507,6 +22570,31 @@ Memory honesty — two distinct cases:
                 "_llm_should_search skipped judge for resolved assistant self-profile route"
             )
             return False
+        if (
+            str(semantic_kind.get("status") or "").casefold() == "classified"
+            and str(semantic_kind.get("kind") or "").casefold()
+            == "external_research_required"
+        ):
+            # This semantic route identifies a request whose answer depends on
+            # external evidence. Preserve the existing deterministic no-source
+            # abstention contract, and avoid spending another LLM call asking
+            # whether the user meant the explicit evidence requirement.
+            if decision_details is not None:
+                decision_details.update({
+                    "category": "required",
+                    "raw_category": "SEMANTIC_ROUTE",
+                    "sources_required": True,
+                    "semantic_turn_kind_status": "classified",
+                    "semantic_turn_kind": "external_research_required",
+                    "assistant_self_profile_query": False,
+                    "source_requirement_corroborated": True,
+                    "semantic_judge_called": False,
+                    "reason": "semantic_external_evidence_required",
+                })
+            logger.info(
+                "_llm_should_search selected required external evidence from semantic route"
+            )
+            return True
         if (
             str(semantic_kind.get("status") or "").casefold() == "classified"
             and str(semantic_kind.get("kind") or "").casefold()

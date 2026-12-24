@@ -4526,6 +4526,7 @@ def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = No
         {
             "event_ref": event["source_event_id"],
             "event_type": event["event_type"],
+            "source": event.get("source"),
             "turn_id": event.get("turn_id"),
             "cycle_id": event.get("cycle_id"),
             "age_seconds": event.get("age_seconds"),
@@ -4533,6 +4534,19 @@ def affect_social_checkin_projection(profile: Any, self_model_snapshot: Any = No
             "measurement_refs": event["appraisal_measurement_refs"],
             "channel_deltas": event["changes"],
             "link_status": event["affect_update_link"],
+            "cause_context": event.get("cause_context", {}),
+            "cause_attribution": event.get("cause_attribution") or (
+                "recorded_internal_trigger_context"
+                if event.get("cause_context", {}).get("origin") else
+                "internal_drive_tag_only"
+                if event.get("cause_context", {}).get("drive") else
+                "no_cause_recorded"
+            ),
+            "external_cause_recorded": bool(event.get("external_cause_recorded", False)),
+            "current_turn_link": event.get("current_turn_link") or (
+                "no_turn_id_recorded" if not event.get("turn_id") else "not_established"
+            ),
+            "current_turn_causal_link": event.get("current_turn_causal_link") or "not_established",
         }
         for event in safe_events
         if event.get("source_event_id")
