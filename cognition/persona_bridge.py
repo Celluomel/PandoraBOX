@@ -1285,6 +1285,81 @@ def _persist_safe_conversation_context_receipt(
         return False
 
 
+def _persist_safe_turn_timing_receipt(
+    turn_id: str,
+    trace: Any,
+    *,
+    log_path: str | None = None,
+) -> bool:
+    """Persist stage timing metadata without dialogue content or user identity."""
+    import os
+    from pathlib import Path
+
+    if os.environ.get("LUMINA_MODULE_EXECUTION_AUDIT") != "1" or not isinstance(trace, dict):
+        return False
+    safe_turn_id = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(turn_id or ""))[:96]
+    events = trace.get("stage_events")
+    started_ns = trace.get("started_monotonic_ns")
+    completed_ns = trace.get("completed_monotonic_ns")
+    if (
+        not safe_turn_id or not isinstance(events, list)
+        or not isinstance(started_ns, int) or not isinstance(completed_ns, int)
+        or completed_ns < started_ns
+    ):
+        return False
+
+    safe_events = []
+    previous_ns = started_ns
+    for event in events[-160:]:
+        if not isinstance(event, dict):
+            continue
+        stage_name = str(event.get("stage") or "")
+        stage_status = str(event.get("status") or "")
+        event_ns = event.get("monotonic_ns")
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", stage_name)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", stage_status)
+            or not isinstance(event_ns, int) or event_ns < started_ns
+        ):
+            continue
+        safe_events.append({
+            "stage": stage_name,
+            "status": stage_status,
+            "elapsed_ms": round((event_ns - started_ns) / 1_000_000, 3),
+            "gap_ms": round(max(0, event_ns - previous_ns) / 1_000_000, 3),
+        })
+        previous_ns = event_ns
+
+    if log_path is None:
+        log_path = str(
+            Path(__file__).resolve().parents[1]
+            / "logs" / "cognitive_turn_timing_receipts.jsonl"
+        )
+    record = {
+        "schema": "cognitive_turn_timing_receipt.v1",
+        "turn_id": safe_turn_id,
+        "scope": "peer" if trace.get("scope") == "peer" else "human",
+        "status": str(trace.get("status") or "unknown")[:48],
+        "total_ms": round((completed_ns - started_ns) / 1_000_000, 3),
+        "stage_event_count": len(safe_events),
+        "stage_events": safe_events,
+        "recorded_at": time.time(),
+    }
+    try:
+        target = Path(log_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        with _TURN_ROUTE_RECEIPT_LOCK:
+            encoded_size = len(line.encode("utf-8")) + 1
+            if target.exists() and target.stat().st_size + encoded_size > _TURN_ROUTE_RECEIPT_MAX_BYTES:
+                target.replace(target.with_name(target.name + ".1"))
+            with target.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(line + "\n")
+        return True
+    except (OSError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def _deterministic_projection_label(validation_method: str) -> tuple[str, str]:
     """Name deterministic validation by the evidence actually projected."""
     if validation_method == "exact_named_profile_projection_match":
@@ -3926,6 +4001,7 @@ class PersonaBridge:
                 "cognitive_scope_id": cognitive_scope_id or user_id,
                 "status": "running",
                 "started_at": time.time(),
+                "started_monotonic_ns": time.perf_counter_ns(),
                 "stages": {},
                 "context_sources": {},
                 "stage_events": [],
@@ -4090,6 +4166,7 @@ class PersonaBridge:
                     # the terminal callback receipt for the same turn.
                     return
             stage = {"status": status, "at": time.time()}
+            stage["monotonic_ns"] = time.perf_counter_ns()
             if cycle_id is not None and str(cycle_id).strip():
                 stage["cycle_id"] = str(cycle_id)[:96]
             if detail:
@@ -4128,6 +4205,7 @@ class PersonaBridge:
                 "stage": name,
                 "status": status,
                 "at": stage["at"],
+                "monotonic_ns": stage["monotonic_ns"],
                 **({"cycle_id": stage["cycle_id"]} if "cycle_id" in stage else {}),
                 "output_fingerprint": stage.get("output_fingerprint"),
                 "consumes": list(stage.get("consumes", [])),
@@ -5241,6 +5319,22 @@ class PersonaBridge:
                             "reason": "No general semantic review receipt exists for this turn.",
                         }
                 trace["completed_at"] = time.time()
+                trace["completed_monotonic_ns"] = time.perf_counter_ns()
+                if not trace.get("timing_receipt_scheduled"):
+                    trace["timing_receipt_scheduled"] = True
+                    timing_snapshot = {
+                        "scope": trace.get("scope"),
+                        "status": trace.get("status"),
+                        "started_monotonic_ns": trace.get("started_monotonic_ns"),
+                        "completed_monotonic_ns": trace.get("completed_monotonic_ns"),
+                        "stage_events": [
+                            dict(event) for event in trace.get("stage_events", [])
+                            if isinstance(event, dict)
+                        ],
+                    }
+                    _persist_safe_turn_timing_receipt(
+                        trace.get("turn_id", ""), timing_snapshot,
+                    )
 
     def get_last_turn_trace(self) -> dict:
         with self._turn_trace_lock:

@@ -42,6 +42,7 @@ from cognition.persona_bridge import (
     _turn_output_evidence,
     _persist_safe_turn_route_receipt,
     _persist_safe_conversation_context_receipt,
+    _persist_safe_turn_timing_receipt,
     _workspace_focus_state_provenance,
     _verified_workspace_focus_candidate,
     _minimal_current_focus_context_eligible,
@@ -4824,6 +4825,74 @@ def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp
     assert "private_text" not in repr(record)
     assert "raw_dialogue" not in repr(record)
     assert "must not be persisted" not in repr(record)
+
+
+def test_audit_mode_persists_stage_timing_without_turn_content(tmp_path):
+    destination = tmp_path / "timing-receipts.jsonl"
+    trace = {
+        "scope": "human",
+        "status": "completed",
+        "started_monotonic_ns": 1_000_000_000,
+        "completed_monotonic_ns": 1_145_000_000,
+        "stage_events": [
+            {
+                "stage": "prompt_assembly", "status": "completed",
+                "monotonic_ns": 1_020_000_000,
+                "private_prompt": "must not be persisted",
+            },
+            {
+                "stage": "primary_generation", "status": "completed",
+                "monotonic_ns": 1_140_000_000,
+                "output_fingerprint": "private-derived-data-not-needed",
+            },
+        ],
+    }
+
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "0"}):
+        assert _persist_safe_turn_timing_receipt(
+            "turn-timing-1", trace, log_path=str(destination),
+        ) is False
+        assert not destination.exists()
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}):
+        assert _persist_safe_turn_timing_receipt(
+            "turn-timing-1", trace, log_path=str(destination),
+        ) is True
+
+    record = json.loads(destination.read_text(encoding="utf-8"))
+    assert record["turn_id"] == "turn-timing-1"
+    assert record["total_ms"] == 145.0
+    assert record["stage_events"] == [
+        {
+            "stage": "prompt_assembly", "status": "completed",
+            "elapsed_ms": 20.0, "gap_ms": 20.0,
+        },
+        {
+            "stage": "primary_generation", "status": "completed",
+            "elapsed_ms": 140.0, "gap_ms": 120.0,
+        },
+    ]
+    assert "private_prompt" not in repr(record)
+    assert "output_fingerprint" not in repr(record)
+
+
+def test_finished_turn_trace_schedules_one_audit_timing_receipt():
+    bridge = _bridge()
+    bridge._turn_sequence = 0
+    bridge._last_turn_trace = {}
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}), patch(
+        "cognition.persona_bridge._persist_safe_turn_timing_receipt", return_value=True,
+    ) as persist:
+        turn_id = bridge._start_turn_trace("fred", turn_id="turn-timing-integration")
+        bridge._record_turn_stage("prompt_assembly", "completed", turn_id=turn_id)
+        bridge._finish_turn_trace("completed", turn_id)
+        bridge._finish_turn_trace("completed", turn_id)
+
+    persist.assert_called_once()
+    args = persist.call_args.args
+    assert args[0] == turn_id
+    assert args[1]["completed_monotonic_ns"] >= args[1]["started_monotonic_ns"]
+    assert args[1]["stage_events"][0]["stage"] == "prompt_assembly"
+    assert "user_id" not in args[1]
 
 
 def test_runtime_execution_route_uses_originating_turn_trace_snapshot():
