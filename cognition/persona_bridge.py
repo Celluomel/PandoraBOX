@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import sys
 import threading
@@ -4001,7 +4002,8 @@ class PersonaBridge:
                 "cognitive_scope_id": cognitive_scope_id or user_id,
                 "status": "running",
                 "started_at": time.time(),
-                "started_monotonic_ns": time.perf_counter_ns(),
+                **({"started_monotonic_ns": time.perf_counter_ns()}
+                   if os.environ.get("LUMINA_MODULE_EXECUTION_AUDIT") == "1" else {}),
                 "stages": {},
                 "context_sources": {},
                 "stage_events": [],
@@ -4166,7 +4168,8 @@ class PersonaBridge:
                     # the terminal callback receipt for the same turn.
                     return
             stage = {"status": status, "at": time.time()}
-            stage["monotonic_ns"] = time.perf_counter_ns()
+            if isinstance(trace.get("started_monotonic_ns"), int):
+                stage["monotonic_ns"] = time.perf_counter_ns()
             if cycle_id is not None and str(cycle_id).strip():
                 stage["cycle_id"] = str(cycle_id)[:96]
             if detail:
@@ -4205,7 +4208,8 @@ class PersonaBridge:
                 "stage": name,
                 "status": status,
                 "at": stage["at"],
-                "monotonic_ns": stage["monotonic_ns"],
+                **({"monotonic_ns": stage["monotonic_ns"]}
+                   if "monotonic_ns" in stage else {}),
                 **({"cycle_id": stage["cycle_id"]} if "cycle_id" in stage else {}),
                 "output_fingerprint": stage.get("output_fingerprint"),
                 "consumes": list(stage.get("consumes", [])),
@@ -5319,8 +5323,12 @@ class PersonaBridge:
                             "reason": "No general semantic review receipt exists for this turn.",
                         }
                 trace["completed_at"] = time.time()
-                trace["completed_monotonic_ns"] = time.perf_counter_ns()
-                if not trace.get("timing_receipt_scheduled"):
+                if isinstance(trace.get("started_monotonic_ns"), int):
+                    trace["completed_monotonic_ns"] = time.perf_counter_ns()
+                if (
+                    isinstance(trace.get("completed_monotonic_ns"), int)
+                    and not trace.get("timing_receipt_scheduled")
+                ):
                     trace["timing_receipt_scheduled"] = True
                     timing_snapshot = {
                         "scope": trace.get("scope"),
