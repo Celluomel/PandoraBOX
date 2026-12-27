@@ -714,10 +714,10 @@ def _historical_affect_linked_source_response(
         event_counts[event_type] = event_counts.get(event_type, 0) + 1
         source_counts[source] = source_counts.get(source, 0) + 1
     event_summary = ", ".join(
-        f"{count} × {name}" for name, count in sorted(event_counts.items())
+        f"{count} de type {name}" for name, count in sorted(event_counts.items())
     )
     source_summary = ", ".join(
-        f"{count} × {name}" for name, count in sorted(source_counts.items())
+        f"{count} émis par {name}" for name, count in sorted(source_counts.items())
     )
     explicit_causes = sorted({
         str(event.get("cause_attribution")).strip()[:100]
@@ -725,7 +725,11 @@ def _historical_affect_linked_source_response(
         if isinstance(event.get("cause_attribution"), str)
         and event.get("cause_attribution").strip()
     })
-    current_link_established = any(
+    applied_delta_count = sum(
+        event.get("effect_relation") == "recorded_channel_delta_applied"
+        for event in events
+    )
+    current_link_count = sum(
         event.get("current_turn_causal_link") == "established"
         for event in events
     )
@@ -735,31 +739,40 @@ def _historical_affect_linked_source_response(
             if explicit_causes else
             "Le reçu ne fournit pas d’attribution de cause. "
         )
+        delta_text = (
+            f"{applied_delta_count} sont marqués comme ayant appliqué un delta de canal. "
+            if applied_delta_count else
+            "Le reçu ne précise pas si ces événements ont appliqué un delta de canal. "
+        )
         relation_text = (
-            "Le reçu relie aussi ces événements à l’état courant."
-            if current_link_established else
-            "Il n’établit pas de lien causal entre ces événements et l’état affectif actuel."
+            f"Le reçu établit un lien causal avec l’état actuel pour {current_link_count} événement(s)."
+            if current_link_count else
+            "Le reçu n’établit pas de lien causal entre ces événements et l’état affectif actuel."
         )
         return (
-            f"Le reçu du tour précédent contient {len(events)} événement(s) — "
-            f"{event_summary} — provenant de {source_summary}. "
-            "Il les marque comme ayant appliqué des deltas de canaux, sans fournir ici "
-            f"les deltas détaillés. {cause_text}{relation_text}"
+            f"Le reçu du tour précédent contient {len(events)} événements : "
+            f"{event_summary}, {source_summary}. {delta_text}"
+            f"Les valeurs détaillées des deltas ne sont pas fournies. {cause_text}{relation_text}"
         )
     cause_text = (
         "Recorded cause attribution: " + ", ".join(explicit_causes) + ". "
         if explicit_causes else
         "The receipt contains no cause attribution. "
     )
+    delta_text = (
+        f"{applied_delta_count} are marked as applying a channel delta. "
+        if applied_delta_count else
+        "The receipt does not specify whether a channel delta was applied. "
+    )
     relation_text = (
-        "The receipt also links these events causally to the current state."
-        if current_link_established else
-        "It does not establish a causal link from these events to the current affect state."
+        f"The receipt establishes a causal link to the current state for {current_link_count} event(s)."
+        if current_link_count else
+        "The receipt does not establish a causal link from these events to the current affect state."
     )
     return (
-        f"The prior turn's receipt contains {len(events)} event(s) — {event_summary} — "
-        f"from {source_summary}. It marks them as applying channel deltas, without "
-        f"including the detailed deltas here. {cause_text}{relation_text}"
+        f"The prior turn's receipt contains {len(events)} events: {event_summary}, "
+        f"{source_summary}. {delta_text}The detailed delta values are not included. "
+        f"{cause_text}{relation_text}"
     )
 
 

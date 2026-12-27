@@ -2004,9 +2004,9 @@ def test_historical_affect_linked_source_response_does_not_invent_cause():
         response_language="fr-FR",
     )
 
-    assert "2 événement(s)" in response
-    assert "2 × drive_satisfied" in response
-    assert "2 × pressure_system" in response
+    assert "2 événements" in response
+    assert "2 de type drive_satisfied" in response
+    assert "2 émis par pressure_system" in response
     assert "pas d’attribution de cause" in response
     assert "n’établit pas de lien causal" in response
     assert _historical_affect_linked_source_response(
