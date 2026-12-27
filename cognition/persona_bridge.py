@@ -10736,70 +10736,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             else ""
         )
         _historical_affect_source_gap_response_text = ""
-        if not _deterministic_response and _affect_historical_followup_query and not peer_name:
-            _historical_turn_trace = self.get_turn_trace(_audit_turn_id)
-            _historical_turn_stages = (
-                _historical_turn_trace.get("stages")
-                if isinstance(_historical_turn_trace, dict) else None
-            )
-            _historical_turn_stages = (
-                _historical_turn_stages
-                if isinstance(_historical_turn_stages, dict) else {}
-            )
-            _historical_source_stage = _historical_turn_stages.get(
-                "historical_affect_source_evidence"
-            )
-            _historical_delivery_stage = _historical_turn_stages.get(
-                "historical_affect_followup_prompt_delivery"
-            )
-            _historical_source_receipt = (
-                _historical_source_stage.get("output_summary")
-                if isinstance(_historical_source_stage, dict) else None
-            )
-            _historical_delivery_receipt = (
-                _historical_delivery_stage.get("output_summary")
-                if isinstance(_historical_delivery_stage, dict) else None
-            )
-            try:
-                from managers.settings_manager import config as _affect_gap_cfg
-                _affect_gap_language = str(
-                    getattr(_affect_gap_cfg, "RESPONSE_LANGUAGE", "auto") or "auto"
-                )
-            except Exception:
-                _affect_gap_language = "auto"
-            _historical_affect_source_gap_response_text = (
-                _historical_affect_source_gap_response(
-                    # The stage itself proves the historical lane was entered.
-                    # Its semantic preflight can remain uncertain even when a
-                    # downstream linked receipt was explicitly constructed.
-                    historical_followup=isinstance(_historical_source_stage, dict),
-                    source_receipt=_historical_source_receipt,
-                    delivery_receipt=_historical_delivery_receipt,
-                    response_language=_affect_gap_language,
-                )
-            )
-            if _historical_affect_source_gap_response_text:
-                _deterministic_response = _historical_affect_source_gap_response_text
-                self._record_turn_stage(
-                    "historical_affect_source_gap_response", "selected_direct",
-                    "The semantically routed follow-up has no linked affect source record; answer from that structured absence instead of inferring historical evidence.",
-                    output={
-                        "type": "historical_affect_source_gap_response_receipt",
-                        "source_status": str(
-                            (_historical_source_receipt or {}).get("status") or "unavailable"
-                        ),
-                        "delivery_status": str(
-                            (_historical_delivery_receipt or {}).get("status") or "unavailable"
-                        ),
-                        "response": _historical_affect_source_gap_response_text,
-                    },
-                    consumes=(
-                        "semantic_intent_preflight",
-                        "historical_affect_source_evidence",
-                        "historical_affect_followup_prompt_delivery",
-                    ),
-                    turn_id=_audit_turn_id,
-                )
         _research_abstention_selected = False
         _research_abstention_response = ""
         if (
@@ -11528,8 +11464,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and _deterministic_response == _research_abstention_response
                 ) else ()),
                 *(('body_observation_answer',) if _body_source_gate_applied else ()),
-                *(("historical_affect_source_gap_response",)
-                  if _historical_affect_source_gap_response_text else ()),
             ),
             turn_id=_audit_turn_id,
         )
@@ -12305,6 +12239,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # stage check below raises UnboundLocalError before generation.
             nonlocal _deterministic_response, progressive_gate, system_prompt, _verbosity_tok, _word_limit, _generation_input
             nonlocal _historical_affect_source_block
+            nonlocal _historical_affect_source_gap_response_text
             nonlocal _delivered_conditional_affect_source
             nonlocal _semantic_source_retained
             self._chat_stage = 'waiting for provider stream'
@@ -14921,16 +14856,96 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     turn_id=_audit_turn_id,
                 )
-                for token in self._llm_stream_fn(_generation_input, system_prompt, **_stream_kwargs):
-                    if _validate_before_display:
-                        _provider_tokens.append(token)
-                    else:
-                        if (
-                            isinstance(token, str)
-                            and _dialogue_response_route.get("route") == "dialogue_response_revision"
+                if not _deterministic_response and not peer_name:
+                    _historical_turn_trace = self.get_turn_trace(_audit_turn_id)
+                    _historical_turn_stages = (
+                        _historical_turn_trace.get("stages")
+                        if isinstance(_historical_turn_trace, dict) else None
+                    )
+                    _historical_turn_stages = (
+                        _historical_turn_stages
+                        if isinstance(_historical_turn_stages, dict) else {}
+                    )
+                    _historical_source_stage = _historical_turn_stages.get(
+                        "historical_affect_source_evidence"
+                    )
+                    _historical_delivery_stage = _historical_turn_stages.get(
+                        "historical_affect_followup_prompt_delivery"
+                    )
+                    _historical_source_receipt = (
+                        _historical_source_stage.get("output_summary")
+                        if isinstance(_historical_source_stage, dict) else None
+                    )
+                    _historical_delivery_receipt = (
+                        _historical_delivery_stage.get("output_summary")
+                        if isinstance(_historical_delivery_stage, dict) else None
+                    )
+                    try:
+                        from managers.settings_manager import config as _affect_gap_cfg
+                        _affect_gap_language = str(
+                            getattr(_affect_gap_cfg, "RESPONSE_LANGUAGE", "auto") or "auto"
+                        )
+                    except Exception:
+                        _affect_gap_language = "auto"
+                    _historical_affect_source_gap_response_text = (
+                        _historical_affect_source_gap_response(
+                            # The source stage proves the historical lane was
+                            # entered. Its semantic preflight may remain uncertain.
+                            historical_followup=isinstance(_historical_source_stage, dict),
+                            source_receipt=_historical_source_receipt,
+                            delivery_receipt=_historical_delivery_receipt,
+                            response_language=_affect_gap_language,
+                        )
+                    )
+                    if _historical_affect_source_gap_response_text:
+                        _deterministic_response = _historical_affect_source_gap_response_text
+                        self._record_turn_stage(
+                            "historical_affect_source_gap_response", "selected_direct",
+                            "The historical source and delivery receipts are now available; answer from their structured absence instead of inferring historical evidence.",
+                            output={
+                                "type": "historical_affect_source_gap_response_receipt",
+                                "source_status": str(
+                                    (_historical_source_receipt or {}).get("status") or "unavailable"
+                                ),
+                                "delivery_status": str(
+                                    (_historical_delivery_receipt or {}).get("status") or "unavailable"
+                                ),
+                                "response": _historical_affect_source_gap_response_text,
+                            },
+                            consumes=(
+                                "semantic_intent_preflight",
+                                "historical_affect_source_evidence",
+                                "historical_affect_followup_prompt_delivery",
+                            ),
+                            turn_id=_audit_turn_id,
+                        )
+                        self._record_turn_stage(
+                            "deterministic_reasoning", "selected_direct",
+                            output=_historical_affect_source_gap_response_text,
+                            consumes=("historical_affect_source_gap_response",),
+                            turn_id=_audit_turn_id,
+                        )
+                        self._record_turn_stage(
+                            "primary_generation", "skipped_deterministic",
+                            "Historical affect source was unavailable; free generation is not authorized to infer missing evidence.",
+                            consumes=("historical_affect_source_gap_response",),
+                            turn_id=_audit_turn_id,
+                        )
+                        for token in re.findall(
+                            r"\S+\s*|\s+", _historical_affect_source_gap_response_text,
                         ):
-                            _streamed_quote_audit_parts.append(token)
-                        asyncio.run_coroutine_threadsafe(token_q.put(token), loop)
+                            asyncio.run_coroutine_threadsafe(token_q.put(token), loop)
+                if not _historical_affect_source_gap_response_text:
+                    for token in self._llm_stream_fn(_generation_input, system_prompt, **_stream_kwargs):
+                        if _validate_before_display:
+                            _provider_tokens.append(token)
+                        else:
+                            if (
+                                isinstance(token, str)
+                                and _dialogue_response_route.get("route") == "dialogue_response_revision"
+                            ):
+                                _streamed_quote_audit_parts.append(token)
+                            asyncio.run_coroutine_threadsafe(token_q.put(token), loop)
 
                 if not _deterministic_response and not _fast_round_used:
                     self._record_turn_stage(
