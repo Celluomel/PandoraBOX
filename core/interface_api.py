@@ -434,7 +434,7 @@ def _compact_turn_audit_record(raw: Any) -> dict[str, Any]:
                         compact_source['operations_ms'][str(operation)] = round(number, 3)
             context_sources[str(name)[:100]] = compact_source
     events = []
-    for event in raw.get('stage_events', [])[-160:]:
+    for event in raw.get('stage_events', [])[-512:]:
         if not isinstance(event, dict):
             continue
         compact_event = {key: event[key] for key in (
@@ -455,6 +455,8 @@ def _compact_turn_audit_record(raw: Any) -> dict[str, Any]:
     } | {
         'stages': stages,
         'context_sources': context_sources,
+        'stage_event_count': raw.get('stage_event_count', len(events)),
+        'stage_event_dropped_count': raw.get('stage_event_dropped_count', 0),
         'stage_events': events,
         'pipeline_integrity': {
             key: value for key, value in (raw.get('pipeline_integrity') or {}).items()

@@ -5360,6 +5360,31 @@ def test_audit_mode_persists_stage_timing_without_turn_content(tmp_path):
     assert "output_fingerprint" not in repr(record)
 
 
+def test_turn_stage_timeline_retains_early_events_and_reports_truncation():
+    bridge = _bridge()
+    bridge._turn_sequence = 0
+    bridge._last_turn_trace = {}
+    bridge._turn_trace_history = []
+    turn_id = "turn-stage-timeline-1"
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}):
+        bridge._start_turn_trace("fred", turn_id=turn_id)
+        for index in range(520):
+            bridge._record_turn_stage(
+                f"stage_{index:03d}", "completed", turn_id=turn_id,
+                duration_ms=float(index),
+            )
+        trace = bridge.get_last_turn_trace()
+
+    assert trace["stage_event_count"] == 520
+    assert trace["stage_event_dropped_count"] == 8
+    assert len(trace["stage_events"]) == 512
+    assert trace["stage_events"][0]["stage"] == "stage_008"
+    assert trace["stage_events"][-1]["stage"] == "stage_519"
+    exact = bridge.get_turn_trace(turn_id)
+    assert exact["stage_event_dropped_count"] == 8
+    assert exact["stage_events"][0]["duration_ms"] == 8.0
+
+
 def test_finished_turn_trace_schedules_one_audit_timing_receipt():
     bridge = _bridge()
     bridge._turn_sequence = 0

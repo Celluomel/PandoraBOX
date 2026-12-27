@@ -648,6 +648,7 @@ def _resolve_semantic_extractor_llm_fn(ai_system, external_llm_fn=None):
     return _semantic_learning_call
 
 _TURN_OUTPUT_UNSET = object()
+_MAX_AUDIT_STAGE_EVENTS = 512
 _SEARCH_CLASSIFIER_MAX_TOKENS = 48
 
 
@@ -1561,7 +1562,7 @@ def _persist_safe_turn_timing_receipt(
 
     safe_events = []
     previous_ns = started_ns
-    for event in events[-160:]:
+    for event in events[-_MAX_AUDIT_STAGE_EVENTS:]:
         if not isinstance(event, dict):
             continue
         stage_name = str(event.get("stage") or "")
@@ -1599,7 +1600,14 @@ def _persist_safe_turn_timing_receipt(
         "scope": "peer" if trace.get("scope") == "peer" else "human",
         "status": str(trace.get("status") or "unknown")[:48],
         "total_ms": round((completed_ns - started_ns) / 1_000_000, 3),
-        "stage_event_count": len(safe_events),
+        "stage_event_count": max(
+            len(safe_events), int(trace.get("stage_event_count") or 0),
+        ),
+        "stage_event_retained_count": len(safe_events),
+        "stage_event_dropped_count": max(
+            0, int(trace.get("stage_event_dropped_count") or 0),
+        ),
+        "stage_events_complete": int(trace.get("stage_event_dropped_count") or 0) == 0,
         "stage_events": safe_events,
         "recorded_at": time.time(),
     }
@@ -4366,6 +4374,8 @@ class PersonaBridge:
                 "stages": {},
                 "context_sources": {},
                 "stage_events": [],
+                "stage_event_count": 0,
+                "stage_event_dropped_count": 0,
             }
             return trace_id
 
@@ -4581,7 +4591,13 @@ class PersonaBridge:
                 "output_fingerprint": stage.get("output_fingerprint"),
                 "consumes": list(stage.get("consumes", [])),
             })
-            del events[:-160]
+            trace["stage_event_count"] = int(trace.get("stage_event_count") or 0) + 1
+            if len(events) > _MAX_AUDIT_STAGE_EVENTS:
+                removed = len(events) - _MAX_AUDIT_STAGE_EVENTS
+                del events[:removed]
+                trace["stage_event_dropped_count"] = (
+                    int(trace.get("stage_event_dropped_count") or 0) + removed
+                )
             health_by_stage = getattr(self, "_turn_stage_health", None)
             if health_by_stage is None:
                 health_by_stage = self._turn_stage_health = {}
@@ -5710,6 +5726,8 @@ class PersonaBridge:
                         "status": trace.get("status"),
                         "started_monotonic_ns": trace.get("started_monotonic_ns"),
                         "completed_monotonic_ns": trace.get("completed_monotonic_ns"),
+                        "stage_event_count": trace.get("stage_event_count", 0),
+                        "stage_event_dropped_count": trace.get("stage_event_dropped_count", 0),
                         "stage_events": [
                             dict(event) for event in trace.get("stage_events", [])
                             if isinstance(event, dict)
@@ -5818,7 +5836,7 @@ class PersonaBridge:
                     key: value for key, value in stage.items()
                     if key in {
                         "status", "at", "error_type", "output_fingerprint",
-                        "output_summary", "output_quality", "consumes",
+                        "output_summary", "output_quality", "consumes", "duration_ms",
                     }
                 }
             safe_events = []
@@ -5827,6 +5845,7 @@ class PersonaBridge:
                     safe_events.append({
                         key: event[key] for key in (
                             "stage", "status", "at", "output_fingerprint", "consumes",
+                            "duration_ms",
                         ) if key in event
                     })
             safe_sources = {}
@@ -5856,7 +5875,9 @@ class PersonaBridge:
                 "completed_at": source.get("completed_at"),
                 "stages": safe_stages,
                 "context_sources": safe_sources,
-                "stage_events": safe_events[-160:],
+                "stage_event_count": source.get("stage_event_count", len(safe_events)),
+                "stage_event_dropped_count": source.get("stage_event_dropped_count", 0),
+                "stage_events": safe_events[-_MAX_AUDIT_STAGE_EVENTS:],
                 "pipeline_integrity": dict(source.get("pipeline_integrity") or {}),
                 "semantic_answer_validation": {
                     key: value for key, value in (
