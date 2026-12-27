@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from cognition.empathy_engine import EmpathyEngine, with_affect_subject_scope
 from cognition.emotional_memory import EmotionalMemorySystem
+from cognition.turn_context_evidence import audit_safe_turn_summary
 
 
 class _MisleadingSelfAffectClassifier:
@@ -20,6 +21,28 @@ class _MisleadingSelfAffectClassifier:
 
 
 class EmpathyScopeAuthorityTests(unittest.TestCase):
+    def test_empathy_receipt_exposes_bounded_scope_and_drops_private_text(self):
+        receipt = audit_safe_turn_summary({
+            "type": "empathy_read_receipt",
+            "affect_scope": "other",
+            "affect_scope_source": "turn_semantic_route",
+            "affect_source": "unassessed",
+            "affect_valence": "unassessed",
+            "affect_arousal": "unassessed",
+            "affect_scope_margin": 1.0,
+            "affect_confidence": 0.0,
+            "turn_id": "same-turn",
+            "source_text": "private user message",
+            "signals": ["private text"],
+        }, current_turn_id="same-turn")
+
+        self.assertEqual(receipt["affect_scope"], "other")
+        self.assertEqual(receipt["affect_scope_source"], "turn_semantic_route")
+        self.assertTrue(receipt["turn_linked"])
+        self.assertNotIn("source_text", receipt)
+        self.assertNotIn("signals", receipt)
+        self.assertNotIn("private user message", repr(receipt))
+
     def test_semantic_scope_preserves_posture_and_names_the_subject(self):
         result = with_affect_subject_scope(
             {"stance": "seeking_answer", "status": "classified"},

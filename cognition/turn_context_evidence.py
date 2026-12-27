@@ -643,6 +643,50 @@ def audit_safe_turn_summary(
                     receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
         return receipt
 
+    if value.get("type") == "empathy_read_receipt":
+        allowed_scopes = {"self", "other", "unassessed"}
+        allowed_scope_sources = {
+            "turn_semantic_route", "multilingual_embedding", "unassessed",
+        }
+        allowed_affect_sources = {
+            "explicit_self_report", "multilingual_embedding", "unassessed",
+        }
+        allowed_valences = {"positive", "neutral", "negative", "unassessed"}
+        allowed_arousal = {"high", "medium", "low", "unassessed"}
+        scope = str(value.get("affect_scope") or "unassessed")
+        scope_source = str(value.get("affect_scope_source") or "unassessed")
+        affect_source = str(value.get("affect_source") or "unassessed")
+        valence = str(value.get("affect_valence") or "unassessed")
+        arousal = str(value.get("affect_arousal") or "unassessed")
+        if scope not in allowed_scopes:
+            scope = "unassessed"
+        if scope_source not in allowed_scope_sources:
+            scope_source = "unassessed"
+        if affect_source not in allowed_affect_sources:
+            affect_source = "unassessed"
+        if valence not in allowed_valences:
+            valence = "unassessed"
+        if arousal not in allowed_arousal:
+            arousal = "unassessed"
+        confidence = safe_number(value.get("affect_confidence"), low=0.0, high=1.0)
+        scope_margin = safe_number(value.get("affect_scope_margin"), low=0.0, high=1.0)
+        turn_id = str(value.get("turn_id") or "")
+        turn_linked = bool(
+            turn_id and (not current_turn_id or turn_id == current_turn_id)
+        )
+        return {
+            "type": "empathy_read_receipt",
+            "quality": "present" if scope != "unassessed" else "incomplete",
+            "affect_scope": scope,
+            "affect_scope_source": scope_source,
+            "affect_source": affect_source,
+            "affect_valence": valence,
+            "affect_arousal": arousal,
+            "affect_confidence": confidence,
+            "affect_scope_margin": scope_margin,
+            "turn_linked": turn_linked,
+        }
+
     if value.get("type") == "interaction_pressure_receipt":
         status = str(value.get("status") or "unavailable")
         if status not in {"recorded", "no_pressure_change", "unavailable"}:

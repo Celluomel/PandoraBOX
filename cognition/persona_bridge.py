@@ -9273,11 +9273,13 @@ class PersonaBridge:
                     ),
                     turn_id=_audit_turn_id,
                     output={
+                        "type": "empathy_read_receipt",
                         "affect_source": _empathy_read.source,
                         "affect_scope": _empathy_read.scope,
                         "affect_scope_source": _empathy_read.scope_source,
                         "affect_scope_margin": _empathy_read.scope_margin,
                         "affect_valence": _empathy_read.valence,
+                        "affect_arousal": _empathy_read.arousal,
                         "affect_confidence": _empathy_read.confidence,
                         "posture_source": _empathy_read.posture_source,
                         "signals": list(_empathy_read.signals),
