@@ -57,6 +57,16 @@ Cette carte est un modèle du flux logiciel établi par les appels et reçus aud
 
 **Synchronisation.** `045e4bf7` est poussé et chargé. Le prochain changement du contrat de revue nécessitera son propre test, commit, push et rechargement contrôlé. Progression globale toujours **3/10 pistes closes (30 %)**.
 
+### Revue causale d’un rapport d’absence — contrat advisory trop large — 27 décembre 2026
+
+**Cause racine trouvée dans la revue.** Les deux réponses live disaient qu’aucun événement causal n’était consigné, mais le reviewer retournait `causal_claim_assessment=unsupported`. `review_response()` ajoutait ensuite systématiquement un problème matériel pour `unsupported` ou `unassessed`, sans exiger que la réponse attribue affirmativement l’état à un événement. Le contrat distinguait la causalité soutenue de la causalité non soutenue, mais pas une attribution affirmative de l’énoncé exact « aucune cause n’est enregistrée ». Cela rendait l’avis en contradiction avec la fonction de l’avis lui-même.
+
+**Correction locale.** Le contrat de revue demande explicitement `none` quand la réponse ne formule aucune attribution, y compris lorsqu’elle rapporte l’absence d’une cause enregistrée. `unsupported` reste réservé à une attribution affirmative dépourvue d’arête de preuve. Ce changement est sémantique et indépendant de la langue; aucun filtre de mots ni règle de remplacement de réponse n’est ajouté. Le reviewer reste post-réponse et advisory-only.
+
+**Validation locale.** La suite de validation sémantique, la preuve de tour, la description de soi, l’autorité conversationnelle, la continuité, la mémoire affective et la fiabilité mémoire passent **588 tests et 38 sous-tests**, avec 9 avertissements préexistants. Un test dédié donne `causal_claim_assessment=none` à une réponse qui indique qu’aucune cause n’est enregistrée et vérifie que le reçu passe sans problème matériel. Compilation et `git diff --check` passent.
+
+**Live/Git.** Le fix est local et non chargé; le reviewer runtime de `045e4bf7` reste actif. La vérification devra rejouer le même cas causal négatif et inspecter l’avis du nouveau tour. Le commit/push du changement et de cette entrée sont en attente. Aucun progrès global n’est compté avant validation live et témoins positifs/négatifs; global reste **3/10 (30 %)**.
+
 ### Route sémantique du check-in affectif avec question de cause — correction locale en attente de preuve Nomic live
 
 **Défaut reproduit avant ce changement :** le tour `37b74572-18a7-4713-9fbe-f98b5e425a19` a gardé le check-in social, mais l’intention de demander les preuves affectives n’a pas franchi la marge Nomic (`0,8516` positif contre `0,8359` négatif, marge `0,0158`). Le prompt contenait néanmoins le contrat protégé `causal_edges=0`; la réponse visible a nommé `drive_satisfied` et la transition de phase comme cause. Le reviewer consultatif a correctement classé cette attribution `unsupported` et n’a pas remplacé la réponse. La cause n’est donc plus une perte de contexte : c’est la séparation sémantique insuffisante entre un simple check-in et un check-in composé qui demande aussi l’état des sources.

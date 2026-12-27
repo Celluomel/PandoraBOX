@@ -240,7 +240,7 @@ as evidence only when they are explicit observations or user-provided facts.
 
 Return one compact JSON object only with this schema:
 {{"relevant": true|false, "claim_basis": "factual"|"subjective_or_creative"|"mixed", "evidence_support": "supported"|"partially_supported"|"unsupported"|"insufficient_evidence", "contract_compliant": true|false, "material_issues": ["short concrete issue"]}}
-{"For structured evidence reviews, also return `causal_claim_assessment` as `none`, `supported`, `unsupported`, or `unassessed`. `none` means the answer makes no causal attribution. Compare each causal attribution with the explicit causal_attribution receipt; do not infer a link from an event label or nearby delta." if require_evidence_support else ""}
+{"For structured evidence reviews, also return `causal_claim_assessment` as `none`, `supported`, `unsupported`, or `unassessed`. `none` means the answer makes no affirmative causal attribution. A statement that no cause or causal link is recorded is a report of absent evidence, not an attribution, and must be assessed as `none`. Use `unsupported` only when the answer affirmatively attributes a state to a cause that the explicit causal_attribution receipt does not establish. Compare each causal attribution with that receipt; do not infer a link from an event label or nearby delta." if require_evidence_support else ""}
 
 Assess whether the answer addresses the user's actual request, whether material
 factual claims are supported by the supplied context, and whether it obeys the

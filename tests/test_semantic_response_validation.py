@@ -261,6 +261,10 @@ class SemanticResponseValidationTests(unittest.TestCase):
 
         self.assertIn("evidence support is mandatory", captured["prompt"])
         self.assertIn("current_turn_link=no_turn_id_recorded", captured["prompt"])
+        self.assertIn(
+            "A statement that no cause or causal link is recorded is a report of absent evidence",
+            captured["prompt"],
+        )
         normalized_prompt = " ".join(captured["prompt"].split())
         self.assertIn("cannot support attribution to the current user turn or conversation", normalized_prompt)
         self.assertIn(
@@ -274,6 +278,37 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertIn("does not identify why the event occurred", normalized_prompt)
         self.assertEqual(result["status"], "needs_revision")
         self.assertEqual(result["evidence_support"], "insufficient_evidence")
+
+    def test_absence_of_recorded_cause_is_not_misclassified_as_an_attribution(self):
+        captured = {}
+
+        def reviewer(prompt, **_kwargs):
+            captured["prompt"] = prompt
+            return json.dumps({
+                "relevant": True,
+                "claim_basis": "factual",
+                "evidence_support": "supported",
+                "contract_compliant": True,
+                "material_issues": [],
+                "causal_claim_assessment": "none",
+            })
+
+        result = semantic.review_response(
+            reviewer,
+            request="What cause is recorded for this modeled state?",
+            response="No event is recorded as the cause of this state.",
+            context=json.dumps({
+                "causal_attribution": {"status": "not_established", "causal_edges": []},
+                "channel_values": {"relief": 0.47},
+            }),
+            require_evidence_support=True,
+            preserve_structured_context=True,
+        )
+
+        self.assertIn("must be assessed as `none`", captured["prompt"])
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["causal_claim_assessment"], "none")
+        self.assertEqual(result["material_issues"], [])
 
     def test_structured_causal_receipt_overrides_reviewers_false_supported_label(self):
         captured = {}
