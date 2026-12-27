@@ -6109,8 +6109,6 @@ class PersonaBridge:
                     audit_turn_id=audit_turn_id,
                     body_observation_intent_preflight=_body_observation_intent_preflight,
                     prompt_source_provenance_intent=_prompt_source_provenance_intent,
-                    continuing_commitment_candidate=_user_commitment_candidate,
-                    assistant_self_profile_query=_assistant_self_profile_query,
                     debug_introspection=debug_introspection,
                     profile_learning_predecessor=profile_learning_predecessor,
                     _profile_learning_predecessor_future=(
@@ -7107,8 +7105,6 @@ class PersonaBridge:
         _profile_learning_predecessor_future: Any = None,
         body_observation_intent_preflight: dict[str, Any] | None = None,
         prompt_source_provenance_intent: dict[str, Any] | None = None,
-        continuing_commitment_candidate: bool = False,
-        assistant_self_profile_query: bool = False,
     ):
         """
         Streaming path that runs every single lifecycle step from get_response().
@@ -9859,7 +9855,7 @@ class PersonaBridge:
                 _memory_query_prior_count,
                 explicit_named_profile_query=_explicit_named_profile_query,
                 assistant_self_profile_query=_assistant_self_profile_query,
-                continuing_commitment_candidate=continuing_commitment_candidate,
+                continuing_commitment_candidate=_user_commitment_candidate,
                 explicit_memory_recall=_explicit_memory_recall,
                 profile_learning_predecessor=profile_learning_predecessor,
                 _profile_learning_predecessor_future=(

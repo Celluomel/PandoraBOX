@@ -795,9 +795,9 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 
 | Étape | Preuve / changement | Statut |
 |---|---|---|
-| Défaillance | PID `12464`: les deux premiers tours ont `primary_generation=failed`; erreurs `_user_commitment_candidate` puis `_semantic_source_retained`. Après le premier correctif chargé sous `1c261e95`, un replay montre que le signal n’atteignait toujours pas `_build_prompt_and_cache`, où le juge recherche s’exécute. | Première correction live incomplète; l’appel chat retombe encore sur un texte de récupération. |
-| Cause et correction | Le candidat de continuation traverse maintenant orchestration → streaming → worker de prompt → `_build_prompt_and_cache`. Le reçu de source est partagé explicitement entre la portée du cycle et le worker de réponse. | Test de câblage couvre les frontières et la portée. |
-| Validation locale | Quatre suites ciblées: **488 passés**, **17 sous-tests**, 9 avertissements préexistants; compilation réussie. | Correction étendue non chargée live. |
+| Défaillance | PID `12464` puis `6188`: les tours du replay ont `primary_generation=failed`; erreurs `_user_commitment_candidate` puis `_semantic_source_retained`. Après `1c261e95`, le nom reste non lié: l’ajout précédent le référençait dans l’appelant où il n’existe pas. | Tentative intermédiaire incorrecte; l’appel chat retombe encore sur un texte de récupération. |
+| Cause et correction | Le candidat est calculé dans `_stream_with_full_lifecycle`, puis transmis au worker et à `_build_prompt_and_cache` où le juge s’exécute. Le reçu de source est partagé explicitement entre cycle et worker de réponse. | Test couvre l’affectation locale, le transfert worker → constructeur et la portée du reçu. |
+| Validation locale | Quatre suites ciblées: **488 passés**, **17 sous-tests**, 9 avertissements préexistants; compilation réussie. | Correctif actuel non chargé live. |
 | Critère de clôture | Tours avec recherche et sans source sélectionnée terminent sans exception; le rappel répond avec la source utilisateur retenue; effets mémoire du même `turn_id` examinés. | Continuité ouverte, progression globale **3/10**. |
 
 ### Dialogue multi-tour — source utilisateur sémantique

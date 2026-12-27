@@ -2102,22 +2102,15 @@ def test_stream_lifecycle_receives_research_route_signals_and_initializes_source
         if isinstance(node, ast.AsyncFunctionDef)
         and node.name == "_stream_with_full_lifecycle"
     )
-    lifecycle_parameters = {
-        arg.arg for arg in (*lifecycle.args.posonlyargs, *lifecycle.args.args, *lifecycle.args.kwonlyargs)
-    }
-    assert "continuing_commitment_candidate" in lifecycle_parameters
-    assert "assistant_self_profile_query" in lifecycle_parameters
-
-    callers = [
-        node for node in ast.walk(bridge)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "_stream_with_full_lifecycle"
+    candidate_assignments = [
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "_user_commitment_candidate"
+            for target in node.targets
+        )
     ]
-    assert len(callers) == 1
-    forwarded = {keyword.arg: ast.unparse(keyword.value) for keyword in callers[0].keywords}
-    assert forwarded["continuing_commitment_candidate"] == "_user_commitment_candidate"
-    assert forwarded["assistant_self_profile_query"] == "_assistant_self_profile_query"
+    assert len(candidate_assignments) == 1
 
     prompt_builder = next(
         node for node in bridge.body
@@ -2147,7 +2140,7 @@ def test_stream_lifecycle_receives_research_route_signals_and_initializes_source
         keyword.arg: ast.unparse(keyword.value)
         for keyword in prompt_worker_calls[0].keywords
     }
-    assert prompt_worker_kwargs["continuing_commitment_candidate"] == "continuing_commitment_candidate"
+    assert prompt_worker_kwargs["continuing_commitment_candidate"] == "_user_commitment_candidate"
 
     stream_worker = next(
         node for node in ast.walk(lifecycle)
