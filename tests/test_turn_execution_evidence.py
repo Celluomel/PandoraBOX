@@ -4349,6 +4349,38 @@ def test_prior_affect_preflight_accepts_semantically_classified_followups_only()
     )
 
 
+def test_historical_affect_route_is_initialized_before_antecedent_admission():
+    tree = ast.parse(Path(inspect.getsourcefile(PersonaBridge)).read_text(encoding="utf-8"))
+    persona_class = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream_method = next(
+        node for node in persona_class.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    route_assignments = [
+        node.lineno
+        for node in ast.walk(stream_method)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_affect_historical_followup_query"
+            for target in node.targets
+        )
+    ]
+    admission_calls = [
+        node.lineno
+        for node in ast.walk(stream_method)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "admit_semantic_dialogue_antecedent"
+    ]
+    assert route_assignments and admission_calls
+    assert min(route_assignments) < min(admission_calls)
+
+
 def test_semantic_cognitive_route_outranks_broad_body_observation_candidate():
     body = {
         "status": "body_observation_intent",

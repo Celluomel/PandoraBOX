@@ -7204,6 +7204,14 @@ class PersonaBridge:
                 "reason_code": "semantic_preflight_not_passed",
             }
         )
+        # The semantic route is already available here from the outer turn
+        # preflight. Antecedent admission consumes it before the later prompt
+        # context block populates its reporting flags.
+        _affect_historical_followup_query = bool(
+            _prompt_source_provenance_intent.get(
+                "affect_historical_followup_route"
+            ) is True and not peer_name
+        )
         _route_history = conversation_history
         _route_manager = getattr(self._llm_stream_fn, "__self__", None)
         if _route_history is None and not peer_name:
@@ -8101,7 +8109,6 @@ class PersonaBridge:
         }
         _affect_self_integration_query = False
         _affect_self_evidence_query = False
-        _affect_historical_followup_query = False
         _affect_history_memory_route_overridden = False
         _affect_history_memory_route_reason = "no_override"
         _social_affect_status_query = False
