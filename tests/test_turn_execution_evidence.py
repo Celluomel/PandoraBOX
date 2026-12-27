@@ -1130,6 +1130,16 @@ def test_affect_evidence_route_uses_typed_report_while_integration_keeps_synthes
         "detailed", evidence_route=True, integration_route=False,
         dialogue_revision=True,
     ) == "grounded"
+    # Dialogue linkage is not itself an affect intent. A follow-up can select
+    # the dialogue-revision route while having no affect route at all.
+    assert _affect_evidence_output_mode(
+        "none", evidence_route=False, integration_route=False,
+        dialogue_revision=True,
+    ) == "none"
+    assert _affect_evidence_output_mode(
+        "grounded", evidence_route=False, integration_route=False,
+        dialogue_revision=True,
+    ) == "grounded"
 
 
 def test_body_source_gate_receipts_are_visible_but_redacted_in_turn_trace():

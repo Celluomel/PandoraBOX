@@ -793,6 +793,12 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 
 | Recherche externe réellement requise | PID `11500`, tour `c0c2a80f…`: semantic act `external_research_required`; recherche RSS/DDG/Bing, source finale injectée seulement si exploitable, génération/abstention et effet aval. | Décision et exécution cohérentes: recherche tentée, 0 résultat (RSS 0, DDG 0, Bing 0), abstention sans contenu d’actualité inventé; `pipeline_integrity=consistent`. Qualité de disponibilité/couverture des fournisseurs non satisfaite. Le sous-chemin de juge LLM pour `always_eligible_topics` n’est pas encore testé. |
 
+### Relance de dialogue et portée affective
+
+| Scénario | Preuve live | Correctif / critère restant |
+|---|---|---|
+| Suivi « quelle est la différence principale entre les deux ? » après une explication sur deux types de mémoire | PID `11500`, tour `1557b0f5…`: réponse visible correcte; classification générale incertaine, relation adjacente sélectionnée, aucun antécédent Nomic retenu. Pourtant un bloc affectif de 10 000 caractères est injecté alors que `route_selected=false`; un reviewer affectif coûte 1 266 ms après livraison et reste consultatif. | Cause locale dans `_affect_evidence_output_mode`: la route large `dialogue_response_revision` activait l’affect sans route d’affect. Correctif local et **488 tests / 17 sous-tests** verts. Après chargement, rejouer ce suivi et un vrai check-in affectif. Attendus pour le suivi: aucun bloc ni reviewer affectif, un appel foreground et réponse toujours reliée aux deux notions. Piste de continuité ouverte, global **3/10**. |
+
 ### Streaming — transfert des routes de recherche et source de dialogue
 
 | Étape | Preuve / changement | Statut |

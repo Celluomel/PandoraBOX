@@ -1039,8 +1039,8 @@ def _affect_evidence_output_mode(
     integration_route: bool,
     dialogue_revision: bool = False,
 ) -> str:
-    """Use direct typed rendering only when it does not erase a dialogue task."""
-    if dialogue_revision:
+    """Keep an affect report conversational without creating one for a follow-up."""
+    if dialogue_revision and str(current_mode or "none") in {"grounded", "detailed"}:
         return "grounded"
     if evidence_route and not integration_route:
         return "detailed"
