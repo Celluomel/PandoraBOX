@@ -9241,12 +9241,23 @@ class PersonaBridge:
             if peer_name:
                 self._record_turn_stage("empathy_read", "skipped_by_scope", turn_id=_audit_turn_id)
             elif _st_ee.empathy_engine:
+                from cognition.empathy_engine import with_affect_subject_scope
+                _affect_subject_scope = "other" if any((
+                    _affect_self_integration_query,
+                    _affect_self_evidence_query,
+                    _affect_historical_followup_query,
+                    _social_affect_status_query,
+                )) else ""
+                _empathy_interaction_appraisal = with_affect_subject_scope(
+                    _memory_profile_intent.get("communicative_posture"),
+                    subject_scope=_affect_subject_scope,
+                )
                 _empathy_read = await _await_foreground_chat_work(
                     self, _audit_turn_id, "empathy_read",
                     _st_ee.empathy_engine.read_user,
                     user_id,
                     effective_input,
-                    interaction_appraisal=_memory_profile_intent.get("communicative_posture"),
+                    interaction_appraisal=_empathy_interaction_appraisal,
                     turn_id=_audit_turn_id,
                 )
                 self._record_turn_stage(
@@ -9254,6 +9265,8 @@ class PersonaBridge:
                     "completed",
                     (
                         f"affect_source={_empathy_read.source}; "
+                        f"affect_scope={_empathy_read.scope}; "
+                        f"affect_scope_source={_empathy_read.scope_source}; "
                         f"posture_source={_empathy_read.posture_source}; "
                         f"stance={_empathy_read.signals[0] if _empathy_read.signals else 'uncertain'}; "
                         f"turn_id={_empathy_read.turn_id or 'missing'}"
@@ -9261,6 +9274,11 @@ class PersonaBridge:
                     turn_id=_audit_turn_id,
                     output={
                         "affect_source": _empathy_read.source,
+                        "affect_scope": _empathy_read.scope,
+                        "affect_scope_source": _empathy_read.scope_source,
+                        "affect_scope_margin": _empathy_read.scope_margin,
+                        "affect_valence": _empathy_read.valence,
+                        "affect_confidence": _empathy_read.confidence,
                         "posture_source": _empathy_read.posture_source,
                         "signals": list(_empathy_read.signals),
                         "turn_id": _empathy_read.turn_id,

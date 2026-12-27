@@ -846,6 +846,7 @@ class EmotionalMemorySystem:
             read_timestamp = float(getattr(read, "timestamp", 0.0)) if read is not None else 0.0
             read_text = " ".join(str(getattr(read, "source_text", "")).casefold().split())
             turn_text = " ".join(str(user_input or "").casefold().split())
+            read_scope = str(getattr(read, "scope", "unassessed") or "unassessed").casefold()
             if (read is not None and (not read_user_id or read_user_id == user_id)
                     and 0 <= time.time() - read_timestamp <= 180
                     and (not read_text or read_text == turn_text)):
@@ -859,7 +860,7 @@ class EmotionalMemorySystem:
                     str(getattr(read, "arousal", "medium")).lower(), 0.55
                 )
                 confidence = max(0.0, min(1.0, float(getattr(read, "confidence", 0.0))))
-                if valence_value and confidence >= 0.50:
+                if read_scope == "self" and valence_value and confidence >= 0.50:
                     self.record_if_significant(
                         valence=valence_value * confidence,
                         arousal=arousal_value,

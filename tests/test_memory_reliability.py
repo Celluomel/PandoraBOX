@@ -564,6 +564,7 @@ class MemoryReliabilityTests(unittest.TestCase):
         read = type("Read", (), {
             "valence": "negative", "arousal": "high", "confidence": 0.82,
             "dominant_emotion": "frustrated", "source": "llm",
+            "scope": "self",
             "timestamp": time.time(),
         })()
         organism = type("Organism", (), {

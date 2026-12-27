@@ -54,6 +54,21 @@ SIGNAL_DISTRESSED     = "distressed"      # signs of stress, overload, or diffic
 SIGNAL_WITHDRAWN      = "withdrawn"       # short replies, disengagement signals
 
 
+def with_affect_subject_scope(
+    interaction_appraisal: Any,
+    *,
+    subject_scope: str = "",
+    source: str = "turn_semantic_route",
+) -> dict[str, Any]:
+    """Attach an already-resolved affect subject without changing posture."""
+    result = dict(interaction_appraisal) if isinstance(interaction_appraisal, dict) else {}
+    scope = str(subject_scope or "").strip().casefold()
+    if scope in {"self", "other"}:
+        result["affect_subject_scope"] = scope
+        result["affect_subject_scope_source"] = str(source or "")[:80]
+    return result
+
+
 @dataclass
 class AffectRead:
     """Single-turn read separating sourced affect from inferred conversation posture."""
@@ -66,6 +81,7 @@ class AffectRead:
     dominant_emotion: str = "unassessed"
     scope:          str   = "unassessed"  # self / other / unassessed
     scope_margin: float = 0.0
+    scope_source:   str   = "unassessed"
 
     # Subtext signals (top 1–2)
     signals:        List[str] = field(default_factory=list)
@@ -185,6 +201,19 @@ class EmpathyEngine:
             turn_id=str(turn_id or "")[:120],
         )
         if isinstance(interaction_appraisal, dict):
+            routed_affect_scope = str(
+                interaction_appraisal.get("affect_subject_scope") or ""
+            ).strip().casefold()
+            routed_scope_source = str(
+                interaction_appraisal.get("affect_subject_scope_source") or ""
+            ).strip()[:80]
+            if routed_affect_scope in {"self", "other"} and routed_scope_source:
+                # The turn router has already resolved whose affect the user
+                # is asking about. Preserve that semantic scope over the
+                # independent, asynchronous valence classifier.
+                read.scope = routed_affect_scope
+                read.scope_margin = 1.0
+                read.scope_source = routed_scope_source
             stance = str(interaction_appraisal.get("stance") or "uncertain")
             status = str(interaction_appraisal.get("status") or "unavailable")
             signal_by_stance = {
@@ -317,8 +346,13 @@ class EmpathyEngine:
                 read = self._last_reads.get(user_id)
                 if read is None or read.timestamp != timestamp:
                     return
+                if read.scope_source == "turn_semantic_route":
+                    # A second classifier must not reinterpret a routed
+                    # question about Lumina as the user's own affect.
+                    return
                 read.scope = scope if scope == "other" else "unassessed"
                 read.scope_margin = scope_margin
+                read.scope_source = "multilingual_embedding"
                 try:
                     self._org._last_user_affect_read = read
                 except Exception:
@@ -340,10 +374,15 @@ class EmpathyEngine:
             if (read is None or read.timestamp != timestamp
                     or read.source == "explicit_self_report"):
                 return
+            if read.scope_source == "turn_semantic_route":
+                # Do not let a valence result overwrite the semantic turn's
+                # resolved subject, even when the classifier calls it "self".
+                return
             read.valence = valence
             read.source = "multilingual_embedding"
             read.scope = "self"
             read.scope_margin = scope_margin
+            read.scope_source = "multilingual_embedding"
             read.confidence = confidence
             memory = getattr(self._org, "emotional_memory", None)
             if memory and hasattr(memory, "calibrate_affect_read"):
