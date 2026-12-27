@@ -535,6 +535,16 @@ def provider_history_policy(
             "antecedent_status": status or "not_attempted",
             "max_history_messages": 0,
         }
+    if linked_prior_affect_context:
+        # A semantically linked affect source can be older than the immediately
+        # preceding exchange. Keep a bounded dialogue window alongside its
+        # explicit source receipt instead of implying that the source is local.
+        return {
+            "include_recent_history": True,
+            "reason_code": "linked_prior_affect_keeps_bounded_dialogue",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 6,
+        }
     if semantic_status == "classified" and semantic_kind == "delegated_choice":
         # A delegated choice is self-contained; retrieval similarity to a prior
         # reply must not convert it into a follow-up.
@@ -584,17 +594,6 @@ def provider_history_policy(
         return {
             "include_recent_history": True,
             "reason_code": "related_adjacent_topic_keeps_exchange_available",
-            "antecedent_status": status or "not_attempted",
-            "max_history_messages": 2,
-        }
-    if linked_prior_affect_context:
-        # A trace-linked source record was assembled from the immediately
-        # preceding affect exchange. Keep that exact exchange available for
-        # the model's conversational check, while excluding older archive
-        # summaries that can compete with or rewrite the linked source.
-        return {
-            "include_recent_history": True,
-            "reason_code": "linked_prior_affect_uses_immediate_exchange",
             "antecedent_status": status or "not_attempted",
             "max_history_messages": 2,
         }

@@ -1312,7 +1312,7 @@ def test_classified_follow_up_keeps_adjacent_exchange_even_when_archive_candidat
     assert policy["max_history_messages"] == 2
 
 
-def test_trace_linked_prior_affect_context_limits_provider_history_to_its_exchange():
+def test_linked_prior_affect_context_keeps_bounded_history_for_nonadjacent_source():
     policy = provider_history_policy(
         "ambiguous",
         {"status": "classified", "kind": "unavailable"},
@@ -1321,9 +1321,9 @@ def test_trace_linked_prior_affect_context_limits_provider_history_to_its_exchan
     )
     assert policy == {
         "include_recent_history": True,
-        "reason_code": "linked_prior_affect_uses_immediate_exchange",
+        "reason_code": "linked_prior_affect_keeps_bounded_dialogue",
         "antecedent_status": "ambiguous",
-        "max_history_messages": 2,
+        "max_history_messages": 6,
     }
 
     history = [
@@ -1337,8 +1337,7 @@ def test_trace_linked_prior_affect_context_limits_provider_history_to_its_exchan
         "What caused the state you just reported?",
         max_messages=int(policy["max_history_messages"]),
     )
-    assert bounded == history[-2:]
-    assert all("older broad interpretation" not in item["content"] for item in bounded)
+    assert bounded == history
 
 
 def test_classified_follow_up_attaches_immediate_exchange_as_unverified_capsule():

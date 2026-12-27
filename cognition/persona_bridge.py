@@ -3142,12 +3142,15 @@ def _should_preflight_prior_affect_scope(
     explicit_memory_recall: bool,
     semantic_status: str,
     semantic_kind: str,
+    adjacent_question_relation_status: str = "",
+    antecedent_status: str = "",
+    antecedent_admitted: bool = False,
 ) -> bool:
     """Use semantic turn scope to consider source-linked affect evidence.
 
-    A classified conversational follow-up may refer to a prior affect report
-    just as an unresolved turn may. The source projection itself still has to
-    pass trace-link and receipt validation before it can enter the prompt.
+    A prior affect report is eligible only when dialogue resolution has linked
+    the current turn to an exchange. An uncertain label alone is not evidence
+    that the latest assistant answer is the intended source.
     """
     if (
         str(peer_name or "").strip()
@@ -3158,9 +3161,18 @@ def _should_preflight_prior_affect_scope(
         return False
     status = str(semantic_status or "").casefold()
     kind = str(semantic_kind or "").casefold()
+    adjacent_status = str(adjacent_question_relation_status or "").casefold()
+    resolved_antecedent = bool(
+        antecedent_admitted
+        and str(antecedent_status or "").casefold() == "selected"
+    )
+    linked_exchange = adjacent_status == "selected" or resolved_antecedent
     return bool(
-        status == "uncertain"
-        or (status == "classified" and kind == "follow_up")
+        linked_exchange
+        and (
+            status == "uncertain"
+            or (status == "classified" and kind == "follow_up")
+        )
     )
 
 
@@ -3208,6 +3220,7 @@ def _prior_assistant_trace_evidence(
     record_history: bool,
     conversation_history: list[dict] | None,
     current_exchange_recorded: bool = False,
+    expected_source_ref: str = "",
 ) -> dict[str, Any] | None:
     """Link the preceding assistant answer to its completed turn trace when possible.
 
@@ -3224,9 +3237,19 @@ def _prior_assistant_trace_evidence(
         messages = messages[:-1]
         if messages and messages[-1].get("role") == "user":
             messages = messages[:-1]
+    expected_ref = str(expected_source_ref or "").strip()
     previous = next((
         item for item in reversed(messages)
-        if item.get("role") == "assistant" and str(item.get("content") or "").strip()
+        if item.get("role") == "assistant"
+        and str(item.get("content") or "").strip()
+        and (
+            not expected_ref
+            or hashlib.sha256(
+                str(item.get("content") or "").strip().encode(
+                    "utf-8", errors="replace",
+                )
+            ).hexdigest()[:20] == expected_ref
+        )
     ), None)
     if previous is None:
         return None
@@ -9806,10 +9829,28 @@ class PersonaBridge:
             explicit_memory_recall=_explicit_memory_recall,
             semantic_status=_scope_semantic_status,
             semantic_kind=_scope_semantic_name,
+            adjacent_question_relation_status=(
+                _adjacent_user_question_relation.get("status")
+                if isinstance(_adjacent_user_question_relation, dict) else ""
+            ),
+            antecedent_status=(
+                _conversation_antecedent.get("status")
+                if isinstance(_conversation_antecedent, dict) else ""
+            ),
+            antecedent_admitted=bool(
+                isinstance(_antecedent_admission, dict)
+                and _antecedent_admission.get("admitted")
+            ),
         ):
             _preflight_exchange = _prior_assistant_trace_evidence(
                 None, self.get_last_turn_trace(), record_history=False,
                 conversation_history=_history_for_anchor,
+                expected_source_ref=(
+                    str(_conversation_antecedent.get("source_ref") or "")
+                    if isinstance(_conversation_antecedent, dict)
+                    and _conversation_antecedent.get("status") == "selected"
+                    and _antecedent_admission.get("admitted") else ""
+                ),
             )
             if isinstance(_preflight_exchange, dict) and _preflight_exchange.get("trace_linked"):
                 _preflight_turn_id = str(_preflight_exchange.get("turn_id") or "")
@@ -9835,6 +9876,14 @@ class PersonaBridge:
                 ),
                 "suppress_unrelated_cognitive_pressure": bool(
                     _conditional_prior_affect_preflight
+                ),
+                "dialogue_link_status": (
+                    str(
+                        _adjacent_user_question_relation.get("status")
+                        if isinstance(_adjacent_user_question_relation, dict)
+                        else _conversation_antecedent.get("status")
+                        if isinstance(_conversation_antecedent, dict) else "not_checked"
+                    )[:64]
                 ),
             },
             consumes=("conversation_history", "semantic_turn_classification"),
@@ -13499,9 +13548,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             max_message_chars=1800,
                         )
                         _history_stage_status = (
-                            "linked_prior_affect_immediate_exchange"
+                            "linked_prior_affect_with_bounded_dialogue"
                             if _history_policy["reason_code"]
-                            == "linked_prior_affect_uses_immediate_exchange"
+                            == "linked_prior_affect_keeps_bounded_dialogue"
                             else "bounded_recent_dialogue_for_uncertain_act"
                             if _bounded_history and _uncertain_dialogue_fallback
                             else "bounded_role_tagged_context" if _bounded_history

@@ -4313,9 +4313,23 @@ def test_prior_affect_preflight_accepts_semantically_classified_followups_only()
     }
     assert _should_preflight_prior_affect_scope(
         **base, semantic_status="classified", semantic_kind="follow_up",
+        adjacent_question_relation_status="selected",
     )
     assert _should_preflight_prior_affect_scope(
         **base, semantic_status="uncertain", semantic_kind="uncertain",
+        adjacent_question_relation_status="selected",
+    )
+    assert _should_preflight_prior_affect_scope(
+        **base, semantic_status="uncertain", semantic_kind="uncertain",
+        antecedent_status="selected", antecedent_admitted=True,
+    )
+    assert not _should_preflight_prior_affect_scope(
+        **base, semantic_status="uncertain", semantic_kind="uncertain",
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert not _should_preflight_prior_affect_scope(
+        **base, semantic_status="classified", semantic_kind="follow_up",
+        antecedent_status="selected", antecedent_admitted=False,
     )
     assert not _should_preflight_prior_affect_scope(
         **base, semantic_status="classified", semantic_kind="independent_topic",
@@ -4331,6 +4345,7 @@ def test_prior_affect_preflight_accepts_semantically_classified_followups_only()
     assert not _should_preflight_prior_affect_scope(
         **{**base, "peer_name": "Flux"},
         semantic_status="classified", semantic_kind="follow_up",
+        adjacent_question_relation_status="selected",
     )
 
 
@@ -7269,6 +7284,37 @@ def test_prior_answer_trace_link_ignores_enriched_current_prompt():
     assert evidence["text"] == previous_answer
     assert evidence["trace_linked"] is True
     assert evidence["turn_id"] == "prior-turn"
+
+
+def test_prior_answer_trace_link_selects_semantic_source_instead_of_latest_answer():
+    earlier_answer = "The receipt records an internal sleep transition, not a proven cause."
+    latest_answer = "I feel attentive and warm today."
+    earlier_fingerprint, _ = _turn_output_evidence(earlier_answer)
+    source_ref = earlier_fingerprint[:20]
+    trace = {"recent_turns": [{
+        "turn_id": "cause-receipt-turn",
+        "scope": "human",
+        "status": "completed",
+        "stages": {
+            "response_finalization": {"output_fingerprint": earlier_fingerprint},
+        },
+    }]}
+    evidence = _prior_assistant_trace_evidence(
+        None,
+        trace,
+        record_history=False,
+        conversation_history=[
+            {"role": "user", "content": "What cause was recorded?"},
+            {"role": "assistant", "content": earlier_answer},
+            {"role": "user", "content": "How are you?"},
+            {"role": "assistant", "content": latest_answer},
+        ],
+        expected_source_ref=source_ref,
+    )
+    assert evidence is not None
+    assert evidence["text"] == earlier_answer
+    assert evidence["trace_linked"] is True
+    assert evidence["turn_id"] == "cause-receipt-turn"
 
 
 def test_prior_assistant_evidence_summary_keeps_text_out_of_trace_metadata():
