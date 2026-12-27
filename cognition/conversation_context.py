@@ -698,6 +698,50 @@ def should_suppress_episodic_memory_for_focus_dialogue(
     return bool(focus_dialogue_generation and not explicit_memory_recall)
 
 
+def should_suppress_unrelated_memory_for_uncertain_dialogue(
+    semantic_turn_kind: Any,
+    *,
+    has_recent_dialogue: bool,
+    explicit_memory_recall: bool,
+    peer_dialogue: bool = False,
+) -> bool:
+    """Keep broad episodic candidates out when recent dialogue is unresolved.
+
+    If semantic routing cannot decide whether a turn continues the current
+    conversation, the role-tagged transcript is the best available source for
+    that conversation. Cross-session FAISS episodes can otherwise compete with
+    it. Explicit recall and peer-scoped dialogue keep their own retrieval
+    contracts, and this policy does not suppress the separate personal-fact
+    tier.
+    """
+    if not has_recent_dialogue or explicit_memory_recall or peer_dialogue:
+        return False
+    if not isinstance(semantic_turn_kind, dict):
+        return False
+    return str(semantic_turn_kind.get("status") or "").casefold() == "uncertain"
+
+
+def scope_memory_candidates_to_recent_dialogue(
+    memories: Any, *, unresolved_dialogue: bool,
+) -> list[dict[str, Any]]:
+    """Retain only dedicated personal facts when recent dialogue is primary.
+
+    The normal memory pool can contain cross-session dialogue episodes and
+    assistant-generated prose. Those records remain stored and searchable for
+    explicit recall, but should not compete with the current transcript when
+    semantic routing has left the conversational relation unresolved.
+    """
+    candidates = [item for item in memories if isinstance(item, dict)] if isinstance(
+        memories, (list, tuple)
+    ) else []
+    if not unresolved_dialogue:
+        return candidates
+    return [
+        item for item in candidates
+        if str(item.get("memory_tier") or "").casefold() == "personal"
+    ]
+
+
 def quoted_text_source_integrity(
     response: str,
     source: str | Iterable[str],

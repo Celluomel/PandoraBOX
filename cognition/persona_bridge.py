@@ -235,6 +235,8 @@ from cognition.conversation_context import (
     should_use_semantic_candidate_set,
     provider_history_policy,
     should_suppress_episodic_memory_for_focus_dialogue,
+    should_suppress_unrelated_memory_for_uncertain_dialogue,
+    scope_memory_candidates_to_recent_dialogue,
     arbitrate_abstract_reasoning_with_dialogue,
     append_and_fit_final_system_scope,
     latest_prior_user_turn,
@@ -16090,6 +16092,19 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _assistant_self_profile_query = bool(assistant_self_profile_query)
         _semantic_explicit_memory_recall = bool(explicit_memory_recall)
         _suppress_focus_dialogue_memory = bool(suppress_focus_dialogue_memory)
+        _suppress_unresolved_dialogue_memory = (
+            should_suppress_unrelated_memory_for_uncertain_dialogue(
+                semantic_turn_kind,
+                has_recent_dialogue=bool(
+                    recent_dialogue_messages(
+                        conversation_history, user_input,
+                        max_chars=2400, max_messages=2, max_message_chars=1200,
+                    )
+                ),
+                explicit_memory_recall=_semantic_explicit_memory_recall,
+                peer_dialogue=bool(peer_name),
+            )
+        )
         _body_observations: list[dict[str, Any]] = []
         _body_sensor_scope: dict[str, Any] = {"status": "not_evaluated", "selected": []}
         _body_observation_intent: dict[str, Any] = (
@@ -16790,6 +16805,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # code fix because the learned tier alone classified it as visual.
             _is_visual  = _seed_visual
             _is_event   = (_learned_tier == "event")    or (_learned_tier is None and _seed_event)
+            _suppress_unresolved_dialogue_memory = bool(
+                _suppress_unresolved_dialogue_memory
+                and not _is_recall_request
+                and not _is_visual
+                and not _is_event
+            )
 
             memories = []
             _memory_recall_result = None
@@ -16840,6 +16861,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
+                and not _suppress_unresolved_dialogue_memory
             ):
                 _retrieve_with_receipt = getattr(
                     s.memory_system, "retrieve_memories_with_receipt", None
@@ -16918,6 +16940,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
+                and not _suppress_unresolved_dialogue_memory
                 and _is_visual
             ):
                 try:
@@ -16948,6 +16971,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
+                and not _suppress_unresolved_dialogue_memory
                 and (_is_event or _is_recall_request)
             ):
                 try:
@@ -17059,6 +17083,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         user_input, memories, explicit_intent=_semantic_explicit_memory_recall,
                     )
 
+            memories = scope_memory_candidates_to_recent_dialogue(
+                memories,
+                unresolved_dialogue=_suppress_unresolved_dialogue_memory,
+            )
+
             self._record_turn_stage(
                 "memory_retrieval",
                 (
@@ -17066,6 +17095,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "skipped_profile_read_turn" if _explicit_named_profile_query else
                     "skipped_current_observation_scope" if _body_current_observation_turn else
                     "skipped_focus_dialogue_scope" if _suppress_focus_dialogue_memory else
+                    "episodic_candidates_suppressed" if _suppress_unresolved_dialogue_memory else
                     "completed"
                 ),
                 (
@@ -17076,6 +17106,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _body_current_observation_turn else
                     "This uncertain focus follow-up uses its immediate role-tagged exchange; unrelated episodic records are not competing context."
                     if _suppress_focus_dialogue_memory else
+                    "The semantic act is unresolved and recent role-tagged dialogue is available; broad episodic candidates are withheld while personal facts remain eligible."
+                    if _suppress_unresolved_dialogue_memory else
                     f"{len(memories)} recalled items"
                 ),
                 output=memory_retrieval_evidence(
@@ -17719,6 +17751,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 "memory_prompt_context",
                 "skipped_current_observation_scope" if _body_current_observation_turn else
                 "skipped_focus_dialogue_scope" if _suppress_focus_dialogue_memory else
+                "episodic_candidates_suppressed" if _suppress_unresolved_dialogue_memory else
                 "injected" if top_memories else "injected_archive_only" if _session_archive else "empty",
                 output=memory_prompt_injection_evidence(top_memories),
                 consumes=("memory_retrieval", "session_archive_retrieval") if _session_archive else ("memory_retrieval",),
@@ -17920,6 +17953,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ) if section
                 )
             )
+            _dialogue_source_priority_section = (
+                "━━ CURRENT CONVERSATION SOURCE PRIORITY ━━\n"
+                "The act is not semantically resolved, so use the supplied recent role-tagged conversation as the primary source for conversational references. A user message is evidence of what the user said; an assistant message is evidence only of what Lumina previously said. Do not replace a detail present in the recent user messages with an older memory or a plausible alternative. If the requested detail is absent from the supplied dialogue, say that it is not present instead of inventing it."
+                if _suppress_unresolved_dialogue_memory else ""
+            )
             # Consume as late as possible: post-response review is asynchronous
             # and may complete while this turn's other cognitive contexts are
             # being assembled. The receipt is then part of the same prompt
@@ -17942,6 +17980,7 @@ There is no role to play and no depth to demonstrate: let this response be what 
 Use clocks, dates, elapsed-time calculations, and internal state only when they help answer the current interlocutor's request. Do not announce a timestamp or explain that facts are anchored in the present during ordinary conversation. Prefer a direct, natural reply over narrated internal reasoning.
 ━━ CURRENT-TURN AUTHORITY ━━
 {CURRENT_TURN_AUTHORITY_INSTRUCTIONS}
+{_dialogue_source_priority_section}
 {_organism_prompt_section}
 {_reflection_section}
 {_interlocutor_role_line}

@@ -34,6 +34,8 @@ from cognition.conversation_context import (
     should_use_semantic_candidate_set,
     provider_history_policy,
     should_suppress_episodic_memory_for_focus_dialogue,
+    should_suppress_unrelated_memory_for_uncertain_dialogue,
+    scope_memory_candidates_to_recent_dialogue,
     admit_semantic_dialogue_antecedent,
     recent_user_messages_sharing_explicit_reference,
 )
@@ -1378,6 +1380,42 @@ def test_focus_follow_up_suppresses_unrequested_episodic_recall_but_keeps_explic
         focus_dialogue_generation=False,
         explicit_memory_recall=False,
     )
+
+
+def test_unresolved_dialogue_prefers_recent_history_without_disabling_memory_routes():
+    uncertain = {"status": "uncertain", "kind": "uncertain"}
+    assert should_suppress_unrelated_memory_for_uncertain_dialogue(
+        uncertain, has_recent_dialogue=True, explicit_memory_recall=False,
+    )
+    assert not should_suppress_unrelated_memory_for_uncertain_dialogue(
+        uncertain, has_recent_dialogue=True, explicit_memory_recall=True,
+    )
+    assert not should_suppress_unrelated_memory_for_uncertain_dialogue(
+        uncertain, has_recent_dialogue=False, explicit_memory_recall=False,
+    )
+    assert not should_suppress_unrelated_memory_for_uncertain_dialogue(
+        {"status": "classified", "kind": "social"},
+        has_recent_dialogue=True, explicit_memory_recall=False,
+    )
+    assert not should_suppress_unrelated_memory_for_uncertain_dialogue(
+        uncertain, has_recent_dialogue=True, explicit_memory_recall=False,
+        peer_dialogue=True,
+    )
+
+
+def test_unresolved_dialogue_scopes_candidates_to_personal_facts_only():
+    candidates = [
+        {"memory_tier": "episodic", "text": "Assistant statement from an older turn."},
+        {"memory_tier": "personal", "text": "User's preferred language is French."},
+        {"memory_tier": "user_authored", "text": "An older unrelated user message."},
+    ]
+
+    assert scope_memory_candidates_to_recent_dialogue(
+        candidates, unresolved_dialogue=True,
+    ) == [candidates[1]]
+    assert scope_memory_candidates_to_recent_dialogue(
+        candidates, unresolved_dialogue=False,
+    ) == candidates
 
 
 def test_classified_selection_always_resolves_from_role_tagged_dialogue():
