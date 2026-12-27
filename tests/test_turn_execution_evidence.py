@@ -33,6 +33,7 @@ from cognition.persona_bridge import (
     _prompt_assembly_dependencies,
     _affect_status_report_dependencies,
     _affect_evidence_output_mode,
+    _affect_causal_contract_required,
     _prompt_fragment_receipt,
     _turn_data_flow_issues,
     _prompt_source_provenance,
@@ -1140,6 +1141,39 @@ def test_affect_evidence_route_uses_typed_report_while_integration_keeps_synthes
         "grounded", evidence_route=False, integration_route=False,
         dialogue_revision=True,
     ) == "grounded"
+
+
+def test_affect_causal_contract_covers_social_and_detailed_self_reports():
+    assert _affect_causal_contract_required(social_status_route=True)
+    assert _affect_causal_contract_required(evidence_route=True)
+    assert _affect_causal_contract_required(integration_route=True)
+    assert not _affect_causal_contract_required()
+    assert not _affect_causal_contract_required(
+        social_status_route=True, peer_name="Flux",
+    )
+
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    lifecycle = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    protected_contract_guards = [
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_affect_causal_contract_required"
+    ]
+    assert len(protected_contract_guards) == 2
+    assert all(
+        any(keyword.arg == "social_status_route" for keyword in call.keywords)
+        for call in protected_contract_guards
+    )
 
 
 def test_body_source_gate_receipts_are_visible_but_redacted_in_turn_trace():

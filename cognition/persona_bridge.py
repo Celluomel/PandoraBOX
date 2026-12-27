@@ -1047,6 +1047,20 @@ def _affect_evidence_output_mode(
     return str(current_mode or "none")
 
 
+def _affect_causal_contract_required(
+    *,
+    evidence_route: bool = False,
+    integration_route: bool = False,
+    social_status_route: bool = False,
+    peer_name: str | None = None,
+) -> bool:
+    """Protect causal evidence rules on every current self-affect answer path."""
+    return bool(
+        not peer_name
+        and (evidence_route or integration_route or social_status_route)
+    )
+
+
 def _compact_affect_followup_source_evidence(
     raw_evidence: str, source_turn_id: str, scope: str = "affect_self_report",
 ) -> str:
@@ -12642,7 +12656,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "FINAL ARCHITECTURE EVIDENCE CONTRACT: distinguish implemented facts "
                             "from inference; do not claim universal module access or collapse sources."
                         )
-                if _affect_self_integration_query or _affect_self_evidence_query:
+                if _affect_causal_contract_required(
+                    evidence_route=_affect_self_evidence_query,
+                    integration_route=_affect_self_integration_query,
+                    social_status_route=_social_affect_status_query,
+                    peer_name=peer_name,
+                ):
                     from cognition.self_description import (
                         AFFECT_SELF_REPORT_PROMPT_MARKER,
                         affect_causal_answer_contract,
@@ -13107,7 +13126,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ),
                         turn_id=_audit_turn_id,
                     )
-                if _affect_self_integration_query or _affect_self_evidence_query:
+                if _affect_causal_contract_required(
+                    evidence_route=_affect_self_evidence_query,
+                    integration_route=_affect_self_integration_query,
+                    social_status_route=_social_affect_status_query,
+                    peer_name=peer_name,
+                ):
                     _affect_prompt_retained = bool(
                         _protected_affect_prompt
                         and _protected_affect_prompt in system_prompt
