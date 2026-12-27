@@ -506,6 +506,14 @@ def _final_response_style_instruction(
     )
 
 
+def _affect_prompt_context_stage(integration_route: bool) -> str:
+    """Return the stage that actually owns the selected affect prompt block."""
+    return (
+        "affect_self_integration_context"
+        if integration_route else "affect_self_report_context"
+    )
+
+
 def _normalize_body_prompt_context_bundle(
     value: Any,
     *,
@@ -13643,11 +13651,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "final_prompt_chars": len(system_prompt),
                         },
                         consumes=(
-                            "affect_self_integration_context"
-                            if _affect_self_integration_query
-                            else "affect_checkin_context"
-                            if _social_affect_status_query
-                            else "affect_self_report_context",
+                            _affect_prompt_context_stage(
+                                _affect_self_integration_query
+                            ),
                             "prompt_context_budget", "prompt_assembly",
                         ),
                         turn_id=_audit_turn_id,
@@ -19651,10 +19657,8 @@ Memory honesty — two distinct cases:
                         else "affect_profile_narrative"
                     )
                 system_prompt += "\n\n" + _affect_prompt_context
-                _affect_context_stage = (
-                    "affect_self_integration_context"
-                    if _affect_self_integration_query
-                    else "affect_self_report_context"
+                _affect_context_stage = _affect_prompt_context_stage(
+                    _affect_self_integration_query
                 )
                 _affect_context_output = {
                     "type": "affect_self_report_context_receipt",

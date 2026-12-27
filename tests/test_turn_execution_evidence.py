@@ -2767,6 +2767,7 @@ def test_current_observation_receipt_is_bounded_and_drops_private_fields():
 
 def test_response_language_instruction_targets_final_provider_prompt_tail():
     from cognition.persona_bridge import (
+        _affect_prompt_context_stage,
         _final_response_language_instruction,
         _final_response_style_instruction,
     )
@@ -2820,6 +2821,32 @@ def test_response_language_instruction_targets_final_provider_prompt_tail():
     auto_instruction, auto_language = _final_response_language_instruction("auto")
     assert auto_instruction == ""
     assert auto_language == "auto"
+    assert _affect_prompt_context_stage(False) == "affect_self_report_context"
+    assert _affect_prompt_context_stage(True) == "affect_self_integration_context"
+
+
+def test_social_affect_prompt_delivery_consumes_the_emitted_context_stage():
+    from cognition.persona_bridge import (
+        _affect_prompt_context_stage,
+        _turn_data_flow_issues,
+    )
+
+    stages = {
+        "affect_self_report_context": {
+            "status": "injected",
+            "output_fingerprint": "a" * 64,
+        },
+        "affect_self_report_prompt_delivery": {
+            "status": "retained_in_final_prompt",
+            "output_fingerprint": "b" * 64,
+            "consumes": [{
+                "stage": _affect_prompt_context_stage(False),
+                "fingerprint": "a" * 64,
+            }],
+        },
+    }
+
+    assert _turn_data_flow_issues(stages, []) == []
 
 
 def test_conversation_scope_receipt_links_quoted_prior_reply_without_exposing_text():
