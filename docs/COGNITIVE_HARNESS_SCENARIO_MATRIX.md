@@ -791,6 +791,15 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | Correction locale | Les tours sémantiquement incertains avec dialogue récent retirent les épisodes FAISS ordinaires du prompt, conservent les faits personnels dédiés et les routes explicites de rappel, et reçoivent une consigne de priorité de provenance du transcript. | **483 tests**, 17 sous-tests, compilation et diff-check réussis. L’instance PID `11848` charge encore `add01fd4`; nouveau code pas encore live. |
 | Critère live | Recharger le code puis vérifier le reçu `memory_retrieval`/`memory_prompt_context`, une réponse exacte à un rappel dialogue, et le comportement d’apprentissage après réponse. | Piste ouverte, progression globale **3/10**. |
 
+### Streaming — transfert des routes de recherche et source de dialogue
+
+| Étape | Preuve / changement | Statut |
+|---|---|---|
+| Défaillance | PID `12464`: les deux premiers tours du replay ont `primary_generation=failed`; logs: `_user_commitment_candidate` hors de portée dans l’évaluation de recherche, puis `_semantic_source_retained` non lié dans le worker. Le troisième tour a sélectionné et conservé la source utilisateur, mais répondu à propos d’un ancien dirigeable. | Deux défauts de liaison sont prouvés. Livraison du prompt n’est pas preuve d’usage correct par le LLM. |
+| Correction | Transmettre explicitement les deux indicateurs sémantiques de l’orchestrateur à `_stream_with_full_lifecycle`; partager le reçu de source avec le worker via `nonlocal`. | Tests de câblage ajoutés. |
+| Validation locale | Quatre suites ciblées: **488 passés**, **17 sous-tests**, 9 avertissements préexistants; compilation réussie. | Chargement et replay live requis. |
+| Critère de clôture | Tours avec recherche et sans source sélectionnée terminent sans exception; le rappel répond avec la source utilisateur retenue; effets mémoire du même `turn_id` examinés. | Continuité ouverte, progression globale **3/10**. |
+
 ### Dialogue multi-tour — source utilisateur sémantique
 
 | Étape | Preuve / changement | Statut |

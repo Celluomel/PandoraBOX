@@ -2090,6 +2090,49 @@ def test_persona_bridge_passes_archive_candidate_provenance_to_antecedent_admiss
     assert "_conversation_antecedent" in ast.unparse(keywords["candidate_source_kind"])
 
 
+def test_stream_lifecycle_receives_research_route_signals_and_initializes_source_receipt():
+    source_path = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    lifecycle = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    lifecycle_parameters = {
+        arg.arg for arg in (*lifecycle.args.posonlyargs, *lifecycle.args.args, *lifecycle.args.kwonlyargs)
+    }
+    assert "continuing_commitment_candidate" in lifecycle_parameters
+    assert "assistant_self_profile_query" in lifecycle_parameters
+
+    callers = [
+        node for node in ast.walk(bridge)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_stream_with_full_lifecycle"
+    ]
+    assert len(callers) == 1
+    forwarded = {keyword.arg: ast.unparse(keyword.value) for keyword in callers[0].keywords}
+    assert forwarded["continuing_commitment_candidate"] == "_user_commitment_candidate"
+    assert forwarded["assistant_self_profile_query"] == "_assistant_self_profile_query"
+
+    stream_worker = next(
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_stream"
+    )
+    nonlocal_names = {
+        name
+        for node in ast.walk(stream_worker)
+        if isinstance(node, ast.Nonlocal)
+        for name in node.names
+    }
+    assert "_semantic_source_retained" in nonlocal_names
+
+
 def test_persona_bridge_admits_antecedent_using_contextually_resolved_turn_kind():
     source = inspect.getsource(PersonaBridge._stream_with_full_lifecycle)
     tree = ast.parse(inspect.cleandoc(source))

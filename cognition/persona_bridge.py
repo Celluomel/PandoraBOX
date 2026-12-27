@@ -6109,6 +6109,8 @@ class PersonaBridge:
                     audit_turn_id=audit_turn_id,
                     body_observation_intent_preflight=_body_observation_intent_preflight,
                     prompt_source_provenance_intent=_prompt_source_provenance_intent,
+                    continuing_commitment_candidate=_user_commitment_candidate,
+                    assistant_self_profile_query=_assistant_self_profile_query,
                     debug_introspection=debug_introspection,
                     profile_learning_predecessor=profile_learning_predecessor,
                     _profile_learning_predecessor_future=(
@@ -7105,6 +7107,8 @@ class PersonaBridge:
         _profile_learning_predecessor_future: Any = None,
         body_observation_intent_preflight: dict[str, Any] | None = None,
         prompt_source_provenance_intent: dict[str, Any] | None = None,
+        continuing_commitment_candidate: bool = False,
+        assistant_self_profile_query: bool = False,
     ):
         """
         Streaming path that runs every single lifecycle step from get_response().
@@ -12103,6 +12107,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             nonlocal _deterministic_response, progressive_gate, system_prompt, _verbosity_tok, _word_limit, _generation_input
             nonlocal _historical_affect_source_block
             nonlocal _delivered_conditional_affect_source
+            nonlocal _semantic_source_retained
             self._chat_stage = 'waiting for provider stream'
             self._record_turn_stage(
                 "primary_generation",
@@ -18421,8 +18426,8 @@ Memory honesty — two distinct cases:
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
-                        continuing_commitment_candidate=_user_commitment_candidate,
-                        assistant_self_profile_query=_assistant_self_profile_query,
+                        continuing_commitment_candidate=continuing_commitment_candidate,
+                        assistant_self_profile_query=assistant_self_profile_query,
                     )
                     self._record_turn_stage(
                         "research_judge", "completed",
@@ -18454,8 +18459,8 @@ Memory honesty — two distinct cases:
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
-                        continuing_commitment_candidate=_user_commitment_candidate,
-                        assistant_self_profile_query=_assistant_self_profile_query,
+                        continuing_commitment_candidate=continuing_commitment_candidate,
+                        assistant_self_profile_query=assistant_self_profile_query,
                     )
                     self._record_turn_stage(
                         "research_judge", "completed",
