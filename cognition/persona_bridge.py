@@ -17271,6 +17271,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 consumes=("conditional_prior_affect_scope_preflight",),
                                 turn_id=audit_turn_id,
                             )
+                        elif _source_stage == "prompt_context_component_timings":
+                            self._record_turn_stage(
+                                _source_stage,
+                                str(_source_receipt.get("status") or "unverified"),
+                                output=_source_receipt,
+                                turn_id=audit_turn_id,
+                            )
                         if _source_stage in {
                             "behavioral_user_model_context",
                             "communication_calibrator_context",

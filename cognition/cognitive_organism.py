@@ -1201,6 +1201,19 @@ class CognitiveOrganism:
         and record contribution stats for observability.
         """
         from cognition.prompt_context_budget import PromptContextBudget
+        _prompt_context_started = time.perf_counter()
+        _prompt_component_started = _prompt_context_started
+        _prompt_component_timings: dict[str, float] = {}
+
+        def _finish_prompt_component(name: str) -> None:
+            nonlocal _prompt_component_started
+            now = time.perf_counter()
+            if source_receipts is not None:
+                _prompt_component_timings[name] = round(
+                    max(0.0, now - _prompt_component_started) * 1000.0, 3,
+                )
+            _prompt_component_started = now
+
         budget   = PromptContextBudget(turn_id=turn_id)
         _track_profile_receipts = source_receipts is not None
         _profile_context_candidates: list[dict[str, Any]] = []
@@ -1239,6 +1252,7 @@ class CognitiveOrganism:
                 budget.add("self_state", "self_model_moment", smm_frag)
         except Exception:
             pass
+        _finish_prompt_component("self_model_fragment")
 
         # ── IDENTITY GROUNDING: self grounded in DEMONSTRATED capability ──────
         # evidence (the outcome loop's efficacy + focus stability), not only in
@@ -1251,6 +1265,7 @@ class CognitiveOrganism:
                 budget.add("self_evidence", "grounded_identity", _ig_block)
         except Exception:
             pass
+        _finish_prompt_component("identity_grounding")
 
         # ── v34: Phenomenal binding — unified experiential moment ─────────────
         # Runs SECOND (after self-model). The experiential moment is a variation
@@ -1285,6 +1300,7 @@ class CognitiveOrganism:
         except Exception as _bind_err:
             import logging as _log
             _log.getLogger(__name__).debug(f"[CognitiveOrganism] binder error (non-fatal): {_bind_err}")
+        _finish_prompt_component("phenomenal_binding")
 
         if not suppress_cognitive_pressure:
             # Energy and arbitration influence the internal decision process.
@@ -1309,6 +1325,7 @@ class CognitiveOrganism:
                 ),
                 "suppressed": bool(suppress_cognitive_pressure),
             })
+        _finish_prompt_component("energy_and_arbitration_context")
 
         # ── Phase 4.x: Global Workspace state ──────────────────────────────
         # Read the current shared state: source writers can update it between
@@ -1349,6 +1366,7 @@ class CognitiveOrganism:
         except Exception as _gw_err:
             import logging as _log
             _log.getLogger(__name__).debug(f"[CognitiveOrganism] workspace state fragment error (non-fatal): {_gw_err}")
+        _finish_prompt_component("global_workspace_context")
 
         # Attention focus
         budget.add("attention", "attention", f"[Attention] {self.attention.prompt_fragment()}")
@@ -1376,6 +1394,7 @@ class CognitiveOrganism:
                     budget.add("attention", "attention_focus", f"[{_frag}]")
         except Exception:
             pass
+        _finish_prompt_component("attention_context_and_snapshot")
 
         # Homeostasis corrective (only if imbalanced)
         if not h_report.is_balanced():
@@ -1390,6 +1409,7 @@ class CognitiveOrganism:
         )
         if meta_directive:
             budget.add("meta_systems", "meta_directive", meta_directive)
+        _finish_prompt_component("homeostasis_and_metacognition")
 
         # ── Self-correction: previously validated response policies ───────
         try:
@@ -1401,6 +1421,7 @@ class CognitiveOrganism:
                 budget.add("meta_systems", "cognitive_restructuring", _restructuring_frag)
         except Exception:
             pass
+        _finish_prompt_component("self_correction_context")
 
         # ── v3: Narrative identity fragment ───────────────────────────────
         try:
@@ -1409,6 +1430,7 @@ class CognitiveOrganism:
                 budget.add("identity", "narrative_identity_v36", f"[Identity] {narr}")
         except Exception:
             pass
+        _finish_prompt_component("narrative_identity_context")
 
         # ── Phase 3.5: IntrospectiveObserver — longitudinal meta-observations
         try:
@@ -1420,6 +1442,7 @@ class CognitiveOrganism:
                                f"[Self-observation] {_io_frag}")
         except Exception:
             pass
+        _finish_prompt_component("introspective_observer_context")
 
         # ── WorldModel: user-specific context ─────────────────────────────
         _wm_candidate: dict[str, Any] = {
@@ -1462,6 +1485,7 @@ class CognitiveOrganism:
             _wm_candidate["source_status"] = "failed"
         if _track_profile_receipts:
             _profile_context_candidates.append(_wm_candidate)
+        _finish_prompt_component("behavioral_user_model_context")
 
         # ── PressureSystem: inner drive landscape ────────────────────────
         try:
@@ -1470,6 +1494,7 @@ class CognitiveOrganism:
                 budget.add("cognitive_pressure", "pressure", pressure_frag)
         except Exception:
             pass
+        _finish_prompt_component("pressure_system_context")
 
         # Owner-scoped spontaneous recall is prompt evidence for this user
         # only. The wording marks it as historical recollection, not a live
@@ -1571,6 +1596,7 @@ class CognitiveOrganism:
             _comm_candidate["source_status"] = "failed"
         if _track_profile_receipts:
             _profile_context_candidates.append(_comm_candidate)
+        _finish_prompt_component("memory_ethics_empathy_creativity_communication")
 
         # ── v35: Experiential learning — relevant prior schema ───────────────
         try:
@@ -1579,6 +1605,7 @@ class CognitiveOrganism:
                 budget.add("meta_systems", "learning", learn_frag)
         except Exception:
             pass
+        _finish_prompt_component("experiential_learning_context")
 
         # ── v35: Societal awareness — high-stakes ripple orientation ─────────
         try:
@@ -1604,6 +1631,7 @@ class CognitiveOrganism:
                 budget.add("preferences", "preference_engine", pref_frag)
         except Exception:
             pass
+        _finish_prompt_component("social_skill_and_preference_context")
 
         # ── v47: Autonomous experiment — active behavioural instruction ───────
         try:
@@ -1739,7 +1767,9 @@ class CognitiveOrganism:
                     budget.add("meta_systems", "cognitive_immune", cis_frag)
         except Exception:
             pass
+        _finish_prompt_component("autonomy_identity_and_remaining_modules")
 
+        _prompt_budget_finalize_started = time.perf_counter()
         result = budget.assemble()
         import logging as _log
         _log.getLogger(__name__).debug(budget.budget_report())
@@ -1808,6 +1838,19 @@ class CognitiveOrganism:
                     ).hexdigest() if fragment else ""
                 )
                 source_receipts.append(candidate)
+            source_receipts.append({
+                "stage": "prompt_context_component_timings",
+                "type": "prompt_context_component_timing_receipt",
+                "status": "measured",
+                "measurement": "sequential elapsed time by named code segment; includes nested calls",
+                "overall_ms": round(
+                    max(0.0, time.perf_counter() - _prompt_context_started) * 1000.0, 3,
+                ),
+                "budget_finalize_ms": round(
+                    max(0.0, time.perf_counter() - _prompt_budget_finalize_started) * 1000.0, 3,
+                ),
+                "components_ms": dict(_prompt_component_timings),
+            })
         return result
 
     def prepare_response_context(

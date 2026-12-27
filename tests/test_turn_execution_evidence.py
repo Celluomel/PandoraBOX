@@ -6470,6 +6470,87 @@ def test_profile_context_receipts_are_linked_as_inputs_to_the_prompt_block():
     assert "communication_calibrator_context" in consumed_names
 
 
+def test_prompt_context_component_timing_receipt_is_attached_to_the_turn():
+    root = Path(__file__).resolve().parents[1]
+    organism_tree = ast.parse(
+        (root / "cognition" / "cognitive_organism.py").read_text(encoding="utf-8")
+    )
+    organism_class = next(
+        node for node in organism_tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "CognitiveOrganism"
+    )
+    builder = next(
+        node for node in organism_class.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_additions"
+    )
+    receipt_dict = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.Dict)
+        and any(
+            isinstance(key, ast.Constant)
+            and key.value == "components_ms"
+            for key in node.keys
+        )
+        and any(
+            isinstance(value, ast.Constant)
+            and value.value == "prompt_context_component_timings"
+            for value in node.values
+        )
+    )
+    receipt_fields = {
+        key.value for key in receipt_dict.keys
+        if isinstance(key, ast.Constant) and isinstance(key.value, str)
+    }
+    assert {"overall_ms", "budget_finalize_ms", "components_ms"} <= receipt_fields
+    measured_segments = {
+        call.args[0].value for call in ast.walk(builder)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Name)
+        and call.func.id == "_finish_prompt_component"
+        and call.args and isinstance(call.args[0], ast.Constant)
+    }
+    assert "phenomenal_binding" in measured_segments
+    assert "global_workspace_context" in measured_segments
+    assert "behavioral_user_model_context" in measured_segments
+
+    bridge_tree = ast.parse(
+        (root / "cognition" / "persona_bridge.py").read_text(encoding="utf-8")
+    )
+    bridge_class = next(
+        node for node in bridge_tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    prompt_builder = next(
+        node for node in bridge_class.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    timing_stage = next(
+        node for node in ast.walk(prompt_builder)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args and isinstance(node.args[0], ast.Name)
+        and any(
+            isinstance(part, ast.Compare)
+            and any(
+                isinstance(value, ast.Constant)
+                and value.value == "prompt_context_component_timings"
+                for value in ast.walk(part)
+            )
+            for part in ast.walk(prompt_builder)
+        )
+        and any(
+            isinstance(keyword.value, ast.Name)
+            and keyword.arg == "turn_id"
+            and keyword.value.id == "audit_turn_id"
+            for keyword in node.keywords
+        )
+    )
+    assert timing_stage
+
+
 def test_prompt_assembly_declares_cognitive_context_as_an_input():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
