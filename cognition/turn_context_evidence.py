@@ -2917,6 +2917,10 @@ def audit_safe_turn_summary(
             "supported", "partially_supported", "unsupported", "insufficient_evidence",
         }:
             receipt["evidence_support"] = value["evidence_support"]
+        if value.get("causal_claim_kind") in {
+            "affirmative", "absence_report", "none", "unclear",
+        }:
+            receipt["causal_claim_kind"] = value["causal_claim_kind"]
         if value.get("causal_claim_assessment") in {
             "none", "supported", "unsupported", "unassessed",
         }:

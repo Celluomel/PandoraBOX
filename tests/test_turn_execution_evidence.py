@@ -5115,6 +5115,7 @@ def test_post_response_affect_review_receipt_is_redacted_but_auditable():
         "completion_verified": True,
         "provider_call_count": 2,
         "evidence_support": "unsupported",
+        "causal_claim_kind": "absence_report",
         "causal_claim_assessment": "unsupported",
         "contract_compliant": False,
         "relevant": True,
@@ -5133,6 +5134,7 @@ def test_post_response_affect_review_receipt_is_redacted_but_auditable():
     assert receipt["completion_verified"] is True
     assert receipt["provider_call_count"] == 2
     assert receipt["evidence_support"] == "unsupported"
+    assert receipt["causal_claim_kind"] == "absence_report"
     assert receipt["causal_claim_assessment"] == "unsupported"
     assert receipt["response_replaced"] is False
     assert "private affect details" not in repr(receipt)

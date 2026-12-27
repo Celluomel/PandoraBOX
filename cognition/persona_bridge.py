@@ -5206,6 +5206,10 @@ class PersonaBridge:
             "none", "supported", "unsupported", "unassessed",
         }:
             summary["causal_claim_assessment"] = review["causal_claim_assessment"]
+        if review.get("causal_claim_kind") in {
+            "affirmative", "absence_report", "none", "unclear",
+        }:
+            summary["causal_claim_kind"] = review["causal_claim_kind"]
         if review.get("status") in {
             "passed", "needs_revision", "unavailable", "deferred", "invalid_review_output",
         }:
@@ -5632,7 +5636,8 @@ class PersonaBridge:
                     }
                     if isinstance(prior_semantic, dict):
                         for key in (
-                            "relevant", "claim_basis", "evidence_support", "causal_claim_assessment",
+                            "relevant", "claim_basis", "evidence_support", "causal_claim_kind",
+                            "causal_claim_assessment",
                             "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count", "deferred_retry_count",
                             "contract_compliant", "material_issue_count", "repair_rechecked",
                             "reviewer_status", "reviewer_reason", "repair_reviewer_status",
@@ -5761,7 +5766,8 @@ class PersonaBridge:
                             item.get("semantic_answer_validation") or {}
                         ).items() if key in {
                             "status", "scope", "stage_status", "relevant", "claim_basis",
-                            "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
+                            "evidence_support", "causal_claim_kind", "causal_claim_assessment",
+                            "contract_compliant", "material_issue_count",
                             "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count", "deferred_retry_count",
                             "repair_rechecked", "reviewer_status", "reviewer_reason",
                             "repair_reviewer_status", "repair_reviewer_issue_count",
@@ -5851,7 +5857,8 @@ class PersonaBridge:
                         source.get("semantic_answer_validation") or {}
                     ).items() if key in {
                         "status", "scope", "stage_status", "relevant", "claim_basis",
-                        "evidence_support", "causal_claim_assessment", "contract_compliant", "material_issue_count",
+                        "evidence_support", "causal_claim_kind", "causal_claim_assessment",
+                        "contract_compliant", "material_issue_count",
                         "provider_status", "provider_reason", "completion_reason", "completion_verified", "provider_call_count", "deferred_retry_count",
                         "repair_rechecked", "reviewer_status", "reviewer_reason",
                         "repair_reviewer_status", "repair_reviewer_issue_count",
@@ -7163,6 +7170,7 @@ class PersonaBridge:
                 "relevant": review.get("relevant"),
                 "claim_basis": review.get("claim_basis"),
                 "evidence_support": review.get("evidence_support"),
+                "causal_claim_kind": review.get("causal_claim_kind"),
                 "causal_claim_assessment": review.get("causal_claim_assessment"),
                 "contract_compliant": review.get("contract_compliant"),
                 "material_issue_count": min(8, len(review.get("material_issues") or [])),

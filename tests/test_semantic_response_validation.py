@@ -114,6 +114,27 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertEqual(result["reason"], "reviewer_output_missing_json_object")
         self.assertNotIn("Private answer text", str(result))
 
+    def test_structured_evidence_review_requires_explicit_causal_claim_kind(self):
+        result = semantic.review_response(
+            lambda *_args, **_kwargs: json.dumps({
+                "relevant": True,
+                "claim_basis": "factual",
+                "evidence_support": "supported",
+                "contract_compliant": True,
+                "material_issues": [],
+                "causal_claim_assessment": "unsupported",
+            }),
+            request="What cause is recorded?",
+            response="No cause is recorded.",
+            context=json.dumps({
+                "causal_attribution": {"status": "not_established", "causal_edges": []},
+            }),
+            require_evidence_support=True,
+        )
+
+        self.assertEqual(result["status"], "invalid_review_output")
+        self.assertEqual(result["reason"], "reviewer_output_contract_mismatch")
+
     def test_reviewer_completion_provenance_survives_json_validation(self):
         result = semantic.review_response(
             lambda *_args, **_kwargs: {
@@ -242,7 +263,8 @@ class SemanticResponseValidationTests(unittest.TestCase):
                 "evidence_support": "insufficient_evidence",
                 "contract_compliant": True,
                 "material_issues": ["felt sensation is not in the signal snapshot"],
-                "causal_claim_assessment": "unsupported",
+                "causal_claim_kind": "none",
+                "causal_claim_assessment": "none",
             })
 
         result = semantic.review_response(
@@ -262,7 +284,7 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertIn("evidence support is mandatory", captured["prompt"])
         self.assertIn("current_turn_link=no_turn_id_recorded", captured["prompt"])
         self.assertIn(
-            "A statement that no cause or causal link is recorded is a report of absent evidence",
+            "A statement that no cause or causal link is recorded reports absent evidence",
             captured["prompt"],
         )
         normalized_prompt = " ".join(captured["prompt"].split())
@@ -290,7 +312,8 @@ class SemanticResponseValidationTests(unittest.TestCase):
                 "evidence_support": "supported",
                 "contract_compliant": True,
                 "material_issues": [],
-                "causal_claim_assessment": "none",
+                "causal_claim_kind": "absence_report",
+                "causal_claim_assessment": "unsupported",
             })
 
         result = semantic.review_response(
@@ -305,8 +328,9 @@ class SemanticResponseValidationTests(unittest.TestCase):
             preserve_structured_context=True,
         )
 
-        self.assertIn("must be assessed as `none`", captured["prompt"])
+        self.assertIn("reports absent evidence, not an attribution", captured["prompt"])
         self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["causal_claim_kind"], "absence_report")
         self.assertEqual(result["causal_claim_assessment"], "none")
         self.assertEqual(result["material_issues"], [])
 
@@ -321,6 +345,7 @@ class SemanticResponseValidationTests(unittest.TestCase):
                 "evidence_support": "supported",
                 "contract_compliant": True,
                 "material_issues": [],
+                "causal_claim_kind": "affirmative",
                 "causal_claim_assessment": "supported",
             })
 
@@ -339,7 +364,8 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertEqual(result["status"], "needs_revision")
         self.assertEqual(result["causal_claim_assessment"], "unsupported")
         self.assertTrue(any("no established causal edge" in item for item in result["material_issues"]))
-        self.assertIn("also return `causal_claim_assessment`", captured["prompt"])
+        self.assertIn("return required fields `causal_claim_kind`", captured["prompt"])
+        self.assertIn("`causal_claim_assessment`", captured["prompt"])
         self.assertIn("not_established", captured["prompt"])
 
     def test_historical_compact_zero_link_receipt_constrains_advisory_verdict(self):
@@ -355,6 +381,7 @@ class SemanticResponseValidationTests(unittest.TestCase):
             "evidence_support": "supported",
             "contract_compliant": True,
             "material_issues": [],
+            "causal_claim_kind": "affirmative",
             "causal_claim_assessment": "supported",
         }
         result = semantic.review_response(

@@ -22,7 +22,12 @@ from core.turn_execution_context import current_turn_id
 
 class _ReviewManager:
     def __init__(self, payload):
-        self.payload = payload
+        self.payload = dict(payload)
+        # Structured evidence-review fixtures must model the new two-part
+        # causal contract. Existing tests that only exercise a reviewer issue
+        # keep their old assessment and explicitly mean an affirmative claim.
+        if "causal_claim_assessment" in self.payload:
+            self.payload.setdefault("causal_claim_kind", "affirmative")
         self.calls = 0
         self.last_prompt = ""
         self.last_kwargs = {}

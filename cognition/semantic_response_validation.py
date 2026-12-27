@@ -240,7 +240,7 @@ as evidence only when they are explicit observations or user-provided facts.
 
 Return one compact JSON object only with this schema:
 {{"relevant": true|false, "claim_basis": "factual"|"subjective_or_creative"|"mixed", "evidence_support": "supported"|"partially_supported"|"unsupported"|"insufficient_evidence", "contract_compliant": true|false, "material_issues": ["short concrete issue"]}}
-{"For structured evidence reviews, also return `causal_claim_assessment` as `none`, `supported`, `unsupported`, or `unassessed`. `none` means the answer makes no affirmative causal attribution. A statement that no cause or causal link is recorded is a report of absent evidence, not an attribution, and must be assessed as `none`. Use `unsupported` only when the answer affirmatively attributes a state to a cause that the explicit causal_attribution receipt does not establish. Compare each causal attribution with that receipt; do not infer a link from an event label or nearby delta." if require_evidence_support else ""}
+{"For structured evidence reviews, return required fields `causal_claim_kind` (`affirmative`, `absence_report`, `none`, or `unclear`) and `causal_claim_assessment` (`none`, `supported`, `unsupported`, or `unassessed`). `affirmative` means the answer asserts a cause or link. `absence_report` means it says that no cause or link is recorded. `none` means it makes no causal statement. `unclear` means the claim cannot be classified. A statement that no cause or causal link is recorded reports absent evidence, not an attribution. For `absence_report` or `none`, set assessment to `none` and do not list a causal issue. Use `unsupported` only for an affirmative causal link the explicit causal_attribution receipt does not establish. Compare each affirmative attribution with that receipt; do not infer a link from an event label or nearby delta." if require_evidence_support else ""}
 
 Assess whether the answer addresses the user's actual request, whether material
 factual claims are supported by the supplied context, and whether it obeys the
@@ -355,6 +355,11 @@ CANDIDATE ANSWER:
             and parsed.get("causal_claim_assessment")
             not in {"none", "supported", "unsupported", "unassessed"}
         )
+        or (
+            require_evidence_support
+            and parsed.get("causal_claim_kind")
+            not in {"affirmative", "absence_report", "none", "unclear"}
+        )
     ):
         return {
             "status": "invalid_review_output",
@@ -369,11 +374,16 @@ CANDIDATE ANSWER:
     issues = [str(item).strip()[:240] for item in issues if str(item).strip()][:MAX_ISSUES]
     evidence_support = parsed["evidence_support"]
     causal_claim_assessment = str(parsed.get("causal_claim_assessment") or "")
+    causal_claim_kind = str(parsed.get("causal_claim_kind") or "")
     if require_evidence_support:
         causal_status = _causal_attribution_status(context)
-        if causal_claim_assessment in {"unsupported", "unassessed"}:
+        if causal_claim_kind in {"absence_report", "none"}:
+            causal_claim_assessment = "none"
+        elif causal_claim_kind == "affirmative" and causal_claim_assessment in {"unsupported", "unassessed"}:
             issues.append("Causal attribution was unsupported or not assessed against the structured evidence.")
-        elif causal_status == "not_established" and causal_claim_assessment == "supported":
+        elif causal_claim_kind == "unclear" and causal_claim_assessment in {"unsupported", "unassessed"}:
+            issues.append("The reviewer could not classify whether the answer made a causal attribution.")
+        elif causal_claim_kind == "affirmative" and causal_status == "not_established" and causal_claim_assessment == "supported":
             issues.append("Reviewer marked a causal claim supported although the structured receipt has no established causal edge.")
             # A positive reviewer label cannot override the typed evidence it
             # was asked to assess. With no recorded edge, the causal claim is
@@ -399,7 +409,10 @@ CANDIDATE ANSWER:
         "relevant": parsed["relevant"],
         "claim_basis": parsed["claim_basis"],
         "evidence_support": evidence_support,
-        **({"causal_claim_assessment": causal_claim_assessment} if require_evidence_support else {}),
+        **({
+            "causal_claim_kind": causal_claim_kind,
+            "causal_claim_assessment": causal_claim_assessment,
+        } if require_evidence_support else {}),
         "contract_compliant": parsed["contract_compliant"],
         "material_issues": issues,
         **provider_metadata,
