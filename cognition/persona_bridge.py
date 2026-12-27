@@ -16805,12 +16805,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # code fix because the learned tier alone classified it as visual.
             _is_visual  = _seed_visual
             _is_event   = (_learned_tier == "event")    or (_learned_tier is None and _seed_event)
-            _suppress_unresolved_dialogue_memory = bool(
-                _suppress_unresolved_dialogue_memory
-                and not _is_recall_request
-                and not _is_visual
-                and not _is_event
-            )
+            # The scope decision above already uses the semantic explicit-recall
+            # route. Learned modality tiers and seed recognizers only describe
+            # candidate evidence types. They must not silently reopen broad
+            # episodic retrieval for an unresolved conversational turn.
 
             memories = []
             _memory_recall_result = None
@@ -16905,6 +16903,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 memories = merge_user_authored_memories(
                     _interaction_mems, _user_authored_mems, _recall_limit
                 )
+            elif (
+                not peer_name
+                and not _explicit_named_profile_query
+                and not _body_current_observation_turn
+                and not _suppress_focus_dialogue_memory
+                and _suppress_unresolved_dialogue_memory
+            ):
+                # Preserve the user's own historical statements as evidence
+                # while excluding assistant-authored episodes and unrelated
+                # mixed FAISS results from an unresolved dialogue turn.
+                try:
+                    _user_authored_mems = s.memory_system.retrieve_user_authored_memories(
+                        _recall_query,
+                        limit=2,
+                        explicit_recall=False,
+                        owner_user_id=user_id,
+                    )
+                    _user_authored_mems = tag_memory_retrieval_lane(
+                        _user_authored_mems, "user_authored",
+                    )
+                    memories = merge_user_authored_memories(
+                        [], _user_authored_mems, limit=2,
+                    )
+                except Exception:
+                    logger.debug(
+                        "Dialogue-scoped user-source retrieval unavailable",
+                        exc_info=True,
+                    )
 
             # Personal facts (v117) — dedicated tier, always fetched, not
             # gated behind vision/event keyword triggers below. Root cause
@@ -17027,6 +17053,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
+                and not _suppress_unresolved_dialogue_memory
                 and _is_visual
                 and self._session_visuals
             ):
@@ -17110,15 +17137,36 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _suppress_unresolved_dialogue_memory else
                     f"{len(memories)} recalled items"
                 ),
-                output=memory_retrieval_evidence(
-                    _recall_query,
-                    memories,
-                    query_source=_recall_query_source,
-                    attention_mode=_recall_attention_mode,
-                    retrieval_receipt=_primary_memory_retrieval,
-                    explicit_recall=_is_recall_request,
-                    candidate_count_before_recall_filter=_recall_candidate_count_before_filter,
-                ),
+                output={
+                    **memory_retrieval_evidence(
+                        _recall_query,
+                        memories,
+                        query_source=_recall_query_source,
+                        attention_mode=_recall_attention_mode,
+                        retrieval_receipt=_primary_memory_retrieval,
+                        explicit_recall=_is_recall_request,
+                        candidate_count_before_recall_filter=_recall_candidate_count_before_filter,
+                    ),
+                    "dialogue_memory_scope": {
+                        "unresolved_dialogue": bool(_suppress_unresolved_dialogue_memory),
+                        "semantic_status": (
+                            str(semantic_turn_kind.get("status") or "")
+                            if isinstance(semantic_turn_kind, dict) else "unavailable"
+                        ),
+                        "semantic_kind": (
+                            str(semantic_turn_kind.get("kind") or "")
+                            if isinstance(semantic_turn_kind, dict) else "unavailable"
+                        ),
+                        "explicit_memory_recall": bool(_semantic_explicit_memory_recall),
+                        "retained_candidate_count": len(memories),
+                        "retained_lanes": sorted({
+                            str(item.get("retrieval_lane") or "unlabeled")
+                            for item in memories if isinstance(item, dict)
+                        }),
+                        "visual_route_candidate": bool(_is_visual),
+                        "event_route_candidate": bool(_is_event),
+                    },
+                },
                 consumes=(
                     ("turn_input", "conversation_history")
                     if not peer_name else ("turn_input",)
@@ -17955,7 +18003,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
             _dialogue_source_priority_section = (
                 "━━ CURRENT CONVERSATION SOURCE PRIORITY ━━\n"
-                "The act is not semantically resolved, so use the supplied recent role-tagged conversation as the primary source for conversational references. A user message is evidence of what the user said; an assistant message is evidence only of what Lumina previously said. Do not replace a detail present in the recent user messages with an older memory or a plausible alternative. If the requested detail is absent from the supplied dialogue, say that it is not present instead of inventing it."
+                "The act is not semantically resolved, so use the supplied recent role-tagged conversation as the primary source for conversational references. A user message or a retrieved user-authored record is evidence of what the user said; an assistant message or assistant-authored record is evidence only of what Lumina previously said. Do not replace a detail present in the recent user messages with an older memory or a plausible alternative. If the requested detail is absent from the supplied dialogue and admissible user-authored sources, say that it is not present instead of inventing it."
                 if _suppress_unresolved_dialogue_memory else ""
             )
             # Consume as late as possible: post-response review is asynchronous

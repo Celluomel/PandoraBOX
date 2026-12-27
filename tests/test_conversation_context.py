@@ -1403,16 +1403,16 @@ def test_unresolved_dialogue_prefers_recent_history_without_disabling_memory_rou
     )
 
 
-def test_unresolved_dialogue_scopes_candidates_to_personal_facts_only():
+def test_unresolved_dialogue_keeps_user_sources_and_personal_facts_only():
     candidates = [
         {"memory_tier": "episodic", "text": "Assistant statement from an older turn."},
         {"memory_tier": "personal", "text": "User's preferred language is French."},
-        {"memory_tier": "user_authored", "text": "An older unrelated user message."},
+        {"retrieval_lane": "user_authored", "text": "An older unrelated user message."},
     ]
 
     assert scope_memory_candidates_to_recent_dialogue(
         candidates, unresolved_dialogue=True,
-    ) == [candidates[1]]
+    ) == [candidates[1], candidates[2]]
     assert scope_memory_candidates_to_recent_dialogue(
         candidates, unresolved_dialogue=False,
     ) == candidates

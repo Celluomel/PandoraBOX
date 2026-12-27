@@ -724,7 +724,7 @@ def should_suppress_unrelated_memory_for_uncertain_dialogue(
 def scope_memory_candidates_to_recent_dialogue(
     memories: Any, *, unresolved_dialogue: bool,
 ) -> list[dict[str, Any]]:
-    """Retain only dedicated personal facts when recent dialogue is primary.
+    """Retain user-authored sources and personal facts when dialogue is primary.
 
     The normal memory pool can contain cross-session dialogue episodes and
     assistant-generated prose. Those records remain stored and searchable for
@@ -739,6 +739,7 @@ def scope_memory_candidates_to_recent_dialogue(
     return [
         item for item in candidates
         if str(item.get("memory_tier") or "").casefold() == "personal"
+        or str(item.get("retrieval_lane") or "").casefold() == "user_authored"
     ]
 
 
