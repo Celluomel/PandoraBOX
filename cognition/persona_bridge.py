@@ -1061,6 +1061,17 @@ def _affect_causal_contract_required(
     )
 
 
+def _affect_prompt_marker_for_route(
+    *, evidence_route: bool, integration_route: bool, social_status_route: bool,
+) -> str:
+    """Select the source marker that must survive final prompt budgeting."""
+    if social_status_route and not evidence_route and not integration_route:
+        from cognition.self_description import AFFECT_SOCIAL_CHECKIN_PROMPT_MARKER
+        return AFFECT_SOCIAL_CHECKIN_PROMPT_MARKER
+    from cognition.self_description import AFFECT_SELF_REPORT_PROMPT_MARKER
+    return AFFECT_SELF_REPORT_PROMPT_MARKER
+
+
 def _compact_affect_followup_source_evidence(
     raw_evidence: str, source_turn_id: str, scope: str = "affect_self_report",
 ) -> str:
@@ -12663,24 +12674,28 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     peer_name=peer_name,
                 ):
                     from cognition.self_description import (
-                        AFFECT_SELF_REPORT_PROMPT_MARKER,
                         affect_causal_answer_contract,
                     )
+                    _affect_prompt_marker = _affect_prompt_marker_for_route(
+                        evidence_route=_affect_self_evidence_query,
+                        integration_route=_affect_self_integration_query,
+                        social_status_route=_social_affect_status_query,
+                    )
                     _affect_match = re.search(
-                        re.escape(AFFECT_SELF_REPORT_PROMPT_MARKER) + r".*?(?=\n━━ |\Z)",
+                        re.escape(_affect_prompt_marker) + r".*?(?=\n━━ |\Z)",
                         system_prompt,
                         flags=re.DOTALL,
                     )
                     if _affect_match:
                         _protected_affect_prompt = _affect_match.group(0).strip()
                         _protected_prompt_sections.append(_protected_affect_prompt)
-                        _protected_affect_causal_contract = affect_causal_answer_contract(
-                            str(_affect_review_evidence or "")
+                    _protected_affect_causal_contract = affect_causal_answer_contract(
+                        str(_affect_review_evidence or "")
+                    )
+                    if _protected_affect_causal_contract:
+                        _protected_prompt_sections.append(
+                            _protected_affect_causal_contract
                         )
-                        if _protected_affect_causal_contract:
-                            _protected_prompt_sections.append(
-                                _protected_affect_causal_contract
-                            )
                 if _current_focus_prompt_contract:
                     _protected_prompt_sections.append(_current_focus_prompt_contract.strip())
                 _research_candidate_contract = _research_candidate_grounding_instruction(
@@ -13132,6 +13147,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     social_status_route=_social_affect_status_query,
                     peer_name=peer_name,
                 ):
+                    if _social_affect_status_query and not (
+                        _affect_self_evidence_query or _affect_self_integration_query
+                    ):
+                        _social_affect_match = re.search(
+                            re.escape(_affect_prompt_marker) + r".*?(?=\n━━ |\Z)",
+                            system_prompt,
+                            flags=re.DOTALL,
+                        )
+                        if _social_affect_match:
+                            _protected_affect_prompt = _social_affect_match.group(0).strip()
                     _affect_prompt_retained = bool(
                         _protected_affect_prompt
                         and _protected_affect_prompt in system_prompt
@@ -13168,6 +13193,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=(
                             "affect_self_integration_context"
                             if _affect_self_integration_query
+                            else "affect_checkin_context"
+                            if _social_affect_status_query
                             else "affect_self_report_context",
                             "prompt_context_budget", "prompt_assembly",
                         ),

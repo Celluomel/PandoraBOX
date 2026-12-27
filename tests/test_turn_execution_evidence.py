@@ -34,6 +34,7 @@ from cognition.persona_bridge import (
     _affect_status_report_dependencies,
     _affect_evidence_output_mode,
     _affect_causal_contract_required,
+    _affect_prompt_marker_for_route,
     _prompt_fragment_receipt,
     _turn_data_flow_issues,
     _prompt_source_provenance,
@@ -1151,6 +1152,12 @@ def test_affect_causal_contract_covers_social_and_detailed_self_reports():
     assert not _affect_causal_contract_required(
         social_status_route=True, peer_name="Flux",
     )
+    assert _affect_prompt_marker_for_route(
+        evidence_route=False, integration_route=False, social_status_route=True,
+    ) == "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━"
+    assert _affect_prompt_marker_for_route(
+        evidence_route=True, integration_route=False, social_status_route=True,
+    ) == "━━ AFFECT SELF-REPORT EVIDENCE ━━"
 
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))

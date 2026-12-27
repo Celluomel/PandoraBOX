@@ -32,6 +32,7 @@ from cognition.affect_composition import describe_affect_configuration
 logger = logging.getLogger(__name__)
 
 AFFECT_SELF_REPORT_PROMPT_MARKER = "━━ AFFECT SELF-REPORT EVIDENCE ━━"
+AFFECT_SOCIAL_CHECKIN_PROMPT_MARKER = "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━"
 AFFECT_SELF_REPORT_EVIDENCE_MAX_CHARS = 8000
 
 
@@ -4415,7 +4416,7 @@ def affect_social_checkin_context(profile: Any, self_model_snapshot: Any = None)
         "temporal_evidence": "latest change receipts only; no full trend",
     }
     return (
-        "━━ AFFECTIVE CHECK-IN: CURRENT SNAPSHOT ━━\n"
+        AFFECT_SOCIAL_CHECKIN_PROMPT_MARKER + "\n"
         "This is compact evidence about Lumina's current software-modeled affect, not a human bodily feeling "
         "and not a statement about the user. The semantic dialogue router selected this affect-related "
         "scope independently of language. Use the evidence only to answer the user's current affect-related "
