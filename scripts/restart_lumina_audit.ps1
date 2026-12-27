@@ -283,7 +283,14 @@ if ($CheckOnly) {
         exit 0
     }
     $ready = Test-LuminaReady
-    if (-not $ready) { throw "Verified audit PID $($instance.ServerPid) owns the ports but is not yet HTTP-ready." }
+    if (-not $ready) {
+        $reason = if ($script:LastReadinessFailure) {
+            $script:LastReadinessFailure
+        } else {
+            'No readiness reason was recorded.'
+        }
+        throw "Verified audit PID $($instance.ServerPid) failed readiness verification: $reason"
+    }
     $ready | ConvertTo-Json -Depth 4
     exit 0
 }

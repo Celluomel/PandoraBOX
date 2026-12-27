@@ -150,6 +150,8 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("$legacyStatus.audit_runtime.enabled", source)
         self.assertIn("if (-not $AllowLegacyApp", source)
         self.assertIn("$script:LastReadinessFailure", source)
+        self.assertIn("failed readiness verification: $reason", source)
+        self.assertIn("No readiness reason was recorded.", source)
         self.assertIn("brain_source_dirty_at_launch", source)
         self.assertIn("Last readiness check:", source)
 
