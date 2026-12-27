@@ -1650,6 +1650,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
         historical_queries = (
             "What event or source is behind that feeling?",
+            "Do the records you cited earlier prove that the sleep transition caused the relief you described?",
+            "Est-ce que les reçus que tu as cités établissent que la transition de sommeil a causé le soulagement ?",
             "Quelle source ou quel événement explique ce sentiment que tu viens de décrire ?",
             "¿Qué evento o fuente explica el sentimiento que acabas de describir?",
             "Welche Quelle oder welches Ereignis erklärt das Gefühl, das du gerade beschrieben hast?",

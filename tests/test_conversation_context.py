@@ -2845,6 +2845,14 @@ def test_retrieved_passage_needs_dialogue_relation_before_prompt_admission():
         "status": "not_admitted",
         "reason_code": "retrieval_similarity_without_dialogue_relation",
     }
+    historical_affect_route = admit_semantic_dialogue_antecedent(
+        uncertain, "selected",
+        candidate_source_kind="active_dialogue",
+        adjacent_question_relation_status="no_semantic_match",
+        explicit_response_revision=True,
+    )
+    assert historical_affect_route["admitted"] is True
+    assert historical_affect_route["reason_code"] == "explicit_semantic_response_revision"
 
     adjacent_link = admit_semantic_dialogue_antecedent(
         uncertain, "selected",

@@ -7282,6 +7282,7 @@ def test_prior_answer_trace_link_ignores_enriched_current_prompt():
     )
 
     assert evidence["text"] == previous_answer
+    assert evidence["question_text"] == "Previous test question"
     assert evidence["trace_linked"] is True
     assert evidence["turn_id"] == "prior-turn"
 

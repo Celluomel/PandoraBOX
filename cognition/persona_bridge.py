@@ -2240,7 +2240,8 @@ def _historical_affect_exchange_prompt(
         }
     block = (
         "━━ HISTORICAL AFFECT: REFERENCED EXCHANGE ━━\n"
-        "This is the immediately preceding exchange being referenced by the user. "
+        "This is the semantically selected prior exchange being referenced by the user; "
+        "it may be older than an intervening social exchange. "
         "Use it to identify the earlier statement and what it actually claimed. "
         "The earlier assistant answer is a claim, not evidence that an event, trend, "
         "or cause was recorded. Compare it only with source records explicitly "
@@ -3254,6 +3255,15 @@ def _prior_assistant_trace_evidence(
     if previous is None:
         return None
     content = str(previous.get("content") or "").strip()
+    previous_index = next(
+        (index for index, item in enumerate(messages) if item is previous),
+        len(messages),
+    )
+    prior_user = next((
+        item for item in reversed(messages[:previous_index])
+        if item.get("role") == "user" and str(item.get("content") or "").strip()
+    ), None)
+    prior_question = str(prior_user.get("content") or "").strip() if prior_user else ""
     fingerprint = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()
     linked_turn = None
     for prior_turn in reversed(trace.get("recent_turns", [])) if isinstance(trace, dict) else []:
@@ -3268,6 +3278,11 @@ def _prior_assistant_trace_evidence(
             break
     return {
         "text": content[:1200],
+        "question_text": prior_question[:1200],
+        "user_source_ref": (
+            hashlib.sha256(prior_question.encode("utf-8", errors="replace")).hexdigest()[:24]
+            if prior_question else ""
+        ),
         "fingerprint": fingerprint,
         "trace_linked": linked_turn is not None,
         "turn_id": str(linked_turn.get("turn_id") or "") if linked_turn else "",
@@ -7754,7 +7769,9 @@ class PersonaBridge:
                 _adjacent_user_question_relation.get("status")
                 if isinstance(_adjacent_user_question_relation, dict) else ""
             ),
-            explicit_response_revision=_response_format_revision,
+            explicit_response_revision=bool(
+                _response_format_revision or _affect_historical_followup_query
+            ),
         )
         self._record_turn_stage(
             "conversation_antecedent_admission",
@@ -7792,6 +7809,8 @@ class PersonaBridge:
                 + (("adjacent_user_question_relation",)
                    if _adjacent_user_question_relation is not None else ())
                 + (("response_format_revision",) if _response_format_revision else ())
+                + (("semantic_intent_preflight",)
+                   if _affect_historical_followup_query else ())
             ),
             turn_id=_audit_turn_id,
         )
@@ -12553,18 +12572,43 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _protected_prompt_sections.append(
                         _historical_affect_query_scope_contract_text
                     )
+                    _historical_source_ref = (
+                        str(_conversation_antecedent.get("source_ref") or "")
+                        if isinstance(_conversation_antecedent, dict)
+                        and _conversation_antecedent.get("status") == "selected"
+                        and isinstance(_antecedent_admission, dict)
+                        and _antecedent_admission.get("admitted") else ""
+                    )
+                    _prior_affect_exchange_trace = (
+                        _prior_assistant_trace_evidence(
+                            None,
+                            self.get_last_turn_trace(),
+                            record_history=False,
+                            conversation_history=_history_for_anchor,
+                            expected_source_ref=_historical_source_ref,
+                        ) if _historical_source_ref else None
+                    )
+                    _historical_user_source_ref = str(
+                        (_prior_affect_exchange_trace or {}).get("user_source_ref") or ""
+                    )[:24]
+                    _historical_exchange = (
+                        {
+                            "question_text": _prior_affect_exchange_trace.get(
+                                "question_text", "",
+                            ),
+                            "answer_text": _prior_affect_exchange_trace.get("text", ""),
+                            "user_source_ref": _historical_user_source_ref,
+                            "assistant_source_ref": _prior_affect_exchange_trace.get(
+                                "fingerprint", "",
+                            )[:24],
+                        }
+                        if isinstance(_prior_affect_exchange_trace, dict)
+                        and _historical_source_ref else None
+                    )
                     (
                         _historical_affect_exchange_block,
                         _historical_affect_exchange_receipt,
-                    ) = _historical_affect_exchange_prompt(
-                        _response_revision_exchange
-                    )
-                    _prior_affect_exchange_trace = _prior_assistant_trace_evidence(
-                        None,
-                        self.get_last_turn_trace(),
-                        record_history=False,
-                        conversation_history=_history_for_anchor,
-                    )
+                    ) = _historical_affect_exchange_prompt(_historical_exchange)
                     _prior_affect_trace = self.get_turn_trace(
                         str((_prior_affect_exchange_trace or {}).get("turn_id") or "")
                     ) if (
@@ -12586,7 +12630,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "type": "historical_affect_source_evidence_receipt",
                             **_historical_affect_source_receipt,
                         },
-                        consumes=("conversation_history", "turn_evidence_routing"),
+                        consumes=(
+                            "conversation_history", "turn_evidence_routing",
+                            "semantic_intent_preflight",
+                            "conversation_antecedent_resolution",
+                            "conversation_antecedent_admission",
+                        ),
                         turn_id=_audit_turn_id,
                     )
                     if _historical_affect_exchange_block:
@@ -13015,6 +13064,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         },
                         consumes=(
                             "turn_evidence_routing",
+                            "conversation_antecedent_resolution",
+                            "conversation_antecedent_admission",
                             "prompt_context_budget",
                             "turn_input",
                         ) + (("prior_turn_review_advisory_context",)
