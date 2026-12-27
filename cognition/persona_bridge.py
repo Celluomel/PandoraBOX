@@ -649,6 +649,41 @@ def _research_unavailable_response(response_language: str = "auto") -> str:
     return "I could not retrieve a usable source for this request, so I cannot confirm the recent information requested."
 
 
+def _historical_affect_source_gap_response(
+    *, historical_followup: bool,
+    source_receipt: Any,
+    delivery_receipt: Any,
+    response_language: str = "auto",
+) -> str:
+    """Answer from the structured source gap when a historical affect claim is unlinked.
+
+    This is selected by semantic route and turn receipts, never by phrase matching.
+    It prevents the model from turning a prior assistant claim or archive summary
+    into evidence when the exact affect source did not reach the prompt.
+    """
+    if not historical_followup or not isinstance(source_receipt, dict):
+        return ""
+    if not isinstance(delivery_receipt, dict):
+        return ""
+    if str(source_receipt.get("status") or "") != "source_unavailable":
+        return ""
+    if (
+        str(delivery_receipt.get("status") or "") != "retained"
+        or delivery_receipt.get("current_affect_values_withheld") is not True
+        or delivery_receipt.get("prior_source_record_retained") is True
+    ):
+        return ""
+    if str(response_language or "auto").casefold().strip().startswith("fr"):
+        return (
+            "Je ne peux pas vérifier le reçu concerné dans ce tour. Je ne peux donc confirmer "
+            "ni les mises à jour évoquées ni que le sommeil ait causé le soulagement."
+        )
+    return (
+        "I cannot verify the relevant receipt in this turn. So I cannot confirm either that "
+        "the mentioned updates were recorded here or that sleep caused the relief."
+    )
+
+
 def _body_observation_unavailable_response(
     user_input: str, response_language: str = "auto",
 ) -> str:
@@ -10700,6 +10735,68 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
             else ""
         )
+        _historical_affect_source_gap_response_text = ""
+        if not _deterministic_response and _affect_historical_followup_query and not peer_name:
+            _historical_turn_trace = self.get_turn_trace(_audit_turn_id)
+            _historical_turn_stages = (
+                _historical_turn_trace.get("stages")
+                if isinstance(_historical_turn_trace, dict) else None
+            )
+            _historical_turn_stages = (
+                _historical_turn_stages
+                if isinstance(_historical_turn_stages, dict) else {}
+            )
+            _historical_source_stage = _historical_turn_stages.get(
+                "historical_affect_source_evidence"
+            )
+            _historical_delivery_stage = _historical_turn_stages.get(
+                "historical_affect_followup_prompt_delivery"
+            )
+            _historical_source_receipt = (
+                _historical_source_stage.get("output_summary")
+                if isinstance(_historical_source_stage, dict) else None
+            )
+            _historical_delivery_receipt = (
+                _historical_delivery_stage.get("output_summary")
+                if isinstance(_historical_delivery_stage, dict) else None
+            )
+            try:
+                from managers.settings_manager import config as _affect_gap_cfg
+                _affect_gap_language = str(
+                    getattr(_affect_gap_cfg, "RESPONSE_LANGUAGE", "auto") or "auto"
+                )
+            except Exception:
+                _affect_gap_language = "auto"
+            _historical_affect_source_gap_response_text = (
+                _historical_affect_source_gap_response(
+                    historical_followup=True,
+                    source_receipt=_historical_source_receipt,
+                    delivery_receipt=_historical_delivery_receipt,
+                    response_language=_affect_gap_language,
+                )
+            )
+            if _historical_affect_source_gap_response_text:
+                _deterministic_response = _historical_affect_source_gap_response_text
+                self._record_turn_stage(
+                    "historical_affect_source_gap_response", "selected_direct",
+                    "The semantically routed follow-up has no linked affect source record; answer from that structured absence instead of inferring historical evidence.",
+                    output={
+                        "type": "historical_affect_source_gap_response_receipt",
+                        "source_status": str(
+                            (_historical_source_receipt or {}).get("status") or "unavailable"
+                        ),
+                        "delivery_status": str(
+                            (_historical_delivery_receipt or {}).get("status") or "unavailable"
+                        ),
+                        "response": _historical_affect_source_gap_response_text,
+                    },
+                    consumes=(
+                        "semantic_intent_preflight",
+                        "historical_affect_source_evidence",
+                        "historical_affect_followup_prompt_delivery",
+                    ),
+                    turn_id=_audit_turn_id,
+                )
         _research_abstention_selected = False
         _research_abstention_response = ""
         if (
@@ -11428,6 +11525,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and _deterministic_response == _research_abstention_response
                 ) else ()),
                 *(('body_observation_answer',) if _body_source_gate_applied else ()),
+                *(("historical_affect_source_gap_response",)
+                  if _historical_affect_source_gap_response_text else ()),
             ),
             turn_id=_audit_turn_id,
         )

@@ -19,6 +19,7 @@ from cognition.persona_bridge import (
     _historical_affect_query_scope_contract,
     _historical_affect_exchange_prompt,
     _historical_affect_source_evidence,
+    _historical_affect_source_gap_response,
     _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
@@ -1931,6 +1932,69 @@ def test_historical_affect_exchange_prompt_reports_missing_source_without_invent
     assert block == ""
     assert receipt["prior_exchange_available"] is False
     assert receipt["prior_exchange_user_source_ref"] is None
+
+
+def test_historical_affect_source_gap_uses_route_and_receipts_not_wording():
+    source = {"status": "source_unavailable"}
+    delivery = {
+        "status": "retained",
+        "current_affect_values_withheld": True,
+        "prior_source_record_retained": False,
+    }
+    response = _historical_affect_source_gap_response(
+        historical_followup=True,
+        source_receipt=source,
+        delivery_receipt=delivery,
+        response_language="fr-FR",
+    )
+    assert response == (
+        "Je ne peux pas vérifier le reçu concerné dans ce tour. Je ne peux donc confirmer "
+        "ni les mises à jour évoquées ni que le sommeil ait causé le soulagement."
+    )
+    assert _historical_affect_source_gap_response(
+        historical_followup=False,
+        source_receipt=source,
+        delivery_receipt=delivery,
+        response_language="fr-FR",
+    ) == ""
+    assert _historical_affect_source_gap_response(
+        historical_followup=True,
+        source_receipt={"status": "linked_source_record"},
+        delivery_receipt=delivery,
+        response_language="en",
+    ) == ""
+    assert _historical_affect_source_gap_response(
+        historical_followup=True,
+        source_receipt=source,
+        delivery_receipt={**delivery, "status": "missing"},
+        response_language="en",
+    ) == ""
+
+
+def test_historical_affect_source_gap_is_selected_from_live_turn_receipts():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    lifecycle = next(
+        node for cls in tree.body if isinstance(cls, ast.ClassDef)
+        for node in cls.body
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    calls = [
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_historical_affect_source_gap_response"
+    ]
+    assert len(calls) == 1
+    call = calls[0]
+    kwargs = {item.arg: item.value for item in call.keywords}
+    assert isinstance(kwargs["historical_followup"], ast.Constant)
+    assert kwargs["historical_followup"].value is True
+    source_names = {node.id for node in ast.walk(kwargs["source_receipt"]) if isinstance(node, ast.Name)}
+    delivery_names = {node.id for node in ast.walk(kwargs["delivery_receipt"]) if isinstance(node, ast.Name)}
+    assert "_historical_source_receipt" in source_names
+    assert "_historical_delivery_receipt" in delivery_names
 
 
 def test_historical_affect_source_evidence_projects_linked_snapshot_and_cause_receipts():
