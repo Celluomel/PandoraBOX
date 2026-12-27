@@ -7501,7 +7501,16 @@ class PersonaBridge:
                 archived_context=_archive_context_for_dialogue,
                 require_source_question_relation=(
                     _scope_semantic_status == "uncertain"
+                    and not _affect_historical_followup_query
                 ),
+                # The affect route identifies the domain, while the natural
+                # follow-up refers to the immediately preceding affect report.
+                # Searching every archived assistant passage here lets a
+                # semantically similar archive sentence outrank that live
+                # report and breaks the link to its turn receipt. Restrict
+                # this route to the adjacent answer. A weak match still
+                # abstains, so this cannot promote an older claim to evidence.
+                latest_assistant_only=_affect_historical_followup_query,
                 preserve_source_message=(
                     _scope_semantic_status == "classified"
                     and _scope_semantic_name == "selection"

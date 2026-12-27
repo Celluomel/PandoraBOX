@@ -4447,6 +4447,22 @@ def test_historical_affect_route_is_initialized_before_antecedent_admission():
     assert route_assignments and admission_calls
     assert min(route_assignments) < min(admission_calls)
 
+    antecedent_calls = [
+        node for node in ast.walk(stream_method)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "resolve_semantic_assistant_antecedent"
+    ]
+    assert antecedent_calls
+    call = min(antecedent_calls, key=lambda node: node.lineno)
+    keyword_values = {item.arg: item.value for item in call.keywords}
+    assert ast.unparse(keyword_values["latest_assistant_only"]) == (
+        "_affect_historical_followup_query"
+    )
+    assert "_affect_historical_followup_query" in ast.unparse(
+        keyword_values["require_source_question_relation"]
+    )
+
 
 def test_semantic_cognitive_route_outranks_broad_body_observation_candidate():
     body = {
