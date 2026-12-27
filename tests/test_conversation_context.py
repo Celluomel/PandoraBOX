@@ -1424,6 +1424,7 @@ def test_prompt_builder_receives_full_semantic_classification_for_memory_scope()
     source_path = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     source = source_path.read_text(encoding="utf-8")
     assert "semantic_turn_kind=_effective_dialogue_turn_kind," in source
+    assert "conversation_history=_history_messages," in source
 
 
 def test_classified_selection_always_resolves_from_role_tagged_dialogue():

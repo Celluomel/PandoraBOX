@@ -9821,7 +9821,12 @@ class PersonaBridge:
                 suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
                 suppress_current_focus_context=_suppress_current_focus_context,
                 minimal_current_focus_context=_minimal_current_focus_context,
-                conversation_history=conversation_history,
+                # Forward the same validated history used by the turn-level
+                # antecedent and provider-history stages. The public argument
+                # may be None when history was sourced from LLMManager, which
+                # otherwise made prompt-level memory scope believe no dialogue
+                # existed and admit unrelated episodic records.
+                conversation_history=_history_messages,
                 suppress_unrelated_cognitive_pressure=bool(
                     _conditional_prior_affect_preflight
                 ),
