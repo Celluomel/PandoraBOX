@@ -1989,8 +1989,11 @@ def test_historical_affect_source_gap_is_selected_from_live_turn_receipts():
     assert len(calls) == 1
     call = calls[0]
     kwargs = {item.arg: item.value for item in call.keywords}
-    assert isinstance(kwargs["historical_followup"], ast.Constant)
-    assert kwargs["historical_followup"].value is True
+    routed_names = {
+        node.id for node in ast.walk(kwargs["historical_followup"])
+        if isinstance(node, ast.Name)
+    }
+    assert "_historical_source_stage" in routed_names
     source_names = {node.id for node in ast.walk(kwargs["source_receipt"]) if isinstance(node, ast.Name)}
     delivery_names = {node.id for node in ast.walk(kwargs["delivery_receipt"]) if isinstance(node, ast.Name)}
     assert "_historical_source_receipt" in source_names

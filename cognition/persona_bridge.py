@@ -10769,7 +10769,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 _affect_gap_language = "auto"
             _historical_affect_source_gap_response_text = (
                 _historical_affect_source_gap_response(
-                    historical_followup=True,
+                    # The stage itself proves the historical lane was entered.
+                    # Its semantic preflight can remain uncertain even when a
+                    # downstream linked receipt was explicitly constructed.
+                    historical_followup=isinstance(_historical_source_stage, dict),
                     source_receipt=_historical_source_receipt,
                     delivery_receipt=_historical_delivery_receipt,
                     response_language=_affect_gap_language,
