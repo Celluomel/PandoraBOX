@@ -2600,6 +2600,7 @@ def resolve_semantic_adjacent_user_question(
     minimum_relation_margin: float = 0.015,
     strong_margin_min_similarity: float = 0.60,
     strong_minimum_relation_margin: float = 0.07,
+    repeated_question_min_similarity: float = 0.90,
 ) -> dict[str, Any]:
     """Detect whether an uncertain turn semantically continues its prior question.
 
@@ -2625,6 +2626,7 @@ def resolve_semantic_adjacent_user_question(
         "minimum_relation_margin": round(float(minimum_relation_margin), 4),
         "strong_margin_min_similarity": round(float(strong_margin_min_similarity), 4),
         "strong_minimum_relation_margin": round(float(strong_minimum_relation_margin), 4),
+        "repeated_question_min_similarity": round(float(repeated_question_min_similarity), 4),
         "relation_margin": None,
         "answer_segment_count": 0,
         "matched_answer_segment_index": None,
@@ -2709,6 +2711,14 @@ def resolve_semantic_adjacent_user_question(
         result["embedding_space"] = str(embedding_space or "")[:160]
         if answer_similarity >= float(min_similarity):
             result.update(status="selected", reason_code="semantic_prior_answer_relation")
+        elif (
+            is_calibrated_quality_space(embedding_space)
+            and question_similarity >= float(repeated_question_min_similarity)
+        ):
+            # A very close semantic re-ask refers to the same immediately
+            # preceding question. The answer remains the adjacent source even
+            # when its wording is less similar than the question itself.
+            result.update(status="selected", reason_code="semantic_prior_question_reask")
         elif (
             is_calibrated_quality_space(embedding_space)
             and (

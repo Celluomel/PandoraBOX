@@ -1,3 +1,5 @@
+import math
+
 from cognition.conversation_context import (
     arbitrate_abstract_reasoning_with_dialogue,
     arbitrate_focus_route_with_dialogue,
@@ -2136,6 +2138,28 @@ def test_same_domain_independent_question_is_topic_overlap_not_follow_up():
     assert admission["admitted"] is False
     assert admission["reason_code"] == "retrieval_similarity_without_dialogue_relation"
     assert provider_history_policy(admission["status"])["include_recent_history"] is False
+
+
+def test_high_semantic_similarity_to_adjacent_question_selects_its_answer_as_reask():
+    class NomicLikeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            assert len(values) == 4
+            vector = lambda score: [score, math.sqrt(1.0 - score * score)]
+            return [
+                [1.0, 0.0], vector(0.9203), vector(0.6134), vector(0.6134),
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    result = resolve_semantic_adjacent_user_question(
+        "What did the other instrument measure again?",
+        "And what does the other instrument measure?",
+        prior_answer="The barometer measures air pressure.",
+        embedder=NomicLikeEmbedder(),
+    )
+
+    assert result["question_similarity"] == 0.9203
+    assert result["answer_similarity"] == 0.6134
+    assert result["status"] == "selected"
+    assert result["reason_code"] == "semantic_prior_question_reask"
 
 
 def test_adjacent_topic_similarity_without_prior_answer_cannot_admit_dialogue():
