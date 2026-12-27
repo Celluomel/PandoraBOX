@@ -4073,8 +4073,13 @@ class PersonaBridge:
         llm_manager = getattr(getattr(self, "_llm_stream_fn", None), "__self__", None)
         chat_marker = getattr(llm_manager, "_chat_active", None)
         owns_chat_marker = False
+        response_lock_wait_started = time.perf_counter()
+        response_lock_wait_ms = 0.0
         try:
             async with self._response_turn_lock:
+                response_lock_wait_ms = max(
+                    0.0, (time.perf_counter() - response_lock_wait_started) * 1000.0,
+                )
                 owns_chat_marker = chat_marker is not None and not chat_marker.is_set()
                 if owns_chat_marker:
                     # Suppress ordinary background inference from the start of
@@ -4256,6 +4261,7 @@ class PersonaBridge:
                         None if peer_name else profile_predecessor_future
                     ),
                     memory_learning_predecessor=memory_learning_predecessor,
+                    response_lock_wait_ms=response_lock_wait_ms,
                 ).__aiter__()
 
                 async def next_chunk_with_turn_context():
@@ -5888,6 +5894,7 @@ class PersonaBridge:
         profile_learning_predecessor: dict[str, Any] | None = None,
         _profile_learning_predecessor_future: Any = None,
         memory_learning_predecessor: dict[str, Any] | None = None,
+        response_lock_wait_ms: float = 0.0,
     ):
         """
         Main entry point for every user turn.
@@ -5897,6 +5904,12 @@ class PersonaBridge:
         """
         audit_turn_id = self._start_turn_trace(
             user_id, peer_name, cognitive_scope_id, turn_id
+        )
+        self._record_turn_stage(
+            "response_turn_lock_wait", "completed",
+            output={"type": "response_turn_lock_wait_receipt", "status": "measured"},
+            turn_id=audit_turn_id,
+            duration_ms=max(0.0, float(response_lock_wait_ms or 0.0)),
         )
         if isinstance(profile_learning_predecessor, dict):
             predecessor_status = str(profile_learning_predecessor.get("status") or "unverified")

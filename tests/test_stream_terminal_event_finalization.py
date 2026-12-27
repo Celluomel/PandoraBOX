@@ -111,3 +111,45 @@ def test_terminal_meta_is_yielded_after_turn_lock_is_released():
         and node.value.id == "_terminal_meta"
         for node in ast.walk(lock_scope)
     )
+
+
+def test_response_turn_lock_wait_is_measured_and_forwarded_into_trace():
+    tree = ast.parse((ROOT / "cognition" / "persona_bridge.py").read_text(encoding="utf-8"))
+    bridge = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge")
+    wrapper = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "get_response_stream"
+    )
+    lock_scope = next(
+        node for node in ast.walk(wrapper)
+        if isinstance(node, ast.AsyncWith)
+        and any("_response_turn_lock" in ast.unparse(item.context_expr) for item in node.items)
+    )
+    assignments = [node for node in ast.walk(wrapper) if isinstance(node, ast.Assign)]
+    timer = next(node for node in assignments if "response_lock_wait_started" in ast.unparse(node.targets))
+    wait = next(
+        node for node in assignments
+        if "response_lock_wait_ms" in ast.unparse(node.targets)
+        and node.lineno > lock_scope.lineno
+    )
+    assert timer.lineno < lock_scope.lineno < wait.lineno < lock_scope.end_lineno
+    implementation_call = next(
+        node for node in ast.walk(wrapper)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_get_response_stream_impl"
+    )
+    assert any(keyword.arg == "response_lock_wait_ms" for keyword in implementation_call.keywords)
+
+    implementation = next(
+        node for node in bridge.body
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_get_response_stream_impl"
+    )
+    receipt = next(
+        node for node in ast.walk(implementation)
+        if isinstance(node, ast.Call)
+        and "_record_turn_stage" in ast.unparse(node.func)
+        and node.args and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "response_turn_lock_wait"
+    )
+    assert any(keyword.arg == "duration_ms" for keyword in receipt.keywords)

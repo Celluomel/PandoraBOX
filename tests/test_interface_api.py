@@ -109,6 +109,28 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         assert receipt['evidence_chain_depth'] == 2
         assert 'private_note' not in repr(receipt)
 
+    def test_compact_turn_audit_preserves_bounded_stage_duration(self):
+        compact = api._compact_turn_audit_record({
+            'turn_id': 'turn-duration-1',
+            'stages': {
+                'response_turn_lock_wait': {
+                    'status': 'completed', 'duration_ms': 41.23456,
+                },
+                'invalid_duration': {
+                    'status': 'completed', 'duration_ms': float('inf'),
+                },
+            },
+            'stage_events': [
+                {'stage': 'response_turn_lock_wait', 'status': 'completed', 'duration_ms': 41.23456},
+                {'stage': 'untrusted', 'status': 'completed', 'duration_ms': 600001},
+            ],
+        })
+
+        assert compact['stages']['response_turn_lock_wait']['duration_ms'] == 41.235
+        assert 'duration_ms' not in compact['stages']['invalid_duration']
+        assert compact['stage_events'][0]['duration_ms'] == 41.235
+        assert 'duration_ms' not in compact['stage_events'][1]
+
     async def test_audit_shutdown_is_local_token_gated_and_uses_nicegui_lifespan(self):
         server = SimpleNamespace(should_exit=False)
         fake_nicegui_server = SimpleNamespace(

@@ -366,9 +366,19 @@ def _compact_turn_audit_record(raw: Any) -> dict[str, Any]:
         compact_stage = {
             key: value[key] for key in (
                 'status', 'at', 'error_type', 'error_symbol', 'diagnostic_ref', 'output_fingerprint',
-                'output_summary', 'output_quality', 'consumes',
+                'output_summary', 'output_quality', 'consumes', 'duration_ms',
             ) if key in value
         }
+        if 'duration_ms' in compact_stage:
+            try:
+                duration = float(compact_stage['duration_ms'])
+            except (TypeError, ValueError, OverflowError):
+                compact_stage.pop('duration_ms', None)
+            else:
+                if math.isfinite(duration) and 0.0 <= duration <= 600000.0:
+                    compact_stage['duration_ms'] = round(duration, 3)
+                else:
+                    compact_stage.pop('duration_ms', None)
         summary = compact_stage.get('output_summary')
         if (
             isinstance(summary, dict)
@@ -427,9 +437,17 @@ def _compact_turn_audit_record(raw: Any) -> dict[str, Any]:
     for event in raw.get('stage_events', [])[-160:]:
         if not isinstance(event, dict):
             continue
-        events.append({key: event[key] for key in (
+        compact_event = {key: event[key] for key in (
             'stage', 'status', 'at', 'output_fingerprint', 'consumes'
-        ) if key in event})
+        ) if key in event}
+        if 'duration_ms' in event:
+            try:
+                duration = float(event['duration_ms'])
+            except (TypeError, ValueError, OverflowError):
+                duration = None
+            if duration is not None and math.isfinite(duration) and 0.0 <= duration <= 600000.0:
+                compact_event['duration_ms'] = round(duration, 3)
+        events.append(compact_event)
     return {
         key: raw.get(key) for key in (
             'turn_id', 'scope', 'status', 'started_at', 'completed_at'
