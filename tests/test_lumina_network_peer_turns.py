@@ -206,7 +206,15 @@ class PeerHistoryIsolationTests(unittest.TestCase):
 
         bridge = PersonaBridge.__new__(PersonaBridge)
         bridge._turn_trace_lock = threading.Lock()
-        bridge._last_turn_trace = {"stages": {}}
+        bridge._last_turn_trace = {
+            "turn_id": "body-action-context",
+            "stages": {
+                "body_action_gate": {
+                    "status": "checked",
+                    "output_summary": {"action_detected": True},
+                },
+            },
+        }
         system = Mock()
         system._interaction_count = 3
         system._last_responses = []
@@ -560,7 +568,15 @@ class PeerHistoryIsolationTests(unittest.TestCase):
 
         bridge = PersonaBridge.__new__(PersonaBridge)
         bridge._turn_trace_lock = threading.Lock()
-        bridge._last_turn_trace = {"stages": {}}
+        bridge._last_turn_trace = {
+            "turn_id": "body-action-context",
+            "stages": {
+                "body_action_gate": {
+                    "status": "checked",
+                    "output_summary": {"action_detected": True},
+                },
+            },
+        }
         bridge._pending_vision_context = "current PC camera observation"
         bridge._local_camera_prompt_context = Mock(return_value="PC camera is live")
         body = Mock()
@@ -569,6 +585,13 @@ class PeerHistoryIsolationTests(unittest.TestCase):
 
         prompt, body_context, camera_context = bridge._append_live_evidence_context(
             "shared cognitive prompt",
+            user_input="help plan a robot movement",
+            body_observation_intent={
+                "status": "action_intent_uncertain",
+                "route": False,
+                "action_candidate": True,
+            },
+            audit_turn_id="body-action-context",
         )
 
         self.assertIn("PC camera is live", prompt)
@@ -589,6 +612,10 @@ class PeerHistoryIsolationTests(unittest.TestCase):
         self.assertEqual(
             bridge._last_turn_trace["stages"]["body_observation_context"]["status"],
             "no_current_evidence",
+        )
+        self.assertEqual(
+            bridge._last_turn_trace["stages"]["body_observation_context"]["output_summary"]["context_scope"],
+            "body_action",
         )
 
     def test_current_observation_evidence_is_deferred_to_one_protected_prompt_block(self):
@@ -679,8 +706,8 @@ class PeerHistoryIsolationTests(unittest.TestCase):
             audit_turn_id="camera-body-isolation",
         )
 
-        self.assertIn("Body sensor evidence remains available", prompt)
-        self.assertEqual(body_context, "Body sensor evidence remains available")
+        self.assertNotIn("Body sensor evidence remains available", prompt)
+        self.assertEqual(body_context, "")
         self.assertEqual(
             bridge._last_turn_trace["stages"]["brain_pc_camera_context"]["status"],
             "failed",
@@ -689,7 +716,11 @@ class PeerHistoryIsolationTests(unittest.TestCase):
             bridge._last_turn_trace["stages"]["body_observation_context"]["status"],
             "no_current_evidence",
         )
-        body.context_for_brain.assert_called_once_with()
+        body.context_for_brain.assert_not_called()
+        self.assertEqual(
+            bridge._last_turn_trace["stages"]["body_observation_context"]["output_summary"]["context_scope"],
+            "skipped_non_body_intent",
+        )
 
     def test_body_snapshot_failure_has_redacted_phase_and_exception_receipt(self):
         from cognition.persona_bridge import PersonaBridge

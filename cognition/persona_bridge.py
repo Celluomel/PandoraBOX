@@ -19427,6 +19427,34 @@ Memory honesty — two distinct cases:
             self._record_turn_stage("body_observation_context", "skipped_by_scope")
             return system_prompt, "", ""
 
+        # Body context belongs in the turn only when the semantic observation
+        # route selected it or the action gate actually handled a Body action.
+        # The action candidate alone is deliberately broad (uncertain requests
+        # still reach the gate), so it must not trigger a remote context fetch
+        # on ordinary chat.
+        body_action_detected = False
+        try:
+            with self._turn_trace_lock:
+                trace = getattr(self, "_last_turn_trace", None)
+                if audit_turn_id and (
+                    not isinstance(trace, dict) or trace.get("turn_id") != audit_turn_id
+                ):
+                    trace = next((
+                        item for item in reversed(getattr(self, "_turn_trace_history", []))
+                        if isinstance(item, dict) and item.get("turn_id") == audit_turn_id
+                    ), None)
+                stages = trace.get("stages", {}) if isinstance(trace, dict) else {}
+                action_gate = stages.get("body_action_gate", {}) if isinstance(stages, dict) else {}
+                summary = action_gate.get("output_summary", {}) if isinstance(action_gate, dict) else {}
+                body_action_detected = bool(
+                    isinstance(action_gate, dict)
+                    and action_gate.get("status") == "checked"
+                    and isinstance(summary, dict)
+                    and summary.get("action_detected") is True
+                )
+        except Exception:
+            body_action_detected = False
+
         system_prompt += (
             "\n\n━━ LOCAL CAMERA TRUTH ━━\n"
             "For current questions such as whether you can see the user, use only the Brain-PC camera and face-recognition evidence supplied for this turn. If that evidence is absent, inactive, or stale, say you cannot confirm current visibility. Do not infer current presence from conversation history, Body camera frames, or remembered visual descriptions."
@@ -19531,10 +19559,7 @@ Memory honesty — two distinct cases:
             "PC camera from the robot's Body camera. If Body data is missing, stale, or "
             "unavailable, say so plainly and do not invent a scene, pose, movement, or connection."
         )
-        if not (
-            isinstance(body_observation_intent, dict)
-            and body_observation_intent.get("route") is True
-        ):
+        if body_action_detected:
             system_prompt += (
                 "\n\n━━ BODY DEVELOPMENT EVIDENCE ━━\n"
                 "When discussing Body development, separate verified current capabilities from proposed work. "
@@ -19561,6 +19586,7 @@ Memory honesty — two distinct cases:
             body_observation_intent if isinstance(body_observation_intent, dict)
             else {"status": "not_evaluated", "route": False}
         )
+        body_context_scope = "not_requested"
         body_context_failure_phase = "resolve_adapter"
         try:
             body = getattr(self._organism, "_body_runtime", None) if self._organism else None
@@ -19597,6 +19623,7 @@ Memory honesty — two distinct cases:
                         from cognition.self_description import classify_body_observation_intent
                         resolved_body_intent = classify_body_observation_intent(user_input)
                     if resolved_body_intent.get("route") is True:
+                        body_context_scope = "current_observation"
                         body_context_failure_phase = "format_body_observations"
                         body_context = format_current_body_observations(resolved_body_observations)
                         resolved_sensor_scope = {
@@ -19610,9 +19637,20 @@ Memory honesty — two distinct cases:
                             "embedding_space": resolved_body_intent.get("embedding_space"),
                         }
                     else:
-                        body_context_failure_phase = "read_body_brain_context"
-                        context_fn = getattr(body, "context_for_brain", None)
-                        body_context = context_fn() if callable(context_fn) else ""
+                        if body_action_detected:
+                            body_context_scope = "body_action"
+                            body_context_failure_phase = "read_body_brain_context"
+                            context_fn = getattr(body, "context_for_brain", None)
+                            body_context = context_fn() if callable(context_fn) else ""
+                        else:
+                            # The remote world-model context can wait for its
+                            # HTTP timeout when the Body host is offline. A
+                            # generic conversation has no need for this call.
+                            # The semantic Body/action preflight is the scope
+                            # authority, so ordinary chat stays on the Brain
+                            # path and physical/action requests still receive
+                            # the current Body context.
+                            body_context_scope = "skipped_non_body_intent"
             if body_context and not defer_body_context_to_protected_tail:
                 body_context_failure_phase = "append_body_prompt"
                 system_prompt += (
@@ -19677,6 +19715,7 @@ Memory honesty — two distinct cases:
                         "type": "current_observation_availability_receipt",
                         "source": "body_runtime",
                         "availability": availability,
+                        "context_scope": body_context_scope,
                         "context_included": bool(body_context) and fresh_count > 0,
                         "observation_count": len(observations),
                         "fresh_count": fresh_count,

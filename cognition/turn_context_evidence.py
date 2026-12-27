@@ -2148,6 +2148,12 @@ def audit_safe_turn_summary(
             "availability": availability,
             "context_included": bool(value.get("context_included")),
         }
+        context_scope = str(value.get("context_scope") or "")
+        if context_scope in {
+            "current_observation", "body_action", "skipped_non_body_intent",
+            "not_requested",
+        }:
+            receipt["context_scope"] = context_scope
         for field_name in ("observation_count", "fresh_count", "stale_count"):
             number = value.get(field_name)
             if isinstance(number, int) and not isinstance(number, bool):
