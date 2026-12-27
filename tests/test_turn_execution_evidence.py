@@ -3156,6 +3156,21 @@ def test_affect_review_evidence_crosses_prompt_worker_boundary_explicitly():
         and node.func.id == "affect_social_checkin_review_evidence"
         for node in ast.walk(builder)
     )
+    compact_checkin_branch = next(
+        node for node in ast.walk(builder)
+        if isinstance(node, ast.If)
+        and any(
+            isinstance(child, ast.Name)
+            and child.id == "_social_affect_status_query"
+            for child in ast.walk(node.test)
+        )
+        and any(
+            isinstance(child, ast.Call)
+            and isinstance(child.func, ast.Name)
+            and child.func.id == "affect_social_checkin_review_evidence"
+            for child in ast.walk(ast.Module(body=node.body, type_ignores=[]))
+        )
+    )
     returns_evidence = any(
         isinstance(node, ast.Return)
         and isinstance(node.value, ast.Tuple)
@@ -3196,6 +3211,7 @@ def test_affect_review_evidence_crosses_prompt_worker_boundary_explicitly():
     )
     assert serializes_evidence
     assert serializes_compact_checkin_evidence
+    assert compact_checkin_branch is not None
     assert returns_evidence
     assert caller_receives_evidence
     assert reviewer_consumes_explicit_evidence

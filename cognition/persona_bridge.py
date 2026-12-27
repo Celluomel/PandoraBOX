@@ -19602,6 +19602,7 @@ Memory honesty — two distinct cases:
                 _affect_self_report_query
                 or _affect_self_integration_query
                 or _affect_self_evidence_query
+                or _social_affect_status_query
             ):
                 if (
                     _social_affect_status_query

@@ -1987,6 +1987,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
 
     def test_social_checkin_review_evidence_reuses_bounded_prompt_snapshot(self):
         import json
+        from cognition.self_description import affect_causal_answer_contract
 
         profile = {"care": 0.50, "satisfaction": 0.47, "curiosity": 0.46}
         snapshot = {
@@ -2008,6 +2009,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(payload["channel_baselines"]["satisfaction"]["deviation"], 0.01)
         self.assertEqual(payload["causal_attribution"]["status"], "not_established")
         self.assertEqual(payload["causal_attribution"]["causal_edges"], [])
+        causal_contract = affect_causal_answer_contract(evidence)
+        self.assertIn("status=not_established; causal_edges=0", causal_contract)
+        self.assertIn("No recorded event is established as the cause", causal_contract)
         self.assertNotIn("learned_patterns", payload)
         self.assertNotIn("must not leak", evidence)
         self.assertEqual(
