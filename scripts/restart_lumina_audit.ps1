@@ -209,6 +209,46 @@ function Ensure-FrontendDistribution {
     Write-Output 'React /next/ build verified after compilation.'
 }
 
+function Compare-AuditRuntimeRevision([string]$LoadedCommit) {
+    $loaded = ([string]$LoadedCommit).Trim().ToLowerInvariant()
+    $exactMatch = [bool]($loaded -and $repoCommit -and $loaded -eq $repoCommit)
+    if ($exactMatch) {
+        return [pscustomobject]@{
+            ExactMatch = $true
+            RuntimeMatch = $true
+            ChangedPaths = @()
+        }
+    }
+    if ($loaded -notmatch '^[0-9a-f]{40,64}$' -or -not $repoCommit) {
+        return [pscustomobject]@{
+            ExactMatch = $false
+            RuntimeMatch = $false
+            ChangedPaths = @()
+        }
+    }
+
+    $changedPaths = @(& git -C $repoRoot diff --name-only --no-renames $loaded $repoCommit 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $changedPaths.Count -eq 0) {
+        return [pscustomobject]@{
+            ExactMatch = $false
+            RuntimeMatch = $false
+            ChangedPaths = @($changedPaths)
+        }
+    }
+
+    # These files affect audit operation and evidence only. They are read by
+    # the next launcher/test run and do not alter the already loaded Brain.
+    $runtimeRelevantPaths = @($changedPaths | Where-Object {
+        $normalized = ([string]$_).Replace('\\', '/')
+        $normalized -notmatch '^(docs/COGNITIVE_HARNESS_AUDIT_STATUS_[^/]+\.md|scripts/restart_lumina_audit\.ps1|tests/test_brain_api_lifecycle\.py)$'
+    })
+    return [pscustomobject]@{
+        ExactMatch = $false
+        RuntimeMatch = ($runtimeRelevantPaths.Count -eq 0)
+        ChangedPaths = @($changedPaths)
+    }
+}
+
 function Test-LuminaReady {
     try {
         $status = Invoke-RestMethod -Uri "http://${apiHost}:${apiPort}/status" -TimeoutSec 4
@@ -244,9 +284,12 @@ function Test-LuminaReady {
             return $null
         }
         $profileCommit = [string]$profile.git_commit
-        if (-not $profile.profiling_enabled -or
-            -not $profileCommit.Equals($repoCommit, [StringComparison]::OrdinalIgnoreCase)) {
-            $script:LastReadinessFailure = "PID $serverPid profile is disabled or its revision '$profileCommit' does not match repository HEAD $repoCommit."
+        $revision = Compare-AuditRuntimeRevision $profileCommit
+        if (-not $profile.profiling_enabled -or -not $revision.RuntimeMatch) {
+            $changed = if ($revision.ChangedPaths.Count) {
+                ($revision.ChangedPaths -join ', ')
+            } else { 'unknown or untracked revision difference' }
+            $script:LastReadinessFailure = "PID $serverPid profile is disabled or runtime-relevant files changed since loaded revision '$profileCommit' (HEAD $repoCommit): $changed."
             return $null
         }
         if ($status.audit_runtime.brain_source_dirty_at_launch -ne $false) {
@@ -262,10 +305,9 @@ function Test-LuminaReady {
             Ports = @($network.Listeners | Select-Object -ExpandProperty LocalPort -Unique)
             LoadedGitCommit = $profile.git_commit
             RepositoryGitCommit = $repoCommit
-            GitCommitMatchesRepository = (
-                $profile.git_commit -and $repoCommit -and
-                ([string]$profile.git_commit).Equals($repoCommit, [StringComparison]::OrdinalIgnoreCase)
-            )
+            GitCommitMatchesRepository = [bool]$revision.ExactMatch
+            RuntimeCodeMatchesRepository = [bool]$revision.RuntimeMatch
+            RevisionChangedPaths = @($revision.ChangedPaths)
         }
     } catch {
         $script:LastReadinessFailure = "$($_.Exception.GetType().Name): $($_.Exception.Message)"

@@ -152,6 +152,10 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("$script:LastReadinessFailure", source)
         self.assertIn("failed readiness verification: $reason", source)
         self.assertIn("No readiness reason was recorded.", source)
+        self.assertIn("function Compare-AuditRuntimeRevision", source)
+        self.assertIn("RuntimeCodeMatchesRepository", source)
+        self.assertIn("docs/COGNITIVE_HARNESS_AUDIT_STATUS_", source)
+        self.assertIn("runtimeRelevantPaths.Count -eq 0", source)
         self.assertIn("brain_source_dirty_at_launch", source)
         self.assertIn("Last readiness check:", source)
 
