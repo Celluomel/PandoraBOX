@@ -4802,7 +4802,10 @@ class PersonaBridge:
                         "changed": False,
                         "persisted": False,
                     }
-                elif profile_claim_status in {"unavailable", "not_attempted"}:
+                elif (
+                    profile_claim_status in {"unavailable", "not_attempted"}
+                    or safe_receipt.get("profile_claim_candidate_authorized") is not True
+                ):
                     profile_receipt = {
                         "status": (
                             "semantic_extraction_unavailable"

@@ -15,6 +15,7 @@ from cognition.persona_bridge import (
 )
 from cognition.semantic_extractor import (
     SemanticExtractor,
+    _SemanticParseResult,
     _decode_semantic_extraction_object,
 )
 from cognition.persona_bridge import PersonaBridge
@@ -285,6 +286,7 @@ def test_semantic_profile_callback_persists_only_grounded_claim_with_turn_proven
                 turn_id="turn-profile-1",
                 completion_callback=persist_profile_claim,
                 turn_kind_hint="topic",
+                profile_claim_candidate_hint=True,
             )
             profile_receipt = profile_future.result(timeout=3)
         reloaded = UserManager(Path(directory) / "users.json")
@@ -292,6 +294,7 @@ def test_semantic_profile_callback_persists_only_grounded_claim_with_turn_proven
     persisted = reloaded.get(profile.id)
     extraction_receipt = extraction_receipts[0]
     assert extraction_receipt["profile_claims_status"] == "grounded_candidates"
+    assert extraction_receipt["profile_claim_candidate_authorized"] is True
     assert profile_receipt["human_profile_learning"]["status"] == "updated"
     assert profile_receipt["human_profile_learning"]["persisted"] is True
     assert persisted.preferences == ["des réponses concises"]
@@ -332,6 +335,7 @@ def test_semantic_profile_learning_skips_guest_missing_turn_and_opt_out():
                     "status": "completed", "turn_id": "turn-other",
                     "source_message_sha256": "not-the-message",
                     "profile_claims_status": "grounded_candidates",
+                    "profile_claim_candidate_authorized": True,
                     "profile_claims": [claim],
                 },
                 "turn-opt-out", user_id=profile.id,
@@ -342,18 +346,38 @@ def test_semantic_profile_learning_skips_guest_missing_turn_and_opt_out():
                     "status": "completed", "turn_id": "turn-other",
                     "source_message_sha256": "not-the-message",
                     "profile_claims_status": "grounded_candidates",
+                    "profile_claim_candidate_authorized": True,
                     "profile_claims": [claim],
                 },
                 "turn-opt-out", user_id=profile.id,
+                source_message=claim["evidence"], learn_profile=True,
+            )
+            unauthorized = bridge._record_semantic_topic_extraction(
+                {
+                    "status": "completed", "turn_id": "turn-unauthorized",
+                    "source_message_sha256": hashlib.sha256(
+                        claim["evidence"].encode("utf-8")
+                    ).hexdigest(),
+                    "profile_claims_status": "grounded_candidates",
+                    "profile_claims": [claim],
+                },
+                "turn-unauthorized", user_id=profile.id,
                 source_message=claim["evidence"], learn_profile=True,
             )
 
     assert missing_turn["status"] == "skipped_missing_source_provenance"
     assert invalid["status"] == "no_grounded_profile_claim"
     assert profile.interests == []
-    assert bridge._record_turn_stage.call_args_list[-1].args[:2] == (
-        "human_profile_learning", "source_provenance_mismatch",
+    assert unauthorized["human_profile_learning"]["status"] == (
+        "skipped_upstream_classification"
     )
+    recorded_profile_statuses = [
+        call.args[:2]
+        for call in bridge._record_turn_stage.call_args_list
+        if call.args and call.args[0] == "human_profile_learning"
+    ]
+    assert ("human_profile_learning", "source_provenance_mismatch") in recorded_profile_statuses
+    assert ("human_profile_learning", "skipped_upstream_classification") in recorded_profile_statuses
 
 
 def test_feedback_turn_profile_candidate_runs_grounded_extraction_and_persists():
@@ -408,6 +432,7 @@ def test_feedback_turn_profile_candidate_runs_grounded_extraction_and_persists()
     )
     assert extraction_receipts[0]["turn_kind"] == "feedback"
     assert extraction_receipts[0]["profile_claims_status"] == "grounded_candidates"
+    assert extraction_receipts[0]["profile_claim_candidate_authorized"] is True
     assert result["human_profile_learning"]["status"] == "updated"
     assert result["human_profile_learning"]["persisted"] is True
     assert persisted.preferences == ["les réponses concises"]
@@ -415,6 +440,90 @@ def test_feedback_turn_profile_candidate_runs_grounded_extraction_and_persists()
     assert persisted.profile_fact_provenance["preference"][fact_key][0]["turn_id"] == (
         "feedback-profile-turn"
     )
+
+
+def test_affect_parse_cannot_persist_profile_claim_without_profile_candidate_authority():
+    message = "Comment te sens-tu en ce moment ? Quelle cause est effectivement enregistrée pour ces états ?"
+    claim = {
+        "category": "interest", "value": "cause", "evidence": message,
+        "assertion": "explicit_first_person", "durability": "durable",
+    }
+    payload = {
+        "turn_kind": "self_report", "goal_signal": "none", "concepts": [],
+        "relations": [], "profile_claims": [claim], "dominant_topic": "",
+        "cognitive_load": 0.1,
+    }
+    with TemporaryDirectory() as directory:
+        manager = UserManager(Path(directory) / "users.json")
+        profile = manager.create("Fred")
+        extractor = SemanticExtractor(
+            semantic_memory=Mock(), llm_fn=lambda _prompt: json.dumps(payload),
+        )
+        extractor._affect_interpretation_candidates = lambda: {
+            "consolidated": {}, "uninterpreted": {"affect": {}},
+            "pending": {}, "revisable": {}, "event_uninterpreted": {},
+            "event_pending": {}, "event_revisable": {},
+        }
+        extractor._parse = lambda *_args, **_kwargs: _SemanticParseResult(
+            ([], [], "", 0.1, "self_report", "none", ""),
+            profile_claims=[claim],
+        )
+        bridge = PersonaBridge.__new__(PersonaBridge)
+        bridge._record_turn_stage = Mock()
+        extraction_receipts = []
+
+        def persist_profile_claim(receipt):
+            extraction_receipts.append(receipt)
+            return bridge._record_semantic_topic_extraction(
+                receipt, "affect-followup-turn", user_id=profile.id,
+                source_message=message, learn_profile=True,
+            )
+
+        with patch("managers.user_manager.user_manager", manager):
+            future = extractor.extract_async(
+                message, "A grounded affect response.",
+                observation_role="user_topic", turn_id="affect-followup-turn",
+                completion_callback=persist_profile_claim,
+                turn_kind_hint="self_report",
+                profile_claim_candidate_hint=False,
+            )
+            result = future.result(timeout=3)
+        persisted = UserManager(Path(directory) / "users.json").get(profile.id)
+
+    assert extraction_receipts[0]["profile_claims"] == []
+    assert extraction_receipts[0]["parse_status"] == "completed"
+    assert extraction_receipts[0]["profile_claims_status"] == "not_attempted"
+    assert extraction_receipts[0]["profile_claim_candidate_authorized"] is False
+    assert result["human_profile_learning"]["status"] == "skipped_upstream_classification"
+    assert persisted.interests == []
+
+
+def test_topic_turn_can_learn_an_explicit_profile_claim_without_an_extra_llm_call():
+    message = "Ich bevorzuge kurze Antworten."
+    claim = {
+        "category": "preference", "value": "kurze Antworten", "evidence": message,
+        "assertion": "explicit_first_person", "durability": "durable",
+    }
+    payload = {
+        "turn_kind": "topic", "goal_signal": "none", "concepts": [],
+        "relations": [], "profile_claims": [claim], "dominant_topic": "",
+        "cognitive_load": 0.1,
+    }
+    calls = []
+    extractor = SemanticExtractor(
+        semantic_memory=Mock(),
+        llm_fn=lambda prompt: (calls.append(prompt) or json.dumps(payload)),
+    )
+
+    receipt = extractor.extract_async(
+        message, "Understood.", turn_id="topic-profile-turn",
+        turn_kind_hint="topic", profile_claim_candidate_hint=True,
+    ).result(timeout=3)
+
+    assert len(calls) == 1
+    assert receipt["profile_claims_status"] == "grounded_candidates"
+    assert receipt["profile_claim_candidate_authorized"] is True
+    assert receipt["profile_claims"] == [claim]
 
 
 def test_semantic_extractor_future_resolves_to_profile_callback_receipt():
@@ -799,10 +908,12 @@ def test_upstream_turn_kind_is_forwarded_without_disabling_topic_learning():
 
 
 def test_profile_claim_candidate_requires_human_turn_and_learning_permission():
-    for human_interaction, profile_learning_allowed, expected in (
-        (True, True, True),
-        (True, False, False),
-        (False, True, False),
+    for human_interaction, profile_learning_allowed, turn_kind, expected in (
+        (True, True, "feedback", True),
+        (True, True, "topic", True),
+        (True, True, "self_report", False),
+        (True, False, "topic", False),
+        (False, True, "topic", False),
     ):
         organism = _organism_stub()
         CognitiveOrganism._post_interaction(
@@ -813,7 +924,7 @@ def test_profile_claim_candidate_requires_human_turn_and_learning_permission():
             decision=None,
             human_interaction=human_interaction,
             turn_id="profile-candidate-eligibility",
-            semantic_turn_kind_hint="feedback",
+            semantic_turn_kind_hint=turn_kind,
             profile_learning_allowed=profile_learning_allowed,
         )
         assert organism._semantic_extractor.extract_async.call_args.kwargs[

@@ -410,7 +410,7 @@ class SemanticExtractor:
             extract_user_profile_claims = bool(
                 profile_claim_candidate_hint
                 and observation_role == "user_topic"
-                and trusted_hint in {"feedback", "instruction"}
+                and trusted_hint in {"topic", "feedback", "instruction"}
             )
             affect_candidates = self._affect_interpretation_candidates()
             extract_affect_semantics = bool(
@@ -458,7 +458,15 @@ class SemanticExtractor:
                     receipt["parse_status"] = parse_status
                     if parse_error_type:
                         receipt["parse_error_type"] = parse_error_type
-                    profile_claims = list(getattr(parsed, "profile_claims", []))
+                    # Other semantic work (for example an affect
+                    # interpretation) can require this parse even when the
+                    # turn is not eligible to teach the durable user profile.
+                    # A model-produced claim must not cross that boundary just
+                    # because the parser happened to run for another purpose.
+                    profile_claims = (
+                        list(getattr(parsed, "profile_claims", []))
+                        if extract_user_profile_claims else []
+                    )
                     uncertainty_signal = dict(
                         getattr(parsed, "uncertainty_signal", {}) or {}
                     )
@@ -517,11 +525,17 @@ class SemanticExtractor:
             if turn_kind not in _TURN_KINDS:
                 turn_kind = "unclassified"
             receipt["profile_claims"] = profile_claims
+            receipt["profile_claim_candidate_authorized"] = bool(
+                extract_user_profile_claims
+            )
             receipt["profile_claims_status"] = (
+                "unavailable" if extract_user_profile_claims and (
+                    parse_status not in {"completed", "not_needed_upstream_classification"}
+                    or turn_kind == "unclassified"
+                ) else
                 "grounded_candidates" if profile_claims else
-                "unavailable" if turn_kind == "unclassified" else
-                "not_attempted" if receipt.get("classification_source") == "upstream_turn_contract" else
-                "no_grounded_claim"
+                "no_grounded_claim" if extract_user_profile_claims else
+                "not_attempted"
             )
             if goal_signal not in _GOAL_SIGNALS:
                 goal_signal = "none"

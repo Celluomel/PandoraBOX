@@ -2313,7 +2313,7 @@ class CognitiveOrganism:
                 profile_claim_candidate_hint=bool(
                     human_interaction and profile_learning_allowed
                     and str(semantic_turn_kind_hint or "").strip().casefold()
-                    in {"feedback", "instruction"}
+                    in {"topic", "feedback", "instruction"}
                 ),
                 **({"uncertainty_candidate": True} if (
                     bool(semantic_uncertainty_hint) and bool(human_interaction)
