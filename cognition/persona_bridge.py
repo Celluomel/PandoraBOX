@@ -651,6 +651,7 @@ def _research_unavailable_response(response_language: str = "auto") -> str:
 
 def _historical_affect_source_gap_response(
     *, historical_followup: bool,
+    exchange_receipt: Any,
     source_receipt: Any,
     delivery_receipt: Any,
     response_language: str = "auto",
@@ -661,7 +662,11 @@ def _historical_affect_source_gap_response(
     It prevents the model from turning a prior assistant claim or archive summary
     into evidence when the exact affect source did not reach the prompt.
     """
-    if not historical_followup or not isinstance(source_receipt, dict):
+    if not historical_followup or not isinstance(exchange_receipt, dict):
+        return ""
+    if exchange_receipt.get("prior_exchange_available") is not True:
+        return ""
+    if not isinstance(source_receipt, dict):
         return ""
     if not isinstance(delivery_receipt, dict):
         return ""
@@ -15026,8 +15031,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _historical_affect_source_gap_response_text = (
                         _historical_affect_source_gap_response(
                             # The source stage proves the historical lane was
-                            # entered. Its semantic preflight may remain uncertain.
+                            # entered, but only a linked exchange proves that the
+                            # user's current question refers to an affect exchange.
                             historical_followup=isinstance(_historical_source_stage, dict),
+                            exchange_receipt=_historical_delivery_receipt,
                             source_receipt=_historical_source_receipt,
                             delivery_receipt=_historical_delivery_receipt,
                             response_language=_affect_gap_language,

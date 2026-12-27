@@ -1941,9 +1941,11 @@ def test_historical_affect_source_gap_uses_route_and_receipts_not_wording():
         "status": "retained",
         "current_affect_values_withheld": True,
         "prior_source_record_retained": False,
+        "prior_exchange_available": True,
     }
     response = _historical_affect_source_gap_response(
         historical_followup=True,
+        exchange_receipt=delivery,
         source_receipt=source,
         delivery_receipt=delivery,
         response_language="fr-FR",
@@ -1954,21 +1956,31 @@ def test_historical_affect_source_gap_uses_route_and_receipts_not_wording():
     )
     assert _historical_affect_source_gap_response(
         historical_followup=False,
+        exchange_receipt=delivery,
         source_receipt=source,
         delivery_receipt=delivery,
         response_language="fr-FR",
     ) == ""
     assert _historical_affect_source_gap_response(
         historical_followup=True,
+        exchange_receipt=delivery,
         source_receipt={"status": "linked_source_record"},
         delivery_receipt=delivery,
         response_language="en",
     ) == ""
     assert _historical_affect_source_gap_response(
         historical_followup=True,
+        exchange_receipt=delivery,
         source_receipt=source,
         delivery_receipt={**delivery, "status": "missing"},
         response_language="en",
+    ) == ""
+    assert _historical_affect_source_gap_response(
+        historical_followup=True,
+        exchange_receipt={**delivery, "prior_exchange_available": False},
+        source_receipt=source,
+        delivery_receipt=delivery,
+        response_language="fr-FR",
     ) == ""
 
 
@@ -2040,6 +2052,11 @@ def test_historical_affect_source_gap_is_selected_from_live_turn_receipts():
         if isinstance(node, ast.Name)
     }
     assert "_historical_source_stage" in routed_names
+    exchange_names = {
+        node.id for node in ast.walk(kwargs["exchange_receipt"])
+        if isinstance(node, ast.Name)
+    }
+    assert "_historical_delivery_receipt" in exchange_names
     source_names = {node.id for node in ast.walk(kwargs["source_receipt"]) if isinstance(node, ast.Name)}
     delivery_names = {node.id for node in ast.walk(kwargs["delivery_receipt"]) if isinstance(node, ast.Name)}
     assert "_historical_source_receipt" in source_names
