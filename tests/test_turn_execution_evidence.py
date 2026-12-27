@@ -6551,6 +6551,35 @@ def test_prompt_context_component_timing_receipt_is_attached_to_the_turn():
     assert timing_stage
 
 
+def test_prompt_context_component_timing_summary_keeps_only_bounded_numeric_segments():
+    raw = {
+        "type": "prompt_context_component_timing_receipt",
+        "status": "measured",
+        "measurement": "sequential elapsed time by named code segment; includes nested calls",
+        "overall_ms": 1420.5,
+        "budget_finalize_ms": 4.1,
+        "components_ms": {
+            "phenomenal_binding": 800.25,
+            "global_workspace_context": 250.0,
+            "unapproved_component": 999.0,
+            "self_correction_context": "secret prompt fragment",
+        },
+        "private_prompt": "this must not appear in the audit summary",
+    }
+    summary = audit_safe_turn_summary(raw)
+    assert summary is not None
+    assert summary["status"] == "measured"
+    assert summary["measurement"] == "sequential_segment_elapsed_includes_nested_calls"
+    assert summary["overall_ms"] == 1420.5
+    assert summary["budget_finalize_ms"] == 4.1
+    assert summary["components_ms"] == {
+        "phenomenal_binding": 800.25,
+        "global_workspace_context": 250.0,
+    }
+    assert "private_prompt" not in summary
+    assert "secret prompt fragment" not in repr(summary)
+
+
 def test_prompt_assembly_declares_cognitive_context_as_an_input():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))

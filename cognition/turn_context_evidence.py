@@ -2407,6 +2407,44 @@ def audit_safe_turn_summary(
         }
         return snapshot
 
+    if value.get("type") == "prompt_context_component_timing_receipt":
+        receipt: dict[str, Any] = {
+            "type": "prompt_context_component_timing_receipt",
+            "quality": "present",
+            "status": "measured" if value.get("status") == "measured" else "unverified",
+        }
+        if value.get("measurement") == (
+            "sequential elapsed time by named code segment; includes nested calls"
+        ):
+            receipt["measurement"] = "sequential_segment_elapsed_includes_nested_calls"
+        for key in ("overall_ms", "budget_finalize_ms"):
+            number = safe_number(value.get(key), low=0.0, high=600000.0)
+            if number is not None:
+                receipt[key] = number
+        allowed_components = {
+            "self_model_fragment", "identity_grounding", "phenomenal_binding",
+            "energy_and_arbitration_context", "global_workspace_context",
+            "attention_context_and_snapshot", "homeostasis_and_metacognition",
+            "self_correction_context", "narrative_identity_context",
+            "introspective_observer_context", "behavioral_user_model_context",
+            "pressure_system_context", "memory_ethics_empathy_creativity_communication",
+            "experiential_learning_context", "social_skill_and_preference_context",
+            "autonomy_identity_and_remaining_modules",
+        }
+        raw_components = value.get("components_ms")
+        if isinstance(raw_components, Mapping):
+            components: dict[str, float] = {}
+            for name, raw_duration in raw_components.items():
+                name = str(name)
+                if name not in allowed_components:
+                    continue
+                duration = safe_number(raw_duration, low=0.0, high=600000.0)
+                if duration is not None:
+                    components[name] = duration
+            if components:
+                receipt["components_ms"] = components
+        return receipt
+
     if value.get("type") == "body_action_gate_receipt":
         trigger = str(value.get("classifier_trigger") or "unknown")
         if trigger not in {
