@@ -1100,8 +1100,11 @@ def should_resolve_semantic_adjacent_user_question(
     """Whether adjacent relation evidence can resolve an unresolved dialogue act.
 
     The relation model is useful for short replies classified as a generic
-    topic or independent topic as well as for uncertain acts. Explicit
-    self-reports and practical decisions keep their own semantic routes.
+    topic, independent topic, or retrieval as well as for uncertain acts.
+    Retrieval can refer to an item in the immediately preceding answer, so it
+    must be checked against that answer before being treated as an isolated
+    lookup. Explicit self-reports and practical decisions keep their own
+    semantic routes.
     """
     if not has_exchange or not isinstance(semantic_turn_kind, dict):
         return False
@@ -1111,7 +1114,7 @@ def should_resolve_semantic_adjacent_user_question(
         status == "classified"
         and kind in {
             "follow_up", "selection", "delegated_choice", "topic",
-            "independent_topic", "unavailable",
+            "independent_topic", "retrieval", "unavailable",
         }
     ) or (
         status == "classified"

@@ -818,3 +818,12 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | Cause | Le résolveur sémantique des antécédents ne compare que les réponses d’assistant. Le rappel utilisateur dépendait donc de la sélection d’un message généré, alors que les sources utilisateur n’avaient qu’une présence passive dans le prompt. | Défaut de liaison de provenance, non expliqué par la langue ou l’absence de mémoire. |
 | Correction locale | Nouveau résolveur Nomic des messages utilisateur récents avec seuil et marge, abstention en cas de faible score/ambiguïté. La source sélectionnée est étiquetée et injectée dans la portée système protégée, puis sa présence après budget est vérifiée par reçu. | **487 tests**, 17 sous-tests verts; compilation et diff-check verts. |
 | Critère live | Rejouer après chargement avec une déclaration factuelle synthétique, un détour et un rappel. Vérifier la source sélectionnée et conservée, la réponse correcte, le témoin indépendant négatif et le classement aval de la réponse générée. | En attente de restart/replay; piste ouverte, global **3/10**. |
+
+### Retrieval conversationnel — « l’autre instrument »
+
+| Étape | Preuve / changement | Statut |
+|---|---|---|
+| Échec de référence | L’historique du dialogue instrument est transmis au provider. Pour la relance « And what did the other instrument measure again? », le classificateur retourne `retrieval`, mais `adjacent_user_question_relation` reste `not_attempted`; la réponse ne résout pas le référent. | Défaut situé dans le garde d’éligibilité, avant la génération. |
+| Correction | Le type sémantique `retrieval` peut lancer la vérification Nomic contre l’échange immédiatement précédent, si celui-ci existe. Le lien reste fondé sur la relation à la réponse, et non sur la seule similarité thématique. | Local uniquement tant que le nouveau code n’est pas chargé. |
+| Témoin Nomic et validation locale | Le cas lié sélectionne `semantic_prior_answer_relation_by_strong_margin` (`0.6596` réponse, `0.5630` question). Le témoin hors sujet sur la capitale du Japon renvoie `no_semantic_match` (`0.4107`). Suite ciblée **401 tests** passés. | Séparation lien / témoin négatif établie localement avec le Nomic configuré. |
+| Validation live requise | PID `31112` est prêt et `/next/` fonctionne, mais il charge `80057cc7`, sans ce correctif. Après chargement, rejouer suivi lié et témoin indépendant; contrôler reçu, qualité de réponse, coût Nomic/LLM et effet aval. | Continuité non close; global **3/10**. |

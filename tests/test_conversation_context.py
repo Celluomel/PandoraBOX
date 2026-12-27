@@ -366,6 +366,12 @@ def test_adjacent_relation_resolver_runs_for_generic_topic_but_not_explicit_deci
     assert should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "topic"}, has_exchange=True,
     )
+    assert should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "retrieval"}, has_exchange=True,
+    )
+    assert not should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "retrieval"}, has_exchange=False,
+    )
     assert not should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "decision"}, has_exchange=True,
     )
