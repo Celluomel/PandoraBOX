@@ -2119,6 +2119,36 @@ def test_stream_lifecycle_receives_research_route_signals_and_initializes_source
     assert forwarded["continuing_commitment_candidate"] == "_user_commitment_candidate"
     assert forwarded["assistant_self_profile_query"] == "_assistant_self_profile_query"
 
+    prompt_builder = next(
+        node for node in bridge.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_build_prompt_and_cache"
+    )
+    prompt_builder_parameters = {
+        arg.arg for arg in (
+            *prompt_builder.args.posonlyargs,
+            *prompt_builder.args.args,
+            *prompt_builder.args.kwonlyargs,
+        )
+    }
+    assert "continuing_commitment_candidate" in prompt_builder_parameters
+    prompt_worker_calls = [
+        node for node in ast.walk(lifecycle)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "partial"
+        and any(
+            isinstance(arg, ast.Name) and arg.id == "_run_prompt_context_worker"
+            for arg in node.args
+        )
+    ]
+    assert len(prompt_worker_calls) == 1
+    prompt_worker_kwargs = {
+        keyword.arg: ast.unparse(keyword.value)
+        for keyword in prompt_worker_calls[0].keywords
+    }
+    assert prompt_worker_kwargs["continuing_commitment_candidate"] == "continuing_commitment_candidate"
+
     stream_worker = next(
         node for node in ast.walk(lifecycle)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
