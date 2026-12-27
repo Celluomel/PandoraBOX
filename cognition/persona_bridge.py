@@ -718,11 +718,22 @@ def _historical_affect_linked_source_response(
         source = str(event.get("source") or "source_unavailable")[:64]
         event_counts[event_type] = event_counts.get(event_type, 0) + 1
         source_counts[source] = source_counts.get(source, 0) + 1
+    french = str(response_language or "auto").casefold().strip().startswith("fr")
     event_summary = ", ".join(
-        f"{count} de type {name}" for name, count in sorted(event_counts.items())
+        (
+            f"{count} événement{'s' if count != 1 else ''} avec le tag interne `{name}`"
+            if french else
+            f"{count} event{'s' if count != 1 else ''} tagged `{name}`"
+        )
+        for name, count in sorted(event_counts.items())
     )
     source_summary = ", ".join(
-        f"{count} émis par {name}" for name, count in sorted(source_counts.items())
+        (
+            f"{count} événement{'s' if count != 1 else ''} émis par le module `{name}`"
+            if french else
+            f"{count} event{'s' if count != 1 else ''} emitted by module `{name}`"
+        )
+        for name, count in sorted(source_counts.items())
     )
     explicit_causes = sorted({
         str(event.get("cause_attribution")).strip()[:100]
@@ -738,24 +749,27 @@ def _historical_affect_linked_source_response(
         event.get("current_turn_causal_link") == "established"
         for event in events
     )
-    if str(response_language or "auto").casefold().strip().startswith("fr"):
+    if french:
         cause_text = (
-            "Attribution enregistrée : " + ", ".join(explicit_causes) + ". "
+            "Causes attribuées dans le reçu : " + ", ".join(explicit_causes) + ". "
             if explicit_causes else
-            "Le reçu ne fournit pas d’attribution de cause. "
+            "Aucune cause n’est attribuée dans ce reçu. "
         )
         delta_text = (
-            f"{applied_delta_count} sont marqués comme ayant appliqué un delta de canal. "
+            f"{applied_delta_count} événement{'s' if applied_delta_count != 1 else ''} "
+            f"indique{'nt' if applied_delta_count != 1 else ''} l’application d’un delta d’affect. "
             if applied_delta_count else
             "Le reçu ne précise pas si ces événements ont appliqué un delta de canal. "
         )
         relation_text = (
-            f"Le reçu établit un lien causal avec l’état actuel pour {current_link_count} événement(s)."
+            f"Le reçu établit un lien causal pour {current_link_count} événement"
+            f"{'s' if current_link_count != 1 else ''} dans l’état du tour concerné."
             if current_link_count else
-            "Le reçu n’établit pas de lien causal entre ces événements et l’état affectif actuel."
+            "Le reçu n’établit pas de lien causal entre ces événements et l’état affectif du tour concerné."
         )
+        total_label = "événement" if len(events) == 1 else "événements"
         return (
-            f"Le reçu du tour précédent contient {len(events)} événements : "
+            f"Le reçu du tour précédent consigne {len(events)} {total_label} : "
             f"{event_summary}, {source_summary}. {delta_text}"
             f"Les valeurs détaillées des deltas ne sont pas fournies. {cause_text}{relation_text}"
         )
@@ -765,17 +779,20 @@ def _historical_affect_linked_source_response(
         "The receipt contains no cause attribution. "
     )
     delta_text = (
-        f"{applied_delta_count} are marked as applying a channel delta. "
+        f"{applied_delta_count} event{'s' if applied_delta_count != 1 else ''} "
+        f"{'records' if applied_delta_count == 1 else 'record'} an applied channel delta. "
         if applied_delta_count else
         "The receipt does not specify whether a channel delta was applied. "
     )
     relation_text = (
-        f"The receipt establishes a causal link to the current state for {current_link_count} event(s)."
+        f"The receipt records a causal link for {current_link_count} event"
+        f"{'s' if current_link_count != 1 else ''} in the referenced turn's affective state."
         if current_link_count else
-        "The receipt does not establish a causal link from these events to the current affect state."
+        "The receipt does not establish a causal link from these events to the affective state in the referenced turn."
     )
+    total_label = "event" if len(events) == 1 else "events"
     return (
-        f"The prior turn's receipt contains {len(events)} events: {event_summary}, "
+        f"The prior turn's receipt records {len(events)} {total_label}: {event_summary}, "
         f"{source_summary}. {delta_text}The detailed delta values are not included. "
         f"{cause_text}{relation_text}"
     )

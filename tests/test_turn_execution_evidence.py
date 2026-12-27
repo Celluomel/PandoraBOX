@@ -2045,10 +2045,31 @@ def test_historical_affect_linked_source_response_does_not_invent_cause():
     )
 
     assert "2 événements" in response
-    assert "2 de type drive_satisfied" in response
-    assert "2 émis par pressure_system" in response
-    assert "pas d’attribution de cause" in response
+    assert "2 événements avec le tag interne `drive_satisfied`" in response
+    assert "2 événements émis par le module `pressure_system`" in response
+    assert "Aucune cause n’est attribuée dans ce reçu." in response
     assert "n’établit pas de lien causal" in response
+    singular = _historical_affect_linked_source_response(
+        historical_followup=True,
+        source_receipt={
+            "status": "linked_source_record",
+            "source_turn_id": "affect-source-2",
+            "event_count": 1,
+            "cause_recording_status": "unavailable",
+            "events": [{
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
+                "effect_relation": "recorded_channel_delta_applied",
+                "current_turn_causal_link": "not_established",
+                "cause_attribution": None,
+            }],
+        },
+        delivery_receipt={"status": "retained", "prior_source_record_retained": True},
+        response_language="fr-FR",
+    )
+    assert "consigne 1 événement" in singular
+    assert "1 événements" not in singular
+    assert "1 événement indique l’application d’un delta d’affect" in singular
     assert _historical_affect_linked_source_response(
         historical_followup=True,
         source_receipt={"status": "source_unavailable"},
