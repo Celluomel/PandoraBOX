@@ -20,6 +20,7 @@ from cognition.persona_bridge import (
     _historical_affect_exchange_prompt,
     _historical_affect_source_evidence,
     _historical_affect_source_gap_response,
+    _historical_affect_linked_source_response,
     _get_or_initialize_long_horizon_planner,
     _affect_prompt_delivery_status,
     _is_factual_self_report_turn,
@@ -1968,6 +1969,51 @@ def test_historical_affect_source_gap_uses_route_and_receipts_not_wording():
         source_receipt=source,
         delivery_receipt={**delivery, "status": "missing"},
         response_language="en",
+    ) == ""
+
+
+def test_historical_affect_linked_source_response_does_not_invent_cause():
+    response = _historical_affect_linked_source_response(
+        historical_followup=True,
+        source_receipt={
+            "status": "linked_source_record",
+            "source_turn_id": "affect-source-1",
+            "event_count": 2,
+            "cause_recording_status": "unavailable",
+            "events": [
+                {
+                    "event_type": "drive_satisfied",
+                    "source": "pressure_system",
+                    "effect_relation": "recorded_channel_delta_applied",
+                    "current_turn_causal_link": "not_established",
+                    "cause_attribution": None,
+                },
+                {
+                    "event_type": "drive_satisfied",
+                    "source": "pressure_system",
+                    "effect_relation": "recorded_channel_delta_applied",
+                    "current_turn_causal_link": "not_established",
+                    "cause_attribution": None,
+                },
+            ],
+        },
+        delivery_receipt={
+            "status": "retained",
+            "prior_source_record_retained": True,
+        },
+        response_language="fr-FR",
+    )
+
+    assert "2 événement(s)" in response
+    assert "2 × drive_satisfied" in response
+    assert "2 × pressure_system" in response
+    assert "pas d’attribution de cause" in response
+    assert "n’établit pas de lien causal" in response
+    assert _historical_affect_linked_source_response(
+        historical_followup=True,
+        source_receipt={"status": "source_unavailable"},
+        delivery_receipt={"status": "retained"},
+        response_language="fr-FR",
     ) == ""
 
 

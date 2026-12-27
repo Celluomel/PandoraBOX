@@ -684,6 +684,85 @@ def _historical_affect_source_gap_response(
     )
 
 
+def _historical_affect_linked_source_response(
+    *, historical_followup: bool,
+    source_receipt: Any,
+    delivery_receipt: Any,
+    response_language: str = "auto",
+) -> str:
+    """Report linked affect events without inventing their cause or current effect."""
+    if not historical_followup or not isinstance(source_receipt, dict):
+        return ""
+    if (
+        source_receipt.get("status") != "linked_source_record"
+        or not isinstance(delivery_receipt, dict)
+        or delivery_receipt.get("status") != "retained"
+        or delivery_receipt.get("prior_source_record_retained") is not True
+    ):
+        return ""
+    events = [
+        item for item in source_receipt.get("events", [])[:8]
+        if isinstance(item, dict)
+    ] if isinstance(source_receipt.get("events"), list) else []
+    if not events:
+        return ""
+    event_counts: dict[str, int] = {}
+    source_counts: dict[str, int] = {}
+    for event in events:
+        event_type = str(event.get("event_type") or "unclassified_event")[:64]
+        source = str(event.get("source") or "source_unavailable")[:64]
+        event_counts[event_type] = event_counts.get(event_type, 0) + 1
+        source_counts[source] = source_counts.get(source, 0) + 1
+    event_summary = ", ".join(
+        f"{count} × {name}" for name, count in sorted(event_counts.items())
+    )
+    source_summary = ", ".join(
+        f"{count} × {name}" for name, count in sorted(source_counts.items())
+    )
+    explicit_causes = sorted({
+        str(event.get("cause_attribution")).strip()[:100]
+        for event in events
+        if isinstance(event.get("cause_attribution"), str)
+        and event.get("cause_attribution").strip()
+    })
+    current_link_established = any(
+        event.get("current_turn_causal_link") == "established"
+        for event in events
+    )
+    if str(response_language or "auto").casefold().strip().startswith("fr"):
+        cause_text = (
+            "Attribution enregistrée : " + ", ".join(explicit_causes) + ". "
+            if explicit_causes else
+            "Le reçu ne fournit pas d’attribution de cause. "
+        )
+        relation_text = (
+            "Le reçu relie aussi ces événements à l’état courant."
+            if current_link_established else
+            "Il n’établit pas de lien causal entre ces événements et l’état affectif actuel."
+        )
+        return (
+            f"Le reçu du tour précédent contient {len(events)} événement(s) — "
+            f"{event_summary} — provenant de {source_summary}. "
+            "Il les marque comme ayant appliqué des deltas de canaux, sans fournir ici "
+            f"les deltas détaillés. {cause_text}{relation_text}"
+        )
+    cause_text = (
+        "Recorded cause attribution: " + ", ".join(explicit_causes) + ". "
+        if explicit_causes else
+        "The receipt contains no cause attribution. "
+    )
+    relation_text = (
+        "The receipt also links these events causally to the current state."
+        if current_link_established else
+        "It does not establish a causal link from these events to the current affect state."
+    )
+    return (
+        f"The prior turn's receipt contains {len(events)} event(s) — {event_summary} — "
+        f"from {source_summary}. It marks them as applying channel deltas, without "
+        f"including the detailed deltas here. {cause_text}{relation_text}"
+    )
+
+
 def _body_observation_unavailable_response(
     user_input: str, response_language: str = "auto",
 ) -> str:
@@ -10778,6 +10857,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             else ""
         )
         _historical_affect_source_gap_response_text = ""
+        _historical_affect_linked_source_response_text = ""
         _research_abstention_selected = False
         _research_abstention_response = ""
         if (
@@ -12282,6 +12362,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             nonlocal _deterministic_response, progressive_gate, system_prompt, _verbosity_tok, _word_limit, _generation_input
             nonlocal _historical_affect_source_block
             nonlocal _historical_affect_source_gap_response_text
+            nonlocal _historical_affect_linked_source_response_text
             nonlocal _delivered_conditional_affect_source
             nonlocal _semantic_source_retained
             self._chat_stage = 'waiting for provider stream'
@@ -14977,7 +15058,60 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             r"\S+\s*|\s+", _historical_affect_source_gap_response_text,
                         ):
                             asyncio.run_coroutine_threadsafe(token_q.put(token), loop)
-                if not _historical_affect_source_gap_response_text:
+                    if not _historical_affect_source_gap_response_text:
+                        _historical_affect_linked_source_response_text = (
+                            _historical_affect_linked_source_response(
+                                historical_followup=isinstance(_historical_source_stage, dict),
+                                source_receipt=_historical_source_receipt,
+                                delivery_receipt=_historical_delivery_receipt,
+                                response_language=_affect_gap_language,
+                            )
+                        )
+                    if _historical_affect_linked_source_response_text:
+                        _deterministic_response = _historical_affect_linked_source_response_text
+                        self._record_turn_stage(
+                            "historical_affect_linked_source_response", "selected_direct",
+                            "The linked event receipt is projected with its recorded source and effect relation; missing cause attribution and current-state causality remain explicit.",
+                            output={
+                                "type": "historical_affect_linked_source_response_receipt",
+                                "source_turn_id": str(
+                                    (_historical_source_receipt or {}).get("source_turn_id") or ""
+                                ),
+                                "event_count": int(
+                                    (_historical_source_receipt or {}).get("event_count") or 0
+                                ),
+                                "cause_recording_status": str(
+                                    (_historical_source_receipt or {}).get("cause_recording_status")
+                                    or "unavailable"
+                                ),
+                                "response": _historical_affect_linked_source_response_text,
+                            },
+                            consumes=(
+                                "historical_affect_source_evidence",
+                                "historical_affect_followup_prompt_delivery",
+                            ),
+                            turn_id=_audit_turn_id,
+                        )
+                        self._record_turn_stage(
+                            "deterministic_reasoning", "selected_direct",
+                            output=_historical_affect_linked_source_response_text,
+                            consumes=("historical_affect_linked_source_response",),
+                            turn_id=_audit_turn_id,
+                        )
+                        self._record_turn_stage(
+                            "primary_generation", "skipped_deterministic",
+                            "A linked structured affect-event receipt is available; free generation is unnecessary for this bounded evidence report.",
+                            consumes=("historical_affect_linked_source_response",),
+                            turn_id=_audit_turn_id,
+                        )
+                        for token in re.findall(
+                            r"\S+\s*|\s+", _historical_affect_linked_source_response_text,
+                        ):
+                            asyncio.run_coroutine_threadsafe(token_q.put(token), loop)
+                if not (
+                    _historical_affect_source_gap_response_text
+                    or _historical_affect_linked_source_response_text
+                ):
                     for token in self._llm_stream_fn(_generation_input, system_prompt, **_stream_kwargs):
                         if _validate_before_display:
                             _provider_tokens.append(token)
