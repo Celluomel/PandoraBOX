@@ -2170,6 +2170,139 @@ def recent_user_messages_sharing_explicit_reference(
     }
 
 
+def resolve_semantic_user_source(
+    current_input: str,
+    history: Any,
+    *,
+    embedder: Any = None,
+    min_similarity: float = 0.62,
+    min_margin: float = 0.04,
+    max_messages: int = 20,
+    max_candidates: int = 20,
+    max_source_chars: int = 1200,
+) -> dict[str, Any]:
+    """Resolve a semantically related prior user-authored dialogue source.
+
+    Assistant replies are intentionally excluded. The result is a source
+    passage, not a fact extractor or a claim that its contents are true.
+    Similarity and margin gates are cross-lingual embedding scores, not
+    probabilities. Ambiguous rankings abstain so the caller can retain native
+    dialogue without promoting a guessed antecedent.
+    """
+    query = " ".join(str(current_input or "").split())
+    result: dict[str, Any] = {
+        "status": "unavailable",
+        "reason_code": "not_evaluated",
+        "source_ref": "",
+        "content": "",
+        "similarity": None,
+        "margin": None,
+        "candidate_count": 0,
+        "supporting_candidates": [],
+        "candidate_scope": "bounded_user_authored_dialogue",
+        "embedding_space": "",
+        "embedding_work": {},
+    }
+    if not query or not isinstance(history, (list, tuple)):
+        result.update(status="not_found", reason_code="no_query_or_history")
+        return result
+
+    recent = list(history)[-max(1, min(80, int(max_messages) * 2)):]
+    normalized_query = " ".join(query.casefold().split())
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in recent:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("role") or "").casefold().strip() != "user":
+            continue
+        content = " ".join(str(item.get("content") or "").split()).strip()
+        if not content or " ".join(content.casefold().split()) == normalized_query:
+            continue
+        source_ref = hashlib.sha256(
+            content.encode("utf-8", errors="replace")
+        ).hexdigest()[:20]
+        if source_ref in seen:
+            continue
+        seen.add(source_ref)
+        candidates.append({"source_ref": source_ref, "content": content[:max_source_chars]})
+    candidates = candidates[-max(1, min(40, int(max_candidates))):]
+    result["candidate_count"] = len(candidates)
+    if not candidates:
+        result.update(status="not_found", reason_code="no_prior_user_sources")
+        return result
+
+    try:
+        if embedder is None:
+            from utils.shared_embedder import get_quality_embedder
+            embedder = get_quality_embedder()
+        encoder = getattr(embedder, "encode_interactive_with_metadata", None)
+        if not callable(encoder):
+            raise RuntimeError("interactive quality embedding unavailable")
+        from utils.shared_embedder import observe_interactive_embedding_work
+        with observe_interactive_embedding_work() as work:
+            vectors, embedding_space = encoder([
+                query, *(item["content"] for item in candidates),
+            ])
+        result["embedding_work"] = dict(work)
+        import numpy as np
+        matrix = np.asarray(vectors, dtype="float64")
+        if matrix.ndim != 2 or matrix.shape[0] != len(candidates) + 1:
+            raise ValueError("user-source embedding batch has an invalid shape")
+        if not np.isfinite(matrix).all():
+            raise ValueError("user-source embedding batch contains non-finite values")
+        matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
+        scores = matrix[1:] @ matrix[0]
+        ranked = sorted(
+            ((float(score), item) for score, item in zip(scores, candidates)),
+            key=lambda pair: pair[0], reverse=True,
+        )
+        result["embedding_space"] = str(embedding_space or "")[:160]
+        best_score, best = ranked[0]
+        margin = best_score - ranked[1][0] if len(ranked) > 1 else best_score
+        result.update(similarity=round(best_score, 4), margin=round(margin, 4))
+        result["supporting_candidates"] = [
+            {"source_ref": item["source_ref"], "similarity": round(score, 4)}
+            for score, item in ranked[:3]
+        ]
+        if best_score < float(min_similarity):
+            result.update(status="no_semantic_match", reason_code="below_similarity_threshold")
+            return result
+        if len(ranked) > 1 and margin < float(min_margin):
+            result.update(status="ambiguous", reason_code="candidate_margin_too_small")
+            return result
+        result.update(
+            status="selected",
+            reason_code="semantic_user_source_selected",
+            source_ref=best["source_ref"],
+            content=best["content"],
+        )
+        return result
+    except Exception as exc:
+        result.update(status="unavailable", reason_code=type(exc).__name__[:80])
+        return result
+
+
+def semantic_user_source_scope_instruction(source: Any) -> str:
+    """Render a bounded, provenance-aware source block for a selected user turn."""
+    if not isinstance(source, dict) or source.get("status") != "selected":
+        return ""
+    content = str(source.get("content") or "").strip()[:1200]
+    source_ref = str(source.get("source_ref") or "")[:20]
+    if not content or not source_ref:
+        return ""
+    return (
+        "SEMANTICALLY MATCHED USER-AUTHORED DIALOGUE SOURCE "
+        f"[ref={source_ref}]. This is evidence of what the user previously stated, "
+        "not independent proof about the outside world. For a question asking what "
+        "the user said or what a stated detail was, answer from this source directly "
+        "and preserve its wording and qualifications. A conflicting Lumina reply is "
+        "only a generated claim and must not override this user source. If the current "
+        "request does not refer to this source, answer its current subject instead.\n"
+        + json.dumps(content, ensure_ascii=False)
+    )
+
+
 def resolve_semantic_assistant_antecedent(
     current_input: str,
     history: Any,

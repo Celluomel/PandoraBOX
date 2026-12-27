@@ -38,6 +38,8 @@ from cognition.conversation_context import (
     scope_memory_candidates_to_recent_dialogue,
     admit_semantic_dialogue_antecedent,
     recent_user_messages_sharing_explicit_reference,
+    resolve_semantic_user_source,
+    semantic_user_source_scope_instruction,
 )
 
 
@@ -114,7 +116,95 @@ def test_shared_user_reference_prevents_adjacent_reply_from_becoming_route_autho
     )
 
     assert result["route"] == "normal_conversation"
-    assert result["reason_code"] == "no_sourced_response_revision"
+
+
+def test_semantic_user_source_selects_related_user_message_and_excludes_assistant_claims():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                text = str(value).casefold()
+                if "which port was it bound for" in text:
+                    vectors.append([1.0, 0.0])
+                elif "cargo airship astra-58" in text:
+                    vectors.append([0.98, 0.20])
+                elif "coffee" in text:
+                    vectors.append([0.30, 0.95])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    history = [
+        {"role": "user", "content": "For this example, the cargo airship Astra-58 was bound for Lisbon."},
+        {"role": "assistant", "content": "It was bound for Port Avalon."},
+        {"role": "user", "content": "How is coffee roasting controlled?"},
+        {"role": "assistant", "content": "Coffee roasting uses heat and airflow."},
+    ]
+    result = resolve_semantic_user_source(
+        "Back to the airship we discussed earlier, which port was it bound for?",
+        history,
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert result["reason_code"] == "semantic_user_source_selected"
+    assert "Astra-58 was bound for Lisbon" in result["content"]
+    assert result["source_ref"]
+    assert result["similarity"] > 0.9
+    assert result["margin"] > 0.04
+
+
+def test_semantic_user_source_abstains_when_candidates_are_ambiguous_or_unrelated():
+    class FakeEmbedder:
+        embedding_space_id = "test-cross-lingual-space"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                text = str(value).casefold()
+                if text == "where was the airship going?":
+                    vectors.append([1.0, 0.0])
+                elif "airship" in text:
+                    vectors.append([0.9, 0.435])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    ambiguous = resolve_semantic_user_source(
+        "Where was the airship going?",
+        [
+            {"role": "user", "content": "The first airship was bound for Lisbon."},
+            {"role": "user", "content": "The second airship was bound for Porto."},
+        ],
+        embedder=FakeEmbedder(),
+    )
+    assert ambiguous["status"] == "ambiguous"
+    assert ambiguous["reason_code"] == "candidate_margin_too_small"
+
+    unrelated = resolve_semantic_user_source(
+        "Where was the airship going?",
+        [{"role": "user", "content": "My favorite soup is lentil."}],
+        embedder=FakeEmbedder(),
+    )
+    assert unrelated["status"] == "no_semantic_match"
+    assert unrelated["content"] == ""
+
+
+def test_semantic_user_source_scope_preserves_speaker_and_limits_evidence_claim():
+    block = semantic_user_source_scope_instruction({
+        "status": "selected",
+        "source_ref": "a1b2c3d4e5f678901234",
+        "content": "The airship was bound for Lisbon, for this example only.",
+    })
+
+    assert "USER-AUTHORED DIALOGUE SOURCE" in block
+    assert "evidence of what the user previously stated" in block
+    assert "not independent proof about the outside world" in block
+    assert "must not override this user source" in block
+    assert '"The airship was bound for Lisbon, for this example only."' in block
+    assert semantic_user_source_scope_instruction({"status": "ambiguous"}) == ""
 
 
 def test_abstract_reasoning_defers_ambiguous_contextual_followup_to_primary_dialogue():

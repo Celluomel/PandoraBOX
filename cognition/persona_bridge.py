@@ -208,6 +208,8 @@ from cognition.conversation_context import (
     render_prior_assistant_claim_provenance,
     previous_assistant_exchange_sources,
     recent_user_messages_sharing_explicit_reference,
+    resolve_semantic_user_source,
+    semantic_user_source_scope_instruction,
     latest_structured_option_set,
     dialogue_selection_scope_instruction,
     resolve_semantic_assistant_antecedent,
@@ -7321,6 +7323,9 @@ class PersonaBridge:
             if isinstance(_shared_user_reference, dict) else []
         )
         _shared_user_reference_selected = bool(_shared_user_reference_sources)
+        _semantic_user_source: dict[str, Any] | None = None
+        _semantic_user_source_selected = False
+        _semantic_source_retained = False
         self._record_turn_stage(
             "conversation_shared_literal_reference",
             "selected" if _shared_user_reference_selected else str(
@@ -7459,6 +7464,56 @@ class PersonaBridge:
                 ),
                 turn_id=_audit_turn_id,
             )
+            if (
+                not peer_name
+                and _history_for_anchor
+                and (
+                    _scope_semantic_status == "uncertain"
+                    or (
+                        _scope_semantic_status == "classified"
+                        and _scope_semantic_name in {"follow_up", "topic"}
+                    )
+                )
+            ):
+                _semantic_user_source = resolve_semantic_user_source(
+                    effective_input,
+                    _history_for_anchor,
+                )
+                _semantic_user_source_selected = bool(
+                    _semantic_user_source.get("status") == "selected"
+                )
+                _semantic_user_source_receipt = {
+                    "type": "semantic_user_source_receipt",
+                    "status": _semantic_user_source.get("status", "unavailable"),
+                    "reason_code": _semantic_user_source.get("reason_code", ""),
+                    "candidate_count": _semantic_user_source.get("candidate_count", 0),
+                    "source_ref": _semantic_user_source.get("source_ref", ""),
+                    "similarity": _semantic_user_source.get("similarity"),
+                    "margin": _semantic_user_source.get("margin"),
+                    "candidate_refs": [
+                        str(item.get("source_ref") or "")[:20]
+                        for item in _semantic_user_source.get("supporting_candidates", [])
+                        if isinstance(item, dict)
+                    ][:3],
+                    "embedding_space": _semantic_user_source.get("embedding_space", ""),
+                }
+                _user_source_work = _semantic_user_source.get("embedding_work")
+                if isinstance(_user_source_work, dict):
+                    for _work_key in (
+                        "cache_hit_inputs", "cache_miss_inputs",
+                        "endpoint_requests", "endpoint_inputs",
+                    ):
+                        _work_value = _user_source_work.get(_work_key)
+                        if isinstance(_work_value, int) and not isinstance(_work_value, bool):
+                            _semantic_user_source_receipt[_work_key] = max(0, _work_value)
+                self._record_turn_stage(
+                    "conversation_semantic_user_source",
+                    str(_semantic_user_source.get("status") or "unavailable"),
+                    "Cross-lingual source resolution ranks only prior user-authored dialogue and abstains on weak or ambiguous matches.",
+                    output=_semantic_user_source_receipt,
+                    consumes=("turn_input", "conversation_history"),
+                    turn_id=_audit_turn_id,
+                )
         _adjacent_dialogue_resolution = (
             {"selected": False, "reason_code": "shared_user_reference_source_selected"}
             if _shared_user_reference_selected else
@@ -13618,6 +13673,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )[:24]
                     if _scope_reference_passage:
                         _scope_reference_policy = "quoted_conditional_not_evidence"
+                if _semantic_user_source_selected:
+                    # The semantically linked user-authored record is the
+                    # authoritative conversational source for this recall.
+                    # Do not let a selected assistant reply become the only
+                    # explicit passage carried to generation.
+                    _scope_reference_passage = ""
+                    _scope_reference_source_ref = ""
+                    _scope_reference_policy = "semantic_user_source_selected"
                 _turn_scope_note = current_turn_scope_instruction(
                     _effective_dialogue_turn_kind,
                     current_focus_query=_current_cognitive_focus_query,
@@ -13762,6 +13825,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _response_revision_exchange.get("assistant_source_ref") or ""
                     )[:24]
                     _scope_reference_policy = "classified_follow_up_immediate_exchange_unverified"
+                if _semantic_user_source_selected:
+                    _continuity_exchange = None
+                    _continuity_from_semantic_antecedent = False
                 if should_attach_previous_round_capsule(
                     _focus_route_dialogue_arbitration,
                     _continuity_exchange,
@@ -14010,7 +14076,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                 _turn_scope_note = ensure_resolved_antecedent_in_scope(
                     _turn_scope_note,
-                    "" if _shared_user_reference_selected else _scope_reference_passage,
+                    "" if (
+                        _shared_user_reference_selected or _semantic_user_source_selected
+                    ) else _scope_reference_passage,
                 )
                 if _shared_user_reference_selected:
                     # Several earlier branches may have selected the adjacent
@@ -14048,6 +14116,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ("\n\n" if _turn_scope_note else "")
                         + _shared_user_reference_block
                     )
+                if _semantic_user_source_selected and isinstance(_semantic_user_source, dict):
+                    _semantic_user_source_block = semantic_user_source_scope_instruction(
+                        _semantic_user_source,
+                    )
+                    _semantic_source_ref = str(
+                        _semantic_user_source.get("source_ref") or ""
+                    )[:20]
+                    if _semantic_user_source_block and _semantic_source_ref:
+                        _turn_scope_note += (
+                            ("\n\n" if _turn_scope_note else "")
+                            + _semantic_user_source_block
+                        )
                 _final_scope_budget_receipt = {
                     "status": "not_needed" if not _turn_scope_note else "pending",
                     "final_scope_present": not bool(_turn_scope_note),
@@ -14061,6 +14141,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         isinstance(_conversation_antecedent, dict)
                         and _conversation_antecedent.get("status") == "selected"
                         and not _shared_user_reference_selected
+                        and not _semantic_user_source_selected
                         and not _verified_adjacent_exchange
                         and not _classified_follow_up_adjacent_default
                     ):
@@ -14418,6 +14499,27 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     ),
                     turn_id=_audit_turn_id,
                 )
+                if _semantic_user_source_selected and isinstance(_semantic_user_source, dict):
+                    _semantic_source_ref = str(
+                        _semantic_user_source.get("source_ref") or ""
+                    )[:20]
+                    _semantic_source_retained = bool(
+                        _semantic_source_ref and _semantic_source_ref in system_prompt
+                    )
+                    self._record_turn_stage(
+                        "conversation_semantic_user_source_context",
+                        "retained" if _semantic_source_retained else "omitted_prompt_budget",
+                        "Verifies that a selected user-authored source survives final system-prompt budgeting.",
+                        output={
+                            "type": "semantic_user_source_delivery_receipt",
+                            "status": "retained" if _semantic_source_retained else "omitted_prompt_budget",
+                            "source_ref": _semantic_source_ref,
+                            "source_characters": len(str(_semantic_user_source.get("content") or "")),
+                            "delivery_channel": "system_prompt",
+                        },
+                        consumes=("conversation_semantic_user_source", "final_turn_scope_budget"),
+                        turn_id=_audit_turn_id,
+                    )
                 if conditional_source:
                     _conditional_source_retained = conditional_source in system_prompt
                     if _conditional_source_retained:
@@ -14474,6 +14576,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if (
                         (not _protected_camera_sections or _camera_prompt_retained)
                         and (not _turn_research_context or _research_prompt_retained)
+                        and (
+                            not _semantic_user_source_selected
+                            or _semantic_source_retained
+                        )
                     ) else "missing"
                 )
                 self._record_turn_stage(
@@ -14502,6 +14608,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 and _research_candidate_contract in system_prompt
                             ) if _turn_research_context else False,
                         },
+                        "dialogue_user_source": {
+                            "expected": _semantic_user_source_selected,
+                            "retained": _semantic_source_retained,
+                            "source_ref": (
+                                str(_semantic_user_source.get("source_ref") or "")[:20]
+                                if isinstance(_semantic_user_source, dict) else ""
+                            ),
+                        },
                         "protected_tail_preserved": bool(
                             _prompt_budget_receipt.get("protected_tail_preserved")
                         ),
@@ -14510,7 +14624,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=(
                         "brain_pc_camera_context", "external_research_context",
                         "final_turn_scope_budget", "prompt_context_budget",
-                    ),
+                    ) + (("conversation_semantic_user_source_context",)
+                         if _semantic_user_source_selected else ()),
                     turn_id=_audit_turn_id,
                 )
                 self._record_turn_stage(
