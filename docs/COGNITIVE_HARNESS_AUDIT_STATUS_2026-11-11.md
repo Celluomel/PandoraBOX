@@ -2,9 +2,9 @@
 
 **Méthode permanente :** suivre [`COGNITIVE_HARNESS_AUDIT_METHOD.md`](COGNITIVE_HARNESS_AUDIT_METHOD.md) et les instructions racine [`AGENTS.md`](../AGENTS.md). L’audit suit les scénarios complets et relie présence, exécution, sorties, causalité, effets et qualité par identifiants. Il ne se limite ni au Body ni au comptage de modules.
 
-**Dernière preuve live attribuable — 27 décembre 2026 :** Lumina audit PID `33072`, code chargé `efa7dcbb04ab530b7836e64bc1e5b0955fe40ef1`, audit actif, `ready=true`, `/next/` HTTP 200; ports 8080, 8765 et 8786. Le changement de code chargé est `efa7dcbb`. Le HEAD local et `origin/main` sont alignés sur `6049f5a9015459ac36c735d217bada994e1e6e42`; `6049f5a9` met à jour le rapport et la carte, sans modifier le code cognitif déjà chargé. Le suivi « l’autre matériau » a été correctement relié quand l’acte Nomic était `follow_up`, avec les deux messages du dernier échange fournis au modèle. Un suivi classé `uncertain` a cependant produit une réponse inadéquate. Le check-in affectif a injecté un snapshot et mentionné un événement interne, mais le reviewer a jugé la causalité non établie; la réponse consultative n’a pas été remplacée.
+**Dernière preuve live attribuable — redémarrage après `c59446b7` :** le dernier relevé de session a confirmé PID `7216`, mode audit actif, `ready=true`, `/next/` HTTP 200 et ports 8080, 8765 et 8786. Le code chargé à ce relevé était `c59446b7`; il incluait la protection du contrat causal affectif dans le prompt social. Le tour affectif live décrit plus bas confirme que cette protection arrivait au prompt, mais le modèle a encore attribué un lien causal rejeté par son propre reviewer consultatif. Le prochain changement décrit ci-dessous est local et n’a pas été chargé en live. Aucun test de gain Vulkan n’est prévu.
 
-**Git et préservation du dépôt :** HEAD local et `origin/main` sont alignés à `6049f5a9015459ac36c735d217bada994e1e6e42`. Le processus live charge `efa7dcbb`, parent du commit de rapport. Le dernier code limite l’injection d’affect aux routes d’affect déjà sélectionnées. Les changements Body/firmware et les artefacts préexistants restent hors des commits cognitifs de ce lot.
+**Git et préservation du dépôt :** le dernier SHA poussé et chargé avant le changement courant était `c59446b7`. Les changements Body/firmware et les artefacts préexistants restent hors des commits cognitifs de cet audit.
 
 **Matrice scénario → modules → sorties → effets :** [`COGNITIVE_HARNESS_SCENARIO_MATRIX.md`](COGNITIVE_HARNESS_SCENARIO_MATRIX.md). Elle distingue preuves locales, live et manquantes.
 
@@ -22,6 +22,16 @@ Cette carte est un modèle du flux logiciel établi par les appels et reçus aud
 **État global :** **3/10 pistes closes (30 %)**, inchangé. Les principales lacunes encore actives sont les tours de suivi classés `uncertain`, la sélection de la bonne profondeur de preuve affective, la distinction cause d’un événement interne et cause du profil courant, la mémoire/profil multi-tour et leurs effets persistants, l’attribution des tâches différées, et la chaîne interne pensée→arbitrage→action→résultat observé. La preuve d’exécution seule ne valide pas la qualité sémantique.
 
 **Date de mise à jour :** 27 décembre 2026. Le nom `...2026-11-11.md` conserve la date de création.
+
+### Route sémantique du check-in affectif avec question de cause — correction locale en attente de preuve Nomic live
+
+**Défaut reproduit avant ce changement :** le tour `37b74572-18a7-4713-9fbe-f98b5e425a19` a gardé le check-in social, mais l’intention de demander les preuves affectives n’a pas franchi la marge Nomic (`0,8516` positif contre `0,8359` négatif, marge `0,0158`). Le prompt contenait néanmoins le contrat protégé `causal_edges=0`; la réponse visible a nommé `drive_satisfied` et la transition de phase comme cause. Le reviewer consultatif a correctement classé cette attribution `unsupported` et n’a pas remplacé la réponse. La cause n’est donc plus une perte de contexte : c’est la séparation sémantique insuffisante entre un simple check-in et un check-in composé qui demande aussi l’état des sources.
+
+**Changement local :** ajout de prototypes sémantiques Nomic en français, anglais, allemand, espagnol et portugais pour les requêtes composées sur l’état actuel et sa cause effectivement consignée. Ils alimentent le même lot d’embeddings et n’ajoutent ni appel LLM ni déclencheur lexical. Le témoin social simple reste négatif dans les tests existants. Le but est que la route d’évidence sélectionne son rendu borné quand le message demande une preuve de cause, au lieu de laisser ce point à une génération libre malgré un contrat contradictoire.
+
+**Vérification locale :** `tests/test_self_description_prompt.py` et `tests/test_turn_execution_evidence.py` passent **333 tests et 23 sous-tests**; `py_compile` et `git diff --check` passent. Le test du nouveau cas utilise un embedder simulé. Il valide le câblage et les témoins de route, pas la marge produite par Nomic v1.5 réel.
+
+**Vérification live :** non effectuée. Les endpoints locaux n’ont pas répondu depuis la session d’outils; aucune instance n’a été démarrée dans un bac à sable. Le changement doit être rechargé par l’instance Lumina normale, puis testé avec le même check-in et avec un salut social simple. Critères : route d’évidence attribuée au même `turn_id`, réponse visible limitée aux preuves présentes, aucune cause attribuée sans arête causale enregistrée, et aucun rapport détaillé imposé à un simple « comment vas-tu ? ». Le correctif reste provisoire et ne ferme aucune piste globale; l’audit reste à **3/10 pistes closes (30 %)**.
 
 ### Recherche externe inutile sur récupération autobiographique — 23 décembre 2026
 

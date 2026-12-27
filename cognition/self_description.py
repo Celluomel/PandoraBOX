@@ -694,6 +694,19 @@ _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "¿Cómo te sientes ahora y qué evento registrado, si existe, causó ese estado?",
     "Wie fühlst du dich jetzt, und welches aufgezeichnete Ereignis ist gegebenenfalls damit verknüpft?",
     "Como te sentes agora e que evento registado, se houver, está ligado a esse estado?",
+    # Compound check-ins ask two compatible things at once: the present
+    # modeled state and whether a causal edge is actually recorded. Keep these
+    # distinct from a social-only greeting so its negative prototype cannot
+    # suppress the evidence route merely because the first clause sounds like
+    # "how are you". These are semantic examples for the shared Nomic batch,
+    # not phrase triggers.
+    "Comment te sens-tu en ce moment, et quelle cause est effectivement consignée pour cet état ?",
+    "Comment te sens-tu actuellement ? Quelle cause est réellement reliée à cet état dans les données enregistrées ?",
+    "How are you feeling right now, and what cause is actually recorded for this modeled state?",
+    "Describe your current modeled affect and tell me whether the records identify a cause for it.",
+    "¿Cómo te sientes ahora y qué causa figura realmente en los registros para ese estado?",
+    "Wie fühlst du dich gerade, und welche Ursache ist für diesen Zustand tatsächlich dokumentiert?",
+    "Como você se sente agora, e qual causa está de fato registrada para esse estado?",
     # Current-state measurement requests can mention an unknown original cause
     # while still asking for the live snapshot and its latest update receipt.
     # Represent that answer intent explicitly so historical examples do not

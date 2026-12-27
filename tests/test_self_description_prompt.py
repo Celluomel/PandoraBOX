@@ -887,6 +887,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "How are you feeling now, and what recorded event, if any, caused that state?",
             embedder=FakeEmbedder([0.0] * 12 + [0.98, 0.02]),
         )
+        compound_affect_with_recorded_cause = classify_prompt_source_provenance_intent(
+            "Comment te sens-tu en ce moment ? Quelle cause est effectivement enregistrée pour ces états ?",
+            embedder=FakeEmbedder([0.0] * 12 + [0.98, 0.02]),
+        )
         affect_self_evidence_borderline = classify_prompt_source_provenance_intent(
             "Describe your modeled affect state and its recorded evidence.",
             embedder=FakeEmbedder([0.0] * 12 + [0.74, 0.69]),
@@ -1097,6 +1101,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             ]
         ))
         self.assertTrue(current_affect_with_cause["affect_self_evidence_route"])
+        self.assertTrue(
+            compound_affect_with_recorded_cause["affect_self_evidence_route"],
+            repr(compound_affect_with_recorded_cause),
+        )
+        self.assertEqual(
+            compound_affect_with_recorded_cause["affect_self_evidence_status"],
+            "affect_self_evidence_intent",
+        )
         self.assertEqual(
             affect_report_mode(
                 "How are you feeling now, and what recorded event, if any, caused that state?",
