@@ -18,6 +18,7 @@ from cognition.persona_bridge import (
     _historical_affect_followup_contract,
     _historical_affect_query_scope_contract,
     _historical_affect_exchange_prompt,
+    _trace_has_completed_affect_exchange,
     _historical_affect_source_evidence,
     _historical_affect_source_gap_response,
     _historical_affect_linked_source_response,
@@ -1938,6 +1939,28 @@ def test_historical_affect_exchange_prompt_reports_missing_source_without_invent
     assert block == ""
     assert receipt["prior_exchange_available"] is False
     assert receipt["prior_exchange_user_source_ref"] is None
+
+
+def test_immediate_affect_exchange_fallback_requires_a_completed_human_affect_receipt():
+    linked_affect_trace = {
+        "scope": "human",
+        "status": "completed",
+        "stages": {
+            "affect_self_review_evidence": {"status": "prepared"},
+            "primary_generation": {"status": "completed"},
+        },
+    }
+    assert _trace_has_completed_affect_exchange(linked_affect_trace)
+    assert not _trace_has_completed_affect_exchange({
+        "scope": "human", "status": "completed",
+        "stages": {"primary_generation": {"status": "completed"}},
+    })
+    assert not _trace_has_completed_affect_exchange({
+        **linked_affect_trace, "scope": "peer",
+    })
+    assert not _trace_has_completed_affect_exchange({
+        **linked_affect_trace, "status": "running",
+    })
 
 
 def test_historical_affect_source_gap_uses_route_and_receipts_not_wording():

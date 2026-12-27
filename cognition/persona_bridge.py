@@ -2395,6 +2395,31 @@ def _historical_affect_exchange_prompt(
     }
 
 
+def _trace_has_completed_affect_exchange(trace: Any) -> bool:
+    """Whether a linked completed human turn actually carried affect evidence."""
+    if not isinstance(trace, dict):
+        return False
+    if trace.get("scope") != "human" or trace.get("status") != "completed":
+        return False
+    stages = trace.get("stages")
+    if not isinstance(stages, dict):
+        return False
+    for name in (
+        "affect_self_report_context",
+        "affect_self_integration_context",
+        "affect_self_review_evidence",
+        "affect_status_report",
+    ):
+        stage = stages.get(name)
+        if not isinstance(stage, dict):
+            continue
+        if str(stage.get("status") or "").casefold() in {
+            "injected", "prepared", "completed", "grounded_generation", "captured",
+        }:
+            return True
+    return False
+
+
 def _historical_affect_source_evidence(
     prior_exchange: Any,
     prior_trace: Any,
@@ -12764,7 +12789,46 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         and isinstance(_antecedent_admission, dict)
                         and _antecedent_admission.get("admitted") else ""
                     )
-                    _prior_affect_exchange_trace = (
+                    _historical_exchange_selection_reason = (
+                        "admitted_semantic_antecedent" if _historical_source_ref else "unresolved"
+                    )
+                    _prior_affect_exchange_trace = None
+                    if _historical_source_ref:
+                        _prior_affect_exchange_trace = (
+                            _prior_assistant_trace_evidence(
+                                self,
+                                self.get_last_turn_trace(),
+                                record_history=False,
+                                conversation_history=_history_for_anchor,
+                                expected_source_ref=_historical_source_ref,
+                            )
+                        )
+                    elif isinstance(_response_revision_exchange, dict):
+                        _immediate_assistant_ref = str(
+                            _response_revision_exchange.get("assistant_source_ref") or ""
+                        )[:24]
+                        _immediate_exchange_candidate = (
+                            _prior_assistant_trace_evidence(
+                                self,
+                                self.get_last_turn_trace(),
+                                record_history=False,
+                                conversation_history=_history_for_anchor,
+                                expected_source_ref=_immediate_assistant_ref,
+                            ) if _immediate_assistant_ref else None
+                        )
+                        _immediate_source_trace = (
+                            self.get_turn_trace(
+                                str((_immediate_exchange_candidate or {}).get("turn_id") or "")
+                            ) if isinstance(_immediate_exchange_candidate, dict)
+                            and _immediate_exchange_candidate.get("trace_linked") else None
+                        )
+                        if _trace_has_completed_affect_exchange(_immediate_source_trace):
+                            _prior_affect_exchange_trace = _immediate_exchange_candidate
+                            _historical_source_ref = _immediate_assistant_ref
+                            _historical_exchange_selection_reason = (
+                                "immediate_exchange_linked_to_affect_receipt"
+                            )
+                    _prior_affect_exchange_trace = _prior_affect_exchange_trace or (
                         _prior_assistant_trace_evidence(
                             self,
                             self.get_last_turn_trace(),
@@ -12813,6 +12877,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         "Links the previous assistant exchange to its root affect receipt, directly or through a retained historical receipt; only bounded source values and attribution evidence are projected.",
                         output={
                             "type": "historical_affect_source_evidence_receipt",
+                            "exchange_selection_reason": _historical_exchange_selection_reason,
                             **_historical_affect_source_receipt,
                         },
                         consumes=(
