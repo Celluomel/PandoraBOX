@@ -1159,7 +1159,7 @@ def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven()
     }
 
 
-def test_uncertain_leading_follow_up_uses_only_the_immediately_preceding_exchange():
+def test_uncertain_leading_follow_up_keeps_bounded_history_after_detour():
     semantic_kind = {
         "status": "uncertain",
         "kind": "uncertain",
@@ -1171,8 +1171,8 @@ def test_uncertain_leading_follow_up_uses_only_the_immediately_preceding_exchang
         adjacent_question_relation_status="no_semantic_match",
     )
     assert policy["include_recent_history"] is True
-    assert policy["reason_code"] == "uncertain_follow_up_uses_immediate_exchange"
-    assert policy["max_history_messages"] == 2
+    assert policy["reason_code"] == "uncertain_turn_needs_recent_dialogue"
+    assert policy["max_history_messages"] == 6
 
     history = [
         {"role": "user", "content": "What was your focus earlier?"},
@@ -1185,8 +1185,8 @@ def test_uncertain_leading_follow_up_uses_only_the_immediately_preceding_exchang
         "Why is that on your mind?",
         max_messages=int(policy["max_history_messages"]),
     )
-    assert bounded == history[-2:]
-    assert all("confronted a gap" not in item["content"] for item in bounded)
+    assert bounded == history
+    assert bounded == history
 
 
 def test_classified_follow_up_keeps_adjacent_exchange_when_nomic_finds_no_match():
@@ -1416,6 +1416,14 @@ def test_unresolved_dialogue_keeps_user_sources_and_personal_facts_only():
     assert scope_memory_candidates_to_recent_dialogue(
         candidates, unresolved_dialogue=False,
     ) == candidates
+
+
+def test_prompt_builder_receives_full_semantic_classification_for_memory_scope():
+    from pathlib import Path
+
+    source_path = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    source = source_path.read_text(encoding="utf-8")
+    assert "semantic_turn_kind=_effective_dialogue_turn_kind," in source
 
 
 def test_classified_selection_always_resolves_from_role_tagged_dialogue():

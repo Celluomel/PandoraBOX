@@ -508,9 +508,11 @@ def provider_history_policy(
     If resolution was unavailable or never attempted, preserve native history as
     a fallback rather than silently discarding context. A classified delegated
     choice is self-contained and does not inherit an older source. An uncertain
-    turn keeps its immediately preceding exchange available even when similarity
-    cannot establish a relation; the primary model decides whether that context
-    applies. A classified selection
+    turn keeps a bounded multi-turn window available unless an adjacent relation
+    was actually selected. A leading follow-up score alone cannot prove that the
+    user refers to the immediately preceding exchange: the user may have returned
+    to an earlier subject after a detour. The primary model decides whether that
+    bounded context applies. A classified selection
     always uses the bounded, role-tagged dialogue as its source of truth: an
     embedding-ranked assistant passage can be an older menu, an ambiguous menu,
     or an unrelated answer. Semantic retrieval remains diagnostic, but it does
@@ -623,48 +625,14 @@ def provider_history_policy(
             "max_history_messages": 2,
         }
     if semantic_status == "uncertain" and adjacent_relation != "selected":
-        # A failed/ambiguous semantic match must not erase the only context
-        # that could resolve an elliptical user turn. If the cross-lingual
-        # act classifier's leading candidate is follow_up, keep only the
-        # immediately preceding exchange: older turns can contain stale
-        # assistant wording that competes with the current referent. For other
-        # uncertain acts, retain the existing bounded multi-turn window.
-        scores = semantic_turn_kind.get("scores") if isinstance(semantic_turn_kind, dict) else None
-        top_kind = ""
-        if isinstance(scores, dict):
-            finite_scores: list[tuple[str, float]] = []
-            for name, value in scores.items():
-                try:
-                    score = float(value)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if math.isfinite(score):
-                    finite_scores.append((str(name).casefold(), score))
-            if finite_scores:
-                top_kind = max(finite_scores, key=lambda item: item[1])[0]
-        immediate_follow_up = top_kind == "follow_up"
-        if adjacent_relation == "no_semantic_match" and not immediate_follow_up:
-            # A weak embedding match is not proof of a relation, but it is
-            # also not enough evidence to erase earlier context when the user
-            # returns to a topic after an intervening exchange. Keep the same
-            # bounded recent window used for other uncertain, non-elliptical
-            # turns. The current message remains authoritative and the model
-            # decides whether the earlier context applies. Classified
-            # independent topics still take the no-history route above.
-            return {
-                "include_recent_history": True,
-                "reason_code": "uncertain_turn_needs_recent_dialogue",
-                "antecedent_status": status or "not_attempted",
-                "max_history_messages": 6,
-            }
+        # A weak follow-up score is not a verified relation to the previous
+        # exchange. Keep enough bounded role-tagged history to cover a return
+        # after a subject detour; two messages would remove older evidence.
         return {
             "include_recent_history": True,
-            "reason_code": (
-                "uncertain_follow_up_uses_immediate_exchange"
-                if immediate_follow_up else "uncertain_turn_needs_recent_dialogue"
-            ),
+            "reason_code": "uncertain_turn_needs_recent_dialogue",
             "antecedent_status": status or "not_attempted",
-            "max_history_messages": 2 if immediate_follow_up else 6,
+            "max_history_messages": 6,
         }
     if adjacent_relation == "no_semantic_match":
         return {

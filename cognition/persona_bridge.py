@@ -8958,7 +8958,11 @@ class PersonaBridge:
                 focus_progress=_current_focus_progress_evidence_query,
                 workspace_state=_global_workspace_state_query,
                 active_goal_plan_state=_active_goal_plan_state_query,
-                semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                # Pass the complete semantic classification object. The
+                # memory/profile receipt stores only the display label here;
+                # passing that string made dialogue-memory scope treat every
+                # uncertain act as unavailable and reopen broad FAISS recall.
+                semantic_turn_kind=_effective_dialogue_turn_kind,
                 has_recent_dialogue=bool(_history_messages),
                 adjacent_dialogue_relation_selected=bool(
                     isinstance(_adjacent_user_question_relation, dict)
@@ -16105,6 +16109,23 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 peer_dialogue=bool(peer_name),
             )
         )
+        _memory_dialogue_scope_status = (
+            "peer_scoped_dialogue" if peer_name else
+            "explicit_memory_recall" if _semantic_explicit_memory_recall else
+            "no_recent_dialogue" if not recent_dialogue_messages(
+                conversation_history, user_input,
+                max_chars=2400, max_messages=2, max_message_chars=1200,
+            ) else
+            "semantic_classification_unavailable" if not isinstance(semantic_turn_kind, dict) else
+            "unresolved_recent_dialogue" if _suppress_unresolved_dialogue_memory else
+            "classified_dialogue"
+        )
+        self._record_turn_stage(
+            "dialogue_memory_source_scope",
+            _memory_dialogue_scope_status,
+            consumes=("semantic_turn_classification", "conversation_history"),
+            turn_id=audit_turn_id,
+        )
         _body_observations: list[dict[str, Any]] = []
         _body_sensor_scope: dict[str, Any] = {"status": "not_evaluated", "selected": []}
         _body_observation_intent: dict[str, Any] = (
@@ -17137,36 +17158,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _suppress_unresolved_dialogue_memory else
                     f"{len(memories)} recalled items"
                 ),
-                output={
-                    **memory_retrieval_evidence(
-                        _recall_query,
-                        memories,
-                        query_source=_recall_query_source,
-                        attention_mode=_recall_attention_mode,
-                        retrieval_receipt=_primary_memory_retrieval,
-                        explicit_recall=_is_recall_request,
-                        candidate_count_before_recall_filter=_recall_candidate_count_before_filter,
-                    ),
-                    "dialogue_memory_scope": {
-                        "unresolved_dialogue": bool(_suppress_unresolved_dialogue_memory),
-                        "semantic_status": (
-                            str(semantic_turn_kind.get("status") or "")
-                            if isinstance(semantic_turn_kind, dict) else "unavailable"
-                        ),
-                        "semantic_kind": (
-                            str(semantic_turn_kind.get("kind") or "")
-                            if isinstance(semantic_turn_kind, dict) else "unavailable"
-                        ),
-                        "explicit_memory_recall": bool(_semantic_explicit_memory_recall),
-                        "retained_candidate_count": len(memories),
-                        "retained_lanes": sorted({
-                            str(item.get("retrieval_lane") or "unlabeled")
-                            for item in memories if isinstance(item, dict)
-                        }),
-                        "visual_route_candidate": bool(_is_visual),
-                        "event_route_candidate": bool(_is_event),
-                    },
-                },
+                output=memory_retrieval_evidence(
+                    _recall_query,
+                    memories,
+                    query_source=_recall_query_source,
+                    attention_mode=_recall_attention_mode,
+                    retrieval_receipt=_primary_memory_retrieval,
+                    explicit_recall=_is_recall_request,
+                    candidate_count_before_recall_filter=_recall_candidate_count_before_filter,
+                ),
                 consumes=(
                     ("turn_input", "conversation_history")
                     if not peer_name else ("turn_input",)
