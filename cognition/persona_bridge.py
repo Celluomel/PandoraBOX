@@ -3301,7 +3301,40 @@ def _prior_assistant_trace_evidence(
     prior_question = str(prior_user.get("content") or "").strip() if prior_user else ""
     fingerprint = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()
     linked_turn = None
+    # Assistant messages receive this exact turn ID after the approved answer
+    # and finalization receipt have both been written. Prefer that identity
+    # over searching the bounded recent-turn list by answer fingerprint.
+    # The latter can omit an otherwise retained turn and silently sever the
+    # source-to-receipt chain during a follow-up.
+    claim_provenance = previous.get("claim_provenance")
+    message_turn_id = str(
+        previous.get("cognitive_turn_id")
+        or (
+            claim_provenance.get("turn_id")
+            if isinstance(claim_provenance, dict) else ""
+        )
+        or ""
+    ).strip()
+    if (
+        re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", message_turn_id)
+        and manager is not None
+    ):
+        exact_lookup = getattr(manager, "get_turn_trace", None)
+        if callable(exact_lookup):
+            try:
+                candidate_turn = exact_lookup(message_turn_id)
+            except Exception:
+                candidate_turn = None
+            if (
+                isinstance(candidate_turn, dict)
+                and candidate_turn.get("turn_id") == message_turn_id
+                and candidate_turn.get("scope") == "human"
+                and candidate_turn.get("status") == "completed"
+            ):
+                linked_turn = candidate_turn
     for prior_turn in reversed(trace.get("recent_turns", [])) if isinstance(trace, dict) else []:
+        if linked_turn is not None:
+            break
         if not isinstance(prior_turn, dict) or prior_turn.get("scope") != "human":
             continue
         stages = prior_turn.get("stages", {})
@@ -9913,7 +9946,7 @@ class PersonaBridge:
             ),
         ):
             _preflight_exchange = _prior_assistant_trace_evidence(
-                None, self.get_last_turn_trace(), record_history=False,
+                self, self.get_last_turn_trace(), record_history=False,
                 conversation_history=_history_for_anchor,
                 expected_source_ref=(
                     str(_conversation_antecedent.get("source_ref") or "")
@@ -12634,7 +12667,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     )
                     _prior_affect_exchange_trace = (
                         _prior_assistant_trace_evidence(
-                            None,
+                            self,
                             self.get_last_turn_trace(),
                             record_history=False,
                             conversation_history=_history_for_anchor,

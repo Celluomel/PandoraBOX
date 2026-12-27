@@ -7433,6 +7433,45 @@ def test_prior_answer_trace_link_selects_semantic_source_instead_of_latest_answe
     assert evidence["turn_id"] == "cause-receipt-turn"
 
 
+def test_prior_answer_trace_link_uses_message_turn_id_when_recent_index_omits_turn():
+    answer = "Recorded channel delta followed an internal sleep transition."
+    fingerprint, _ = _turn_output_evidence(answer)
+    source_turn = {
+        "turn_id": "exact-source-turn",
+        "scope": "human",
+        "status": "completed",
+        "stages": {
+            "response_finalization": {"output_fingerprint": fingerprint},
+            "affect_self_report_context": {
+                "status": "injected",
+                "output_fingerprint": "affect-context-fingerprint",
+            },
+        },
+    }
+    manager = SimpleNamespace(
+        get_turn_trace=lambda turn_id: source_turn if turn_id == "exact-source-turn" else None,
+    )
+    evidence = _prior_assistant_trace_evidence(
+        manager,
+        {"recent_turns": []},
+        record_history=False,
+        conversation_history=[
+            {"role": "user", "content": "What changed?"},
+            {
+                "role": "assistant",
+                "content": answer,
+                "cognitive_turn_id": "exact-source-turn",
+            },
+        ],
+        expected_source_ref=fingerprint[:20],
+    )
+
+    assert evidence is not None
+    assert evidence["trace_linked"] is True
+    assert evidence["turn_id"] == "exact-source-turn"
+    assert evidence["fingerprint"] == fingerprint
+
+
 def test_prior_assistant_evidence_summary_keeps_text_out_of_trace_metadata():
     answer = "Sensitive previous assistant response"
     fingerprint, _ = _turn_output_evidence(answer)
