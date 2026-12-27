@@ -15782,6 +15782,64 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _semantic_validation_evidence_scope = ""
         if (
             raw_response.strip() and not _generation_failed
+            and _historical_affect_linked_source_response_text
+        ):
+            expected_affect_history_answer = str(
+                _historical_affect_linked_source_response_text
+            ).strip()
+            exact_result_match = raw_response.strip() == expected_affect_history_answer
+            validation_trace = self.get_turn_trace(_audit_turn_id)
+            validation_stages = (
+                validation_trace.get("stages")
+                if isinstance(validation_trace, dict) else {}
+            )
+            validation_source = (
+                (validation_stages.get("historical_affect_source_evidence") or {}).get(
+                    "output_summary", {},
+                )
+                if isinstance(validation_stages, dict) else {}
+            )
+            validation_source = validation_source if isinstance(validation_source, dict) else {}
+            _semantic_status = (
+                "passed_deterministic_source_projection"
+                if exact_result_match else "failed"
+            )
+            self._record_turn_stage(
+                "semantic_answer_validation", _semantic_status,
+                "Exact comparison with the response projected from the linked prior affect-event receipt; no free-generation claim is accepted.",
+                output={
+                    "type": "historical_affect_projection_validation_receipt",
+                    "source_turn_id": str(
+                        validation_source.get("source_turn_id") or ""
+                    ),
+                    "event_count": int(
+                        validation_source.get("event_count") or 0
+                    ),
+                    "validation_method": "exact_linked_affect_event_projection_match",
+                    "response_matched_source": exact_result_match,
+                    "response_replaced": False,
+                },
+                consumes=(
+                    "historical_affect_linked_source_response", "turn_input",
+                ),
+                turn_id=_audit_turn_id,
+            )
+            self._record_semantic_validation_summary(
+                _audit_turn_id,
+                _semantic_status,
+                {
+                    "relevant": True,
+                    "claim_basis": "factual",
+                    "evidence_support": (
+                        "supported" if exact_result_match else "insufficient_evidence"
+                    ),
+                    "contract_compliant": exact_result_match,
+                    "validation_method": "exact_linked_affect_event_projection_match",
+                },
+            )
+            _response_source_stage = "semantic_answer_validation"
+        elif (
+            raw_response.strip() and not _generation_failed
             and not _source_recall_attempt and not _deterministic_affect_report
             and not _body_source_gate_applied
             and not _explicit_named_profile_query
