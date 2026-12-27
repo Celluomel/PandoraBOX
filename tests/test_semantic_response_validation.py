@@ -364,8 +364,12 @@ class SemanticResponseValidationTests(unittest.TestCase):
         self.assertEqual(result["status"], "needs_revision")
         self.assertEqual(result["causal_claim_assessment"], "unsupported")
         self.assertTrue(any("no established causal edge" in item for item in result["material_issues"]))
-        self.assertIn("return required fields `causal_claim_kind`", captured["prompt"])
-        self.assertIn("`causal_claim_assessment`", captured["prompt"])
+        schema_line = next(
+            line for line in captured["prompt"].splitlines()
+            if line.startswith('{"relevant":')
+        )
+        self.assertIn('"causal_claim_kind":', schema_line)
+        self.assertIn('"causal_claim_assessment":', schema_line)
         self.assertIn("not_established", captured["prompt"])
 
     def test_historical_compact_zero_link_receipt_constrains_advisory_verdict(self):
