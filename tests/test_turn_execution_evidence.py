@@ -1120,28 +1120,33 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
     )
 
 
-def test_affect_evidence_route_uses_typed_report_while_integration_keeps_synthesis():
+def test_affect_evidence_route_keeps_grounded_generation_unless_debug_is_explicit():
     assert _affect_evidence_output_mode(
-        "grounded", evidence_route=True, integration_route=False,
-    ) == "detailed"
-    assert _affect_evidence_output_mode(
-        "grounded", evidence_route=True, integration_route=True,
+        "grounded",
     ) == "grounded"
     assert _affect_evidence_output_mode(
-        "detailed", evidence_route=False, integration_route=False,
+        "grounded",
+    ) == "grounded"
+    assert _affect_evidence_output_mode(
+        "detailed",
     ) == "detailed"
     assert _affect_evidence_output_mode(
-        "detailed", evidence_route=True, integration_route=False,
+        "detailed",
         dialogue_revision=True,
     ) == "grounded"
+    # A direct evidence route may inform a natural answer. Explicit debug
+    # introspection remains detailed unless a linked rewrite owns the turn.
+    assert _affect_evidence_output_mode(
+        "detailed",
+    ) == "detailed"
     # Dialogue linkage is not itself an affect intent. A follow-up can select
     # the dialogue-revision route while having no affect route at all.
     assert _affect_evidence_output_mode(
-        "none", evidence_route=False, integration_route=False,
+        "none",
         dialogue_revision=True,
     ) == "none"
     assert _affect_evidence_output_mode(
-        "grounded", evidence_route=False, integration_route=False,
+        "grounded",
         dialogue_revision=True,
     ) == "grounded"
 

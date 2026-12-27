@@ -1167,15 +1167,17 @@ def _uncertain_dialogue_act_leads_over_social_affect(
 def _affect_evidence_output_mode(
     current_mode: str,
     *,
-    evidence_route: bool,
-    integration_route: bool,
     dialogue_revision: bool = False,
 ) -> str:
-    """Keep an affect report conversational without creating one for a follow-up."""
+    """Preserve the response mode chosen by the semantic affect router.
+
+    Structured evidence is available to grounded generation. It does not by
+    itself mean the user requested a channel-by-channel telemetry projection.
+    A linked dialogue revision also needs natural prose, so it may soften an
+    explicit detailed mode to grounded.
+    """
     if dialogue_revision and str(current_mode or "none") in {"grounded", "detailed"}:
         return "grounded"
-    if evidence_route and not integration_route:
-        return "detailed"
     return str(current_mode or "none")
 
 
@@ -9866,8 +9868,6 @@ class PersonaBridge:
         )
         _affect_report_mode = _affect_evidence_output_mode(
             _affect_report_mode,
-            evidence_route=_affect_self_evidence_query,
-            integration_route=_affect_self_integration_query,
             dialogue_revision=(
                 not peer_name
                 and _dialogue_response_route.get("route") == "dialogue_response_revision"
