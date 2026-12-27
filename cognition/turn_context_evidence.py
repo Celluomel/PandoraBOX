@@ -687,6 +687,44 @@ def audit_safe_turn_summary(
             "turn_linked": turn_linked,
         }
 
+    if value.get("type") == "response_language_delivery_receipt":
+        language = str(value.get("language") or "auto").casefold().replace("_", "-")
+        if not re.fullmatch(r"(?:[a-z]{2}(?:-[a-z]{2})?|auto)", language):
+            language = "auto"
+        position = str(value.get("position") or "")
+        if position != "final_system_prompt_tail":
+            position = "unverified"
+        retained = value.get("instruction_retained") is True
+        return {
+            "type": "response_language_delivery_receipt",
+            "quality": "present" if position == "final_system_prompt_tail" else "unverified",
+            "language": language,
+            "instruction_retained": retained,
+            "position": position,
+        }
+
+    if value.get("type") == "response_style_delivery_receipt":
+        verbosity = str(value.get("verbosity") or "unavailable")
+        if verbosity not in {"concise", "verbose"}:
+            verbosity = "unavailable"
+        position = str(value.get("position") or "")
+        if position != "final_system_prompt_tail":
+            position = "unverified"
+        word_limit = value.get("concise_word_limit")
+        if not isinstance(word_limit, int) or isinstance(word_limit, bool):
+            word_limit = None
+        elif not 1 <= word_limit <= 500:
+            word_limit = None
+        return {
+            "type": "response_style_delivery_receipt",
+            "quality": "present" if position == "final_system_prompt_tail" else "unverified",
+            "verbosity": verbosity,
+            "concise_word_limit": word_limit,
+            "first_person_self_reference": value.get("first_person_self_reference") is True,
+            "instruction_retained": value.get("instruction_retained") is True,
+            "position": position,
+        }
+
     if value.get("type") == "interaction_pressure_receipt":
         status = str(value.get("status") or "unavailable")
         if status not in {"recorded", "no_pressure_change", "unavailable"}:

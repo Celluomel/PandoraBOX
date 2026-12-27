@@ -444,6 +444,68 @@ def _response_style_measurement(text: str, verbosity: str, word_target: int | No
     }
 
 
+def _final_response_language_instruction(response_language: Any) -> tuple[str, str]:
+    """Build the selected-language directive for the final provider prompt tail."""
+    language = str(response_language or "auto").casefold().replace("_", "-").strip()
+    if language == "auto":
+        return "", "auto"
+    language_names = {
+        "en": "English", "en-gb": "British English", "fr": "French",
+        "es": "Spanish", "zh-cn": "Chinese (Simplified)", "de": "German",
+        "it": "Italian", "pt": "Portuguese", "pl": "Polish", "tr": "Turkish",
+        "ru": "Russian", "nl": "Dutch", "cs": "Czech", "ar": "Arabic",
+        "ja": "Japanese", "ko": "Korean", "hi": "Hindi", "sv": "Swedish",
+        "da": "Danish", "fi": "Finnish", "el": "Greek", "he": "Hebrew",
+        "id": "Indonesian", "uk": "Ukrainian",
+    }
+    if language not in language_names:
+        return "", "auto"
+    name = language_names[language]
+    return (
+        "\n\n━━ FINAL RESPONSE LANGUAGE ━━\n"
+        f"Respond exclusively in {name}. This applies to the complete visible answer, "
+        "including headings, lists, recovery output, and audio text. Do not switch "
+        "languages unless the interlocutor explicitly requests a different language "
+        "for this response or quotes text in another language.",
+        language,
+    )
+
+
+def _final_response_style_instruction(
+    verbosity: Any, concise_word_limit: Any = 140,
+) -> tuple[str, str, int | None]:
+    """Build the selected response style for the final provider prompt tail."""
+    mode = str(verbosity or "concise").casefold().strip()
+    if mode == "concise":
+        try:
+            word_limit = max(50, min(140, int(concise_word_limit)))
+        except (TypeError, ValueError, OverflowError):
+            word_limit = 140
+        return (
+            "\n\n━━ FINAL RESPONSE STYLE ━━\n"
+            "Use a natural conversational voice. Speak as Lumina in the first person "
+            "when describing your own state, thoughts, or identity. Do not describe "
+            "yourself as 'Lumina' in the third person in direct conversation. Answer "
+            "the exact question in one to three sentences, aiming for about 50 words "
+            f"and staying under {word_limit} words unless the user asks for detail or "
+            "a necessary caveat requires more. Give the direct answer first. Do not "
+            "repeat the same explanation or add a second version of the answer.",
+            mode,
+            word_limit,
+        )
+    mode = "verbose"
+    return (
+        "\n\n━━ FINAL RESPONSE STYLE ━━\n"
+        "Use a natural conversational voice. Speak as Lumina in the first person "
+        "when describing your own state, thoughts, or identity. Do not describe "
+        "yourself as 'Lumina' in the third person in direct conversation. Give the "
+        "direct answer first, then add focused detail only where it helps. Do not "
+        "repeat the same explanation or add a second version of the answer.",
+        mode,
+        None,
+    )
+
+
 def _normalize_body_prompt_context_bundle(
     value: Any,
     *,
@@ -15000,6 +15062,70 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _safety is not None and not _validate_before_display and not peer_name
                     else None
                 )
+                try:
+                    from managers.settings_manager import config as _final_lang_cfg
+                    _configured_response_language = getattr(
+                        _final_lang_cfg, "RESPONSE_LANGUAGE", "auto",
+                    )
+                    _configured_response_verbosity = getattr(
+                        _final_lang_cfg, "RESPONSE_VERBOSITY", "concise",
+                    )
+                    _configured_concise_tokens = getattr(
+                        _final_lang_cfg, "RESPONSE_TOKENS_CONCISE", 2048,
+                    )
+                except Exception:
+                    _configured_response_language = "auto"
+                    _configured_response_verbosity = "concise"
+                    _configured_concise_tokens = 2048
+                try:
+                    _final_concise_word_limit = min(
+                        140, max(50, int(_configured_concise_tokens) * 70 // 100),
+                    )
+                except (TypeError, ValueError, OverflowError):
+                    _final_concise_word_limit = 140
+                _style_directive, _delivered_response_verbosity, _delivered_word_limit = (
+                    _final_response_style_instruction(
+                        _configured_response_verbosity,
+                        _final_concise_word_limit,
+                    )
+                )
+                _language_directive, _delivered_response_language = (
+                    _final_response_language_instruction(_configured_response_language)
+                )
+                if _style_directive or _language_directive:
+                    # Append only after every evidence block and final prompt
+                    # budget pass. This is the actual provider handoff tail,
+                    # so long contextual blocks cannot outrank the configured
+                    # language, style, or conversational perspective by appearing later.
+                    system_prompt = system_prompt.rstrip() + _style_directive + _language_directive
+                self._record_turn_stage(
+                    "response_style_delivery",
+                    "retained" if _style_directive else "unavailable",
+                    "Records the selected concise/extended conversational style at the final provider prompt boundary.",
+                    output={
+                        "type": "response_style_delivery_receipt",
+                        "verbosity": _delivered_response_verbosity,
+                        "concise_word_limit": _delivered_word_limit,
+                        "first_person_self_reference": True,
+                        "instruction_retained": bool(_style_directive),
+                        "position": "final_system_prompt_tail",
+                    },
+                    consumes=("final_turn_scope_budget",),
+                    turn_id=_audit_turn_id,
+                )
+                self._record_turn_stage(
+                    "response_language_delivery",
+                    "retained" if _language_directive else "automatic",
+                    "Records the selected response-language contract at the final provider prompt boundary.",
+                    output={
+                        "type": "response_language_delivery_receipt",
+                        "language": _delivered_response_language,
+                        "instruction_retained": bool(_language_directive),
+                        "position": "final_system_prompt_tail",
+                    },
+                    consumes=("final_turn_scope_budget",),
+                    turn_id=_audit_turn_id,
+                )
                 # This is the last auditable point before the system prompt is
                 # handed to the provider.  Earlier receipts only proved that
                 # evidence survived an intermediate budget pass, which could
@@ -15077,6 +15203,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=tuple(
                         ["generation_request", "final_turn_scope_budget"]
                         + ["final_provider_prompt_evidence_delivery"]
+                        + ["response_style_delivery"]
+                        + ["response_language_delivery"]
                         + (["conditional_prior_affect_prompt_delivery"] if conditional_source else [])
                         + (["current_focus_dialogue_contract"]
                            if _focus_dialogue_contract_active else [])
@@ -19376,34 +19504,6 @@ Memory honesty — two distinct cases:
                 consumes=("external_research",),
                 turn_id=audit_turn_id,
             )
-
-            # Keep the selected response language after the context-size cap
-            # and optional web material.  Earlier language instructions may
-            # be clipped when the cognitive prompt is large; this compact
-            # directive is deliberately last so it remains authoritative.
-            try:
-                from managers.settings_manager import config as _final_lang_cfg
-                _final_resp_lang = str(
-                    getattr(_final_lang_cfg, 'RESPONSE_LANGUAGE', 'auto') or 'auto'
-                ).lower().strip()
-            except Exception:
-                _final_resp_lang = 'auto'
-            if _final_resp_lang != 'auto':
-                _final_lang_name = {
-                    'en': 'English', 'en-gb': 'British English', 'fr': 'French',
-                    'es': 'Spanish', 'de': 'German', 'it': 'Italian',
-                    'pt': 'Portuguese', 'uk': 'Ukrainian', 'nl': 'Dutch',
-                    'pl': 'Polish', 'ru': 'Russian', 'ja': 'Japanese',
-                    'ko': 'Korean', 'zh-cn': 'Chinese (Simplified)',
-                    'ar': 'Arabic', 'hi': 'Hindi', 'sv': 'Swedish',
-                }.get(_final_resp_lang, _final_resp_lang)
-                system_prompt += (
-                    f"\n\n━━ FINAL RESPONSE LANGUAGE ━━\n"
-                    f"Respond exclusively in {_final_lang_name}. "
-                    "This applies to the complete visible answer, including headings, "
-                    "lists, recovery output, and audio text. Do not switch to English "
-                    "unless the interlocutor explicitly requests it or quotes English text."
-                )
 
             # Keep the physical evidence authoritative after all optional
             # personality, cognition and web fragments have been appended.

@@ -2765,6 +2765,63 @@ def test_current_observation_receipt_is_bounded_and_drops_private_fields():
     assert "sensitive detail" not in repr(summary)
 
 
+def test_response_language_instruction_targets_final_provider_prompt_tail():
+    from cognition.persona_bridge import (
+        _final_response_language_instruction,
+        _final_response_style_instruction,
+    )
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    instruction, language = _final_response_language_instruction("fr")
+    receipt = audit_safe_turn_summary({
+        "type": "response_language_delivery_receipt",
+        "language": language,
+        "instruction_retained": bool(instruction),
+        "position": "final_system_prompt_tail",
+        "private_text": "do not expose",
+    })
+
+    assert language == "fr"
+    assert "exclusively in French" in instruction
+    assert receipt == {
+        "type": "response_language_delivery_receipt",
+        "quality": "present",
+        "language": "fr",
+        "instruction_retained": True,
+        "position": "final_system_prompt_tail",
+    }
+    style, verbosity, word_limit = _final_response_style_instruction("concise", 140)
+    style_receipt = audit_safe_turn_summary({
+        "type": "response_style_delivery_receipt",
+        "verbosity": verbosity,
+        "concise_word_limit": word_limit,
+        "first_person_self_reference": True,
+        "instruction_retained": bool(style),
+        "position": "final_system_prompt_tail",
+        "private_text": "do not expose",
+    })
+    assert "first person" in style
+    assert "Do not repeat" in style
+    assert style_receipt == {
+        "type": "response_style_delivery_receipt",
+        "quality": "present",
+        "verbosity": "concise",
+        "concise_word_limit": 140,
+        "first_person_self_reference": True,
+        "instruction_retained": True,
+        "position": "final_system_prompt_tail",
+    }
+    verbose_style, verbose_mode, verbose_limit = _final_response_style_instruction(
+        "verbose", 400,
+    )
+    assert verbose_mode == "verbose"
+    assert verbose_limit is None
+    assert "focused detail" in verbose_style
+    auto_instruction, auto_language = _final_response_language_instruction("auto")
+    assert auto_instruction == ""
+    assert auto_language == "auto"
+
+
 def test_conversation_scope_receipt_links_quoted_prior_reply_without_exposing_text():
     from cognition.turn_context_evidence import audit_safe_turn_summary
 
