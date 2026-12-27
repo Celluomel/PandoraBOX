@@ -645,15 +645,17 @@ def provider_history_policy(
         immediate_follow_up = top_kind == "follow_up"
         if adjacent_relation == "no_semantic_match" and not immediate_follow_up:
             # A weak embedding match is not proof of a relation, but it is
-            # also not enough evidence to erase the only context that could
-            # resolve an ambiguous turn. Give the LLM one adjacent exchange
-            # as conditional context; the current message remains authoritative
-            # and the model decides whether that context is relevant.
+            # also not enough evidence to erase earlier context when the user
+            # returns to a topic after an intervening exchange. Keep the same
+            # bounded recent window used for other uncertain, non-elliptical
+            # turns. The current message remains authoritative and the model
+            # decides whether the earlier context applies. Classified
+            # independent topics still take the no-history route above.
             return {
                 "include_recent_history": True,
-                "reason_code": "uncertain_turn_keeps_adjacent_exchange_available",
+                "reason_code": "uncertain_turn_needs_recent_dialogue",
                 "antecedent_status": status or "not_attempted",
-                "max_history_messages": 2,
+                "max_history_messages": 6,
             }
         return {
             "include_recent_history": True,

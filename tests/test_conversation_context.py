@@ -1151,9 +1151,9 @@ def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven()
     )
     assert no_match_independent == {
         "include_recent_history": True,
-        "reason_code": "uncertain_turn_keeps_adjacent_exchange_available",
+        "reason_code": "uncertain_turn_needs_recent_dialogue",
         "antecedent_status": "not_attempted",
-        "max_history_messages": 2,
+        "max_history_messages": 6,
     }
 
 
@@ -1332,7 +1332,13 @@ def test_classified_follow_up_does_not_use_archive_as_adjacent_fallback():
     )
 
 
-def test_uncertain_non_follow_up_keeps_adjacent_exchange_without_asserting_a_link():
+def test_uncertain_non_follow_up_keeps_older_topic_in_bounded_dialogue():
+    history = [
+        {"role": "user", "content": "For a fictional example, the lighthouse is named Selene and its light is green."},
+        {"role": "assistant", "content": "Noted."},
+        {"role": "user", "content": "Give me one easy idea for gardening in a pot."},
+        {"role": "assistant", "content": "Plant mint in a pot with drainage holes."},
+    ]
     policy = provider_history_policy(
         "no_semantic_match",
         {
@@ -1344,10 +1350,19 @@ def test_uncertain_non_follow_up_keeps_adjacent_exchange_without_asserting_a_lin
     )
     assert policy == {
         "include_recent_history": True,
-        "reason_code": "uncertain_turn_keeps_adjacent_exchange_available",
+        "reason_code": "uncertain_turn_needs_recent_dialogue",
         "antecedent_status": "no_semantic_match",
-        "max_history_messages": 2,
+        "max_history_messages": 6,
     }
+    bounded = recent_dialogue_messages(
+        history,
+        "Returning to our fictional example, what is the lighthouse called and what color is its light?",
+        max_chars=4_800,
+        max_messages=int(policy["max_history_messages"]),
+        max_message_chars=1_800,
+    )
+    assert bounded == history
+    assert "lighthouse is named Selene" in bounded[0]["content"]
 
 
 def test_focus_follow_up_suppresses_unrequested_episodic_recall_but_keeps_explicit_recall():
