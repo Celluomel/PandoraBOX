@@ -4,7 +4,7 @@
 
 **Dernière preuve live attribuable :** PID `31112` répond actuellement avec `ready=true`, audit activé, `/status` HTTP 200 et `/next/` HTTP 200. Il a chargé `80057cc735038d7c42bc3970c305d26ada061de5`; HEAD est `ae24790d211aa89868f6fe605734536283dad699`. Depuis cette révision runtime, les commits sont limités au rapport d’audit, au script de contrôle/restart et à son test; aucun module applicatif du Brain n’a changé. Le test affectif `865a8955-0c34-4f14-9323-3398f0625cd9` a validé en live le contrat de revue causale après la livraison, sans remplacement de réponse. Aucun test de gain Vulkan n’est prévu.
 
-**Git et préservation du dépôt :** `main` et `origin/main` sont alignés à `ae24790d211aa89868f6fe605734536283dad699`. Le processus live est antérieur aux commits de rapport et de diagnostic d’audit; les sources applicatives cognitives qu’il exécute correspondent à HEAD. Les changements Body/firmware et les artefacts préexistants restent hors des commits cognitifs de cet audit.
+**Git et préservation du dépôt :** les commits d’audit décrits dans les entrées ci-dessous sont poussés sur `origin/main`; l’alignement exact de `main` et `origin/main` est vérifié après chaque publication. Le processus live est antérieur aux commits de rapport et d’outils d’audit, mais les sources applicatives cognitives qu’il exécute n’ont pas changé depuis son lancement. Les changements Body/firmware et les artefacts préexistants restent hors des commits cognitifs de cet audit.
 
 **Matrice scénario → modules → sorties → effets :** [`COGNITIVE_HARNESS_SCENARIO_MATRIX.md`](COGNITIVE_HARNESS_SCENARIO_MATRIX.md). Elle distingue preuves locales, live et manquantes.
 
