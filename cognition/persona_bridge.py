@@ -14339,6 +14339,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         == "deferred_to_dialogue"
                         and not _current_focus_progress_evidence_query
                     ),
+                    response_revision=bool(_response_format_revision),
                     previous_assistant_reply=(
                         _scope_reference_passage
                         if (
@@ -14346,7 +14347,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             and not _archive_antecedent_selected
                             and not _shared_user_reference_selected
                         )
-                        else None
+                        else (
+                            str(_response_revision_exchange.get("answer_text") or "").strip()
+                            if _response_format_revision
+                            and isinstance(_response_revision_exchange, dict)
+                            and not _shared_user_reference_selected
+                            else None
+                        )
                     ),
                     archived_context_passage=(
                         _scope_reference_passage if _archive_antecedent_selected else None

@@ -197,6 +197,7 @@ def current_turn_scope_instruction(
     has_recent_dialogue: bool = False,
     antecedent_resolution_status: str = "",
     focus_route_deferred: bool = False,
+    response_revision: bool = False,
     previous_assistant_reply: str | None = None,
     archived_context_passage: str | None = None,
     related_candidates_available: bool = False,
@@ -286,6 +287,19 @@ def current_turn_scope_instruction(
             "prior reply does not contain the requested referent, say that plainly "
             "and ask one concise clarification. Treat the prior reply as evidence "
             "of what was said, not as verified external fact."
+            + referent
+        )
+
+    if response_revision and has_recent_dialogue:
+        return (
+            "CURRENT TURN SCOPE: The user is asking you to revise the immediately "
+            "preceding assistant reply. Use the quoted reply below as the source. "
+            "Make the requested revision directly while preserving its actual "
+            "meaning; do not restate the user's instruction as though it were the "
+            "sentence to revise, ask for text already present, or introduce a "
+            "different topic from older context. If the requested source text is "
+            "not present, ask one concise clarification. This is a dialogue "
+            "revision, not a request to retrieve or explain an unrelated memory."
             + referent
         )
 

@@ -56,6 +56,27 @@ def test_response_revision_uses_converging_instruction_and_revision_semantics():
     )
 
 
+def test_response_revision_uses_two_near_threshold_semantic_signals():
+    ambiguous_follow_up = {
+        "status": "uncertain",
+        "kind": "uncertain",
+        "top_kind": "follow_up",
+        "top_similarity": 0.6661,
+        "margin": 0.0288,
+    }
+    assert _is_semantic_response_revision_candidate(
+        0.6684, 0.0292, ambiguous_follow_up,
+    )
+    assert not _is_semantic_response_revision_candidate(
+        0.6684, 0.0249, ambiguous_follow_up,
+    )
+    assert not _is_semantic_response_revision_candidate(
+        0.6684, 0.0292, {
+            **ambiguous_follow_up, "top_kind": "topic",
+        },
+    )
+
+
 class _SemanticSourceMatchEmbedder:
     embedding_space_id = "test-source-match:text-embedding-nomic-embed-text-v1.5"
 

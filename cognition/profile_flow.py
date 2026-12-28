@@ -782,6 +782,8 @@ _FUTURE_RESPONSE_STYLE_EXAMPLES = (
 _RESPONSE_FORMAT_REVISION_MIN_SIMILARITY = 0.75
 _RESPONSE_FORMAT_REVISION_MIN_MARGIN = 0.04
 _INSTRUCTION_RESPONSE_REVISION_MIN_SIMILARITY = 0.60
+_UNCERTAIN_FOLLOW_UP_REVISION_MIN_SIMILARITY = 0.65
+_UNCERTAIN_FOLLOW_UP_REVISION_MIN_MARGIN = 0.025
 
 
 def _is_semantic_response_revision_candidate(
@@ -801,6 +803,13 @@ def _is_semantic_response_revision_candidate(
         return False
     if not math.isfinite(score) or not math.isfinite(gap):
         return False
+    semantic_score = semantic_margin = 0.0
+    if isinstance(semantic_turn_kind, dict):
+        try:
+            semantic_score = float(semantic_turn_kind.get("top_similarity", 0.0) or 0.0)
+            semantic_margin = float(semantic_turn_kind.get("margin", 0.0) or 0.0)
+        except (TypeError, ValueError, OverflowError):
+            semantic_score = semantic_margin = 0.0
     original_route = bool(
         score >= _RESPONSE_FORMAT_REVISION_MIN_SIMILARITY
         and gap >= _RESPONSE_FORMAT_REVISION_MIN_MARGIN
@@ -812,7 +821,18 @@ def _is_semantic_response_revision_candidate(
         and score >= _INSTRUCTION_RESPONSE_REVISION_MIN_SIMILARITY
         and gap >= _RESPONSE_FORMAT_REVISION_MIN_MARGIN
     )
-    return original_route or semantic_instruction_route
+    semantic_follow_up_route = bool(
+        isinstance(semantic_turn_kind, dict)
+        and str(semantic_turn_kind.get("status") or "").casefold() == "uncertain"
+        and str(semantic_turn_kind.get("top_kind") or "").casefold() == "follow_up"
+        and math.isfinite(semantic_score)
+        and math.isfinite(semantic_margin)
+        and semantic_score >= _UNCERTAIN_FOLLOW_UP_REVISION_MIN_SIMILARITY
+        and semantic_margin >= _UNCERTAIN_FOLLOW_UP_REVISION_MIN_MARGIN
+        and score >= _UNCERTAIN_FOLLOW_UP_REVISION_MIN_SIMILARITY
+        and gap >= _UNCERTAIN_FOLLOW_UP_REVISION_MIN_MARGIN
+    )
+    return original_route or semantic_instruction_route or semantic_follow_up_route
 _PROFILE_FACT_SCOPE_EXAMPLES = {
     "preference": (
         "Which preferences are explicitly recorded in the user's profile?",
