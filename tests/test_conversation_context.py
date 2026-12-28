@@ -371,6 +371,14 @@ def test_adjacent_relation_resolver_runs_for_generic_topic_but_not_explicit_deci
     assert should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "retrieval"}, has_exchange=True,
     )
+    assert should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "prior_answer_content_recall"},
+        has_exchange=True,
+    )
+    assert not should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "prior_answer_content_recall"},
+        has_exchange=False,
+    )
     assert not should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "retrieval"}, has_exchange=False,
     )
@@ -2818,6 +2826,17 @@ def test_selected_semantic_antecedent_preempts_competing_profile_recall():
     assert no_exchange["route"] == "profile_history_recall"
     assert no_exchange["explicit_memory_recall"] is True
 
+    prior_answer_recall = arbitrate_dialogue_response_route(
+        "general_chat",
+        response_revision=False,
+        has_exchange=True,
+        antecedent_selected=True,
+        semantic_dialogue_act="prior_answer_content_recall",
+    )
+    assert prior_answer_recall["route"] == "dialogue_response_revision"
+    assert prior_answer_recall["antecedent_selected"] is True
+    assert prior_answer_recall["reason_code"] == "semantic_antecedent_selected"
+
 
 def test_classified_follow_up_prevents_old_antecedent_from_claiming_revision_route():
     route = arbitrate_dialogue_response_route(
@@ -2909,6 +2928,17 @@ def test_retrieved_passage_needs_dialogue_relation_before_prompt_admission():
     )
     assert classified_follow_up["admitted"] is True
     assert classified_follow_up["reason_code"] == "classified_follow_up_act"
+
+    prior_answer_recall = admit_semantic_dialogue_antecedent(
+        {"status": "classified", "kind": "prior_answer_content_recall"},
+        "selected",
+        candidate_source_kind="active_dialogue",
+        adjacent_question_relation_status="no_semantic_match",
+    )
+    assert prior_answer_recall["admitted"] is True
+    assert prior_answer_recall["reason_code"] == (
+        "classified_prior_answer_content_recall_act"
+    )
 
     unlinked_archive_follow_up = admit_semantic_dialogue_antecedent(
         {"status": "classified", "kind": "follow_up"}, "selected",

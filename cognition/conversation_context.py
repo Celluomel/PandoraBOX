@@ -935,7 +935,9 @@ def arbitrate_dialogue_response_route(
     antecedent_revision = bool(
         antecedent_selected
         and has_exchange
-        and str(semantic_dialogue_act or "").casefold() == "follow_up"
+        and str(semantic_dialogue_act or "").casefold() in {
+            "follow_up", "prior_answer_content_recall",
+        }
         and not immediate_follow_up_preferred
     )
     # A semantic relation can identify either a follow-up to the previous
@@ -1034,7 +1036,9 @@ def admit_semantic_dialogue_antecedent(
     if isinstance(semantic_turn_kind, dict):
         kind_status = str(semantic_turn_kind.get("status") or "").casefold()
         kind = str(semantic_turn_kind.get("kind") or "").casefold()
-        if kind_status == "classified" and kind in {"follow_up", "selection"}:
+        if kind_status == "classified" and kind in {
+            "follow_up", "selection", "prior_answer_content_recall",
+        }:
             return {
                 "admitted": True,
                 "status": "admitted",
@@ -1125,6 +1129,7 @@ def should_resolve_semantic_adjacent_user_question(
         status == "classified"
         and kind in {
             "follow_up", "selection", "delegated_choice", "topic",
+            "prior_answer_content_recall",
             "independent_topic", "retrieval", "unavailable",
         }
     ) or (

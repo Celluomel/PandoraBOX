@@ -4712,9 +4712,9 @@ def test_historical_affect_route_is_initialized_before_antecedent_admission():
     assert antecedent_calls
     call = min(antecedent_calls, key=lambda node: node.lineno)
     keyword_values = {item.arg: item.value for item in call.keywords}
-    assert ast.unparse(keyword_values["latest_assistant_only"]) == (
-        "_affect_historical_followup_query"
-    )
+    latest_only = ast.unparse(keyword_values["latest_assistant_only"])
+    assert "_affect_historical_followup_query" in latest_only
+    assert "prior_answer_content_recall" in latest_only
     assert "_affect_historical_followup_query" in ast.unparse(
         keyword_values["require_source_question_relation"]
     )

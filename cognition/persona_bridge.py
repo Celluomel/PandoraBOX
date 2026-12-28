@@ -7565,6 +7565,29 @@ class PersonaBridge:
                 "affect_historical_followup_route"
             ) is True and not peer_name
         )
+        _preflight_semantic_turn_kind = _memory_profile_intent.get(
+            "semantic_turn_kind"
+        )
+        if (
+            _affect_historical_followup_query
+            and isinstance(_preflight_semantic_turn_kind, dict)
+            and _preflight_semantic_turn_kind.get("status") == "classified"
+            and _preflight_semantic_turn_kind.get("kind")
+            == "prior_answer_content_recall"
+        ):
+            # The semantic act is about recovering what the immediately
+            # preceding answer said. Do not send it to the affect-source
+            # renderer merely because the previous reply discussed affect.
+            _affect_historical_followup_query = False
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_route"
+            ] = False
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_reason_code"
+            ] = "superseded_by_prior_answer_content_recall"
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_status"
+            ] = "suppressed_by_prior_answer_content_recall"
         _route_history = conversation_history
         _route_manager = getattr(self._llm_stream_fn, "__self__", None)
         if _route_history is None and not peer_name:
@@ -7791,6 +7814,7 @@ class PersonaBridge:
                     _scope_semantic_status == "classified"
                     and _scope_semantic_name in {
                         "follow_up", "selection", "topic", "independent_topic", "unavailable",
+                        "prior_answer_content_recall",
                     }
                 )
             )
@@ -7816,6 +7840,12 @@ class PersonaBridge:
             _conversation_antecedent = resolve_semantic_assistant_antecedent(
                 effective_input,
                 _history_for_anchor,
+                min_similarity=(
+                    0.60
+                    if _scope_semantic_status == "classified"
+                    and _scope_semantic_name == "prior_answer_content_recall"
+                    else 0.62
+                ),
                 archived_context=_archive_context_for_dialogue,
                 require_source_question_relation=(
                     _scope_semantic_status == "uncertain"
@@ -7828,7 +7858,13 @@ class PersonaBridge:
                 # report and breaks the link to its turn receipt. Restrict
                 # this route to the adjacent answer. A weak match still
                 # abstains, so this cannot promote an older claim to evidence.
-                latest_assistant_only=_affect_historical_followup_query,
+                latest_assistant_only=(
+                    _affect_historical_followup_query
+                    or (
+                        _scope_semantic_status == "classified"
+                        and _scope_semantic_name == "prior_answer_content_recall"
+                    )
+                ),
                 preserve_source_message=(
                     _scope_semantic_status == "classified"
                     and _scope_semantic_name == "selection"

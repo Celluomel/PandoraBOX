@@ -466,6 +466,24 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "¿Puedes aclarar el punto que acabas de explicar?",
         "¿Y qué ocurrió después?",
     ),
+    # A content question about Lumina's immediately preceding answer is a
+    # distinct dialogue act from asking for evidence behind an affect claim.
+    # It lets the dialogue resolver use the adjacent answer as its source
+    # without promoting a generic historical-affect renderer.
+    "prior_answer_content_recall": (
+        "What did you just reformulate?",
+        "Which part of your answer did you just rephrase?",
+        "What point did you just restate in your previous reply?",
+        "What did you mean to reformulate in the answer you just gave?",
+        "Qu’est-ce que tu viens de reformuler ?",
+        "Quel passage de ta réponse viens-tu de reformuler ?",
+        "Quel point as-tu reformulé dans ton dernier message ?",
+        "Was hast du gerade in deiner letzten Antwort umformuliert?",
+        "Welchen Teil deiner vorherigen Antwort hast du gerade neu formuliert?",
+        "¿Qué acabas de reformular en tu respuesta anterior?",
+        "¿Qué parte de tu respuesta acabas de expresar de otra manera?",
+        "O que acabaste de reformular na tua resposta anterior?",
+    ),
     "selection": (
         "Choose one of the options you just offered.",
         "Pick the option you think is best.",
@@ -656,7 +674,10 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
             margin = top_score - runner_up_score
     min_margin = (
         _SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN
-        if top_kind in {"retrieval", "autobiographical_retrieval", "selection", "delegated_choice"}
+        if top_kind in {
+            "retrieval", "autobiographical_retrieval", "selection",
+            "delegated_choice", "prior_answer_content_recall",
+        }
         else _SEMANTIC_TOPIC_KIND_MIN_MARGIN
         if top_kind == "topic"
         else _SEMANTIC_TURN_KIND_MIN_MARGIN

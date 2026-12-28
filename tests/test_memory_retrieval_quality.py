@@ -1341,6 +1341,14 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             {"delegated_choice": 0.78, "self_report": 0.67, "topic": 0.55},
             embedding_space="api:text-embedding-nomic-embed-text-v1.5",
         )
+        prior_answer_recall = _semantic_turn_kind_route(
+            {
+                "prior_answer_content_recall": 0.72,
+                "follow_up": 0.69,
+                "topic": 0.58,
+            },
+            embedding_space="api:text-embedding-nomic-embed-text-v1.5",
+        )
 
         self.assertEqual(topic["status"], "classified")
         self.assertEqual(topic["kind"], "topic")
@@ -1367,6 +1375,9 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(delegated_choice["status"], "classified")
         self.assertEqual(delegated_choice["kind"], "delegated_choice")
         self.assertEqual(delegated_choice["minimum_margin"], 0.02)
+        self.assertEqual(prior_answer_recall["status"], "classified")
+        self.assertEqual(prior_answer_recall["kind"], "prior_answer_content_recall")
+        self.assertEqual(prior_answer_recall["minimum_margin"], 0.02)
 
     def test_last_question_target_needs_retrieval_as_the_leading_semantic_act(self):
         self.assertTrue(_last_question_recall_act_agrees(
