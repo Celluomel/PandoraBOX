@@ -1712,6 +1712,73 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     "historical_affect_followup_intent",
                 )
 
+    def test_historical_prototypes_do_not_veto_current_affect_evidence_route(self):
+        """The two related routes must not use each other's prototypes as vetoes."""
+        import math
+        import numpy as np
+        from cognition import self_description as sd
+
+        class CompetingAffectIntentEmbedder:
+            embedding_space_id = (
+                "unit-test:affect-route-isolation:text-embedding-nomic-embed-text-v1.5"
+            )
+
+            def encode_interactive_with_metadata(self, texts):
+                current_score = 0.8215
+                historical_score = 0.8035
+                current_angle = math.acos(current_score)
+                historical_angle = current_angle + math.acos(historical_score)
+                current_positive = np.asarray([1.0, 0.0, 0.0])
+                nonhistorical_negative = np.asarray([0.0, 1.0, 0.0])
+                historical_prototype = np.asarray([
+                    math.cos(historical_angle),
+                    0.0,
+                    math.sin(historical_angle),
+                ])
+                query = np.asarray([
+                    current_score,
+                    0.0,
+                    math.sqrt(1.0 - current_score * current_score),
+                ])
+                vectors = []
+                for value in texts[:-1]:
+                    if value in sd._AFFECT_SELF_EVIDENCE_POSITIVE:
+                        vectors.append(current_positive)
+                    elif value in sd._AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES:
+                        vectors.append(historical_prototype)
+                    else:
+                        vectors.append(nonhistorical_negative)
+                vectors.append(query)
+                return np.asarray(vectors, dtype="float64"), self.embedding_space_id
+
+        result = classify_prompt_source_provenance_intent(
+            "What are your current modeled affect measurements? Give their values, "
+            "baselines, recent recorded updates and exact sources.",
+            embedder=CompetingAffectIntentEmbedder(),
+        )
+
+        # With one combined negative bank the nearest historical example is
+        # .8035 versus a .8215 current positive, leaving only .018 margin and
+        # rejecting a valid current evidence route. It remains independently
+        # scored for historical follow-ups, whose own negative is the current
+        # evidence bank.
+        self.assertAlmostEqual(
+            result["affect_self_evidence_positive_similarity"], 0.8215, places=4,
+        )
+        self.assertAlmostEqual(
+            result["affect_self_evidence_negative_similarity"], 0.0, places=4,
+        )
+        self.assertAlmostEqual(
+            result["affect_historical_followup_positive_similarity"],
+            0.8035, places=4,
+        )
+        self.assertAlmostEqual(
+            result["affect_historical_followup_negative_similarity"],
+            0.8215, places=4,
+        )
+        self.assertTrue(result["affect_self_evidence_route"], repr(result))
+        self.assertFalse(result["affect_historical_followup_route"], repr(result))
+
     def test_stronger_affect_snapshot_suppresses_uncertain_focus_progress_renderer(self):
         import numpy as np
         from cognition import self_description as sd

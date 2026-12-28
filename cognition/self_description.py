@@ -2198,12 +2198,26 @@ def classify_prompt_source_provenance_intent(
         affect_evidence_positive_score = max(
             float(query @ example) for example in affect_evidence_positive
         )
-        affect_evidence_negative_score = max(
-            float(query @ example) for example in affect_evidence_negative
-        )
-        affect_evidence_margin = affect_evidence_positive_score - affect_evidence_negative_score
         historical_example_count = len(_AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES)
         historical_affect_examples = affect_evidence_negative[-historical_example_count:]
+        # Historical follow-up prototypes have their own route and score
+        # below. Reusing them as negatives for a current evidence request
+        # makes one bank veto the other: a present-tense request for exact
+        # affect values and their latest recorded source can be rejected just
+        # because it resembles a question about a feeling mentioned earlier.
+        # Keep each route's negative bank independent while retaining all
+        # non-historical counterexamples for the current snapshot route.
+        affect_evidence_nonhistorical_negative = (
+            affect_evidence_negative[:-historical_example_count]
+            if historical_example_count
+            and len(affect_evidence_negative) > historical_example_count
+            else affect_evidence_negative
+        )
+        affect_evidence_negative_score = max(
+            float(query @ example)
+            for example in affect_evidence_nonhistorical_negative
+        )
+        affect_evidence_margin = affect_evidence_positive_score - affect_evidence_negative_score
         affect_historical_positive_score = max(
             float(query @ example) for example in historical_affect_examples
         )
@@ -2215,6 +2229,45 @@ def classify_prompt_source_provenance_intent(
             affect_historical_positive_score >= 0.65
             and affect_historical_margin >= 0.04
         )
+        affect_historical_followup_reason_code = (
+            "cross_lingual_semantic_prototype_margin"
+        )
+        # A live measurement question scored 0.6672 versus a 0.5499 negative
+        # match: its strong +0.1173 margin was rejected only by the former
+        # 0.68 absolute floor. Keep a semantic margin requirement and a
+        # conservative 0.65 floor; negative controls remain separated.
+        if affect_evidence_positive_score >= 0.65 and affect_evidence_margin >= 0.03:
+            affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent", True
+        elif affect_evidence_positive_score < 0.62 or affect_evidence_margin < 0.0:
+            affect_evidence_status, affect_evidence_route = "not_affect_self_evidence_intent", False
+        else:
+            affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent_uncertain", False
+
+        # Current-state evidence and historical-affect follow-up are mutually
+        # different answer scopes. They share vocabulary, so score both
+        # against their own negative banks and, when both pass, compare their
+        # nearest positive prototypes in the same Nomic space. This preserves
+        # strong current requests without routing prior-turn follow-ups to the
+        # current-state renderer (and vice versa).
+        (
+            affect_evidence_route,
+            affect_historical_followup_route,
+            affect_current_historical_arbitration,
+        ) = _arbitrate_semantic_route_pair(
+            "affect_self_evidence", affect_evidence_route,
+            affect_evidence_positive_score,
+            "historical_affect_followup", affect_historical_followup_route,
+            affect_historical_positive_score,
+            dominance_margin=0.05,
+            score_basis="nearest_positive_prototype_similarity",
+        )
+        if affect_current_historical_arbitration:
+            if not affect_evidence_route:
+                affect_evidence_status = "not_affect_self_evidence_intent"
+                affect_evidence_reason_code = "semantic_route_arbitration"
+            if not affect_historical_followup_route:
+                affect_historical_followup_reason_code = "semantic_route_arbitration"
+
         (
             affect_historical_followup_route,
             focus_progress_route,
@@ -2234,16 +2287,6 @@ def classify_prompt_source_provenance_intent(
                 "focus_progress_route_margin": round(focus_progress_margin, 4),
                 "reason_code": "specific_historical_affect_followup",
             })
-        # A live measurement question scored 0.6672 versus a 0.5499 negative
-        # match: its strong +0.1173 margin was rejected only by the former
-        # 0.68 absolute floor. Keep a semantic margin requirement and a
-        # conservative 0.65 floor; negative controls remain separated.
-        if affect_evidence_positive_score >= 0.65 and affect_evidence_margin >= 0.03:
-            affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent", True
-        elif affect_evidence_positive_score < 0.62 or affect_evidence_margin < 0.0:
-            affect_evidence_status, affect_evidence_route = "not_affect_self_evidence_intent", False
-        else:
-            affect_evidence_status, affect_evidence_route = "affect_self_evidence_intent_uncertain", False
 
         # Evidence-only and interpretive requests can share affect vocabulary
         # and both mention recorded events. Compare their nearest positive
@@ -2307,6 +2350,8 @@ def classify_prompt_source_provenance_intent(
         social_affect_reason_code = "cross_lingual_semantic_centroid_margin"
         if affect_route_arbitration and not affect_evidence_route:
             affect_evidence_reason_code = "semantic_route_arbitration"
+        if affect_current_historical_arbitration and not affect_evidence_route:
+            affect_evidence_reason_code = "semantic_route_arbitration"
         if affect_progress_arbitration:
             if not affect_evidence_route:
                 affect_evidence_reason_code = "semantic_route_arbitration"
@@ -2331,6 +2376,7 @@ def classify_prompt_source_provenance_intent(
         )
         semantic_route_arbitration.extend(affect_progress_arbitration)
         semantic_route_arbitration.extend(affect_route_arbitration)
+        semantic_route_arbitration.extend(affect_current_historical_arbitration)
         semantic_route_arbitration.extend(goal_route_arbitration)
         semantic_route_arbitration.extend(historical_focus_progress_arbitration)
         (
@@ -2527,7 +2573,7 @@ def classify_prompt_source_provenance_intent(
                 affect_historical_margin, 4,
             ),
             "affect_historical_followup_reason_code": (
-                "cross_lingual_semantic_prototype_margin"
+                affect_historical_followup_reason_code
             ),
             "semantic_route_arbitration": semantic_route_arbitration,
         }
