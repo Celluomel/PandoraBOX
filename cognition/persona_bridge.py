@@ -7560,34 +7560,6 @@ class PersonaBridge:
         # The semantic route is already available here from the outer turn
         # preflight. Antecedent admission consumes it before the later prompt
         # context block populates its reporting flags.
-        _affect_historical_followup_query = bool(
-            _prompt_source_provenance_intent.get(
-                "affect_historical_followup_route"
-            ) is True and not peer_name
-        )
-        _preflight_semantic_turn_kind = _memory_profile_intent.get(
-            "semantic_turn_kind"
-        )
-        if (
-            _affect_historical_followup_query
-            and isinstance(_preflight_semantic_turn_kind, dict)
-            and _preflight_semantic_turn_kind.get("status") == "classified"
-            and _preflight_semantic_turn_kind.get("kind")
-            == "prior_answer_content_recall"
-        ):
-            # The semantic act is about recovering what the immediately
-            # preceding answer said. Do not send it to the affect-source
-            # renderer merely because the previous reply discussed affect.
-            _affect_historical_followup_query = False
-            _prompt_source_provenance_intent[
-                "affect_historical_followup_route"
-            ] = False
-            _prompt_source_provenance_intent[
-                "affect_historical_followup_reason_code"
-            ] = "superseded_by_prior_answer_content_recall"
-            _prompt_source_provenance_intent[
-                "affect_historical_followup_status"
-            ] = "suppressed_by_prior_answer_content_recall"
         _route_history = conversation_history
         _route_manager = getattr(self._llm_stream_fn, "__self__", None)
         if _route_history is None and not peer_name:
@@ -7660,6 +7632,34 @@ class PersonaBridge:
             "status": "router_unavailable", "intent": "uncertain",
             "reason_code": "empty_router_result",
         }
+        _affect_historical_followup_query = bool(
+            _prompt_source_provenance_intent.get(
+                "affect_historical_followup_route"
+            ) is True and not peer_name
+        )
+        _preflight_semantic_turn_kind = _memory_profile_intent.get(
+            "semantic_turn_kind"
+        )
+        if (
+            _affect_historical_followup_query
+            and isinstance(_preflight_semantic_turn_kind, dict)
+            and _preflight_semantic_turn_kind.get("status") == "classified"
+            and _preflight_semantic_turn_kind.get("kind")
+            == "prior_answer_content_recall"
+        ):
+            # The semantic act is about recovering what the immediately
+            # preceding answer said. Do not send it to the affect-source
+            # renderer merely because the previous reply discussed affect.
+            _affect_historical_followup_query = False
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_route"
+            ] = False
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_reason_code"
+            ] = "superseded_by_prior_answer_content_recall"
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_status"
+            ] = "suppressed_by_prior_answer_content_recall"
         _body_observation_intent_preflight = (
             dict(body_observation_intent_preflight)
             if isinstance(body_observation_intent_preflight, dict) else None

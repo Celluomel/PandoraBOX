@@ -4702,6 +4702,18 @@ def test_historical_affect_route_is_initialized_before_antecedent_admission():
     ]
     assert route_assignments and admission_calls
     assert min(route_assignments) < min(admission_calls)
+    memory_intent_assignments = [
+        node.lineno
+        for node in ast.walk(stream_method)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name)
+            and target.id == "_memory_profile_intent"
+            for target in node.targets
+        )
+    ]
+    assert memory_intent_assignments
+    assert min(memory_intent_assignments) < min(route_assignments)
 
     antecedent_calls = [
         node for node in ast.walk(stream_method)
