@@ -3061,8 +3061,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
 
         answer = render_detailed_affect_status(evidence, language="en")
 
-        self.assertIn("satisfaction=0.71 (baseline=0.46, deviation=+0.25)", answer)
-        self.assertIn("warmth=0.50 (baseline=0.49, deviation=+0.01)", answer)
+        self.assertIn("satisfaction=0.71 (baseline=0.46, deviation=+0.253)", answer)
+        self.assertIn("warmth=0.50 (baseline=0.49, deviation=+0.011)", answer)
         self.assertIn("satisfaction: self_influence from emotional_memory_residue, 649s ago, internal origin=sleep_phase_transition, phase=sleep->dream", answer)
         self.assertIn("warmth: older update origin unavailable", answer)
         self.assertIn("No complete affect appraisal appears in the supplied event window", answer)
@@ -3137,11 +3137,32 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("Current value source: EmotionalStateManager modeled affect snapshot", answer)
         for channel in ("curiosity", "warmth", "care", "new_dimension"):
             self.assertIn(f"{channel}=", answer)
-        self.assertIn("curiosity=0.47 (baseline=0.45, deviation=+0.02)", answer)
-        self.assertIn("new_dimension=0.63 (baseline=0.60, deviation=+0.03)", answer)
+        self.assertIn("curiosity=0.47 (baseline=0.45, deviation=+0.020)", answer)
+        self.assertIn("new_dimension=0.63 (baseline=0.60, deviation=+0.030)", answer)
         self.assertIn("curiosity: prediction_review from prediction_system, 12s ago", answer)
         self.assertIn("warmth: older update origin unavailable", answer)
         self.assertIn("care: no channel-changing update recorded", answer)
+
+    def test_detailed_affect_renderer_preserves_small_negative_baseline_deviation(self):
+        import json
+
+        evidence = json.dumps({
+            "channel_values": {"warmth": 0.483, "satisfaction": 0.488},
+            "channel_baselines": {
+                "warmth": {"baseline": 0.483, "deviation": -0.001},
+                "satisfaction": {"baseline": 0.446, "deviation": 0.042},
+            },
+            "channel_update_receipts": {},
+            "event_linked_interpretation_status": "unavailable_no_complete_event_appraisal",
+            "recorded_events": [],
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+        })
+
+        answer = render_detailed_affect_status(evidence, language="en")
+
+        self.assertIn("warmth=0.48 (baseline=0.48, deviation=-0.001)", answer)
+        self.assertIn("satisfaction=0.49 (baseline=0.45, deviation=+0.042)", answer)
+        self.assertNotIn("warmth=0.48 (baseline=0.48, deviation=+0.00)", answer)
 
     def test_affect_update_receipt_carries_only_safe_internal_cause_context(self):
         import json

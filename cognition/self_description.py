@@ -3049,7 +3049,7 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                     if math.isfinite(base_value) and math.isfinite(deviation):
                         parts[0] = (
                             f"{name}={value:.2f} "
-                            f"(baseline={base_value:.2f}, deviation={deviation:+.2f})"
+                            f"(baseline={base_value:.2f}, deviation={deviation:+.3f})"
                         )
             update = raw_updates.get(name) if isinstance(raw_updates, dict) else None
             if isinstance(update, dict):
@@ -3171,7 +3171,7 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                 if current is None:
                     continue
                 baseline_items.append(
-                    f"{name}={current:.2f} (baseline={baseline:.2f}, deviation={deviation:+.2f})"
+                    f"{name}={current:.2f} (baseline={baseline:.2f}, deviation={deviation:+.3f})"
                 )
             baseline_text = ", ".join(baseline_items)
 

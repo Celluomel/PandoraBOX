@@ -1121,9 +1121,15 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
     )
 
 
-def test_affect_evidence_route_keeps_grounded_generation_unless_debug_is_explicit():
+def test_affect_evidence_route_uses_typed_projection_unless_dialogue_revision_owns_turn():
     assert _affect_evidence_output_mode(
         "grounded",
+        evidence_route=True,
+    ) == "detailed"
+    assert _affect_evidence_output_mode(
+        "grounded",
+        evidence_route=True,
+        dialogue_revision=True,
     ) == "grounded"
     assert _affect_evidence_output_mode(
         "grounded",
@@ -1135,8 +1141,8 @@ def test_affect_evidence_route_keeps_grounded_generation_unless_debug_is_explici
         "detailed",
         dialogue_revision=True,
     ) == "grounded"
-    # A direct evidence route may inform a natural answer. Explicit debug
-    # introspection remains detailed unless a linked rewrite owns the turn.
+    # Explicit debug introspection remains detailed unless a linked rewrite
+    # owns the turn.
     assert _affect_evidence_output_mode(
         "detailed",
     ) == "detailed"
@@ -1150,6 +1156,24 @@ def test_affect_evidence_route_keeps_grounded_generation_unless_debug_is_explici
         "grounded",
         dialogue_revision=True,
     ) == "grounded"
+
+
+def test_current_affect_evidence_route_drives_projection_at_chat_callsite():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_affect_evidence_output_mode"
+    ]
+    assert len(calls) == 1
+    evidence_route = next(
+        keyword.value for keyword in calls[0].keywords
+        if keyword.arg == "evidence_route"
+    )
+    assert isinstance(evidence_route, ast.Name)
+    assert evidence_route.id == "_affect_self_evidence_query"
 
 
 def test_affect_causal_contract_covers_social_and_detailed_self_reports():

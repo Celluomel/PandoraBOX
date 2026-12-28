@@ -1276,17 +1276,22 @@ def _uncertain_dialogue_act_leads_over_social_affect(
 def _affect_evidence_output_mode(
     current_mode: str,
     *,
+    evidence_route: bool = False,
     dialogue_revision: bool = False,
 ) -> str:
-    """Preserve the response mode chosen by the semantic affect router.
+    """Select an evidence-faithful delivery mode for explicit affect audits.
 
-    Structured evidence is available to grounded generation. It does not by
-    itself mean the user requested a channel-by-channel telemetry projection.
-    A linked dialogue revision also needs natural prose, so it may soften an
-    explicit detailed mode to grounded.
+    The live audit showed that a grounded LLM answer can contradict the exact
+    current/baseline values and overstate update provenance even when both are
+    in the protected prompt. For an explicit evidence route, use the existing
+    typed projection so numeric comparisons and causal limits are copied from
+    the same snapshot. A linked correction of a prior conversational answer
+    keeps natural generation and the prior-turn evidence contract.
     """
     if dialogue_revision and str(current_mode or "none") in {"grounded", "detailed"}:
         return "grounded"
+    if evidence_route and str(current_mode or "none") == "grounded":
+        return "detailed"
     return str(current_mode or "none")
 
 
@@ -10066,6 +10071,7 @@ class PersonaBridge:
         )
         _affect_report_mode = _affect_evidence_output_mode(
             _affect_report_mode,
+            evidence_route=_affect_self_evidence_query,
             dialogue_revision=(
                 not peer_name
                 and _dialogue_response_route.get("route") == "dialogue_response_revision"
