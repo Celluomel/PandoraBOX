@@ -14078,6 +14078,14 @@ Le commit `b0291e48b3fced4c7f7e6000704b53d9dbe5e296` est poussé sur `origin/mai
 
 **Conclusion d’étape.** La cause du mauvais routage entre « reformule » et « qu’as-tu reformulé ? » est corrigée et prouvée par Nomic, tests, reçus et texte live. Le LLM fait la génération, mais il dépend de la distinction d’acte et de la source que le harnais lui fournit; les observations ne prouvent pas que le LLM filtre mal une demande correctement routée. Une faiblesse de conformité stylistique reste ouverte et doit être investiguée par inspection du prompt final livré puis par un rejeu contrôlé. La piste 8 demeure partielle et le total global reste **3/10**.
 
+### Revalidation locale et état d’accès live — 28 décembre 2026
+
+**Validation locale actuelle.** Rejeu des suites `test_conversation_context.py`, `test_turn_execution_evidence.py` et `test_memory_retrieval_quality.py` sur le HEAD `0e54f6232e9a7bc501d6b4d5556d11a787ba2cba`: **462 tests réussis, 3 sous-tests, 9 avertissements, 0 échec**. Cela confirme le contrat local de routage, d’injection de source et de reçu. Cela ne valide pas une réponse produite dans un processus live.
+
+**État live observé depuis cette session.** Les contrôles vers `127.0.0.1:8080/status` et `/api/interface/cognitive-turns` ont expiré; l’inspection des ports ne voit aucun listener sur `8080`, `8765` ou `8786`. L’énumération des processus par CIM a été refusée. Le dernier tour de rappel n’a donc pas de reçu récupérable ici. Aucune instance n’a été démarrée dans cet environnement et aucune conclusion n’est tirée sur l’instance visible ailleurs.
+
+**Git et suite.** Le HEAD local est `0e54f6232e9a7bc501d6b4d5556d11a787ba2cba`. La vérification DNS de `github.com` a échoué depuis cette session, donc la tête distante n’a pas pu être confirmée. Les modifications Body/firmware et artefacts non suivis restent intacts et hors du changement cognitif. La piste 8 reste partielle, le total reste **3/10**. À la prochaine validation live, reprendre la séquence phrase source → reformulation → question de rappel, vérifier sortie visible et reçus par `turn_id`, puis rejouer un sujet indépendant comme témoin négatif.
+
 ### Vérification du contrat final livré et correction du reçu source — 28 décembre 2026
 
 L’inspection du reçu détaillé pour le tour `9fe24918-b81b-42d0-ba70-8f88c57d87e1` confirme `response_format_revision_prompt_delivery.contract_retained=true`, `protected_tail_preserved=true`, `primary_generation_input=delivered` et `conversation_turn_scope.prior_assistant_reply_included=true` avec 117 caractères. Le texte visible garde malgré cela un préambule. Pour ce tour, l’explication « la consigne a été supprimée avant l’inférence » est donc contredite par les reçus de livraison; le défaut observé est une non-conformité stylistique du texte généré. Cela ne démontre pas à lui seul un défaut général de raisonnement du LLM.
