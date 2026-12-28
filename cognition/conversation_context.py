@@ -2986,6 +2986,34 @@ def latest_prior_user_turn(
     return ""
 
 
+def immediate_dialogue_revision_passage(
+    semantic_turn_kind: Any,
+    exchange: Any,
+    *,
+    response_revision: bool = False,
+    shared_user_reference_selected: bool = False,
+) -> dict[str, str] | None:
+    """Return the adjacent assistant source for a semantically routed revision."""
+    if shared_user_reference_selected or not isinstance(exchange, dict):
+        return None
+    semantic_revision = bool(
+        isinstance(semantic_turn_kind, dict)
+        and str(semantic_turn_kind.get("status") or "").casefold() == "classified"
+        and str(semantic_turn_kind.get("kind") or "").casefold()
+        == "prior_answer_content_recall"
+    )
+    if not (response_revision or semantic_revision):
+        return None
+    answer_text = str(exchange.get("answer_text") or "").strip()
+    if not answer_text:
+        return None
+    return {
+        "answer_text": answer_text[:1800],
+        "source_ref": str(exchange.get("assistant_source_ref") or "")[:24],
+        "source_kind": "adjacent_assistant_reply",
+    }
+
+
 def is_dialogue_selection_turn(semantic_turn_kind: Any, *, has_exchange: bool) -> bool:
     """Whether a semantic choice continues an assistant-offered conversation option set."""
     return bool(

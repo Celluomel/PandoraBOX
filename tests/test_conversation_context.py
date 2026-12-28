@@ -14,6 +14,7 @@ from cognition.conversation_context import (
     RECENT_DIALOGUE_INSTRUCTIONS,
     should_protect_dialogue_claim_modality_contract,
     current_turn_scope_instruction,
+    immediate_dialogue_revision_passage,
     should_attach_conditional_recent_reply,
     ensure_resolved_antecedent_in_scope,
     scope_contains_quoted_passage,
@@ -833,6 +834,34 @@ def test_semantic_response_revision_scope_carries_the_exact_prior_reply():
     assert "revise the immediately preceding assistant reply" in note
     assert "Make the requested revision directly" in note
     assert '"A blue ceramic lantern glows beside the window."' in note
+
+
+def test_revision_route_explicitly_carries_the_adjacent_assistant_source():
+    exchange = {
+        "answer_text": "A blue ceramic lantern glows beside the window.",
+        "assistant_source_ref": "a1b2c3d4e5f6789012345678",
+    }
+    source = immediate_dialogue_revision_passage(
+        {"status": "classified", "kind": "prior_answer_content_recall"},
+        exchange,
+    )
+
+    assert source == {
+        "answer_text": "A blue ceramic lantern glows beside the window.",
+        "source_ref": "a1b2c3d4e5f6789012345678",
+        "source_kind": "adjacent_assistant_reply",
+    }
+    assert immediate_dialogue_revision_passage(
+        {"status": "uncertain", "kind": "uncertain"}, exchange,
+    ) is None
+    assert immediate_dialogue_revision_passage(
+        {"status": "uncertain", "kind": "uncertain"}, exchange,
+        response_revision=True,
+    ) == source
+    assert immediate_dialogue_revision_passage(
+        {"status": "classified", "kind": "prior_answer_content_recall"}, exchange,
+        shared_user_reference_selected=True,
+    ) is None
 
 
 def test_classified_follow_up_without_verified_older_source_prioritizes_immediate_exchange():
