@@ -2011,7 +2011,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(payload["causal_attribution"]["causal_edges"], [])
         causal_contract = affect_causal_answer_contract(evidence)
         self.assertIn("status=not_established; causal_edges=0", causal_contract)
-        self.assertIn("No recorded event is established as the cause", causal_contract)
+        self.assertIn("No cause is established for the overall affect state", causal_contract)
         self.assertNotIn("learned_patterns", payload)
         self.assertNotIn("must not leak", evidence)
         self.assertEqual(
@@ -2626,7 +2626,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertNotIn("cause_attribution", payload["recorded_events"][0])
         self.assertIn("CAUSE REPORT RULE", context)
         self.assertIn("do not invent a preceding event", context)
-        self.assertIn("means no cause is established", context)
+        self.assertIn("no overall-profile cause is established", context)
         self.assertIn("do not infer one", context)
         self.assertIn("learned_patterns", context)
         self.assertIn("use only learned_patterns", context)
@@ -2681,10 +2681,9 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "recorded_events": [{"operation_label": "drive_satisfied", "drive_tag": "expression"}],
         }))
         assert "status=not_established; causal_edges=0" in no_cause
-        assert "No recorded event is established as the cause" in no_cause
-        assert "Do not add a later sentence claiming the state was influenced" in no_cause
+        assert "No cause is established for the overall affect state" in no_cause
+        assert "Do not infer a cause from a drive" in no_cause
         assert "internal drive tag" in no_cause
-        assert "End the causal explanation after this fact" in no_cause
         assert "drive_satisfied" not in no_cause
 
         unavailable = affect_causal_answer_contract("not-json")
@@ -2700,6 +2699,46 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         assert "status=established" in established
         assert "event-7" in established
         assert "affect-2" not in established
+
+    def test_protected_affect_causal_contract_preserves_scoped_event_update_receipt(self):
+        import json
+        from cognition.self_description import affect_causal_answer_contract
+
+        contract = affect_causal_answer_contract(json.dumps({
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+            "recorded_events": [{
+                "source_event_id": "event:sleep-phase-842",
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
+                "affect_update_link": "same_event_applied_channel_delta",
+                "cause_context": {
+                    "drive": "vitality",
+                    "origin": "sleep_phase_transition",
+                    "phase_from": "active",
+                    "phase_to": "sleep",
+                },
+                "changes": {"satisfaction": 0.0017, "relief": 0.002, "frustration": -0.0006},
+            }],
+        }))
+
+        assert "no cause is established for the overall current affect profile" in contract
+        assert "event:sleep-phase-842" in contract
+        assert "sleep_phase_transition" in contract
+        assert "satisfaction" in contract and "0.0017" in contract
+        assert "does not establish an external trigger" in contract
+        assert "Do not deny that these event-specific update receipts exist" in contract
+
+        no_link = affect_causal_answer_contract(json.dumps({
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+            "recorded_events": [{
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
+                "cause_context": {"drive": "vitality"},
+                "changes": {"satisfaction": 0.01},
+            }],
+        }))
+        assert "no qualifying event-to-channel update receipt is present" in no_link
+        assert "event-specific update receipts exist" not in no_link
 
     def test_internal_drive_tag_is_explicitly_not_a_trigger_or_goal_outcome(self):
         context = affect_self_report_context(
@@ -2963,6 +3002,38 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertNotIn("must not leak", answer)
         self.assertIn("do not establish an external trigger or complete cause", answer)
         self.assertNotIn("No recent affect-changing appraisal", answer)
+
+    def test_detailed_affect_renderer_reports_scoped_event_update_without_overclaiming_cause(self):
+        import json
+
+        evidence = json.dumps({
+            "channel_values": {"satisfaction": 0.48, "relief": 0.32},
+            "channel_baselines": {},
+            "channel_update_receipts": {},
+            "recorded_events": [{
+                "event_ref": "event:sleep-842",
+                "event_type": "drive_satisfied",
+                "source": "pressure_system",
+                "event_affect_link": "same_event_applied_channel_delta",
+                "channel_deltas": {"satisfaction": 0.0017, "relief": 0.002},
+                "cause_context": {
+                    "drive": "vitality",
+                    "origin": "sleep_phase_transition",
+                    "phase_from": "active",
+                    "phase_to": "sleep",
+                },
+            }],
+            "latest_recorded_event": {
+                "event_type": "drive_satisfied", "source": "pressure_system", "age_seconds": 1740,
+            },
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+        })
+
+        answer = render_detailed_affect_status(evidence, language="en")
+        self.assertIn("explicitly links it to the recorded channel changes", answer)
+        self.assertIn("satisfaction=+0.002", answer)
+        self.assertIn("not the cause of the overall profile or an external trigger", answer)
+        self.assertIn("No complete measured appraisal is attached", answer)
 
     def test_detailed_affect_renderer_reports_every_channel_and_value_source(self):
         import json

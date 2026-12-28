@@ -3203,6 +3203,18 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
         causal = structured_evidence.get("causal_attribution")
         if isinstance(causal, dict) and isinstance(causal.get("causal_edges"), list):
             causal_edges = causal["causal_edges"]
+        linked_update = next((
+            item for item in structured_evidence.get("recorded_events", [])
+            if isinstance(item, dict)
+            and item.get("event_affect_link") == "same_event_applied_channel_delta"
+            and item.get("event_ref")
+            and isinstance(item.get("channel_deltas"), dict)
+            and any(
+                isinstance(delta, (int, float)) and not isinstance(delta, bool)
+                and math.isfinite(float(delta)) and float(delta) != 0.0
+                for delta in item["channel_deltas"].values()
+            )
+        ), None)
         no_event = not event_text or event_text.casefold() == "none recorded"
     else:
         event_match = re.search(
@@ -3221,6 +3233,20 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                     f"Dernière appréciation enregistrée : {event_text}. "
                     "Des liens causaux sont présents dans les données."
                 )
+            elif isinstance(linked_update, dict):
+                deltas = ", ".join(
+                    f"{str(name)[:48]}={float(delta):+.3f}"
+                    for name, delta in list(linked_update["channel_deltas"].items())[:4]
+                    if isinstance(delta, (int, float)) and not isinstance(delta, bool)
+                    and math.isfinite(float(delta)) and float(delta) != 0.0
+                )
+                event_report = (
+                    f"Dernier événement lié : {event_text}. Le reçu relie explicitement cet événement "
+                    f"aux variations de canaux enregistrées ({deltas}); cela décrit une mise à jour "
+                    "interne, pas la cause du profil complet ni un déclencheur externe."
+                )
+                if not isinstance(linked_update.get("appraisal"), dict) or not linked_update["appraisal"]:
+                    event_report += " Aucune appréciation mesurée complète n’est associée à ce reçu."
             else:
                 event_report = (
                     f"Dernière appréciation enregistrée : {event_text}. "
@@ -3249,6 +3275,20 @@ def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str
                 f"Latest recorded appraisal: {event_text}. "
                 "Recorded causal links are available."
             )
+        elif isinstance(linked_update, dict):
+            deltas = ", ".join(
+                f"{str(name)[:48]}={float(delta):+.3f}"
+                for name, delta in list(linked_update["channel_deltas"].items())[:4]
+                if isinstance(delta, (int, float)) and not isinstance(delta, bool)
+                and math.isfinite(float(delta)) and float(delta) != 0.0
+            )
+            event_report = (
+                f"Latest linked event: {event_text}. Its receipt explicitly links it to the recorded "
+                f"channel changes ({deltas}); this describes an internal update, not the cause of the "
+                "overall profile or an external trigger."
+            )
+            if not isinstance(linked_update.get("appraisal"), dict) or not linked_update["appraisal"]:
+                event_report += " No complete measured appraisal is attached to this receipt."
         else:
             event_report = (
                 f"Latest recorded appraisal: {event_text}. "
@@ -3746,7 +3786,8 @@ def affect_self_report_prompt_context(
         "software operation name; not evidence that a goal or external event occurred"
     )
     semantics["causal_status"] = (
-        "no cause is established unless causal_attribution contains a recorded edge"
+        "no cause for the overall current profile is established unless causal_attribution contains a recorded edge; "
+        "a separately recorded same-event channel update may be reported with its exact limited scope"
     )
     semantics["channel_update_receipt_policy"] = (
         "report the recorded channel-changing operation and its producer as update provenance only. "
@@ -3881,8 +3922,10 @@ def affect_self_report_prompt_context(
         "AFFECT DATA (typed snapshot):\n"
         + json.dumps(evidence, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         + "\nCAUSE REPORT RULE: if causal_attribution.status is not_established or causal_edges is empty, "
-        "answer that no cause is established by the records; do not infer a cause from an operation label, "
-        "producer, drive tag, channel delta, or temporal proximity.\n"
+        "say no cause is established for the overall current affect profile. Separately, if a recorded event "
+        "has source_event_id, event_affect_link=same_event_applied_channel_delta, and nonzero channel deltas, "
+        "you may report that exact internal modeled update and its recorded cause_context, without calling it "
+        "the cause of the whole profile or an external trigger. Do not infer beyond those fields.\n"
         "CHANNEL UPDATE PROVENANCE: `channel_update_receipts` identifies the latest retained software update "
         "for each channel, not the external event that triggered it and not a complete explanation for the "
         "channel's current value. `legacy_backfilled` is recovered only from the bounded old receipt window; "
@@ -3897,14 +3940,19 @@ def affect_self_report_prompt_context(
         "it is a hypothesis or accepted; do not present a hypothesis as settled. One event is one observation: "
         "co-occurring measurements may ground a provisional interpretation of that episode, but cannot establish "
         "a correlation, causal pattern, need/goal completion, or an outcome beyond the recorded dimensions. "
-        "Keep the event-to-update link distinct from the unknown origin "
-        "or trigger of the event. The top-level `event_linked_interpretation_status` is computed from those "
+        "Keep the event-to-update link distinct from the unknown external origin "
+        "or trigger of the event. A recorded update link can be reported even when there is no complete "
+        "measured appraisal; in that case report only the exact software event/update, not a named feeling. "
+        "The top-level `event_linked_interpretation_status` is computed from those "
         "fields: unless it is `eligible_measured_event_appraisal_present`, do not attribute any named feeling "
         "to a logged event or describe it as a positive/negative outcome. State that no complete event-linked "
         "appraisal is recorded, then discuss only current measured dimensions.\n"
         "Use the user's language. Separate measurements from interpretation. A baseline offset is not change over time. "
-        "Event labels, deltas, and drive tags do not explain the overall profile. `causal_edges=[]` means no cause "
-        "is established; do not infer one. Keep any labeled interpretation non-causal and tied to measured channels. "
+        "Event labels, deltas, and drive tags do not explain the overall profile. `causal_edges=[]` means no overall-profile cause "
+        "is established; do not infer one. It does not erase a separately recorded event-to-channel update link. "
+        "When such a link is present, name only the recorded event metadata and exact channel delta, and distinguish "
+        "an internal trigger context from an unknown external trigger. Keep any labeled interpretation bounded "
+        "to measured channels. "
         "For a question about a recurring learned pattern, answer from `learned_patterns` only; "
         "when dimensions are requested, give each as `dimension=value (measurement_ref=...)` "
         "using the supplied numeric value and source reference; names/references without values "
@@ -3919,7 +3967,7 @@ def affect_self_report_prompt_context(
 
 
 def affect_causal_answer_contract(evidence_json: str) -> str:
-    """Project the source's causal status into a short, protected prompt fact."""
+    """Protect overall-cause limits while retaining exact event-to-update receipts."""
     try:
         evidence = json.loads(str(evidence_json or ""))
     except (TypeError, ValueError):
@@ -3930,14 +3978,54 @@ def affect_causal_answer_contract(evidence_json: str) -> str:
     raw_edges = attribution.get("causal_edges")
     edges = [edge for edge in raw_edges if isinstance(edge, dict)] if isinstance(raw_edges, list) else []
     if status == "not_established" and not edges:
+        linked_updates = []
+        raw_events = evidence.get("recorded_events") if isinstance(evidence, dict) else None
+        for event in raw_events if isinstance(raw_events, list) else []:
+            if not isinstance(event, dict):
+                continue
+            event_ref = str(event.get("source_event_id") or event.get("event_ref") or "").strip()[:96]
+            link = event.get("affect_update_link", event.get("event_affect_link"))
+            changes = event.get("changes", event.get("channel_deltas"))
+            changes = changes if isinstance(changes, dict) else {}
+            numeric_changes = {
+                str(name)[:48]: float(value)
+                for name, value in changes.items()
+                if isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(float(value))
+                and float(value) != 0.0
+            }
+            if (
+                event_ref
+                and link == "same_event_applied_channel_delta"
+                and numeric_changes
+            ):
+                cause_context = _safe_affect_cause_context(event.get("cause_context"))
+                linked_updates.append({
+                    "event_ref": event_ref,
+                    "event_type": str(event.get("event_type") or event.get("operation_label") or "")[:64],
+                    "source": str(event.get("source") or event.get("producer") or "")[:64],
+                    "channel_deltas": numeric_changes,
+                    "recorded_internal_context": cause_context,
+                })
+        if linked_updates:
+            update_facts = json.dumps(linked_updates[:3], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            return (
+                "FINAL AFFECT CAUSAL FACT: no cause is established for the overall current affect profile. "
+                "However, the following exact event-to-channel updates are explicitly recorded: "
+                f"{update_facts}. You may report those as internal modeled updates, with the listed channel "
+                "deltas and recorded context only. This link does not establish an external trigger, explain "
+                "the overall profile, or prove a user-caused event, goal outcome, or subjective feeling. "
+                "Do not deny that these event-specific update receipts exist."
+            )
         return (
             "FINAL AFFECT CAUSAL FACT: status=not_established; causal_edges=0. "
-            "No recorded event is established as the cause of this affect state. "
+            "No cause is established for the overall affect state, and no qualifying event-to-channel update "
+            "receipt is present in this evidence. "
             "When asked for a cause, state that none is established in the current evidence. "
-            "Do not add a later sentence claiming the state was influenced by a drive, "
-            "past event, task, conversation, or internal processing. Do not infer a cause from "
+            "Do not infer a cause from a drive, past event, task, conversation, or internal processing. Do not infer a cause from "
             "the current question, conversation timing, an operation label, producer, "
-            "internal drive tag, or channel changes. End the causal explanation after this fact."
+            "internal drive tag, or unattached channel changes."
         )
     if status != "established" or not edges:
         return (
