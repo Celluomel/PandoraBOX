@@ -9,6 +9,7 @@ from cognition.persona_bridge import (
     _await_foreground_chat_work,
     _get_foreground_chat_executor,
     _run_prompt_context_worker,
+    _run_foreground_chat_work,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
 
@@ -170,12 +171,41 @@ def test_foreground_preflight_uses_reserved_pool_and_records_queue_and_runtime()
             assert evidence["thread_name"].startswith("lumina-foreground-chat")
             assert evidence["queue_wait_ms"] >= 0
             assert evidence["duration_ms"] >= 0
+            assert calls[2].kwargs["duration_ms"] == evidence["duration_ms"]
             assert calls[2].kwargs["turn_id"] == "preflight-priority-turn"
         finally:
             release_default_worker.set()
             await default_task
 
     asyncio.run(exercise_isolated_preflight())
+
+
+def test_foreground_chat_worker_records_duration_on_failed_stage_event():
+    bridge = SimpleNamespace(_record_turn_stage=Mock())
+
+    def failed_route():
+        raise ValueError("private route detail")
+
+    try:
+        _run_foreground_chat_work(
+            bridge, time.perf_counter(), "failed-preflight-turn", "semantic_intent",
+            failed_route, (), {},
+        )
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("the preflight failure should propagate")
+
+    calls = bridge._record_turn_stage.call_args_list
+    assert len(calls) == 2
+    assert calls[-1].args[:2] == (
+        "foreground_preflight_semantic_intent", "failed",
+    )
+    evidence = calls[-1].kwargs["output"]
+    assert evidence["duration_ms"] >= 0
+    assert calls[-1].kwargs["duration_ms"] == evidence["duration_ms"]
+    assert calls[-1].kwargs["error_type"] == "ValueError"
+    assert "private route detail" not in repr(evidence)
 
 
 def test_latency_summaries_expose_only_bounded_numeric_dispatch_evidence():

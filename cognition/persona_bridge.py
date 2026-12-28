@@ -95,25 +95,25 @@ def _run_foreground_chat_work(
     try:
         result = function(*args, **kwargs)
     except Exception as exc:
+        elapsed_ms = round(max(0.0, time.perf_counter() - started_at) * 1000.0, 3)
         bridge._record_turn_stage(
             stage_name,
             "failed",
             error_type=type(exc).__name__,
-            output={**base_receipt, "duration_ms": round(
-                max(0.0, time.perf_counter() - started_at) * 1000.0, 3
-            )},
+            output={**base_receipt, "duration_ms": elapsed_ms},
             consumes=("turn_input",),
             turn_id=audit_turn_id,
+            duration_ms=elapsed_ms,
         )
         raise
+    elapsed_ms = round(max(0.0, time.perf_counter() - started_at) * 1000.0, 3)
     bridge._record_turn_stage(
         stage_name,
         "completed",
-        output={**base_receipt, "duration_ms": round(
-            max(0.0, time.perf_counter() - started_at) * 1000.0, 3
-        )},
+        output={**base_receipt, "duration_ms": elapsed_ms},
         consumes=("turn_input",),
         turn_id=audit_turn_id,
+        duration_ms=elapsed_ms,
     )
     return result
 

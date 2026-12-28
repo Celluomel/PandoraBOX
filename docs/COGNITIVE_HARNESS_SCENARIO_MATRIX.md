@@ -842,3 +842,21 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | PID `26120`, code chargé `c3cbf036`, audit actif; ports `8080`, `8765`, `8786`; `/status.ready=true`. Tour `7cb7c978-5dbb-4808-8df1-1f67617ccc3e`, question directe sur le pluviomètre. | Réponse correcte, tour terminé, intégrité d’exécution `consistent`. Temps reçu `7,49 s`, client `7,75 s`. Génération primaire environ `1,66 s`. |
 | Reçu de timing du contexte | Durée globale `814,912 ms`; `identity_grounding` `397,012 ms`, `memory_ethics_empathy_creativity_communication` `178,095 ms`, `phenomenal_binding` `66,346 ms`, `global_workspace_context` `53,806 ms`. Valeurs visibles dans le reçu compact après chargement du fix de projection. |
 | Délai restant à attribuer | Worker dispatché à environ `3,842 s` après le début du tour; le reçu d’assemblage cognitif arrive vers `5,468 s`. Ces horodatages bornent une zone de latence, mais ne désignent pas encore sa fonction causale. Il faut instrumenter le préflight et l’attente avant le worker; aucune optimisation n’est justifiée à ce stade. |
+
+### Verrou et timeline complète après chargement — 27 décembre 2026
+
+| Preuve live | Résultat et statut |
+|---|---|
+| Tour `20d6f662-b0d2-40a6-b5fd-bc0f2fa90ccd`, PID `35356`, commit `012c4ccb`. | Attente du verrou `0,003 ms`, génération correcte et pipeline cohérent. Le verrou ne cause pas le délai antérieur au contexte. |
+| Tour `1aae75a8-c267-47a8-8be2-bf77ec4d6b2d`, PID `4224`, commit `ef1cf5fb`. | Réponse correcte, `completed`, `consistent`, client `9,1 s`, contexte mesuré `1 107,282 ms`, verrou `0,004 ms`. Le snapshot du journal conserve les **155/155** événements à son écriture et indique zéro perte. |
+| Attribution fournisseur | Deux appels Gemma seulement sur ce tour. `_llm_should_search` `103,43 ms`, puis génération principale `_stream` `1 985,06 ms`; aucune recherche web. Le routage Nomic indique `semantic_turn_kind=uncertain`, marge `0,0039`. Les sorties de route sont enregistrées, mais certains durées préflight ne le sont pas encore. |
+| État après le redémarrage de l’époque | La vérification du processus avait été bloquée temporairement par la limite d’usage de l’exécution privilégiée; aucun processus sandbox n’avait été lancé. Le correctif de rétention timeline est poussé. L’état courant après relance est consigné dans la section datée du 28 décembre ci-dessous. |
+
+### Durée des pré-traitements foreground
+
+| Preuve | Résultat et statut |
+|---|---|
+| Source de mesure | `_run_foreground_chat_work` avait la durée dans son reçu de sortie mais ne la passait pas au champ d’étape ni aux événements de timeline. Le producteur était la première divergence. |
+| Correctif local | La même mesure est maintenant transmise au champ principal et au reçu de sortie pour les fins `completed` et `failed`; la file et le calcul restent deux mesures distinctes. |
+| Tests | `test_pre_interaction_latency_receipt.py`, `test_turn_execution_evidence.py` et `test_interface_api.py`: 289 réussites, 9 avertissements préexistants. Cas positif et échec vérifient que l’événement reçoit la mesure sans exposer le texte d’exception. |
+| Live | Après redémarrage PC, le PID `1308` est prêt et charge `ef1cf5fb`. Le patch local n’est pas encore chargé. À rejouer après chargement avec un scénario factuel simple et corrélation des durées avec Nomic/Gemma et les effets post-tour. |
