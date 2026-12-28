@@ -8,9 +8,11 @@ from unittest.mock import patch
 from cognition.research_mcp import search_providers, web_agent
 from cognition.persona_bridge import (
     PersonaBridge,
+    _research_policy_skip_status,
     _research_decision_reason,
     _required_research_preempts_prompt_source_route,
 )
+from cognition.turn_context_evidence import audit_safe_turn_summary
 from cognition.profile_flow import (
     _SEMANTIC_TURN_KIND_EXAMPLES,
     _semantic_turn_kind_route,
@@ -63,7 +65,7 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         any(
             keyword.arg == "assistant_self_profile_query"
             and isinstance(keyword.value, ast.Name)
-            and keyword.value.id == "_assistant_self_profile_query"
+            and keyword.value.id == "assistant_self_profile_query"
             for keyword in call.keywords
         )
         for call in calls
@@ -72,7 +74,7 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         any(
             keyword.arg == "continuing_commitment_candidate"
             and isinstance(keyword.value, ast.Name)
-            and keyword.value.id == "_user_commitment_candidate"
+            and keyword.value.id == "continuing_commitment_candidate"
             for keyword in call.keywords
         )
         for call in calls
@@ -508,6 +510,32 @@ def test_search_receipt_preserves_resolved_route_reason_and_explicit_skip():
     assert _research_decision_reason(details, skip_status="skipped_by_policy") == (
         "skipped_by_policy"
     )
+
+
+def test_search_policy_skip_receipt_keeps_the_structural_reason():
+    reason = _research_policy_skip_status(
+        affect_self_report=True,
+        suppression_receipt="",
+    )
+    receipt = audit_safe_turn_summary({
+        "type": "research_decision_receipt",
+        "mode": "always",
+        "category": "none",
+        "search_recommended": False,
+        "semantic_turn_kind_status": "classified",
+        "semantic_turn_kind": "social",
+        "semantic_judge_called": False,
+        "reason": reason,
+    })
+
+    assert reason == "skipped_affect_self_report"
+    assert receipt["reason"] == "skipped_affect_self_report"
+    assert receipt["semantic_turn_kind_status"] == "classified"
+    assert receipt["semantic_turn_kind"] == "social"
+    assert _research_policy_skip_status(
+        suppression_receipt="conditional_prior_affect_scope_preflight",
+        affect_self_report=True,
+    ) == "skipped_linked_prior_affect_scope"
 
 
 def test_autobiographical_retrieval_skips_external_search_judge():

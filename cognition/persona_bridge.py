@@ -712,6 +712,27 @@ def _research_decision_reason(
     return "decision_reason_unavailable"
 
 
+def _research_policy_skip_status(
+    *, suppression_receipt: str = "", affect_self_report: bool = False,
+    historical_affect_followup: bool = False, explicit_memory_recall: bool = False,
+    peer_scope: bool = False, voice_mode: bool = False,
+) -> str:
+    """Identify the structural policy that prevented external research."""
+    if suppression_receipt == "conditional_prior_affect_scope_preflight":
+        return "skipped_linked_prior_affect_scope"
+    if affect_self_report:
+        return "skipped_affect_self_report"
+    if historical_affect_followup:
+        return "skipped_historical_affect_followup"
+    if explicit_memory_recall:
+        return "skipped_explicit_memory_recall"
+    if peer_scope:
+        return "skipped_peer_scope"
+    if voice_mode:
+        return "skipped_voice_mode"
+    return "skipped_by_policy"
+
+
 def _research_unavailable_response(response_language: str = "auto") -> str:
     """Abstain only when the semantic route says external sources are required."""
     language = str(response_language or "auto").casefold().strip()
@@ -19189,9 +19210,23 @@ Memory honesty — two distinct cases:
             _research_decision_recorded = False
             _search_skip_status = ""
             _research_decision_error_type = ""
+            _research_semantic_kind = (
+                semantic_turn_kind if isinstance(semantic_turn_kind, dict) else {}
+            )
             _research_decision_details: dict[str, Any] = {
                 "category": "none", "sources_required": False,
                 "reason": "not_evaluated",
+                "semantic_turn_kind_status": str(
+                    _research_semantic_kind.get("status") or "unavailable"
+                ),
+                "semantic_turn_kind": str(
+                    _research_semantic_kind.get("kind") or "uncertain"
+                ),
+                "continuing_commitment_candidate": bool(
+                    continuing_commitment_candidate
+                ),
+                "assistant_self_profile_query": bool(assistant_self_profile_query),
+                "semantic_judge_called": False,
             }
             _research_dialogue_context = self._recent_dialogue_excerpt(
                 history=conversation_history,
@@ -19205,11 +19240,13 @@ Memory honesty — two distinct cases:
                     _ws_mode = 'always' if _ws_mode else 'off'
                 _web_search_mode = str(_ws_mode)
                 if suppress_external_search:
-                    _search_skip_status = (
-                        "skipped_linked_prior_affect_scope"
-                        if external_search_suppression_receipt
-                        == "conditional_prior_affect_scope_preflight"
-                        else "skipped_by_policy"
+                    _search_skip_status = _research_policy_skip_status(
+                        suppression_receipt=external_search_suppression_receipt,
+                        affect_self_report=affect_self_report_query,
+                        historical_affect_followup=historical_affect_followup_query,
+                        explicit_memory_recall=explicit_memory_recall,
+                        peer_scope=bool(peer_name),
+                        voice_mode=voice_mode,
                     )
                     logger.debug("Web search suppressed for latency-safe or closed-world turn.")
                 elif self._explicit_search_opt_out(user_input):

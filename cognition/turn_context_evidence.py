@@ -1784,6 +1784,9 @@ def audit_safe_turn_summary(
             "semantic_judge_failed", "semantic_judge_unavailable",
             "decision_path_unavailable", "decision_path_error", "disabled", "skipped_by_policy",
             "skipped_explicit_user_opt_out", "research_disabled",
+            "skipped_affect_self_report", "skipped_historical_affect_followup",
+            "skipped_explicit_memory_recall", "skipped_peer_scope",
+            "skipped_voice_mode",
             "required_without_semantic_act_corroboration",
             "semantic_continuing_commitment_no_external_search",
         }:
