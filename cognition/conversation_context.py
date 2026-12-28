@@ -270,6 +270,27 @@ def current_turn_scope_instruction(
 
     if (
         status == "classified"
+        and kind == "prior_answer_content_recall"
+        and has_recent_dialogue
+    ):
+        return (
+            "CURRENT TURN SCOPE: The user is asking about the content of the "
+            "immediately preceding assistant reply. Treat that reply as the "
+            "authoritative source for what was said in this exchange, and answer "
+            "the specific request from its wording. If asked to simplify or "
+            "rephrase it, provide the revised sentence directly. If asked what "
+            "was rephrased, identify the actual idea or sentence from the prior "
+            "reply. Do not ask the user to repeat text that is present in the "
+            "exchange. Do not substitute older dialogue, archived summaries, "
+            "workspace topics, affect telemetry, or a new interpretation. If the "
+            "prior reply does not contain the requested referent, say that plainly "
+            "and ask one concise clarification. Treat the prior reply as evidence "
+            "of what was said, not as verified external fact."
+            + referent
+        )
+
+    if (
+        status == "classified"
         and kind == "selection"
         and selection_without_source
         and has_recent_dialogue

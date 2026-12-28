@@ -620,7 +620,7 @@ def audit_safe_turn_summary(
         allowed_kinds = {
             "follow_up", "selection", "topic", "independent_topic", "profile_lookup",
             "history_recall", "social", "other", "uncertain", "unavailable",
-            "delegated_choice", "decision",
+            "delegated_choice", "decision", "prior_answer_content_recall",
         }
         kind = str(value.get("kind") or "unavailable")
         if kind not in allowed_kinds:
@@ -812,6 +812,7 @@ def audit_safe_turn_summary(
             "semantic_antecedent_selected", "ambiguous_turn_defaults_to_adjacent_exchange",
             "semantic_adjacent_reply_selected",
             "verbatim_assistant_quote_matched",
+            "classified_prior_answer_content_recall",
         }:
             reason = "unavailable"
         receipt: dict[str, Any] = {

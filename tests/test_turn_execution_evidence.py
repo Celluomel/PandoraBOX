@@ -3144,6 +3144,19 @@ def test_dialogue_route_arbitration_receipt_exposes_only_route_provenance():
     assert "private assistant answer" not in repr(summary)
 
 
+def test_dialogue_route_receipt_preserves_prior_answer_recall_reason():
+    from cognition.turn_context_evidence import audit_safe_turn_summary
+
+    summary = audit_safe_turn_summary({
+        "type": "dialogue_route_arbitration_receipt",
+        "route": "dialogue_response_revision",
+        "reason_code": "classified_prior_answer_content_recall",
+        "response_revision": True,
+    })
+
+    assert summary["reason_code"] == "classified_prior_answer_content_recall"
+
+
 def test_conversation_scope_receipt_links_selected_antecedent_resolution():
     from cognition.turn_context_evidence import audit_safe_turn_summary
 
@@ -4218,6 +4231,20 @@ def test_semantic_turn_classification_receipt_preserves_delegated_choice_act():
 
     assert summary["status"] == "classified"
     assert summary["kind"] == "delegated_choice"
+
+
+def test_semantic_turn_classification_receipt_preserves_prior_answer_recall_act():
+    summary = audit_safe_turn_summary({
+        "type": "semantic_turn_classification_receipt",
+        "status": "classified",
+        "kind": "prior_answer_content_recall",
+        "source": "cross_lingual_semantic_centroid",
+        "similarity": 0.8166,
+        "margin": 0.1647,
+    })
+
+    assert summary["status"] == "classified"
+    assert summary["kind"] == "prior_answer_content_recall"
 
 
 def test_semantic_turn_classification_receipt_preserves_decision_act():

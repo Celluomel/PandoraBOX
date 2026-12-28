@@ -801,6 +801,27 @@ def test_classified_semantic_follow_up_resolves_against_recent_exchange():
     assert current_turn_scope_instruction(follow_up, has_recent_dialogue=False) == ""
 
 
+def test_prior_answer_content_recall_scope_uses_only_the_immediate_reply():
+    note = current_turn_scope_instruction(
+        {"status": "classified", "kind": "prior_answer_content_recall"},
+        has_recent_dialogue=True,
+        previous_assistant_reply=(
+            "A blue ceramic lantern glows softly beside the window."
+        ),
+    )
+
+    assert "immediately preceding assistant reply" in note
+    assert "provide the revised sentence directly" in note
+    assert "identify the actual idea or sentence" in note
+    assert "Do not ask the user to repeat text" in note
+    assert "Do not substitute older dialogue" in note
+    assert '"A blue ceramic lantern glows softly beside the window."' in note
+    assert current_turn_scope_instruction(
+        {"status": "classified", "kind": "prior_answer_content_recall"},
+        has_recent_dialogue=False,
+    ) == ""
+
+
 def test_classified_follow_up_without_verified_older_source_prioritizes_immediate_exchange():
     note = current_turn_scope_instruction(
         {"status": "classified", "kind": "follow_up"},
