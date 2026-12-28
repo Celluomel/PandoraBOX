@@ -13781,6 +13781,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         turn_id=_audit_turn_id,
                     )
                 if _response_revision_contract:
+                    _revision_source_text = str(
+                        _response_revision_exchange.get("answer_text") or ""
+                    ).strip()
+                    _revision_source_retained = bool(
+                        _revision_source_text
+                        and scope_contains_quoted_passage(
+                            system_prompt, _revision_source_text,
+                        )
+                    )
                     _revision_prompt_retained = bool(
                         _response_revision_contract.strip() in system_prompt
                         and _prompt_budget_receipt.get("protected_tail_preserved") is True
@@ -13792,6 +13801,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         output={
                             "type": "response_format_revision_prompt_delivery_receipt",
                             "contract_retained": _revision_prompt_retained,
+                            "source_retained": _revision_source_retained,
                             "protected_tail_preserved": bool(
                                 _prompt_budget_receipt.get("protected_tail_preserved")
                             ),
