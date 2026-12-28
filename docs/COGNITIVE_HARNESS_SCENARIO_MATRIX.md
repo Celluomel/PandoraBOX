@@ -880,3 +880,13 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | Live chargé | Non établi. Le script a remplacé l’ancien PID `35092` et a lancé `start.bat`; son contrôle a refusé la readiness car le Brain était dirty. Les requêtes HTTP suivantes ont expiré. Il faut committer/pousser le lot propre, puis relancer et vérifier SHA/audit/readiness. |
 | Filtre de canal / troisième appel | Sur `f05dd3c6-bd12-418b-9f6d-825a54a8c00e`, la primaire a livré 738 caractères, dont 491 de raisonnement inline et 232 caractères préfiltre; aucun contenu visible n’a survécu au filtre. Une récupération a produit la réponse affichée, expliquant trois appels foreground. Le prédicat de suppression doit être inspecté avant toute correction. |
 | Continuité | Le provider a reçu les deux messages adjacents, mais le résolveur n’a pas attribué de relation (`answer_similarity=0,4528`, seuil `0,82`). Rejouer après chargement avec témoin lié et témoin indépendant. Progrès global **3/10**. |
+
+### Chargement live et test de continuité — 28 décembre 2026
+
+| Scénario | Preuve live et interprétation |
+|---|---|
+| Démarrage contrôlé | PID `32068`, audit actif, source propre, SHA chargé `e63a3011ae7b65c487543570184487296c6df59b` égal au local et à `origin/main`; `/status.ready=true`, `/next/` HTTP 200, ports 8080/8765/8786. La première tentative dirty a été remplacée par ce chargement propre. |
+| Skip social | Tour `2df22cc6-0200-4b30-8b3f-65a2c59f6499`, complet en 7,79 s. Reçu d’audit: skip affectif explicitement attribué, aucune erreur NameError, juge non appelé, primaire complétée, récupération non nécessaire. Reviewer consultatif d’affect: affirmation causale non étayée, sans remplacement. |
+| Continuité positive | Le premier tour donne le nom Orion au carnet bleu. Le suivi `09d51c93-3c2c-4279-947c-6c4cb0473fed` restitue Orion. Fingerprints: `conversation_history` `57183547…` → consommé par `provider_history_context` `028ad7be…` → consommé par `primary_generation_input` → primaire achevée. |
+| Témoin négatif | Le tour indépendant `462df58b-41b9-49d5-8710-1e07f0c166d9` est `no_semantic_match` (`question_similarity=0,411`) et répond correctement « Tokyo », sans récupération. |
+| Point restant | Le rappel positif ne dépasse pas `related_topic_only` (`question_similarity=0,836`, `answer_similarity=0,456`). La génération conserve l’historique et répond juste, mais le résolveur de relation ne reconnaît pas encore la référence question→réponse. N’augmenter le progrès global qu’après validation de ce lien et d’autres cas voisins/négatifs. **3/10**. |
