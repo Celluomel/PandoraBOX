@@ -286,7 +286,8 @@ def current_turn_scope_instruction(
             "workspace topics, affect telemetry, or a new interpretation. If the "
             "prior reply does not contain the requested referent, say that plainly "
             "and ask one concise clarification. Treat the prior reply as evidence "
-            "of what was said, not as verified external fact."
+            "of what was said, not as verified external fact. Answer once and do "
+            "not repeat the same explanation or paraphrase."
             + referent
         )
 
@@ -298,8 +299,9 @@ def current_turn_scope_instruction(
             "meaning; do not restate the user's instruction as though it were the "
             "sentence to revise, ask for text already present, or introduce a "
             "different topic from older context. If the requested source text is "
-            "not present, ask one concise clarification. This is a dialogue "
-            "revision, not a request to retrieve or explain an unrelated memory."
+            "not present, ask one concise clarification. Give one revised version, "
+            "not repeated paragraphs. This is a dialogue revision, not a request "
+            "to retrieve or explain an unrelated memory."
             + referent
         )
 

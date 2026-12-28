@@ -816,6 +816,7 @@ def test_prior_answer_content_recall_scope_uses_only_the_immediate_reply():
     assert "identify the actual idea or sentence" in note
     assert "Do not ask the user to repeat text" in note
     assert "Do not substitute older dialogue" in note
+    assert "Answer once" in note
     assert '"A blue ceramic lantern glows softly beside the window."' in note
     assert current_turn_scope_instruction(
         {"status": "classified", "kind": "prior_answer_content_recall"},
@@ -833,6 +834,7 @@ def test_semantic_response_revision_scope_carries_the_exact_prior_reply():
 
     assert "revise the immediately preceding assistant reply" in note
     assert "Make the requested revision directly" in note
+    assert "not repeated paragraphs" in note
     assert '"A blue ceramic lantern glows beside the window."' in note
 
 
