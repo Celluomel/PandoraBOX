@@ -75,6 +75,30 @@ def test_goal_persistence_status_links_id_to_previous_turn(tmp_path):
     assert result["id"] in report["response"]
 
 
+def test_goal_persistence_status_rejects_an_unstored_claimed_id(tmp_path):
+    engine = GoalEngine(ai_system=None, persistence_file=str(tmp_path / "goals.json"))
+    engine._is_valid_goal_topic = lambda _topic: True
+    written = engine.create_user_requested_goal(
+        "improve grounded uncertainty reporting",
+        "Five reviewed answers have no unsupported claims.",
+        "turn-real-goal-1",
+    )
+    assert written["verified"] is True
+
+    bridge = PersonaBridge.__new__(PersonaBridge)
+    bridge._system = SimpleNamespace(goal_engine=engine)
+    bridge._turn_trace_history = [{"turn_id": "turn-unsupported-claim-2"}]
+    report = bridge._goal_persistence_status(
+        "What is the exact ID goal_91b4c7d of the goal you said you saved?"
+    )
+
+    assert report["status"] == "id_not_found"
+    assert "no matching goal ID exists" in report["response"]
+    assert "previous claim that it was saved was unsupported" in report["response"]
+    assert "goal_91b4c7d" not in engine._goals
+    assert len(engine._goals) == 1
+
+
 def test_explicit_goal_handler_executes_transaction_and_returns_verified_receipt(tmp_path):
     engine = GoalEngine(ai_system=None, persistence_file=str(tmp_path / "goals.json"))
     engine._is_valid_goal_topic = lambda _topic: True
