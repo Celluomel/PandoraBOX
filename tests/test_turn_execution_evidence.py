@@ -5283,6 +5283,32 @@ def test_audit_mode_persists_only_sanitized_turn_route_receipts(tmp_path):
     }
 
 
+def test_prior_answer_content_recall_survives_turn_evidence_sanitization():
+    _, summary = _turn_output_evidence(
+        {
+            "type": "turn_evidence_routing_receipt",
+            "factual_plan_query": False,
+            "closed_world_report": False,
+            "architecture_query": False,
+            "cognitive_trace_query": False,
+            "runtime_execution_query": False,
+            "explicit_memory_recall": False,
+            "semantic_turn_kind_status": "classified",
+            "semantic_turn_kind": "prior_answer_content_recall",
+            "semantic_turn_kind_top_kind": "prior_answer_content_recall",
+            "semantic_turn_kind_source": "cross_lingual_semantic_centroid",
+            "semantic_turn_kind_similarity": 0.8166,
+            "semantic_turn_kind_top_similarity": 0.8166,
+            "semantic_turn_kind_margin": 0.1647,
+        },
+        current_turn_id="turn-prior-answer-recall",
+    )
+
+    assert summary["semantic_turn_kind_status"] == "classified"
+    assert summary["semantic_turn_kind"] == "prior_answer_content_recall"
+    assert summary["semantic_turn_kind_top_kind"] == "prior_answer_content_recall"
+
+
 def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp_path):
     trace = {
         "stages": {

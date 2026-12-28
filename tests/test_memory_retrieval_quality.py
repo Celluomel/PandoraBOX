@@ -26,6 +26,7 @@ from cognition.memory_retrieval import (
     tokenize,
 )
 from cognition.profile_flow import (
+    _is_semantic_response_revision_candidate,
     _is_last_user_question_recall_candidate,
     classify_exact_value_recall_targets,
     classify_memory_profile_intents,
@@ -38,6 +39,21 @@ from cognition.profile_flow import (
     _resolve_memory_profile_centroid_route,
     warm_memory_profile_router,
 )
+
+
+def test_response_revision_uses_converging_instruction_and_revision_semantics():
+    # Live trace for “Please reformulate your last sentence in simpler words”
+    # measured 0.6221 revision similarity and a 0.0564 lead over the closest
+    # revision competitor. Each score is uncalibrated, so both independent
+    # semantic routes must agree.
+    instruction = {"status": "classified", "kind": "instruction"}
+    assert _is_semantic_response_revision_candidate(0.6221, 0.0564, instruction)
+    assert not _is_semantic_response_revision_candidate(
+        0.6221, 0.0564, {"status": "classified", "kind": "decision"},
+    )
+    assert not _is_semantic_response_revision_candidate(
+        0.6221, 0.0399, instruction,
+    )
 
 
 class _SemanticSourceMatchEmbedder:

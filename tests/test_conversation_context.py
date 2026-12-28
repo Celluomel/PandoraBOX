@@ -1192,6 +1192,43 @@ def test_delegated_conversation_choice_is_self_contained():
     assert policy["max_history_messages"] == 0
 
 
+def test_prior_answer_content_recall_keeps_only_the_immediate_exchange():
+    history = [
+        {"role": "user", "content": "An older unrelated question."},
+        {"role": "assistant", "content": "An older unrelated answer."},
+        {"role": "user", "content": "Give me one sentence about a blue lantern."},
+        {"role": "assistant", "content": "A blue ceramic lantern glows beside the window."},
+    ]
+    policy = provider_history_policy(
+        "no_semantic_match",
+        {"status": "classified", "kind": "prior_answer_content_recall"},
+        adjacent_question_relation_status="no_semantic_match",
+    )
+
+    bounded = recent_dialogue_messages(
+        history, "What did you just describe?",
+        max_messages=int(policy["max_history_messages"]),
+    )
+
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "prior_answer_content_recall_uses_adjacent_exchange"
+    assert bounded == history[-2:]
+
+
+def test_prior_answer_content_recall_routes_without_similarity_selected_antecedent():
+    route = arbitrate_dialogue_response_route(
+        "general_chat",
+        response_revision=False,
+        has_exchange=True,
+        antecedent_selected=False,
+        semantic_dialogue_act="prior_answer_content_recall",
+    )
+
+    assert route["route"] == "dialogue_response_revision"
+    assert route["antecedent_selected"] is False
+    assert route["reason_code"] == "classified_prior_answer_content_recall"
+
+
 def test_social_checkin_keeps_only_the_adjacent_correction_exchange():
     history = [
         {"role": "user", "content": "An earlier unrelated discussion."},

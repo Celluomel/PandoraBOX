@@ -781,6 +781,38 @@ _FUTURE_RESPONSE_STYLE_EXAMPLES = (
 )
 _RESPONSE_FORMAT_REVISION_MIN_SIMILARITY = 0.75
 _RESPONSE_FORMAT_REVISION_MIN_MARGIN = 0.04
+_INSTRUCTION_RESPONSE_REVISION_MIN_SIMILARITY = 0.60
+
+
+def _is_semantic_response_revision_candidate(
+    similarity: float, margin: float, semantic_turn_kind: Any,
+) -> bool:
+    """Resolve a rewrite request from converging semantic evidence.
+
+    The response-revision centroid is conservative on its own. Permit its
+    lower but still separated score only when the independent turn-act model
+    classifies the message as an instruction. This keeps general commands,
+    acknowledgements, and social turns out of the revision route.
+    """
+    try:
+        score = float(similarity)
+        gap = float(margin)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not math.isfinite(score) or not math.isfinite(gap):
+        return False
+    original_route = bool(
+        score >= _RESPONSE_FORMAT_REVISION_MIN_SIMILARITY
+        and gap >= _RESPONSE_FORMAT_REVISION_MIN_MARGIN
+    )
+    semantic_instruction_route = bool(
+        isinstance(semantic_turn_kind, dict)
+        and str(semantic_turn_kind.get("status") or "").casefold() == "classified"
+        and str(semantic_turn_kind.get("kind") or "").casefold() == "instruction"
+        and score >= _INSTRUCTION_RESPONSE_REVISION_MIN_SIMILARITY
+        and gap >= _RESPONSE_FORMAT_REVISION_MIN_MARGIN
+    )
+    return original_route or semantic_instruction_route
 _PROFILE_FACT_SCOPE_EXAMPLES = {
     "preference": (
         "Which preferences are explicitly recorded in the user's profile?",
@@ -1373,9 +1405,10 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             future_style_score = float(query @ future_response_style)
             response_revision_competitor = max(response_ack_score, future_style_score)
             response_revision_margin = response_revision_score - response_revision_competitor
-            response_format_revision_candidate = bool(
-                response_revision_score >= _RESPONSE_FORMAT_REVISION_MIN_SIMILARITY
-                and response_revision_margin >= _RESPONSE_FORMAT_REVISION_MIN_MARGIN
+            response_format_revision_candidate = _is_semantic_response_revision_candidate(
+                response_revision_score,
+                response_revision_margin,
+                semantic_turn_kind,
             )
             results[index] = {
                 "status": status,

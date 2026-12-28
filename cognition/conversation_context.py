@@ -554,6 +554,17 @@ def provider_history_policy(
             "antecedent_status": status,
             "max_history_messages": 0,
         }
+    if semantic_status == "classified" and semantic_kind == "prior_answer_content_recall":
+        # This act explicitly targets the immediately preceding assistant
+        # answer. Similarity retrieval can miss a short follow-up when the
+        # answer is long or stylistically diffuse, so preserve the adjacent
+        # role-tagged exchange as the source for generation.
+        return {
+            "include_recent_history": True,
+            "reason_code": "prior_answer_content_recall_uses_adjacent_exchange",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 2,
+        }
     if semantic_status == "classified" and semantic_kind in {
         "selection",
     }:
@@ -940,6 +951,11 @@ def arbitrate_dialogue_response_route(
         }
         and not immediate_follow_up_preferred
     )
+    classified_prior_answer_recall = bool(
+        has_exchange
+        and str(semantic_dialogue_act or "").casefold()
+        == "prior_answer_content_recall"
+    )
     # A semantic relation can identify either a follow-up to the previous
     # answer or a re-ask of the previous question. Both need the adjacent
     # exchange as context, but only the former makes the prior answer the
@@ -957,10 +973,15 @@ def arbitrate_dialogue_response_route(
         not in {"delegated_choice", "independent_topic"}
     )
     dialogue_revision = bool(
-        (response_revision or antecedent_revision or adjacent_revision) and has_exchange
+        (
+            response_revision or antecedent_revision or adjacent_revision
+            or classified_prior_answer_recall
+        ) and has_exchange
     )
     if antecedent_revision:
         reason_code = "semantic_antecedent_selected"
+    elif classified_prior_answer_recall:
+        reason_code = "classified_prior_answer_content_recall"
     elif adjacent_revision:
         reason_code = (
             "semantic_adjacent_reply_selected"

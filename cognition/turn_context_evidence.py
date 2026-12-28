@@ -1800,7 +1800,8 @@ def audit_safe_turn_summary(
         if semantic_turn_kind not in {
             "topic", "decision", "follow_up", "feedback", "social", "instruction",
             "retrieval", "self_report", "selection", "independent_topic",
-            "delegated_choice", "external_research_required", "uncertain",
+            "delegated_choice", "prior_answer_content_recall",
+            "external_research_required", "uncertain",
         }:
             semantic_turn_kind = "uncertain"
         source_requirement_corroborated = bool(
@@ -3441,7 +3442,8 @@ def audit_safe_turn_summary(
         if semantic_turn_kind in {
             "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
             "decision", "self_report", "selection", "independent_topic",
-            "delegated_choice", "external_research_required", "uncertain", "unavailable",
+            "delegated_choice", "prior_answer_content_recall",
+            "external_research_required", "uncertain", "unavailable",
         }:
             receipt["semantic_turn_kind"] = semantic_turn_kind
         semantic_turn_kind_top_kind = str(
@@ -3450,7 +3452,8 @@ def audit_safe_turn_summary(
         if semantic_turn_kind_top_kind in {
             "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
             "decision", "self_report", "selection", "independent_topic",
-            "delegated_choice", "autobiographical_retrieval", "uncertain", "unavailable",
+            "delegated_choice", "prior_answer_content_recall",
+            "autobiographical_retrieval", "uncertain", "unavailable",
         }:
             receipt["semantic_turn_kind_top_kind"] = semantic_turn_kind_top_kind
         if value.get("semantic_turn_kind_source") == "cross_lingual_semantic_centroid":
@@ -4111,7 +4114,8 @@ def audit_safe_turn_summary(
             if act_kind in {
                 "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
                 "decision", "self_report", "selection", "independent_topic",
-                "delegated_choice", "external_research_required", "uncertain",
+                "delegated_choice", "prior_answer_content_recall",
+                "external_research_required", "uncertain",
             }:
                 receipt["semantic_turn_kind"] = act_kind
             for source_key, target_key in (
