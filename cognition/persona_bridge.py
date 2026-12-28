@@ -1285,13 +1285,14 @@ def _affect_evidence_output_mode(
     current/baseline values and overstate update provenance even when both are
     in the protected prompt. For an explicit evidence route, use the existing
     typed projection so numeric comparisons and causal limits are copied from
-    the same snapshot. A linked correction of a prior conversational answer
-    keeps natural generation and the prior-turn evidence contract.
+    the same snapshot. This evidence route retains priority when a repeated
+    question also looks like a dialogue revision. A revision without a current
+    evidence route keeps natural generation and the prior-turn contract.
     """
+    if evidence_route and str(current_mode or "none") == "grounded":
+        return "evidence"
     if dialogue_revision and str(current_mode or "none") in {"grounded", "detailed"}:
         return "grounded"
-    if evidence_route and str(current_mode or "none") == "grounded":
-        return "detailed"
     return str(current_mode or "none")
 
 
@@ -10747,12 +10748,12 @@ class PersonaBridge:
         )
         if (
             _affect_self_report_query
-            and _affect_report_mode != "grounded"
-            and not _dialogue_revision_owns_affect_delivery
+            and _affect_report_mode in {"evidence", "detailed"}
         ):
             try:
                 from cognition.self_description import (
                     render_affect_self_report,
+                    render_affect_evidence_summary,
                     render_detailed_affect_status,
                 )
                 from managers.settings_manager import config as _affect_cfg
@@ -10768,7 +10769,11 @@ class PersonaBridge:
                         or effective_input.casefold().startswith(("comment", "ça ", "tu ", "vous "))
                         else "en"
                     )
-                if _structured_affect_status:
+                if _affect_report_mode == "evidence":
+                    _affect_direct_response = render_affect_evidence_summary(
+                        _affect_evidence, language=_affect_language,
+                    )
+                elif _structured_affect_status:
                     _affect_direct_response = render_detailed_affect_status(
                         _affect_evidence, language=_affect_language,
                     )
@@ -10785,7 +10790,7 @@ class PersonaBridge:
                         "projection": _affect_report_mode,
                         "response": _affect_direct_response,
                     },
-                    consumes=("affective_state", "turn_input"),
+                    consumes=("affect_self_report_context", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
             except Exception as _affect_render_error:
@@ -10798,14 +10803,17 @@ class PersonaBridge:
                 (
                     "A sourced dialogue revision takes precedence over deterministic affect projection; "
                     "the primary generator receives bounded conversation history and the current structured affect sources."
-                    if _dialogue_revision_owns_affect_delivery else
+                    if _dialogue_revision_owns_affect_delivery and not _affect_self_evidence_query else
                     "Semantic affect-evidence route supplied structured sources to primary generation; this is not a deterministic projection."
                 ),
                 output={
                     "source": "AFFECT SELF-REPORT EVIDENCE in assembled prompt",
                     "projection": _affect_report_mode,
                     "deterministic_response": False,
-                    "dialogue_revision_precedence": _dialogue_revision_owns_affect_delivery,
+                    "dialogue_revision_precedence": (
+                        _dialogue_revision_owns_affect_delivery
+                        and not _affect_self_evidence_query
+                    ),
                 },
                 consumes=_affect_status_report_dependencies(
                     _affect_stages if isinstance(_affect_stages, dict) else {}

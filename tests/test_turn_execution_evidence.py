@@ -1125,12 +1125,12 @@ def test_affect_evidence_route_uses_typed_projection_unless_dialogue_revision_ow
     assert _affect_evidence_output_mode(
         "grounded",
         evidence_route=True,
-    ) == "detailed"
+    ) == "evidence"
     assert _affect_evidence_output_mode(
         "grounded",
         evidence_route=True,
         dialogue_revision=True,
-    ) == "grounded"
+    ) == "evidence"
     assert _affect_evidence_output_mode(
         "grounded",
     ) == "grounded"
@@ -1174,6 +1174,26 @@ def test_current_affect_evidence_route_drives_projection_at_chat_callsite():
     )
     assert isinstance(evidence_route, ast.Name)
     assert evidence_route.id == "_affect_self_evidence_query"
+
+    direct_report = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and len(node.args) >= 2
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "affect_status_report"
+        and isinstance(node.args[1], ast.Constant)
+        and node.args[1].value == "completed"
+    )
+    consumes = next(
+        keyword.value for keyword in direct_report.keywords
+        if keyword.arg == "consumes"
+    )
+    assert isinstance(consumes, ast.Tuple)
+    assert [item.value for item in consumes.elts if isinstance(item, ast.Constant)] == [
+        "affect_self_report_context", "turn_input",
+    ]
 
 
 def test_affect_causal_contract_covers_social_and_detailed_self_reports():

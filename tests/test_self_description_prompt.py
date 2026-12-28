@@ -39,6 +39,7 @@ from cognition.self_description import (
     classify_runtime_api_route_intent,
     classify_body_observation_intent,
     render_affect_self_report,
+    render_affect_evidence_summary,
     render_affect_change_analysis,
     render_unrecorded_personal_worldview_answer,
     render_detailed_affect_status,
@@ -54,6 +55,67 @@ from cognition.self_description import (
 
 
 class SelfDescriptionPromptTests(unittest.TestCase):
+    def test_affect_evidence_summary_is_concise_and_keeps_causal_scope(self):
+        import json
+
+        evidence = json.dumps({
+            "channel_values": {
+                "satisfaction": 0.487, "relief": 0.331,
+                "frustration": 0.273, "warmth": 0.483,
+            },
+            "channel_baselines": {
+                "satisfaction": {"baseline": 0.446, "deviation": 0.041},
+                "relief": {"baseline": 0.300, "deviation": 0.031},
+                "frustration": {"baseline": 0.276, "deviation": -0.003},
+                "warmth": {"baseline": 0.483, "deviation": -0.001},
+            },
+            "event_linked_interpretation_status": "unavailable_no_complete_event_appraisal",
+            "recorded_events": [],
+            "latest_recorded_event": {
+                "event_ref": "event:sleep-846",
+                "operation_label": "drive_satisfied",
+                "producer": "pressure_system",
+                "age_seconds": 939.6,
+                "event_affect_link": "same_event_applied_channel_delta",
+                "channel_deltas": {
+                    "satisfaction": 0.0085, "relief": 0.0098, "frustration": -0.0029,
+                },
+                "cause_context": {
+                    "drive": "vitality", "origin": "sleep_phase_transition",
+                    "phase_from": "idle", "phase_to": "sleep",
+                },
+            },
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+        })
+
+        answer = render_affect_evidence_summary(evidence, language="fr")
+
+        self.assertIn("`satisfaction` 0,487 (baseline 0,446; 0,041 au-dessus)", answer)
+        self.assertIn("`warmth` 0,483 (baseline 0,483; -0,001 en dessous)", answer)
+        self.assertIn("`drive_satisfied` de `pressure_system`", answer)
+        self.assertIn("`satisfaction` 0,0085", answer)
+        self.assertIn("idle → sleep", answer)
+        self.assertIn("ne prouve pas la cause de l’état global", answer)
+        self.assertIn("Aucune appréciation événementielle complète", answer)
+        self.assertLess(len(answer), 900)
+
+    def test_affect_evidence_summary_does_not_promote_unlinked_event_to_a_cause(self):
+        import json
+
+        answer = render_affect_evidence_summary(json.dumps({
+            "channel_values": {"warmth": 0.5},
+            "channel_baselines": {"warmth": {"baseline": 0.5, "deviation": 0.0}},
+            "latest_recorded_event": {
+                "operation_label": "drive_satisfied", "producer": "pressure_system",
+                "event_affect_link": "source_event_id_missing",
+                "channel_deltas": {"warmth": 0.1},
+            },
+            "causal_attribution": {"status": "not_established", "causal_edges": []},
+        }), language="en")
+
+        self.assertIn("No complete receipt links an event to a channel update", answer)
+        self.assertNotIn("drive_satisfied", answer)
+
     def test_runtime_execution_semantic_route_handles_natural_live_module_question(self):
         class SemanticEmbedder:
             embedding_space_id = "test:text-embedding-nomic-embed-text-v1.5"

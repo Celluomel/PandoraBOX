@@ -2982,6 +2982,174 @@ def affect_event_interpretation_eligible(evidence: str) -> bool:
     )
 
 
+def render_affect_evidence_summary(evidence: str, *, language: str = "en") -> str:
+    """Answer an explicit current-affect evidence request from typed records.
+
+    This concise projection reports only recorded channel offsets and a
+    measured event-to-channel update link. It does not infer a human feeling
+    or assign the event as the cause of the overall affect profile.
+    """
+    payload = str(evidence or "")
+    marker = "AFFECT DATA (typed snapshot):"
+    if marker in payload:
+        payload = payload.split(marker, 1)[1]
+        payload = re.split(r"\n(?:CAUSE REPORT RULE|INTERPRETATION RULE):", payload, maxsplit=1)[0]
+    try:
+        data = json.loads(payload.strip())
+    except (TypeError, ValueError):
+        data = None
+    fr = str(language).casefold().startswith("fr")
+    if not isinstance(data, dict):
+        return (
+            "Je ne peux pas établir l’état affectif actuel à partir d’un snapshot exploitable."
+            if fr else
+            "I can’t establish the current modeled affect from a usable snapshot."
+        )
+
+    raw_values = data.get("channel_values")
+    raw_baselines = data.get("channel_baselines")
+    raw_values = raw_values if isinstance(raw_values, dict) else {}
+    raw_baselines = raw_baselines if isinstance(raw_baselines, dict) else {}
+    channels: list[tuple[str, float, float, float]] = []
+    for raw_name, raw_value in raw_values.items():
+        name = str(raw_name).casefold()
+        if not re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name):
+            continue
+        try:
+            value = float(raw_value)
+            baseline_record = raw_baselines.get(raw_name, raw_baselines.get(name))
+            baseline = float(baseline_record.get("baseline")) if isinstance(baseline_record, dict) else float("nan")
+            deviation = float(baseline_record.get("deviation")) if isinstance(baseline_record, dict) else float("nan")
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not (math.isfinite(value) and 0.0 <= value <= 1.0):
+            continue
+        if not (math.isfinite(baseline) and 0.0 <= baseline <= 1.0 and math.isfinite(deviation)):
+            continue
+        channels.append((name, value, baseline, deviation))
+
+    def _number(value: float, places: int = 3) -> str:
+        result = f"{value:.{places}f}"
+        return result.replace(".", ",") if fr else result
+
+    if channels:
+        changed = sorted(
+            (item for item in channels if item[3] != 0.0),
+            key=lambda item: abs(item[3]), reverse=True,
+        )
+        if changed:
+            channel_text = ", ".join(
+                f"`{name}` {_number(value)} (baseline {_number(baseline)}; {_number(deviation, 3)} {('au-dessus' if deviation > 0 else 'en dessous') if fr else ('above' if deviation > 0 else 'below')})"
+                for name, value, baseline, deviation in changed
+            )
+            other_text = (
+                " Les autres écarts enregistrés sont nuls à la précision fournie."
+                if fr and len(changed) < len(channels) else
+                " Other recorded deviations are zero at the supplied precision."
+                if not fr and len(changed) < len(channels) else ""
+            )
+            state_text = (
+                f"Dans mon modèle affectif, les écarts actuels sont {channel_text}.{other_text}"
+                if fr else
+                f"In my modeled affect, the current offsets are {channel_text}.{other_text}"
+            )
+        else:
+            state_text = (
+                "Les canaux affectifs mesurés sont à leur baseline à la précision fournie."
+                if fr else
+                "The measured affect channels are at baseline at the supplied precision."
+            )
+    else:
+        state_text = (
+            "Aucune valeur affective actuelle avec baseline exploitable n’est disponible."
+            if fr else
+            "No current affect value with a usable baseline is available."
+        )
+
+    events = data.get("recorded_events")
+    events = events if isinstance(events, list) else []
+    latest = data.get("latest_recorded_event")
+    if not isinstance(latest, dict):
+        reference = data.get("latest_recorded_event_ref")
+        if isinstance(reference, int) and 0 <= reference < len(events):
+            latest = events[reference]
+    candidates = ([latest] if isinstance(latest, dict) else []) + [
+        event for event in events
+        if isinstance(event, dict) and event is not latest
+    ]
+    linked_event = None
+    linked_deltas: list[tuple[str, float]] = []
+    for event in candidates:
+        if (
+            not isinstance(event, dict)
+            or not event.get("event_ref")
+            or event.get("event_affect_link") != "same_event_applied_channel_delta"
+        ):
+            continue
+        raw_deltas = event.get("channel_deltas")
+        if not isinstance(raw_deltas, dict):
+            continue
+        deltas = []
+        for raw_name, raw_delta in raw_deltas.items():
+            name = str(raw_name).casefold()
+            try:
+                delta = float(raw_delta)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if re.fullmatch(r"[a-z][a-z0-9_]{0,47}", name) and math.isfinite(delta) and delta != 0.0:
+                deltas.append((name, delta))
+        if deltas:
+            linked_event, linked_deltas = event, deltas
+            break
+
+    if linked_event is None:
+        event_text = (
+            "Aucun reçu complet ne relie un événement à une mise à jour de canal; aucune cause globale n’est établie."
+            if fr else
+            "No complete receipt links an event to a channel update; no overall cause is established."
+        )
+    else:
+        operation = str(linked_event.get("operation_label") or "recorded event")[:64]
+        producer = str(linked_event.get("producer") or "producer unavailable")[:64]
+        try:
+            age = float(linked_event.get("age_seconds"))
+        except (TypeError, ValueError, OverflowError):
+            age = float("nan")
+        if math.isfinite(age) and age >= 0:
+            age_text = (
+                f", il y a {_number(age / 60.0, 0)} min" if fr else
+                f", {age / 60.0:.0f} min ago"
+            )
+        else:
+            age_text = ""
+        delta_text = ", ".join(
+            f"`{name}` {_number(delta, 4)}" for name, delta in linked_deltas
+        )
+        cause = _safe_affect_cause_context(linked_event.get("cause_context"))
+        origin_parts = []
+        if cause.get("origin"):
+            origin_parts.append(str(cause["origin"]))
+        if cause.get("phase_from") and cause.get("phase_to"):
+            origin_parts.append(f"{cause['phase_from']} → {cause['phase_to']}")
+        origin_text = (
+            f"; contexte interne consigné : {' / '.join(origin_parts)}" if fr and origin_parts else
+            f"; recorded internal context: {' / '.join(origin_parts)}" if origin_parts else ""
+        )
+        event_text = (
+            f"Un reçu relie `{operation}` de `{producer}`{age_text} aux deltas {delta_text}{origin_text}. "
+            "C’est une mise à jour affective logicielle; elle ne prouve pas la cause de l’état global."
+            if fr else
+            f"A receipt links `{operation}` from `{producer}`{age_text} to deltas {delta_text}{origin_text}. "
+            "That is a software affect update; it does not prove the cause of the overall state."
+        )
+        if data.get("event_linked_interpretation_status") != "eligible_measured_event_appraisal_present":
+            event_text += (
+                " Aucune appréciation événementielle complète n’est enregistrée."
+                if fr else " No complete event appraisal is recorded."
+            )
+    return f"{state_text} {event_text}"
+
+
 def render_detailed_affect_status(evidence: str, *, language: str = "en") -> str:
     """Report every available affect channel and the latest logged appraisal."""
     channels: list[tuple[str, float]] = []
