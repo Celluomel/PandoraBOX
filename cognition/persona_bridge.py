@@ -1285,14 +1285,16 @@ def _affect_evidence_output_mode(
     current/baseline values and overstate update provenance even when both are
     in the protected prompt. For an explicit evidence route, use the existing
     typed projection so numeric comparisons and causal limits are copied from
-    the same snapshot. This evidence route retains priority when a repeated
-    question also looks like a dialogue revision. A revision without a current
-    evidence route keeps natural generation and the prior-turn contract.
+    the same snapshot. A sourced dialogue revision owns delivery when the
+    current request is to clarify or reformulate the preceding answer. A
+    semantic re-ask of the original evidence question is kept out of that
+    route by the dialogue relation arbiter, so it still receives this typed
+    projection.
     """
-    if evidence_route and str(current_mode or "none") == "grounded":
-        return "evidence"
     if dialogue_revision and str(current_mode or "none") in {"grounded", "detailed"}:
         return "grounded"
+    if evidence_route and str(current_mode or "none") == "grounded":
+        return "evidence"
     return str(current_mode or "none")
 
 
@@ -8329,6 +8331,11 @@ class PersonaBridge:
                 and
                 isinstance(_adjacent_user_question_relation, dict)
                 and _adjacent_user_question_relation.get("status") == "selected"
+            ),
+            adjacent_question_relation_reason_code=(
+                str(_adjacent_user_question_relation.get("reason_code") or "")
+                if isinstance(_adjacent_user_question_relation, dict)
+                and not _shared_user_reference_selected else ""
             ),
             historical_quote_supported=bool(
                 _historical_quote_source_passages

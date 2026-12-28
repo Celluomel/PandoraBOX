@@ -2160,6 +2160,17 @@ def test_high_semantic_similarity_to_adjacent_question_selects_its_answer_as_rea
     assert result["answer_similarity"] == 0.6134
     assert result["status"] == "selected"
     assert result["reason_code"] == "semantic_prior_question_reask"
+    route = arbitrate_dialogue_response_route(
+        "uncertain",
+        response_revision=False,
+        has_exchange=True,
+        adjacent_context_selected=True,
+        verified_adjacent_relation=True,
+        adjacent_question_relation_reason_code=result["reason_code"],
+    )
+    assert route["route"] == "normal_conversation"
+    assert route["adjacent_context_selected"] is False
+    assert route["reason_code"] == "no_sourced_response_revision"
 
 
 def test_adjacent_topic_similarity_without_prior_answer_cannot_admit_dialogue():
@@ -2249,6 +2260,7 @@ def test_adjacent_answer_specific_semantic_margin_recovers_link_below_global_thr
         has_exchange=True,
         adjacent_context_selected=(result["status"] == "selected"),
         verified_adjacent_relation=(result["status"] == "selected"),
+        adjacent_question_relation_reason_code=result["reason_code"],
     )
     assert admission["admitted"] is True
     assert route["route"] == "dialogue_response_revision"
@@ -2326,6 +2338,7 @@ def test_adjacent_semantic_strong_margin_recovers_crosslingual_followup_at_lower
         has_exchange=True,
         adjacent_context_selected=True,
         verified_adjacent_relation=True,
+        adjacent_question_relation_reason_code="semantic_prior_answer_relation_by_strong_margin",
     )
     assert route["route"] == "dialogue_response_revision"
     assert route["reason_code"] == "semantic_adjacent_reply_selected"

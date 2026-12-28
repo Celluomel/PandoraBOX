@@ -1130,7 +1130,7 @@ def test_affect_evidence_route_uses_typed_projection_unless_dialogue_revision_ow
         "grounded",
         evidence_route=True,
         dialogue_revision=True,
-    ) == "evidence"
+    ) == "grounded"
     assert _affect_evidence_output_mode(
         "grounded",
     ) == "grounded"

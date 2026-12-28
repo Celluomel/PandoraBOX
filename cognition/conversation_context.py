@@ -905,6 +905,7 @@ def arbitrate_dialogue_response_route(
     semantic_dialogue_act: str = "",
     adjacent_context_selected: bool = False,
     verified_adjacent_relation: bool = False,
+    adjacent_question_relation_reason_code: str = "",
     immediate_follow_up_preferred: bool = False,
     historical_quote_supported: bool = False,
 ) -> dict[str, Any]:
@@ -937,9 +938,19 @@ def arbitrate_dialogue_response_route(
         and str(semantic_dialogue_act or "").casefold() == "follow_up"
         and not immediate_follow_up_preferred
     )
+    # A semantic relation can identify either a follow-up to the previous
+    # answer or a re-ask of the previous question. Both need the adjacent
+    # exchange as context, but only the former makes the prior answer the
+    # requested object. Preserve that distinction from the relation resolver
+    # instead of promoting every selected adjacency into a response revision.
+    prior_question_reask = (
+        str(adjacent_question_relation_reason_code or "").casefold()
+        == "semantic_prior_question_reask"
+    )
     adjacent_revision = bool(
         adjacent_context_selected
         and has_exchange
+        and not prior_question_reask
         and str(semantic_dialogue_act or "").casefold()
         not in {"delegated_choice", "independent_topic"}
     )
