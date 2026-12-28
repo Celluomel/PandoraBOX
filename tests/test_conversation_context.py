@@ -834,9 +834,11 @@ def test_semantic_response_revision_scope_carries_the_exact_prior_reply():
 
     assert "revise the immediately preceding assistant reply" in note
     assert "Make the requested revision directly" in note
-    assert "only one revised version" in note
+    assert "Give one version" in note
     assert "no introductory wrapper" in note
     assert "no new factual details" in note
+    assert "Retain every entity, material, property, relation, and qualification" in note
+    assert "Do not omit a detail" in note
     assert '"A blue ceramic lantern glows beside the window."' in note
 
 
@@ -3169,6 +3171,9 @@ def test_response_revision_scope_targets_prior_assistant_reply_and_current_reque
     assert "current user message is the task" in scope
     assert "reply itself" in scope
     assert "not verified evidence" in scope
+    assert "retaining every entity, material, property" in scope
+    assert "Do not omit source details" in scope
+    assert "no introductory wrapper" in scope
     assert '"My current focus is: I confronted a gap."' in scope
     assert '"What is on your mind?"' in scope
 
