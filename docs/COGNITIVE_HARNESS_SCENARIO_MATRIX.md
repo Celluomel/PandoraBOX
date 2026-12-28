@@ -870,3 +870,13 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | Salut social, `da3b037a-dd2c-4194-b588-c61795beca46`, même PID/commit | Réponse française, intégrité `consistent`, client `3,75 s`, premier delta `3,42 s`, génération primaire `1 141 ms`, contexte cognitif `1 131 ms`. Le classifieur a produit `social` avec marge `0,1554`; aucune recherche n’a été tentée. Réponse trop longue et centrée sur des niveaux affectifs de télémétrie; qualité conversationnelle non conforme à l’objectif humain. |
 | Défaut de provenance recherche | Le tour social expose `semantic_turn_classification=classified/social`, mais `research_decision` dit `semantic_turn_kind_status=unavailable`, `reason=skipped_by_policy`. Le correctif local propage la classe dans le reçu et identifie le skip comme auto-rapport affectif. Il n’est pas encore chargé live. |
 | Portée de la mesure | Le réglage utilisateur `WEB_SEARCH_MODE=always` explique le coût de la recherche réelle sur un sujet factuel. Il n’a pas été modifié. Les résultats d’un unique cas de ce type ne justifient pas de changer son mode global. |
+
+### Chargement d’audit et récupération après filtre — 28 décembre 2026
+
+| Étape | Preuve / état |
+|---|---|
+| Reçu de skip social | Le tour `45c859a5-4b98-42e0-a524-7c6ba255c5e7` a exposé `research_decision=failed` / `NameError`: `voice_mode` était transmis par le helper sans être un paramètre de `_build_prompt_and_cache`. |
+| Fix local | Le paramètre optionnel et son transfert au worker sont ajoutés; tests AST couvrent les deux liaisons. **318 tests** passent sur les quatre suites touchées; compilation et `git diff --check` passent. |
+| Live chargé | Non établi. Le script a remplacé l’ancien PID `35092` et a lancé `start.bat`; son contrôle a refusé la readiness car le Brain était dirty. Les requêtes HTTP suivantes ont expiré. Il faut committer/pousser le lot propre, puis relancer et vérifier SHA/audit/readiness. |
+| Filtre de canal / troisième appel | Sur `f05dd3c6-bd12-418b-9f6d-825a54a8c00e`, la primaire a livré 738 caractères, dont 491 de raisonnement inline et 232 caractères préfiltre; aucun contenu visible n’a survécu au filtre. Une récupération a produit la réponse affichée, expliquant trois appels foreground. Le prédicat de suppression doit être inspecté avant toute correction. |
+| Continuité | Le provider a reçu les deux messages adjacents, mais le résolveur n’a pas attribué de relation (`answer_similarity=0,4528`, seuil `0,82`). Rejouer après chargement avec témoin lié et témoin indépendant. Progrès global **3/10**. |

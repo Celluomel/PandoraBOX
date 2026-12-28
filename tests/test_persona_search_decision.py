@@ -79,6 +79,35 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         )
         for call in calls
     )
+    policy_skip = next(
+        node for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_research_policy_skip_status"
+    )
+    assert any(
+        keyword.arg == "voice_mode"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "voice_mode"
+        for keyword in policy_skip.keywords
+    )
+    prompt_worker_partial = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "partial"
+        and any(
+            isinstance(argument, ast.Name)
+            and argument.id == "_run_prompt_context_worker"
+            for argument in node.args
+        )
+    )
+    assert any(
+        keyword.arg == "voice_mode"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "voice_mode"
+        for keyword in prompt_worker_partial.keywords
+    )
     timing_markers = [
         node for node in ast.walk(function)
         if isinstance(node, ast.Call)

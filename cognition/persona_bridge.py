@@ -10329,6 +10329,7 @@ class PersonaBridge:
                 assistant_self_profile_query=_assistant_self_profile_query,
                 continuing_commitment_candidate=_user_commitment_candidate,
                 explicit_memory_recall=_explicit_memory_recall,
+                voice_mode=voice_mode,
                 profile_learning_predecessor=profile_learning_predecessor,
                 _profile_learning_predecessor_future=(
                     None if peer_name else _profile_learning_predecessor_future
@@ -17017,6 +17018,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         body_observation_intent: dict[str, Any] | None = None,
         body_observation_snapshot_preflight: list[dict[str, Any]] | None = None,
         body_sensor_scope_preflight: dict[str, Any] | None = None,
+        voice_mode: bool = False,
     ) -> tuple[
         str, dict, dict, float | None, dict | None,
         dict[str, Any], str, str,
