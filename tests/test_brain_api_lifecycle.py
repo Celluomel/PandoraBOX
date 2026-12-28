@@ -155,9 +155,22 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("function Compare-AuditRuntimeRevision", source)
         self.assertIn("RuntimeCodeMatchesRepository", source)
         self.assertIn("docs/COGNITIVE_HARNESS_AUDIT_STATUS_", source)
+        self.assertIn("docs/COGNITIVE_HARNESS_SCENARIO_MATRIX\\.md", source)
         self.assertIn("runtimeRelevantPaths.Count -eq 0", source)
         self.assertIn("brain_source_dirty_at_launch", source)
         self.assertIn("Last readiness check:", source)
+        import re
+        pattern_source = re.search(r"\$normalized -notmatch '([^']+)'", source)
+        self.assertIsNotNone(pattern_source)
+        ignored_path_pattern = re.compile(pattern_source.group(1))
+        for path in (
+            "docs/COGNITIVE_HARNESS_AUDIT_STATUS_2026-11-11.md",
+            "docs/COGNITIVE_HARNESS_SCENARIO_MATRIX.md",
+            "scripts/restart_lumina_audit.ps1",
+            "tests/test_brain_api_lifecycle.py",
+        ):
+            self.assertRegex(path, ignored_path_pattern)
+        self.assertIsNone(ignored_path_pattern.fullmatch("cognition/persona_bridge.py"))
 
     def test_audit_wrapper_uses_process_specific_module_profile(self):
         source = (ROOT / "scripts" / "audit_llm_calls.py").read_text(encoding="utf-8")

@@ -890,3 +890,12 @@ Le journal LLM post-tour utilise correctement `causal_parent_turn_id` pour les a
 | Continuité positive | Le premier tour donne le nom Orion au carnet bleu. Le suivi `09d51c93-3c2c-4279-947c-6c4cb0473fed` restitue Orion. Fingerprints: `conversation_history` `57183547…` → consommé par `provider_history_context` `028ad7be…` → consommé par `primary_generation_input` → primaire achevée. |
 | Témoin négatif | Le tour indépendant `462df58b-41b9-49d5-8710-1e07f0c166d9` est `no_semantic_match` (`question_similarity=0,411`) et répond correctement « Tokyo », sans récupération. |
 | Point restant | Le rappel positif ne dépasse pas `related_topic_only` (`question_similarity=0,836`, `answer_similarity=0,456`). La génération conserve l’historique et répond juste, mais le résolveur de relation ne reconnaît pas encore la référence question→réponse. N’augmenter le progrès global qu’après validation de ce lien et d’autres cas voisins/négatifs. **3/10**. |
+
+### Garde-fou de vérification read-only — 28 décembre 2026
+
+| Cause | Fix et preuve |
+|---|---|
+| `-CheckOnly` traitait une mise à jour de `COGNITIVE_HARNESS_SCENARIO_MATRIX.md` comme une modification runtime, alors que le processus avait chargé `e63a3011` et que HEAD `f94b90eb` ne différait que par les rapports. | La matrice rejoint l’allowlist documentaire. Le test compile le motif et vérifie que les rapports/outils sont ignorés, tandis que `cognition/persona_bridge.py` reste pertinent pour le runtime. **10 tests** passent. |
+| État live après correction | Sans redémarrer, `-CheckOnly` passe sur PID `32068`, audit actif, prêt, `/next/` 200, runtime égal au code exécutable de HEAD. Seul l’égalité exacte SHA est fausse car les rapports documentaires sont plus récents. |
+
+Le contrôle du démarrage est corrigé pour ce cas. Cela ne ferme aucune piste cognitive; avancement global inchangé à **3/10**.
