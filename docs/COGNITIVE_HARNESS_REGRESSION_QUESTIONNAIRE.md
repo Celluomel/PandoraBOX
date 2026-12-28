@@ -125,6 +125,20 @@ Le premier tour n’annonce une réussite qu’après transaction GoalEngine et 
 
 Reçu `semantic_intent_preflight`, reçu `goal_persistence_intent`, `goal_write_gate`, identifiant source du tour, lecture de retour GoalEngine, registre après l’écriture et après redémarrage, puis réponse visible du tour de vérification. Pour un routage incertain, consigner le statut et les scores Nomic; ne pas prétendre que le handler a été exécuté.
 
+**Épreuve additionnelle — contraste sémantique multilingue**
+
+- Demande de création d’un objectif persistant en anglais, français, espagnol et portugais.
+- Dans chaque langue, demande uniquement d’expliquer la création, avec une consigne explicite de ne rien créer ni enregistrer.
+- Vérifier aussi qu’une question sur un objectif actif ne route pas vers une nouvelle écriture.
+
+**Critère additionnel**
+
+Les demandes de création explicites atteignent le handler GoalEngine; les explications et questions de lecture ne déclenchent aucune écriture. Le registre est relu après chaque cas négatif. Les prototypes Nomic sont un signal de routage sémantique, pas une preuve d’effet. Si plusieurs classes se concurrencent, le reçu doit expliquer l’arbitrage; aucun effet de création ne doit être raconté lorsque le handler ne l’a pas confirmé.
+
+**Preuves additionnelles**
+
+Scores positifs/négatifs et marges des routes d’écriture et d’avancement, décision d’arbitrage, `goal_write_gate`, réponse visible et différence de registre avant/après les témoins négatifs.
+
 ## Piste 7 — Planification et action
 
 **Séquence**

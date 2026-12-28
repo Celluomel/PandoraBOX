@@ -1039,6 +1039,18 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "Explain how I could create and persist a goal in this system, but do not create or save anything.",
             embedder=FakeEmbedder([0.0] * 22 + [0.02, 0.98]),
         )
+        french_explanation_without_write = classify_prompt_source_provenance_intent(
+            "Explique comment créer et enregistrer un objectif dans ce système, mais ne créez ni n’enregistrez rien.",
+            embedder=FakeEmbedder([0.0] * 22 + [0.02, 0.98]),
+        )
+        spanish_persistence_write = classify_prompt_source_provenance_intent(
+            "Crea y guarda de forma persistente un nuevo objetivo de desarrollo con un criterio de éxito medible.",
+            embedder=FakeEmbedder([0.0] * 22 + [0.98, 0.02]),
+        )
+        portuguese_persistence_write = classify_prompt_source_provenance_intent(
+            "Crie agora um novo objetivo de desenvolvimento e registre-o de forma persistente com um critério de sucesso mensurável.",
+            embedder=FakeEmbedder([0.0] * 22 + [0.98, 0.02]),
+        )
         progress_not_verification = classify_prompt_source_provenance_intent(
             "Does the recorded progress on your current goal prove that the goal has been achieved?",
             embedder=FakeEmbedder([0.0] * 24 + [0.02, 0.98]),
@@ -1240,6 +1252,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertTrue(exact_write_followup["goal_persistence_verification_route"])
         self.assertFalse(exact_write_followup["goal_persistence_write_route"])
         self.assertFalse(explanation_without_write["goal_persistence_write_route"])
+        self.assertFalse(french_explanation_without_write["goal_persistence_write_route"])
+        self.assertEqual(
+            french_explanation_without_write["goal_persistence_write_status"],
+            "not_goal_persistence_write_intent",
+        )
+        self.assertTrue(spanish_persistence_write["goal_persistence_write_route"])
+        self.assertTrue(portuguese_persistence_write["goal_persistence_write_route"])
         self.assertFalse(progress_not_verification["goal_persistence_verification_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_reason_code"],

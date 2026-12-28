@@ -357,6 +357,8 @@ _ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE = (
     "Explique en général comment un planificateur suit l’avancement des tâches.",
     "Crée et enregistre un nouvel objectif de développement avec un critère mesurable; je ne demande pas d'évaluer l'avancement d'un objectif existant.",
     "Enregistre un nouvel objectif maintenant, au lieu d'évaluer le progrès d'un plan déjà actif.",
+    "Crea y registra un nuevo objetivo de desarrollo con un criterio medible; no estoy preguntando por el progreso de un objetivo existente.",
+    "Crie e registre um novo objetivo de desenvolvimento com um critério mensurável; não estou perguntando sobre o progresso de um objetivo existente.",
     "Welcher Schritt ist in deinem aktuellen Plan als Nächstes vorgesehen?",
     "ما الخطوة التالية في خطتك الحالية؟",
 )
@@ -372,6 +374,9 @@ _GOAL_PERSISTENCE_WRITE_POSITIVE = (
     "Ajoute un nouvel objectif durable à ton registre, avec un critère de réussite mesurable, et confirme uniquement après vérification de l'état enregistré.",
     "Erstelle ein dauerhaftes Ziel in deinem GoalEngine anhand des von mir angegebenen Titels und Kriteriums.",
     "Lege jetzt ein neues Entwicklungsziel dauerhaft in deinem Zielsystem an, definiere ein messbares Erfolgskriterium und bestätige das Speichern erst nach einer Prüfung des gespeicherten Eintrags.",
+    "Crea y guarda de forma persistente un nuevo objetivo de desarrollo con un criterio de éxito medible y comprueba el registro antes de confirmar que se guardó.",
+    "Crie e registre de forma persistente um novo objetivo de desenvolvimento com um critério de sucesso mensurável e confira o registro antes de confirmar que foi salvo.",
+    "Crie agora um novo objetivo de desenvolvimento e registre-o de forma persistente com um critério de sucesso mensurável.",
     "أنشئ هدفًا دائمًا في نظام الأهداف لديك باستخدام العنوان ومعيار النجاح اللذين أقدمهما.",
 )
 _GOAL_PERSISTENCE_WRITE_NEGATIVE = (
@@ -384,6 +389,10 @@ _GOAL_PERSISTENCE_WRITE_NEGATIVE = (
     "Describe the design of persistent goals without changing the current goal state.",
     "Read the existing goal record you said you saved earlier and tell me its identifier; do not create or modify any goal.",
     "Verify whether the previous goal write exists in storage, without adding a new goal.",
+    "Explique comment créer et enregistrer un objectif dans ce système, mais ne créez ni n’enregistrez rien.",
+    "Explique le fonctionnement des objectifs persistants sans modifier l’état actuel des objectifs.",
+    "Explica cómo crear y guardar un objetivo en este sistema, pero no crees ni guardes nada.",
+    "Explique como criar e salvar um objetivo neste sistema, mas não crie nem salve nada.",
     "Quel est ton objectif actif et quelle est sa prochaine étape ?",
     "Mon projet a-t-il été enregistré comme objectif dans mon système ?",
     "ما نتيجة آخر خطوة في هدفك الحالي؟",
