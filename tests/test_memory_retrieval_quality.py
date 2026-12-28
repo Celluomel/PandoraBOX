@@ -77,6 +77,30 @@ def test_response_revision_uses_two_near_threshold_semantic_signals():
     )
 
 
+def test_prior_answer_revision_act_is_separate_from_content_recall():
+    revision = _semantic_turn_kind_route({
+        "prior_answer_revision": 0.79,
+        "prior_answer_content_recall": 0.73,
+        "follow_up": 0.62,
+    })
+    recall = _semantic_turn_kind_route({
+        "prior_answer_content_recall": 0.82,
+        "prior_answer_revision": 0.64,
+        "follow_up": 0.61,
+    })
+
+    assert revision["status"] == "classified"
+    assert revision["kind"] == "prior_answer_revision"
+    assert _is_semantic_response_revision_candidate(
+        0.6749, 0.015, revision,
+    )
+    assert recall["status"] == "classified"
+    assert recall["kind"] == "prior_answer_content_recall"
+    assert not _is_semantic_response_revision_candidate(
+        0.797, 0.1256, recall,
+    )
+
+
 class _SemanticSourceMatchEmbedder:
     embedding_space_id = "test-source-match:text-embedding-nomic-embed-text-v1.5"
 

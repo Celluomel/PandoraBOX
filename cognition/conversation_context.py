@@ -299,8 +299,9 @@ def current_turn_scope_instruction(
             "meaning; do not restate the user's instruction as though it were the "
             "sentence to revise, ask for text already present, or introduce a "
             "different topic from older context. If the requested source text is "
-            "not present, ask one concise clarification. Give one revised version, "
-            "not repeated paragraphs. This is a dialogue revision, not a request "
+            "not present, ask one concise clarification. Return only one revised "
+            "version, with no introductory wrapper, no second paraphrase, and no "
+            "new factual details or attributes. This is a dialogue revision, not a request "
             "to retrieve or explain an unrelated memory."
             + referent
         )
@@ -3002,7 +3003,7 @@ def immediate_dialogue_revision_passage(
         isinstance(semantic_turn_kind, dict)
         and str(semantic_turn_kind.get("status") or "").casefold() == "classified"
         and str(semantic_turn_kind.get("kind") or "").casefold()
-        == "prior_answer_content_recall"
+        in {"prior_answer_content_recall", "prior_answer_revision"}
     )
     if not (response_revision or semantic_revision):
         return None

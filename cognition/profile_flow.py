@@ -484,6 +484,32 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "¿Qué parte de tu respuesta acabas de expresar de otra manera?",
         "O que acabaste de reformular na tua resposta anterior?",
     ),
+    # A request to change the prior answer is a different discourse act from
+    # asking what that answer contained. Keep a multilingual semantic class so
+    # the dialogue layer can give the generator a revision task instead of a
+    # recall task. These are examples for the embedding centroid, not a phrase
+    # matcher.
+    "prior_answer_revision": (
+        "Please reformulate your last sentence in simpler words.",
+        "Rewrite your previous answer in one concise sentence without changing its meaning.",
+        "Rephrase your last reply to make it clearer.",
+        "Restate the previous answer in simpler language.",
+        "Say the same thing more simply, without adding anything.",
+        "Could you make your last reply easier to understand?",
+        "Reformule ta dernière phrase avec des mots plus simples.",
+        "Réécris ta réponse précédente en une phrase concise sans en changer le sens.",
+        "Reformule ta dernière réponse pour la rendre plus claire.",
+        "Redis ta réponse précédente avec des mots plus simples.",
+        "Dis la même chose plus simplement, sans rien ajouter.",
+        "Rends ta dernière réponse plus facile à comprendre.",
+        "Formuliere deinen letzten Satz einfacher, ohne die Bedeutung zu verändern.",
+        "Schreibe deine vorherige Antwort kurz und verständlicher um.",
+        "Reformula tu última frase con palabras más sencillas.",
+        "Reformula tu respuesta anterior para que quede más clara.",
+        "Di lo mismo de forma más simple, sin añadir nada.",
+        "Reescreve a tua última frase com palavras mais simples.",
+        "Diz o mesmo de forma mais simples, sem acrescentar nada.",
+    ),
     "selection": (
         "Choose one of the options you just offered.",
         "Pick the option you think is best.",
@@ -677,6 +703,7 @@ def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "
         if top_kind in {
             "retrieval", "autobiographical_retrieval", "selection",
             "delegated_choice", "prior_answer_content_recall",
+            "prior_answer_revision",
         }
         else _SEMANTIC_TOPIC_KIND_MIN_MARGIN
         if top_kind == "topic"
@@ -781,6 +808,9 @@ _FUTURE_RESPONSE_STYLE_EXAMPLES = (
 )
 _RESPONSE_FORMAT_REVISION_MIN_SIMILARITY = 0.75
 _RESPONSE_FORMAT_REVISION_MIN_MARGIN = 0.04
+_SEMANTIC_DIALOGUE_REVISION_MIN_SIMILARITY = 0.70
+_SEMANTIC_DIALOGUE_REVISION_MIN_MARGIN = 0.02
+_SEMANTIC_DIALOGUE_REVISION_CENTROID_MIN_SIMILARITY = 0.60
 _INSTRUCTION_RESPONSE_REVISION_MIN_SIMILARITY = 0.60
 _UNCERTAIN_FOLLOW_UP_REVISION_MIN_SIMILARITY = 0.65
 _UNCERTAIN_FOLLOW_UP_REVISION_MIN_MARGIN = 0.025
@@ -804,12 +834,25 @@ def _is_semantic_response_revision_candidate(
     if not math.isfinite(score) or not math.isfinite(gap):
         return False
     semantic_score = semantic_margin = 0.0
+    semantic_kind_status = semantic_kind_name = ""
     if isinstance(semantic_turn_kind, dict):
         try:
             semantic_score = float(semantic_turn_kind.get("top_similarity", 0.0) or 0.0)
             semantic_margin = float(semantic_turn_kind.get("margin", 0.0) or 0.0)
         except (TypeError, ValueError, OverflowError):
             semantic_score = semantic_margin = 0.0
+        semantic_kind_status = str(semantic_turn_kind.get("status") or "").casefold()
+        semantic_kind_name = str(
+            semantic_turn_kind.get("kind") or ""
+        ).casefold()
+    # The stronger act classifier must keep an explicit question about prior
+    # content out of the rewrite route, even when the broad rewrite centroid
+    # happens to be similar to words such as "rephrase" or "reformulate".
+    if (
+        semantic_kind_status == "classified"
+        and semantic_kind_name == "prior_answer_content_recall"
+    ):
+        return False
     original_route = bool(
         score >= _RESPONSE_FORMAT_REVISION_MIN_SIMILARITY
         and gap >= _RESPONSE_FORMAT_REVISION_MIN_MARGIN
@@ -820,6 +863,15 @@ def _is_semantic_response_revision_candidate(
         and str(semantic_turn_kind.get("kind") or "").casefold() == "instruction"
         and score >= _INSTRUCTION_RESPONSE_REVISION_MIN_SIMILARITY
         and gap >= _RESPONSE_FORMAT_REVISION_MIN_MARGIN
+    )
+    semantic_dialogue_revision_route = bool(
+        semantic_kind_status == "classified"
+        and semantic_kind_name == "prior_answer_revision"
+        and math.isfinite(semantic_score)
+        and math.isfinite(semantic_margin)
+        and semantic_score >= _SEMANTIC_DIALOGUE_REVISION_MIN_SIMILARITY
+        and semantic_margin >= _SEMANTIC_DIALOGUE_REVISION_MIN_MARGIN
+        and score >= _SEMANTIC_DIALOGUE_REVISION_CENTROID_MIN_SIMILARITY
     )
     semantic_follow_up_route = bool(
         isinstance(semantic_turn_kind, dict)
@@ -832,7 +884,10 @@ def _is_semantic_response_revision_candidate(
         and score >= _UNCERTAIN_FOLLOW_UP_REVISION_MIN_SIMILARITY
         and gap >= _UNCERTAIN_FOLLOW_UP_REVISION_MIN_MARGIN
     )
-    return original_route or semantic_instruction_route or semantic_follow_up_route
+    return (
+        original_route or semantic_instruction_route
+        or semantic_dialogue_revision_route or semantic_follow_up_route
+    )
 _PROFILE_FACT_SCOPE_EXAMPLES = {
     "preference": (
         "Which preferences are explicitly recorded in the user's profile?",

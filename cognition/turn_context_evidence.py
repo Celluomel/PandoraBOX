@@ -621,6 +621,7 @@ def audit_safe_turn_summary(
             "follow_up", "selection", "topic", "independent_topic", "profile_lookup",
             "history_recall", "social", "other", "uncertain", "unavailable",
             "delegated_choice", "decision", "prior_answer_content_recall",
+            "prior_answer_revision",
         }
         kind = str(value.get("kind") or "unavailable")
         if kind not in allowed_kinds:
@@ -1802,6 +1803,7 @@ def audit_safe_turn_summary(
             "topic", "decision", "follow_up", "feedback", "social", "instruction",
             "retrieval", "self_report", "selection", "independent_topic",
             "delegated_choice", "prior_answer_content_recall",
+            "prior_answer_revision",
             "external_research_required", "uncertain",
         }:
             semantic_turn_kind = "uncertain"
@@ -3444,6 +3446,7 @@ def audit_safe_turn_summary(
             "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
             "decision", "self_report", "selection", "independent_topic",
             "delegated_choice", "prior_answer_content_recall",
+            "prior_answer_revision",
             "external_research_required", "uncertain", "unavailable",
         }:
             receipt["semantic_turn_kind"] = semantic_turn_kind
@@ -3454,6 +3457,7 @@ def audit_safe_turn_summary(
             "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
             "decision", "self_report", "selection", "independent_topic",
             "delegated_choice", "prior_answer_content_recall",
+            "prior_answer_revision",
             "autobiographical_retrieval", "uncertain", "unavailable",
         }:
             receipt["semantic_turn_kind_top_kind"] = semantic_turn_kind_top_kind
@@ -4116,6 +4120,7 @@ def audit_safe_turn_summary(
                 "topic", "retrieval", "social", "instruction", "feedback", "follow_up",
                 "decision", "self_report", "selection", "independent_topic",
                 "delegated_choice", "prior_answer_content_recall",
+                "prior_answer_revision",
                 "external_research_required", "uncertain",
             }:
                 receipt["semantic_turn_kind"] = act_kind

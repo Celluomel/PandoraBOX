@@ -826,7 +826,7 @@ def test_prior_answer_content_recall_scope_uses_only_the_immediate_reply():
 
 def test_semantic_response_revision_scope_carries_the_exact_prior_reply():
     note = current_turn_scope_instruction(
-        {"status": "uncertain", "kind": "uncertain", "top_kind": "follow_up"},
+        {"status": "classified", "kind": "prior_answer_revision"},
         has_recent_dialogue=True,
         response_revision=True,
         previous_assistant_reply="A blue ceramic lantern glows beside the window.",
@@ -834,7 +834,9 @@ def test_semantic_response_revision_scope_carries_the_exact_prior_reply():
 
     assert "revise the immediately preceding assistant reply" in note
     assert "Make the requested revision directly" in note
-    assert "not repeated paragraphs" in note
+    assert "only one revised version" in note
+    assert "no introductory wrapper" in note
+    assert "no new factual details" in note
     assert '"A blue ceramic lantern glows beside the window."' in note
 
 
@@ -859,6 +861,9 @@ def test_revision_route_explicitly_carries_the_adjacent_assistant_source():
     assert immediate_dialogue_revision_passage(
         {"status": "uncertain", "kind": "uncertain"}, exchange,
         response_revision=True,
+    ) == source
+    assert immediate_dialogue_revision_passage(
+        {"status": "classified", "kind": "prior_answer_revision"}, exchange,
     ) == source
     assert immediate_dialogue_revision_passage(
         {"status": "classified", "kind": "prior_answer_content_recall"}, exchange,
