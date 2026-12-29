@@ -66,12 +66,12 @@ class SelectionResult:
     rationale:  str                     = ""
 
     def to_prompt_block(self) -> str:
-        """Compact string for injection into the system prompt."""
+        """Compact semantic context for generation, without ranking internals."""
         if self.dominant is None:
             return ""
         lines = [
             f"[DOMINANT THOUGHT] {self.dominant.to_prompt_line()}",
-            f"  Rationale: {self.rationale}",
+            "  Treat this selected thread as background context. Answer the user's latest message first; this selection does not prove that an action is underway or that a goal succeeded.",
         ]
         if self.secondary:
             tops = [t.topic for t in self.secondary[:2]]

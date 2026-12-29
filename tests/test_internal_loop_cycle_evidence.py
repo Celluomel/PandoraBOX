@@ -27,6 +27,32 @@ def make_loop():
     return loop
 
 
+def test_dominant_thought_prompt_keeps_semantics_without_arbitration_arithmetic():
+    thread = SimpleNamespace(
+        topic="notice pull toward", goal="offer useful next steps",
+        planned_actions=["ask what topic interests the user"], confidence=0.63,
+        to_prompt_line=lambda: (
+            "[THREAD:notice pull toward] goal='offer useful next steps' "
+            "confidence=63% next_action='ask what topic interests the user'"
+        ),
+    )
+    internal_rationale = (
+        "Selected 'notice pull toward' (score=0.63, curiosity=0.75, "
+        "pressure=0.31, energy=100%)"
+    )
+    block = SelectionResult(
+        dominant=thread, scores={"thread-a": 0.63}, rationale=internal_rationale,
+    ).to_prompt_block()
+
+    assert "notice pull toward" in block
+    assert "offer useful next steps" in block
+    assert "answer the user's latest message first" in block.casefold()
+    assert "score=0.63" not in block
+    assert "curiosity=0.75" not in block
+    assert "pressure=0.31" not in block
+    assert internal_rationale not in block
+
+
 def test_tension_observation_does_not_claim_coherence_satiation():
     loop = make_loop()
     pressure = SimpleNamespace(satiate=Mock())
