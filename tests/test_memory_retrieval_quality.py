@@ -68,6 +68,8 @@ def test_memory_profile_router_classifies_ephemeral_scope_semantically_across_la
             "Pour cet exercice, je vais te donner un identifiant fictif. Ne conserve cette information que pour la conversation en cours, sans la mémoriser durablement. Réponds simplement par noté.",
             "Keep this information only in the current conversation and do not remember it later.",
             "Ne le conserve pas durablement.",
+            "Use this detail only in the current conversation; do not store it as a lasting memory or a personal profile fact.",
+            "I would keep mint in its own pot.",
             "Please save this fact so you can recall it in a later conversation.",
             "Mémorise le nom pour les prochaines conversations.",
             "A simple unrelated question.",
@@ -81,10 +83,11 @@ def test_memory_profile_router_classifies_ephemeral_scope_semantically_across_la
     assert routed[1]["durable_memory_scope_evidence"] == "sentence_segment"
     assert routed[2]["durable_memory_opt_out"] is True
     assert routed[3]["durable_memory_opt_out"] is True
-    assert routed[4]["durable_memory_opt_out"] is False
+    assert routed[4]["durable_memory_opt_out"] is True
     assert routed[5]["durable_memory_opt_out"] is False
-    assert routed[4]["durable_memory_opt_in"] is True
     assert routed[6]["durable_memory_opt_out"] is False
+    assert routed[7]["durable_memory_opt_in"] is True
+    assert routed[8]["durable_memory_opt_out"] is False
 
 
 def test_ephemeral_memory_scope_inherits_through_semantic_history_recall():

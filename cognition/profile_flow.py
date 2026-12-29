@@ -30,6 +30,7 @@ _PROFILE_LEARNING_OPTOUT_PATTERNS = (
 # not issue another embedding request.
 _DURABLE_MEMORY_OPTOUT_EXAMPLES = (
     "Do not save or retain this exchange as long-term memory.",
+    "Use this detail only in the current conversation; do not store it as a lasting memory or a personal profile fact.",
     "Keep this information only in the current conversation and do not remember it later.",
     "Please do not store this message in my durable memories.",
     "Treat this as temporary and do not make a lasting memory of it.",
