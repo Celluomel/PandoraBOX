@@ -250,6 +250,7 @@ from cognition.conversation_context import (
 )
 from cognition.profile_flow import (
     classify_memory_profile_intents,
+    resolve_durable_memory_scope,
     has_explicit_profile_learning_opt_out,
     is_assistant_self_profile_query,
     render_explicit_profile_facts,
@@ -8736,8 +8737,43 @@ class PersonaBridge:
             and not peer_name
         )
         _explicit_profile_opt_out = has_explicit_profile_learning_opt_out(effective_input)
-        _durable_memory_opt_out = bool(
-            _memory_profile_intent.get("durable_memory_opt_out")
+        _durable_memory_scope_resolution = resolve_durable_memory_scope(
+            _memory_profile_intent,
+            _intent_batch[1:] if isinstance(_intent_batch, list) else (),
+            _route_user_messages,
+        )
+        _current_memory_scope_classifier_status = str(
+            _memory_profile_intent.get("durable_memory_scope_status") or "unavailable"
+        )
+        _durable_memory_opt_out = (
+            _durable_memory_scope_resolution.get("scope") == "ephemeral_only"
+        )
+        _memory_profile_intent = {
+            **_memory_profile_intent,
+            "durable_memory_opt_out": _durable_memory_opt_out,
+            "durable_memory_scope_status": (
+                "inherited_ephemeral_followup"
+                if _durable_memory_scope_resolution.get("reason_code")
+                == "inherited_recent_ephemeral_history_recall"
+                else str(_memory_profile_intent.get("durable_memory_scope_status") or "unavailable")
+            ),
+            "durable_memory_scope_reason_code": str(
+                _durable_memory_scope_resolution.get("reason_code") or "unavailable"
+            ),
+            "durable_memory_scope_source_user_offset": (
+                _durable_memory_scope_resolution.get("source_user_offset")
+            ),
+        }
+        self._record_turn_stage(
+            "durable_memory_scope_resolution",
+            str(_durable_memory_scope_resolution.get("reason_code") or "unavailable"),
+            output={
+                "type": "durable_memory_scope_resolution_receipt",
+                **_durable_memory_scope_resolution,
+                "current_scope_classifier_status": _current_memory_scope_classifier_status,
+            },
+            consumes=("memory_profile_intent", "conversation_history"),
+            turn_id=_audit_turn_id,
         )
         _explicit_named_profile_query = (
             _memory_profile_intent.get("intent") == "profile_lookup"
@@ -9566,6 +9602,15 @@ class PersonaBridge:
                         _memory_profile_intent.get("reason_code") or "router_unavailable"
                     ),
                     "durable_memory_opt_out": bool(_durable_memory_opt_out),
+                    "durable_memory_opt_in": bool(
+                        _memory_profile_intent.get("durable_memory_opt_in")
+                    ),
+                    "durable_memory_opt_in_similarity": _memory_profile_intent.get(
+                        "durable_memory_opt_in_similarity"
+                    ),
+                    "durable_memory_opt_in_margin": _memory_profile_intent.get(
+                        "durable_memory_opt_in_margin"
+                    ),
                     "durable_memory_opt_out_similarity": _memory_profile_intent.get(
                         "durable_memory_opt_out_similarity"
                     ),
@@ -9578,6 +9623,20 @@ class PersonaBridge:
                     "durable_memory_scope_status": str(
                         _memory_profile_intent.get("durable_memory_scope_status")
                         or "router_unavailable"
+                    ),
+                    "durable_memory_scope_reason_code": str(
+                        _memory_profile_intent.get("durable_memory_scope_reason_code")
+                        or "unavailable"
+                    ),
+                    "durable_memory_scope_source_user_offset": (
+                        _memory_profile_intent.get(
+                            "durable_memory_scope_source_user_offset"
+                        )
+                    ),
+                    "durable_memory_scope_source_user_input_sha256": (
+                        _durable_memory_scope_resolution.get(
+                            "source_user_input_sha256"
+                        )
                     ),
                     "uncertainty_signal_candidate": _user_uncertainty_candidate,
                     "uncertainty_positive_similarity": _memory_profile_intent.get(

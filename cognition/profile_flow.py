@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import threading
@@ -81,6 +82,131 @@ _DURABLE_MEMORY_DISCUSSION_EXAMPLES = (
     "Explica qué significa pedir a un asistente que no guarde una conversación.",
     "Erkläre, was es bedeutet, einen Assistenten um das Nicht-Speichern eines Gesprächs zu bitten.",
 )
+_DURABLE_MEMORY_OPT_IN_MIN_SIMILARITY = 0.78
+_DURABLE_MEMORY_OPT_IN_MIN_MARGIN = 0.06
+
+
+def resolve_durable_memory_scope(
+    current_intent: dict[str, Any],
+    prior_user_intents: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
+    prior_user_messages: list[str] | tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Resolve durable-write permission for this turn and relevant follow-ups.
+
+    A temporary-memory instruction applies to a later semantic history recall
+    of the same recent dialogue. It does not turn off persistence for unrelated
+    topics. A clear semantic opt-in on the current turn can re-authorize durable
+    learning. This uses the already computed cross-lingual route scores and
+    never matches words or language-specific phrases.
+    """
+    if not isinstance(current_intent, dict):
+        current_intent = {}
+    if current_intent.get("durable_memory_opt_out") is True:
+        return {
+            "scope": "ephemeral_only",
+            "reason_code": "explicit_current_turn_opt_out",
+            "source_user_offset": 0,
+        }
+    if current_intent.get("durable_memory_opt_in") is True:
+        return {
+            "scope": "durable",
+            "reason_code": "explicit_current_turn_opt_in",
+            "source_user_offset": None,
+        }
+
+    history = [item if isinstance(item, dict) else {} for item in prior_user_intents]
+    active_source_offset: int | None = None
+    active_source_is_recent = False
+    for offset, intent in enumerate(history[-12:], start=-min(12, len(history))):
+        if intent.get("durable_memory_opt_out") is True:
+            active_source_offset = offset
+            active_source_is_recent = True
+            continue
+        if intent.get("durable_memory_opt_in") is True:
+            active_source_offset = None
+            active_source_is_recent = False
+            continue
+        if active_source_offset is None:
+            continue
+        kind = intent.get("semantic_turn_kind")
+        kind = kind if isinstance(kind, dict) else {}
+        try:
+            prior_kind_similarity = float(
+                kind.get("similarity") or kind.get("top_similarity") or 0.0
+            )
+        except (TypeError, ValueError, OverflowError):
+            prior_kind_similarity = 0.0
+        prior_kind_name = str(
+            kind.get("kind") or kind.get("top_kind") or ""
+        ).casefold()
+        history_recall = (
+            intent.get("intent") == "history_recall"
+            or intent.get("last_user_question_recall") is True
+            or (
+                prior_kind_name
+                in {"prior_answer_content_recall", "prior_answer_revision"}
+                and prior_kind_similarity >= 0.68
+            )
+        )
+        # Keep the protected scope only through semantically identified
+        # history turns. An unrelated or uncertain intervening turn ends it.
+        active_source_is_recent = bool(history_recall)
+        if not active_source_is_recent:
+            active_source_offset = None
+
+    if active_source_offset is None or not active_source_is_recent:
+        return {
+            "scope": "durable",
+            "reason_code": "no_relevant_recent_ephemeral_source",
+            "source_user_offset": None,
+        }
+
+    semantic_kind = current_intent.get("semantic_turn_kind")
+    semantic_kind = semantic_kind if isinstance(semantic_kind, dict) else {}
+    kind_name = str(semantic_kind.get("kind") or semantic_kind.get("top_kind") or "").casefold()
+    try:
+        kind_similarity = float(
+            semantic_kind.get("similarity")
+            or semantic_kind.get("top_similarity")
+            or 0.0
+        )
+        history_score = float(current_intent.get("history_similarity") or 0.0)
+        profile_score = float(current_intent.get("profile_similarity") or 0.0)
+        general_score = float(current_intent.get("general_similarity") or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        kind_similarity = history_score = profile_score = general_score = 0.0
+    history_recall = (
+        current_intent.get("intent") == "history_recall"
+        or current_intent.get("last_user_question_recall") is True
+        or (
+            kind_name in {"prior_answer_content_recall", "prior_answer_revision"}
+            and kind_similarity >= 0.68
+            and history_score >= 0.63
+            and history_score - profile_score >= 0.04
+            and history_score - general_score >= 0.03
+        )
+    )
+    if history_recall:
+        source_user_input_sha256 = None
+        if prior_user_messages:
+            source_index = len(prior_user_messages) + active_source_offset
+            if 0 <= source_index < len(prior_user_messages):
+                source_user_input_sha256 = hashlib.sha256(
+                    str(prior_user_messages[source_index] or "").encode(
+                        "utf-8", errors="replace",
+                    )
+                ).hexdigest()
+        return {
+            "scope": "ephemeral_only",
+            "reason_code": "inherited_recent_ephemeral_history_recall",
+            "source_user_offset": active_source_offset,
+            "source_user_input_sha256": source_user_input_sha256,
+        }
+    return {
+        "scope": "durable",
+        "reason_code": "current_turn_not_linked_to_ephemeral_history",
+        "source_user_offset": None,
+    }
 
 
 def _durable_memory_scope_segments(text: str) -> list[str]:
@@ -1454,25 +1580,39 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 for segment_query in scope_segment_vectors_by_index.get(index, [])
             ]
             scope_scores = []
+            scope_opt_in_scores = []
             for evidence_source, scope_query in scope_query_candidates:
                 positive_score = float((durable_memory_optout @ scope_query).max())
+                opt_in_score = float((durable_memory_default @ scope_query).max())
+                discussion_score = float((durable_memory_discussion @ scope_query).max())
                 negative_score = float(max(
-                    (durable_memory_default @ scope_query).max(),
-                    (durable_memory_discussion @ scope_query).max(),
+                    opt_in_score, discussion_score,
                 ))
                 scope_scores.append((
                     positive_score - negative_score,
                     positive_score,
-                    negative_score,
+                    opt_in_score,
+                    evidence_source,
+                ))
+                scope_opt_in_scores.append((
+                    opt_in_score - max(positive_score, discussion_score),
+                    opt_in_score,
                     evidence_source,
                 ))
             best_scope_margin, durable_memory_optout_score, durable_memory_default_score, durable_memory_scope_evidence = max(
                 scope_scores, key=lambda item: item[0]
             )
+            durable_memory_opt_in_margin, durable_memory_opt_in_score, durable_memory_opt_in_evidence = max(
+                scope_opt_in_scores, key=lambda item: item[0]
+            )
             durable_memory_optout_margin = best_scope_margin
             durable_memory_optout_candidate = bool(
                 durable_memory_optout_score >= 0.72
                 and durable_memory_optout_margin >= 0.035
+            )
+            durable_memory_opt_in_candidate = bool(
+                durable_memory_opt_in_score >= _DURABLE_MEMORY_OPT_IN_MIN_SIMILARITY
+                and durable_memory_opt_in_margin >= _DURABLE_MEMORY_OPT_IN_MIN_MARGIN
             )
             margin = profile_score - history_score
             semantic_turn_kind_scores = {
@@ -1685,6 +1825,14 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     if commitment_candidate else "below_commitment_signal_threshold"
                 ),
                 "durable_memory_opt_out": durable_memory_optout_candidate,
+                "durable_memory_opt_in": durable_memory_opt_in_candidate,
+                "durable_memory_opt_in_similarity": round(
+                    durable_memory_opt_in_score, 4
+                ),
+                "durable_memory_opt_in_margin": round(
+                    durable_memory_opt_in_margin, 4
+                ),
+                "durable_memory_opt_in_evidence": durable_memory_opt_in_evidence,
                 "durable_memory_opt_out_similarity": round(
                     durable_memory_optout_score, 4
                 ),
@@ -1764,7 +1912,10 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "continuing_commitment_candidate": False,
                 "commitment_router_reason": "router_unavailable",
                 "durable_memory_opt_out": False,
+                "durable_memory_opt_in": False,
                 "durable_memory_opt_out_similarity": None,
+                "durable_memory_opt_in_similarity": None,
+                "durable_memory_opt_in_margin": None,
                 "durable_memory_default_similarity": None,
                 "durable_memory_opt_out_margin": None,
                 "durable_memory_scope_status": "router_unavailable",

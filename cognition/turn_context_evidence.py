@@ -3901,11 +3901,31 @@ def audit_safe_turn_summary(
             receipt["last_user_question_recall"] = value["last_user_question_recall"]
         if isinstance(value.get("durable_memory_opt_out"), bool):
             receipt["durable_memory_opt_out"] = value["durable_memory_opt_out"]
+        if isinstance(value.get("durable_memory_opt_in"), bool):
+            receipt["durable_memory_opt_in"] = value["durable_memory_opt_in"]
         durable_memory_scope_status = str(value.get("durable_memory_scope_status") or "")
         if durable_memory_scope_status in {
-            "classified_ephemeral_only", "durable_allowed_or_uncertain", "router_unavailable",
+            "classified_ephemeral_only", "inherited_ephemeral_followup",
+            "durable_allowed_or_uncertain", "router_unavailable",
         }:
             receipt["durable_memory_scope_status"] = durable_memory_scope_status
+        scope_reason = str(value.get("durable_memory_scope_reason_code") or "")
+        if scope_reason in {
+            "explicit_current_turn_opt_out", "explicit_current_turn_opt_in",
+            "inherited_recent_ephemeral_history_recall",
+            "no_relevant_recent_ephemeral_source",
+            "current_turn_not_linked_to_ephemeral_history",
+        }:
+            receipt["durable_memory_scope_reason_code"] = scope_reason
+        source_offset = value.get("durable_memory_scope_source_user_offset")
+        if isinstance(source_offset, int) and not isinstance(source_offset, bool):
+            receipt["durable_memory_scope_source_user_offset"] = max(-12, min(0, source_offset))
+        source_hash = str(
+            value.get("durable_memory_scope_source_user_input_sha256")
+            or value.get("source_user_input_sha256") or ""
+        )
+        if re.fullmatch(r"[a-fA-F0-9]{64}", source_hash):
+            receipt["durable_memory_scope_source_user_input_sha256"] = source_hash.lower()
         if isinstance(value.get("response_format_revision"), bool):
             receipt["response_format_revision"] = value["response_format_revision"]
         response_revision_reason = str(value.get("response_format_revision_reason") or "")
@@ -3933,6 +3953,8 @@ def audit_safe_turn_summary(
             "durable_memory_opt_out_similarity",
             "durable_memory_default_similarity",
             "durable_memory_opt_out_margin",
+            "durable_memory_opt_in_similarity",
+            "durable_memory_opt_in_margin",
         ):
             number = value.get(key)
             if isinstance(number, (int, float)) and not isinstance(number, bool):

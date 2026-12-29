@@ -32,6 +32,7 @@ from cognition.profile_flow import (
     _is_last_user_question_recall_candidate,
     classify_exact_value_recall_targets,
     classify_memory_profile_intents,
+    resolve_durable_memory_scope,
     classify_memory_source_roles,
     recall_target_allows_verbatim_message_fallback,
     recall_target_supports_extractive_source,
@@ -82,7 +83,86 @@ def test_memory_profile_router_classifies_ephemeral_scope_semantically_across_la
     assert routed[3]["durable_memory_opt_out"] is True
     assert routed[4]["durable_memory_opt_out"] is False
     assert routed[5]["durable_memory_opt_out"] is False
+    assert routed[4]["durable_memory_opt_in"] is True
     assert routed[6]["durable_memory_opt_out"] is False
+
+
+def test_ephemeral_memory_scope_inherits_through_semantic_history_recall():
+    source = {
+        "durable_memory_opt_out": True,
+        "durable_memory_scope_status": "classified_ephemeral_only",
+    }
+    current_recall = {
+        "intent": "uncertain",
+        "history_similarity": 0.718,
+        "profile_similarity": 0.6462,
+        "general_similarity": 0.6803,
+        "semantic_turn_kind": {
+            "status": "uncertain",
+            "top_kind": "prior_answer_revision",
+            "top_similarity": 0.7274,
+        },
+    }
+
+    resolved = resolve_durable_memory_scope(
+        current_recall, [source], ["The fictional code BRUME-71Q stays temporary."]
+    )
+
+    assert resolved["scope"] == "ephemeral_only"
+    assert resolved["reason_code"] == "inherited_recent_ephemeral_history_recall"
+    assert resolved["source_user_offset"] == -1
+    assert len(resolved["source_user_input_sha256"]) == 64
+
+
+def test_ephemeral_memory_scope_does_not_spread_to_unrelated_topic():
+    source = {"durable_memory_opt_out": True}
+    unrelated = {
+        "intent": "uncertain",
+        "history_similarity": 0.61,
+        "profile_similarity": 0.62,
+        "general_similarity": 0.68,
+        "semantic_turn_kind": {
+            "status": "classified", "kind": "independent_topic", "similarity": 0.74,
+        },
+    }
+
+    resolved = resolve_durable_memory_scope(unrelated, [source])
+
+    assert resolved["scope"] == "durable"
+    assert resolved["reason_code"] == "current_turn_not_linked_to_ephemeral_history"
+
+
+def test_explicit_durable_memory_opt_in_overrides_inherited_ephemeral_scope():
+    resolved = resolve_durable_memory_scope(
+        {"durable_memory_opt_in": True},
+        [{"durable_memory_opt_out": True}],
+    )
+
+    assert resolved["scope"] == "durable"
+    assert resolved["reason_code"] == "explicit_current_turn_opt_in"
+
+
+def test_unrelated_intervening_user_turn_ends_inherited_ephemeral_scope():
+    resolved = resolve_durable_memory_scope(
+        {
+            "intent": "history_recall",
+            "history_similarity": 0.81,
+            "profile_similarity": 0.60,
+            "general_similarity": 0.62,
+        },
+        [
+            {"durable_memory_opt_out": True},
+            {
+                "intent": "uncertain",
+                "semantic_turn_kind": {
+                    "status": "classified", "kind": "independent_topic", "similarity": 0.8,
+                },
+            },
+        ],
+    )
+
+    assert resolved["scope"] == "durable"
+    assert resolved["reason_code"] == "no_relevant_recent_ephemeral_source"
 
 
 def test_behavioral_profile_does_not_persist_ephemeral_turns():

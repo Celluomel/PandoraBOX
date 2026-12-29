@@ -5336,6 +5336,35 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
     )
 
 
+def test_inherited_ephemeral_memory_scope_receipt_preserves_source_digest_only():
+    receipt = audit_safe_turn_summary({
+        "type": "turn_evidence_routing_receipt",
+        "factual_plan_query": False,
+        "closed_world_report": False,
+        "architecture_query": False,
+        "cognitive_trace_query": False,
+        "runtime_execution_query": False,
+        "explicit_memory_recall": True,
+        "durable_memory_opt_out": True,
+        "durable_memory_opt_in": False,
+        "durable_memory_scope_status": "inherited_ephemeral_followup",
+        "durable_memory_scope_reason_code": "inherited_recent_ephemeral_history_recall",
+        "durable_memory_scope_source_user_offset": -2,
+        "durable_memory_scope_source_user_input_sha256": "b" * 64,
+        "private_source_text": "do not serialize the original user message",
+    })
+
+    assert receipt["durable_memory_scope_status"] == "inherited_ephemeral_followup"
+    assert receipt["durable_memory_scope_reason_code"] == (
+        "inherited_recent_ephemeral_history_recall"
+    )
+    assert receipt["durable_memory_scope_source_user_offset"] == -2
+    assert receipt["durable_memory_scope_source_user_input_sha256"] == "b" * 64
+    assert receipt["durable_memory_opt_out"] is True
+    assert receipt["durable_memory_opt_in"] is False
+    assert "private_source_text" not in repr(receipt)
+
+
 def test_post_response_affect_review_receipt_is_redacted_but_auditable():
     receipt = audit_safe_turn_summary({
         "type": "semantic_response_review_receipt",
