@@ -94,6 +94,7 @@ def resolve_durable_memory_scope(
     *,
     adjacent_dialogue_relation: dict[str, Any] | None = None,
     conversation_antecedent: dict[str, Any] | None = None,
+    semantic_user_source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve durable-write permission for this turn and relevant follow-ups.
 
@@ -197,16 +198,29 @@ def resolve_durable_memory_scope(
         and bool(antecedent_question_ref)
         and antecedent_kind not in {"", "archive_summary"}
     )
+    user_source = semantic_user_source if isinstance(semantic_user_source, dict) else {}
+    user_source_ref = str(user_source.get("source_ref") or "")
+    user_source_selected = (
+        user_source.get("status") == "selected"
+        and len(user_source_ref) >= 16
+    )
     source_user_input_sha256 = None
     antecedent_matches_ephemeral_source = False
+    semantic_user_source_matches_ephemeral_source = False
     if prior_user_messages and active_source_offset is not None:
         source_index = len(prior_user_messages) + active_source_offset
         if 0 <= source_index < len(prior_user_messages):
+            source_message = str(prior_user_messages[source_index] or "")
             source_user_input_sha256 = hashlib.sha256(
-                str(prior_user_messages[source_index] or "").encode(
-                    "utf-8", errors="replace",
-                )
+                source_message.encode("utf-8", errors="replace")
             ).hexdigest()
+            normalized_source_ref = hashlib.sha256(
+                " ".join(source_message.split()).encode("utf-8", errors="replace")
+            ).hexdigest()[:len(user_source_ref)] if user_source_ref else ""
+            semantic_user_source_matches_ephemeral_source = bool(
+                user_source_selected
+                and user_source_ref == normalized_source_ref
+            )
             antecedent_matches_ephemeral_source = bool(
                 antecedent_selected
                 and antecedent_question_ref
@@ -237,6 +251,7 @@ def resolve_durable_memory_scope(
         or current_intent.get("last_user_question_recall") is True
         or adjacent_relation_selected
         or antecedent_matches_ephemeral_source
+        or semantic_user_source_matches_ephemeral_source
         or (
             kind_name in {"prior_answer_content_recall", "prior_answer_revision"}
             and kind_similarity >= 0.68
@@ -259,6 +274,15 @@ def resolve_durable_memory_scope(
             "conversation_antecedent_source_ref": (
                 antecedent_source_ref[:64]
                 if antecedent_matches_ephemeral_source else None
+            ),
+            "semantic_user_source_status": (
+                "matched_ephemeral_source"
+                if semantic_user_source_matches_ephemeral_source
+                else "not_matched"
+            ),
+            "semantic_user_source_ref": (
+                user_source_ref[:64]
+                if semantic_user_source_matches_ephemeral_source else None
             ),
             "conversation_relation_status": (
                 "selected" if adjacent_relation_selected else "not_selected"

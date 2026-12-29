@@ -202,6 +202,55 @@ def test_ephemeral_scope_follows_selected_assistant_antecedent_to_its_opted_out_
     assert resolved["source_user_input_sha256"] == hashlib.sha256(source_message.encode()).hexdigest()
 
 
+def test_ephemeral_scope_follows_selected_user_source_when_acknowledgment_has_no_fact():
+    import hashlib
+
+    source_message = (
+        "For this temporary exchange, the fictional lighthouse Vela signals amber "
+        "for caution and blue for clear water. Use these details only in this chat; "
+        "do not save them as lasting memory or profile facts."
+    )
+    source_ref = hashlib.sha256(" ".join(source_message.split()).encode()).hexdigest()[:20]
+
+    resolved = resolve_durable_memory_scope(
+        {
+            "intent": "uncertain",
+            "semantic_turn_kind": {"status": "uncertain", "kind": "uncertain"},
+        },
+        [{"durable_memory_opt_out": True}],
+        [source_message],
+        semantic_user_source={
+            "status": "selected",
+            "source_ref": source_ref,
+            "similarity": 0.67,
+            "margin": 0.08,
+        },
+    )
+
+    assert resolved["scope"] == "ephemeral_only"
+    assert resolved["reason_code"] == "inherited_recent_ephemeral_history_recall"
+    assert resolved["semantic_user_source_status"] == "matched_ephemeral_source"
+    assert resolved["semantic_user_source_ref"] == source_ref
+
+
+def test_ephemeral_scope_rejects_selected_user_source_for_another_opt_out_message():
+    import hashlib
+
+    source_message = "The temporary fact is only for this conversation."
+    unrelated_message = "A different earlier question about a separate subject."
+    source_ref = hashlib.sha256(" ".join(unrelated_message.split()).encode()).hexdigest()[:20]
+
+    resolved = resolve_durable_memory_scope(
+        {"intent": "uncertain"},
+        [{"durable_memory_opt_out": True}],
+        [source_message],
+        semantic_user_source={"status": "selected", "source_ref": source_ref},
+    )
+
+    assert resolved["scope"] == "durable"
+    assert resolved["reason_code"] == "current_turn_not_linked_to_ephemeral_history"
+
+
 def test_ephemeral_scope_does_not_follow_antecedent_to_another_user_source():
     import hashlib
 

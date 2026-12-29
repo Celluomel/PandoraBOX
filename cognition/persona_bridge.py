@@ -8749,6 +8749,10 @@ class PersonaBridge:
                 _conversation_antecedent
                 if isinstance(_conversation_antecedent, dict) else None
             ),
+            semantic_user_source=(
+                _semantic_user_source
+                if isinstance(_semantic_user_source, dict) else None
+            ),
         )
         _current_memory_scope_classifier_status = str(
             _memory_profile_intent.get("durable_memory_scope_status") or "unavailable"
@@ -8786,6 +8790,9 @@ class PersonaBridge:
             ) + (
                 ("conversation_antecedent_resolution",)
                 if isinstance(_conversation_antecedent, dict) else ()
+            ) + (
+                ("conversation_semantic_user_source",)
+                if isinstance(_semantic_user_source, dict) else ()
             ),
             turn_id=_audit_turn_id,
         )
