@@ -130,7 +130,9 @@ class PredictiveMind:
         """Store actual LLM response so evaluate() can compare it against prediction."""
         self._last_response_text = response_text
 
-    def evaluate(self, actual_context: Dict) -> Optional[PredictionResult]:
+    def evaluate(
+        self, actual_context: Dict, *, record_topic: bool = True,
+    ) -> Optional[PredictionResult]:
         """
         Retire the pending prediction without inventing an outcome label.
 
@@ -144,13 +146,15 @@ class PredictiveMind:
 
         # Novelty is a separate observable from prediction error and remains
         # useful even while no independently verifiable outcome is available.
-        self._update_topic_registry(
-            self._last_response_text,
-            actual_context.get('user_text', '')
-        )
+        if record_topic:
+            self._update_topic_registry(
+                self._last_response_text,
+                actual_context.get('user_text', '')
+            )
         logger.debug(
             "[PredictiveMind] outcome unvalidated: input-intent and response-register "
-            "labels are not comparable; novelty recorded separately"
+            "labels are not comparable; novelty %s",
+            "recorded separately" if record_topic else "suppressed by durable-memory scope",
         )
 
         self._last_prediction    = None

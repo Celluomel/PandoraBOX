@@ -5631,11 +5631,32 @@ def test_audit_mode_persists_terminal_post_response_receipt_without_dialogue(tmp
                 "status": "completed",
                 "output_quality": "present",
                 "output_fingerprint": "a" * 64,
+                "output_summary": {
+                    "type": "response_learning_receipt",
+                    "status": "completed",
+                    "durable_memory_scope": "ephemeral_only",
+                    "durable_memory_suppressed": True,
+                    "memory_write_count": 0,
+                    "memory_persisted_count": 0,
+                },
                 "detail": "private dialogue must not be persisted",
                 "consumes": [
                     {"stage": "response_finalization", "fingerprint": "b" * 64},
                     {"stage": "bad stage name", "fingerprint": "private"},
                 ],
+            },
+            "organism_post_interaction": {
+                "status": "completed",
+                "output_quality": "present",
+                "output_fingerprint": "c" * 64,
+                "output_summary": {
+                    "type": "cognitive_organism_durable_scope_receipt",
+                    "scope": "ephemeral_only",
+                    "suppressed": True,
+                    "suppressed_writers": [
+                        "semantic_topic_learning", "private user sentence",
+                    ],
+                },
             },
             "human_profile_learning": {"status": "awaiting_semantic_extraction"},
         },
@@ -5651,7 +5672,10 @@ def test_audit_mode_persists_terminal_post_response_receipt_without_dialogue(tmp
     with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}):
         assert _persist_safe_post_response_receipt(
             "turn-post-response-1", trace,
-            stage_names=("response_learning_and_memory", "human_profile_learning"),
+            stage_names=(
+                "response_learning_and_memory", "organism_post_interaction",
+                "human_profile_learning",
+            ),
             log_path=str(destination),
         )
 
@@ -5663,7 +5687,27 @@ def test_audit_mode_persists_terminal_post_response_receipt_without_dialogue(tmp
         "status": "completed",
         "output_quality": "present",
         "output_fingerprint": "a" * 64,
+        "output_summary": {
+            "type": "response_learning_receipt",
+            "status": "completed",
+            "memory_write_count": 0,
+            "memory_write_kinds": [],
+            "memory_persisted_count": 0,
+            "memory_deduplicated_count": 0,
+            "personal_fact_attempted_count": 0,
+            "personal_fact_persisted_count": 0,
+            "durable_memory_scope": "ephemeral_only",
+            "durable_memory_suppressed": True,
+            "failed_operations": [],
+            "quality": "present",
+        },
         "consumes": [{"stage": "response_finalization", "fingerprint": "b" * 64}],
+    }
+    assert record["stages"]["organism_post_interaction"]["output_summary"] == {
+        "type": "cognitive_organism_durable_scope_receipt",
+        "scope": "ephemeral_only",
+        "suppressed": True,
+        "suppressed_writers": ["semantic_topic_learning"],
     }
     assert record["stages"]["human_profile_learning"]["status"] == "awaiting_semantic_extraction"
     assert "private dialogue" not in repr(record)
@@ -7989,6 +8033,15 @@ def test_deterministic_affect_eligibility_flows_into_semantic_extraction():
             keyword.arg == "affect_interpretation_allowed"
             and isinstance(keyword.value, ast.Name)
             and keyword.value.id == "affect_interpretation_allowed"
+            for keyword in call.keywords
+        )
+        for call in organism_calls
+    )
+    assert all(
+        any(
+            keyword.arg == "durable_memory_allowed"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "durable_memory_allowed"
             for keyword in call.keywords
         )
         for call in organism_calls

@@ -1743,6 +1743,13 @@ def _persist_safe_post_response_receipt(
         quality = stage.get("output_quality")
         if isinstance(quality, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", quality):
             record["output_quality"] = quality
+        if name in {"response_learning_and_memory", "organism_post_interaction"}:
+            safe_summary = audit_safe_turn_summary(stage.get("output_summary"))
+            if isinstance(safe_summary, dict) and safe_summary.get("type") in {
+                "response_learning_receipt",
+                "cognitive_organism_durable_scope_receipt",
+            }:
+                record["output_summary"] = safe_summary
         fingerprint = stage.get("output_fingerprint")
         if isinstance(fingerprint, str) and re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
             record["output_fingerprint"] = fingerprint.lower()
@@ -21534,6 +21541,7 @@ Memory honesty — two distinct cases:
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
                         affect_interpretation_allowed=affect_interpretation_allowed,
+                        durable_memory_allowed=durable_memory_allowed,
                         user_id=user_id,
                         semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
                             receipt, audit_turn_id,
@@ -21780,6 +21788,7 @@ Memory honesty — two distinct cases:
                         semantic_uncertainty_hint=semantic_uncertainty_hint,
                         semantic_commitment_hint=semantic_commitment_hint,
                         affect_interpretation_allowed=affect_interpretation_allowed,
+                        durable_memory_allowed=durable_memory_allowed,
                         user_id=user_id,
                         semantic_topic_callback=lambda receipt: self._complete_semantic_topic_learning(
                             receipt, audit_turn_id,
@@ -21884,7 +21893,28 @@ Memory honesty — two distinct cases:
                         turn_id=audit_turn_id,
                     )
                     self._record_turn_stage(
-                        "organism_post_interaction", "completed", turn_id=audit_turn_id,
+                        "organism_post_interaction", "completed",
+                        output={
+                            "type": "cognitive_organism_durable_scope_receipt",
+                            "scope": (
+                                "ephemeral_only"
+                                if isinstance(_post_receipt, dict)
+                                and isinstance(_post_receipt.get("durable_memory_scope"), dict)
+                                and _post_receipt["durable_memory_scope"].get("scope") == "ephemeral_only"
+                                else "durable"
+                            ),
+                            "suppressed": bool(
+                                isinstance(_post_receipt, dict)
+                                and isinstance(_post_receipt.get("durable_memory_scope"), dict)
+                                and _post_receipt["durable_memory_scope"].get("suppressed")
+                            ),
+                            "suppressed_writers": (
+                                _post_receipt.get("durable_memory_scope", {}).get("suppressed_writers", [])
+                                if isinstance(_post_receipt, dict) else []
+                            ),
+                        },
+                        consumes=("turn_input", "response_finalization"),
+                        turn_id=audit_turn_id,
                     )
                 except Exception as _oe:
                     self._record_turn_stage(

@@ -36,7 +36,16 @@ _DURABLE_MEMORY_OPTOUT_EXAMPLES = (
     "Ne conserve cette information que pour la conversation en cours, sans la mémoriser durablement.",
     "Ne garde pas cet échange dans ta mémoire à long terme.",
     "Ne le mémorise pas durablement; garde-le seulement pour cette conversation.",
+    "Ne le conserve pas durablement.",
+    "Ne garde pas cet objet en mémoire après cette conversation.",
+    "Ces détails doivent rester dans ce chat et ne pas être ajoutés à une mémoire à long terme.",
+    "Utilise cette information seulement dans la conversation actuelle, sans la sauvegarder pour plus tard.",
     "Cette information est temporaire, ne l'enregistre pas dans une mémoire persistante.",
+    "Don't retain this detail after this conversation ends.",
+    "This should stay within this chat and must not be added to long-term memory.",
+    "Keep this only for the current exchange, and do not save it for later conversations.",
+    "No guardes este dato para futuras conversaciones; úsalo solo ahora.",
+    "Não mantenha esses detalhes depois desta conversa nem os salve para o futuro.",
     "Mantén esta información solo para la conversación actual, sin guardarla en la memoria a largo plazo.",
     "No lo recuerdes después de esta conversación ni lo guardes como memoria duradera.",
     "Não guarde esta informação na memória duradoura; use-a apenas nesta conversa.",
@@ -48,6 +57,12 @@ _DURABLE_MEMORY_DEFAULT_EXAMPLES = (
     "Remember this preference for future conversations.",
     "Please save this fact so you can recall it in a later conversation.",
     "Keep this as a lasting memory that I can ask you about later.",
+    "Mémorise le nom pour les prochaines conversations.",
+    "Garde ce nom en mémoire pour que tu puisses me le rappeler plus tard.",
+    "Mémorise cette information durablement afin de pouvoir la retrouver dans une future conversation.",
+    "Remember this for future conversations and keep it in long-term memory.",
+    "Guarda este dato en la memoria para futuras conversaciones.",
+    "Guarde esta informação para que você possa recuperá-la em conversas futuras.",
     "Use our conversation history to remember what we discussed.",
     "Tu peux conserver cette préférence pour nos prochains échanges.",
     "Garde cette information en mémoire pour que tu puisses la rappeler plus tard.",
@@ -66,6 +81,21 @@ _DURABLE_MEMORY_DISCUSSION_EXAMPLES = (
     "Explica qué significa pedir a un asistente que no guarde una conversación.",
     "Erkläre, was es bedeutet, einen Assistenten um das Nicht-Speichern eines Gesprächs zu bitten.",
 )
+
+
+def _durable_memory_scope_segments(text: str) -> list[str]:
+    """Return sentence-sized evidence for the scope router.
+
+    A long turn can contain a temporary-memory instruction alongside several
+    unrelated clauses. The full-turn embedding can dilute that instruction.
+    Sentence boundaries are used only to present smaller semantic units to the
+    same embedding model. No words, language, or intent are matched here.
+    """
+    normalized = " ".join(str(text or "").split())
+    if not normalized:
+        return []
+    segments = re.split(r"(?<=[.!?…])\s+", normalized)
+    return [segment.strip() for segment in segments if len(segment.strip()) >= 12][:16]
 
 _PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES = (
     "What communication style have I asked you to use?",
@@ -1086,6 +1116,15 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
     active_indices = [index for index, text in enumerate(texts) if text]
     if not active_indices:
         return [item for item in results if item is not None]
+    scope_segments_by_index = {
+        index: _durable_memory_scope_segments(texts[index])
+        for index in active_indices
+    }
+    scope_segment_pairs = [
+        (index, segment)
+        for index in active_indices
+        for segment in scope_segments_by_index[index]
+    ]
     embedding_work = {
         "cache_hit_inputs": 0,
         "cache_miss_inputs": 0,
@@ -1144,6 +1183,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     *_DURABLE_MEMORY_DEFAULT_EXAMPLES,
                     *_DURABLE_MEMORY_DISCUSSION_EXAMPLES,
                     *(texts[index] for index in active_indices),
+                    *(segment for _, segment in scope_segment_pairs),
                 ])
                 embedding_work = dict(work)
             import numpy as np
@@ -1188,6 +1228,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + _DURABLE_MEMORY_OPTOUT_COUNT + _DURABLE_MEMORY_DEFAULT_COUNT
                 + _DURABLE_MEMORY_DISCUSSION_COUNT
                 + len(active_indices)
+                + len(scope_segment_pairs)
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
                 raise ValueError("memory/profile router received invalid embeddings")
@@ -1330,7 +1371,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     durable_memory_optout, durable_memory_default,
                     durable_memory_discussion,
                 )
-            queries = normalized[
+            query_start = (
                 prototype_count + category_example_count
                 + uncertainty_positive_count + uncertainty_negative_count
                 + commitment_positive_count + commitment_negative_count
@@ -1340,8 +1381,20 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + profile_subject_assistant_count + profile_broad_query_count
                 + profile_specific_query_count + current_observation_query_count
                 + _DURABLE_MEMORY_OPTOUT_COUNT + _DURABLE_MEMORY_DEFAULT_COUNT
-                + _DURABLE_MEMORY_DISCUSSION_COUNT:
+                + _DURABLE_MEMORY_DISCUSSION_COUNT
+            )
+            queries = normalized[query_start:query_start + len(active_indices)]
+            segment_query_vectors = normalized[
+                query_start + len(active_indices):
+                query_start + len(active_indices) + len(scope_segment_pairs)
             ]
+            scope_segment_vectors_by_index: dict[int, list[Any]] = {}
+            for (segment_index, _), segment_vector in zip(
+                scope_segment_pairs, segment_query_vectors
+            ):
+                scope_segment_vectors_by_index.setdefault(segment_index, []).append(
+                    segment_vector
+                )
         else:
             (profile, history, general, last_user_question, other_history_target,
              category_centroids, uncertainty_positive,
@@ -1356,13 +1409,24 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             with observe_interactive_embedding_work() as work:
                 vectors, actual_space = encoder(
                     [texts[index] for index in active_indices]
+                    + [segment for _, segment in scope_segment_pairs]
                 )
                 embedding_work = dict(work)
             import numpy as np
             queries = np.asarray(vectors, dtype="float64")
-            if queries.ndim != 2 or queries.shape != (len(active_indices), profile.size) or not np.isfinite(queries).all():
+            expected_query_rows = len(active_indices) + len(scope_segment_pairs)
+            if queries.ndim != 2 or queries.shape != (expected_query_rows, profile.size) or not np.isfinite(queries).all():
                 raise ValueError("memory/profile query vector is incompatible")
             queries /= np.maximum(np.linalg.norm(queries, axis=1, keepdims=True), 1e-12)
+            segment_query_vectors = queries[len(active_indices):]
+            queries = queries[:len(active_indices)]
+            scope_segment_vectors_by_index = {}
+            for (segment_index, _), segment_vector in zip(
+                scope_segment_pairs, segment_query_vectors
+            ):
+                scope_segment_vectors_by_index.setdefault(segment_index, []).append(
+                    segment_vector
+                )
 
         for index, query in zip(active_indices, queries):
             profile_score = float(query @ profile)
@@ -1385,18 +1449,27 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 commitment_positive_score >= _COMMITMENT_MIN_SIMILARITY
                 and commitment_margin >= _COMMITMENT_MIN_MARGIN
             )
-            durable_memory_optout_score = float(
-                (durable_memory_optout @ query).max()
+            scope_query_candidates = [("full_turn", query)] + [
+                ("sentence_segment", segment_query)
+                for segment_query in scope_segment_vectors_by_index.get(index, [])
+            ]
+            scope_scores = []
+            for evidence_source, scope_query in scope_query_candidates:
+                positive_score = float((durable_memory_optout @ scope_query).max())
+                negative_score = float(max(
+                    (durable_memory_default @ scope_query).max(),
+                    (durable_memory_discussion @ scope_query).max(),
+                ))
+                scope_scores.append((
+                    positive_score - negative_score,
+                    positive_score,
+                    negative_score,
+                    evidence_source,
+                ))
+            best_scope_margin, durable_memory_optout_score, durable_memory_default_score, durable_memory_scope_evidence = max(
+                scope_scores, key=lambda item: item[0]
             )
-            durable_memory_default_score = float(
-                max(
-                    (durable_memory_default @ query).max(),
-                    (durable_memory_discussion @ query).max(),
-                )
-            )
-            durable_memory_optout_margin = (
-                durable_memory_optout_score - durable_memory_default_score
-            )
+            durable_memory_optout_margin = best_scope_margin
             durable_memory_optout_candidate = bool(
                 durable_memory_optout_score >= 0.72
                 and durable_memory_optout_margin >= 0.035
@@ -1624,6 +1697,10 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "durable_memory_scope_status": (
                     "classified_ephemeral_only" if durable_memory_optout_candidate
                     else "durable_allowed_or_uncertain"
+                ),
+                "durable_memory_scope_evidence": (
+                    durable_memory_scope_evidence if durable_memory_optout_candidate
+                    else "best_available_semantic_unit"
                 ),
                 "score_semantics": "uncalibrated Nomic v1.5 cosine routing score; not a probability",
                 "embedding_space": actual_space,
@@ -2200,10 +2277,20 @@ def update_behavioral_user_profile(
     emotion: str,
     human_interaction: bool,
     learn_semantic_profile: bool = False,
+    durable_memory_allowed: bool = True,
 ) -> dict:
     """Update a human profile and return a safe receipt; never learn from peer turns."""
     if not human_interaction:
         return {"status": "skipped_by_scope", "changed": False}
+    if not durable_memory_allowed:
+        return {
+            "status": "skipped_by_scope",
+            "changed": False,
+            "persisted": False,
+            "learning_scope": "ephemeral_only",
+            "extracted_count": 0,
+            "categories_updated": [],
+        }
     if has_explicit_profile_learning_opt_out(user_text):
         return {
             "status": "skipped_explicit_opt_out",

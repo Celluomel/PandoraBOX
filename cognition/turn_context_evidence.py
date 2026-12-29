@@ -4042,6 +4042,26 @@ def audit_safe_turn_summary(
             receipt["persistence"] = persistence
         return receipt
 
+    if value.get("type") == "cognitive_organism_durable_scope_receipt":
+        scope = str(value.get("scope") or "")
+        if scope not in {"durable", "ephemeral_only"}:
+            return None
+        receipt: dict[str, Any] = {
+            "type": "cognitive_organism_durable_scope_receipt",
+            "scope": scope,
+            "suppressed": bool(value.get("suppressed")),
+        }
+        writers = value.get("suppressed_writers")
+        if isinstance(writers, (list, tuple)):
+            safe_writers = []
+            for writer in writers[:24]:
+                name = str(writer or "")
+                if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name):
+                    safe_writers.append(name)
+            if safe_writers:
+                receipt["suppressed_writers"] = safe_writers
+        return receipt
+
     if value.get("type") == "response_learning_receipt":
         return response_learning_evidence(value)
 

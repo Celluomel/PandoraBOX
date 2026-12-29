@@ -999,6 +999,7 @@ class CognitiveOrganism:
             user_input, response, cycle_data, decision,
             attention_feedback_context=attention_feedback_context,
             turn_id=str(kwargs.get("turn_id") or ""),
+            durable_memory_allowed=bool(kwargs.get("durable_memory_allowed", True)),
         )
 
         return response
@@ -2185,8 +2186,20 @@ class CognitiveOrganism:
         semantic_commitment_hint: bool = False,
         user_id: str = "",
         affect_interpretation_allowed: bool = True,
+        durable_memory_allowed: bool = True,
     ) -> Dict[str, Any]:
         """Post-response processing: evaluate, learn, update state."""
+        durable_memory_allowed = bool(durable_memory_allowed)
+        durable_scope_receipt: Dict[str, Any] = {
+            "scope": "durable" if durable_memory_allowed else "ephemeral_only",
+            "suppressed": not durable_memory_allowed,
+            "suppressed_writers": [],
+        }
+
+        def _record_scope_suppression(writer: str) -> None:
+            if not durable_memory_allowed and writer not in durable_scope_receipt["suppressed_writers"]:
+                durable_scope_receipt["suppressed_writers"].append(writer)
+
         self._last_interaction_ts = time.time()
         interaction_pressure_receipt: Dict[str, Any] = {
             "type": "interaction_pressure_receipt",
@@ -2230,7 +2243,7 @@ class CognitiveOrganism:
         try:
             loop  = getattr(self, '_loop', None)
             wsdm  = getattr(loop, '_world_self_dynamics', None) if loop else None
-            if wsdm:
+            if wsdm and durable_memory_allowed:
                 _uid  = getattr(self, '_current_user_id', 'default')
                 persisted = wsdm.record_outcome(
                     outcome       = "unrated",
@@ -2243,6 +2256,10 @@ class CognitiveOrganism:
                     "persisted" if persisted else "no_matching_pending_turn"
                 )
                 wsdm_outcome_receipt["persisted"] = bool(persisted)
+            elif wsdm:
+                wsdm_outcome_receipt["status"] = "skipped_by_scope"
+                wsdm_outcome_receipt["persisted"] = False
+                _record_scope_suppression("world_self_dynamics")
         except Exception as exc:
             wsdm_outcome_receipt.update({
                 "status": "failed", "error_type": type(exc).__name__,
@@ -2343,39 +2360,49 @@ class CognitiveOrganism:
         if cycle_id is None:
             internal_loop = getattr(self, "_loop", None)
             cycle_id = getattr(internal_loop, "_slow_cycle_count", None) if internal_loop else None
-        try:
-            semantic_topic_future = self._semantic_extractor.extract_async(
-                user_input=user_input or "",
-                response=response or "",
-                workspace=self.workspace,
-                observation_role=("user_topic" if human_interaction else "peer_topic"),
-                turn_id=turn_id,
-                **({"cycle_id": cycle_id} if cycle_id is not None else {}),
-                completion_callback=semantic_topic_callback,
-                turn_kind_hint=semantic_turn_kind_hint,
-                profile_claim_candidate_hint=bool(
-                    human_interaction and profile_learning_allowed
-                    and str(semantic_turn_kind_hint or "").strip().casefold()
-                    in {"topic", "feedback", "instruction"}
-                ),
-                **({"uncertainty_candidate": True} if (
-                    bool(semantic_uncertainty_hint) and bool(human_interaction)
-                ) else {}),
-                goal_commitment_candidate=(
-                    bool(semantic_commitment_hint) and bool(human_interaction)
-                ),
-                user_id=(user_id if human_interaction else ""),
-                affect_interpretation_allowed=bool(affect_interpretation_allowed),
-            )
+        if not durable_memory_allowed:
+            # The extractor persists source-derived concepts. A temporary turn
+            # remains in session history, but must not become a lasting topic.
             semantic_topic_receipt.update({
-                "status": "queued",
-                "reason": "semantic_intent_classification",
+                "status": "skipped_by_scope",
+                "reason": "ephemeral_only",
+                "persisted": False,
             })
-        except Exception as exc:
-            semantic_topic_receipt.update({
-                "status": "failed",
-                "reason": type(exc).__name__,
-            })
+            _record_scope_suppression("semantic_topic_learning")
+        else:
+            try:
+                semantic_topic_future = self._semantic_extractor.extract_async(
+                    user_input=user_input or "",
+                    response=response or "",
+                    workspace=self.workspace,
+                    observation_role=("user_topic" if human_interaction else "peer_topic"),
+                    turn_id=turn_id,
+                    **({"cycle_id": cycle_id} if cycle_id is not None else {}),
+                    completion_callback=semantic_topic_callback,
+                    turn_kind_hint=semantic_turn_kind_hint,
+                    profile_claim_candidate_hint=bool(
+                        human_interaction and profile_learning_allowed
+                        and str(semantic_turn_kind_hint or "").strip().casefold()
+                        in {"topic", "feedback", "instruction"}
+                    ),
+                    **({"uncertainty_candidate": True} if (
+                        bool(semantic_uncertainty_hint) and bool(human_interaction)
+                    ) else {}),
+                    goal_commitment_candidate=(
+                        bool(semantic_commitment_hint) and bool(human_interaction)
+                    ),
+                    user_id=(user_id if human_interaction else ""),
+                    affect_interpretation_allowed=bool(affect_interpretation_allowed),
+                )
+                semantic_topic_receipt.update({
+                    "status": "queued",
+                    "reason": "semantic_intent_classification",
+                })
+            except Exception as exc:
+                semantic_topic_receipt.update({
+                    "status": "failed",
+                    "reason": type(exc).__name__,
+                })
 
         # ── Emit identity events via EventBus ───────────────────────────────
         try:
@@ -2437,7 +2464,7 @@ class CognitiveOrganism:
             result = self.predictive_mind.evaluate({
                 'user_text':       user_input,
                 'current_emotion': self._read_emotion_state(),
-            })
+            }, record_topic=durable_memory_allowed)
             event_data = _validated_prediction_event_data(result)
             if event_data is None:
                 prediction_outcome_receipt.update({
@@ -2480,6 +2507,12 @@ class CognitiveOrganism:
                         "handlers_called": int(handlers_called),
                         "affect_outcome": event.payload.get("affect_outcome"),
                     })
+            if not durable_memory_allowed:
+                prediction_outcome_receipt.update({
+                    "status": "skipped_by_scope",
+                    "surprise_event_emitted": False,
+                })
+                _record_scope_suppression("predictive_topic_registry")
         except Exception as exc:
             prediction_outcome_receipt.update({
                 "status": "evaluation_failed",
@@ -2523,6 +2556,7 @@ class CognitiveOrganism:
                 response=response,
                 emotion=self._read_emotion_state(),
                 human_interaction=human_interaction,
+                durable_memory_allowed=durable_memory_allowed,
                 # User topic entries now come from the async semantic
                 # extractor's source-grounded concepts. Do not re-tokenize
                 # this turn with WorldModel's language-specific stop-word
@@ -2531,6 +2565,8 @@ class CognitiveOrganism:
                 # correlated completion callback below.
                 learn_semantic_profile=False,
             )
+            if not durable_memory_allowed:
+                _record_scope_suppression("world_model_profile")
         except Exception as exc:
             world_profile_update = {
                 "status": "failed", "changed": False,
@@ -2555,12 +2591,15 @@ class CognitiveOrganism:
         # The operation is local and bounded; it never adds an LLM call to chat.
         _correction_result = None
         try:
-            _correction_result = self._self_correction.observe(
-                user_input=user_input,
-                response=response,
-                validator_score=_validator_score,
-                cycle_id=getattr(self, "_interaction_count", None),
-            )
+            if durable_memory_allowed:
+                _correction_result = self._self_correction.observe(
+                    user_input=user_input,
+                    response=response,
+                    validator_score=_validator_score,
+                    cycle_id=getattr(self, "_interaction_count", None),
+                )
+            else:
+                _record_scope_suppression("self_correction_rules")
         except Exception as _sc_err:
             logger.debug("[CognitiveOrganism] self-correction failed (non-fatal): %s", _sc_err)
 
@@ -2574,13 +2613,16 @@ class CognitiveOrganism:
         # measured misalignment instead of turning every conversation into a
         # flattering identity claim.
         try:
-            self.identity_grounding.record_interaction_evidence(
-                user_input=user_input,
-                response=response,
-                validator_score=_validator_score,
-                correction=_correction_result,
-                turn_id=turn_id,
-            )
+            if durable_memory_allowed:
+                self.identity_grounding.record_interaction_evidence(
+                    user_input=user_input,
+                    response=response,
+                    validator_score=_validator_score,
+                    correction=_correction_result,
+                    turn_id=turn_id,
+                )
+            else:
+                _record_scope_suppression("identity_grounding")
         except Exception as _ig_err:
             logger.debug("[CognitiveOrganism] identity evidence update failed (non-fatal): %s", _ig_err)
 
@@ -2601,28 +2643,37 @@ class CognitiveOrganism:
         # ── v35: Post-response hooks for sentience enhancement layer ────────
 
         # Communication calibrator — score this response for clarity/concision
-        try:
-            _uid = getattr(self, '_current_user_id', 'default')
-            self.comm_calibrator.score_response(_uid, response or "")
-        except Exception:
-            pass
+        if durable_memory_allowed:
+            try:
+                _uid = getattr(self, '_current_user_id', 'default')
+                self.comm_calibrator.score_response(_uid, response or "")
+            except Exception:
+                pass
+        else:
+            _record_scope_suppression("communication_profile")
 
         # Active empathy — record exchange outcome
-        try:
-            _uid = getattr(self, '_current_user_id', 'default')
-            self.active_empathy.record_exchange(_uid, response or "")
-        except Exception:
-            pass
+        if durable_memory_allowed:
+            try:
+                _uid = getattr(self, '_current_user_id', 'default')
+                self.active_empathy.record_exchange(_uid, response or "")
+            except Exception:
+                pass
+        else:
+            _record_scope_suppression("active_empathy_profile")
 
         # Experiential learning — integrate this exchange
-        try:
-            self.experiential_learning.integrate(
-                user_input  = user_input or "",
-                ai_response = response   or "",
-                context     = cycle_data,
-            )
-        except Exception:
-            pass
+        if durable_memory_allowed:
+            try:
+                self.experiential_learning.integrate(
+                    user_input  = user_input or "",
+                    ai_response = response   or "",
+                    context     = cycle_data,
+                )
+            except Exception:
+                pass
+        else:
+            _record_scope_suppression("experiential_learning")
 
         # Societal awareness — record ripple outcome
         try:
@@ -2634,12 +2685,14 @@ class CognitiveOrganism:
         # Ethical reasoning — record resolution for consistency tracking
         try:
             dilemma = getattr(self.ethical_engine, '_pending_dilemma', None)
-            if dilemma:
+            if dilemma and durable_memory_allowed:
                 self.ethical_engine.record_dilemma_resolved(
                     resolution=response[:80] if response else "",
                     lens="integrated",
                     confidence=0.65,
                 )
+            elif dilemma:
+                _record_scope_suppression("ethical_resolution_history")
         except Exception:
             pass
 
@@ -2684,6 +2737,7 @@ class CognitiveOrganism:
                 ai_response = response   or "",
                 user_id     = _uid,
                 turn_id     = str(turn_id or ""),
+                durable_memory_allowed=durable_memory_allowed,
             )
         except Exception:
             pass
@@ -2709,11 +2763,14 @@ class CognitiveOrganism:
         try:
             # A clear correction/validation in this turn is delayed evidence
             # about the previous answer; neutral follow-ups are never scored.
-            self.skill_registry.observe_user_followup(user_input or "")
-            self.skill_registry.observe_interaction(
-                user_input=user_input or "",
-                response=response or "",
-            )
+            if durable_memory_allowed:
+                self.skill_registry.observe_user_followup(user_input or "")
+                self.skill_registry.observe_interaction(
+                    user_input=user_input or "",
+                    response=response or "",
+                )
+            else:
+                _record_scope_suppression("skill_interaction_memory")
         except Exception:
             pass
 
@@ -2721,12 +2778,14 @@ class CognitiveOrganism:
         try:
             loop     = getattr(self, '_loop', None)
             auto_exp = getattr(loop, '_auto_experiment', None) if loop else None
-            if auto_exp:
+            if auto_exp and durable_memory_allowed:
                 auto_exp.record_interaction(
                     user_input = user_input or "",
                     response   = response   or "",
                     context    = cycle_data,
                 )
+            elif auto_exp:
+                _record_scope_suppression("autonomous_experiment_exchange")
         except Exception:
             pass
 
@@ -2787,6 +2846,7 @@ class CognitiveOrganism:
             "pcm_outcome": pcm_outcome_receipt,
             "semantic_topic_learning": semantic_topic_receipt,
             "interaction_pressure": interaction_pressure_receipt,
+            "durable_memory_scope": durable_scope_receipt,
             "_semantic_topic_future": semantic_topic_future,
         }
 

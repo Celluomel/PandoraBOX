@@ -39,6 +39,7 @@ from cognition.profile_flow import (
     _semantic_retrieval_supports_history_route,
     _semantic_turn_kind_route,
     _resolve_memory_profile_centroid_route,
+    update_behavioral_user_profile,
     warm_memory_profile_router,
 )
 
@@ -63,8 +64,11 @@ def test_memory_profile_router_classifies_ephemeral_scope_semantically_across_la
     routed = classify_memory_profile_intents(
         [
             "Ne conserve cette information que pour la conversation en cours, sans la mémoriser durablement.",
+            "Pour cet exercice, je vais te donner un identifiant fictif. Ne conserve cette information que pour la conversation en cours, sans la mémoriser durablement. Réponds simplement par noté.",
             "Keep this information only in the current conversation and do not remember it later.",
+            "Ne le conserve pas durablement.",
             "Please save this fact so you can recall it in a later conversation.",
+            "Mémorise le nom pour les prochaines conversations.",
             "A simple unrelated question.",
         ],
         embedder=SemanticEmbedder(),
@@ -73,8 +77,31 @@ def test_memory_profile_router_classifies_ephemeral_scope_semantically_across_la
     assert routed[0]["durable_memory_opt_out"] is True
     assert routed[0]["durable_memory_scope_status"] == "classified_ephemeral_only"
     assert routed[1]["durable_memory_opt_out"] is True
-    assert routed[2]["durable_memory_opt_out"] is False
-    assert routed[3]["durable_memory_opt_out"] is False
+    assert routed[1]["durable_memory_scope_evidence"] == "sentence_segment"
+    assert routed[2]["durable_memory_opt_out"] is True
+    assert routed[3]["durable_memory_opt_out"] is True
+    assert routed[4]["durable_memory_opt_out"] is False
+    assert routed[5]["durable_memory_opt_out"] is False
+    assert routed[6]["durable_memory_opt_out"] is False
+
+
+def test_behavioral_profile_does_not_persist_ephemeral_turns():
+    calls = []
+
+    class WorldModel:
+        def update_from_interaction(self, **kwargs):
+            calls.append(kwargs)
+
+    receipt = update_behavioral_user_profile(
+        WorldModel(), user_id="user-a", user_text="private temporary marker",
+        response="acknowledged", emotion="neutral", human_interaction=True,
+        durable_memory_allowed=False,
+    )
+
+    assert receipt["status"] == "skipped_by_scope"
+    assert receipt["learning_scope"] == "ephemeral_only"
+    assert receipt["persisted"] is False
+    assert calls == []
 
 
 def test_response_revision_uses_converging_instruction_and_revision_semantics():

@@ -710,6 +710,7 @@ class EmotionalMemorySystem:
         ai_response: str,
         user_id:     str = "",
         turn_id:     str = "",
+        durable_memory_allowed: bool = True,
     ) -> None:
         """
         Auto-extract emotional trace from an interaction.
@@ -847,7 +848,8 @@ class EmotionalMemorySystem:
             read_text = " ".join(str(getattr(read, "source_text", "")).casefold().split())
             turn_text = " ".join(str(user_input or "").casefold().split())
             read_scope = str(getattr(read, "scope", "unassessed") or "unassessed").casefold()
-            if (read is not None and (not read_user_id or read_user_id == user_id)
+            if (durable_memory_allowed and read is not None
+                    and (not read_user_id or read_user_id == user_id)
                     and 0 <= time.time() - read_timestamp <= 180
                     and (not read_text or read_text == turn_text)):
                 stated_valence = self._explicit_self_report(user_input)

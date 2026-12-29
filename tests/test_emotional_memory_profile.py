@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -125,6 +126,31 @@ class EmotionalMemoryProfileTests(unittest.TestCase):
             )
 
         self.assertEqual(memory._state.traces, [])
+
+    def test_ephemeral_turn_does_not_persist_user_affect_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            affect = EmotionalStateManager(str(Path(directory) / "affect.json"))
+            organism = SimpleNamespace(
+                ai_system=SimpleNamespace(emotional_state=affect),
+                _last_user_affect_read=SimpleNamespace(
+                    timestamp=time.time(), source_text="I feel good TEMP-MARKER",
+                    scope="self", valence="positive", arousal="medium",
+                    confidence=0.9, dominant_emotion="joy",
+                    source="multilingual_embedding", turn_id="ephemeral-turn",
+                ),
+                _last_user_affect_user_id="fred",
+            )
+            memory_path = Path(directory) / "emotional_memory.json"
+            memory = EmotionalMemorySystem(organism, str(memory_path))
+
+            memory.record_from_interaction(
+                "I feel good TEMP-MARKER", "I hear you.", "fred",
+                turn_id="ephemeral-turn", durable_memory_allowed=False,
+            )
+
+            assert all(item.get("perspective") != "user" for item in memory._state.traces)
+            if memory_path.exists():
+                assert "TEMP-MARKER" not in memory_path.read_text(encoding="utf-8")
 
     def test_residue_reapplies_channel_mix_instead_of_nonexistent_label(self):
         with tempfile.TemporaryDirectory() as directory:
