@@ -2,9 +2,9 @@
 
 **Méthode permanente :** suivre [`COGNITIVE_HARNESS_AUDIT_METHOD.md`](COGNITIVE_HARNESS_AUDIT_METHOD.md) et les instructions racine [`AGENTS.md`](../AGENTS.md). L’audit suit les scénarios complets et relie présence, exécution, sorties, causalité, effets et qualité par identifiants. Il ne se limite ni au Body ni au comptage de modules.
 
-**État live courant :** le script contrôlé a remplacé le PID `1308` par l’unique PID `33536`, qui a chargé exactement le commit `72d2235cc9132c9dcecec86fd93636b0b4761468`. `/status` indique `ready=true`, `audit_runtime.enabled=true`, `/next/` renvoie HTTP 200, les ports `8080`, `8765` et `8786` sont actifs. La mesure directe des pré-traitements est ainsi validée live. Le correctif local de provenance du skip recherche décrit ci-dessous n’est pas encore chargé.
+**État live courant — relevé du 29 décembre 2026 :** aucun listener n’a été observé sur les ports `8080`, `8765`, `8786` ou `1234` pendant cette passe. Les appels HTTP à Lumina ont expiré; ni le runtime Lumina ni LM Studio ne sont donc vérifiables en direct actuellement. Les PID et SHA rapportés dans les entrées historiques restent des preuves historiques, pas l’état courant. Aucune instance n’a été lancée dans cette passe.
 
-**Git et préservation du dépôt :** les commits d’audit décrits dans les entrées ci-dessous sont poussés sur `origin/main`; l’alignement exact de `main` et `origin/main` est vérifié après chaque publication. Le processus live est antérieur aux commits de rapport et d’outils d’audit, mais les sources applicatives cognitives qu’il exécute n’ont pas changé depuis son lancement. Les changements Body/firmware et les artefacts préexistants restent hors des commits cognitifs de cet audit.
+**Git et préservation du dépôt — relevé du 29 décembre 2026 :** `main` et `origin/main` pointent sur `7d05e6f673d630c4032eede4c357b10998fd8fe3`. Le dernier commit ne contient que le correctif de continuité, ses tests et le rapport d’audit. Les changements Body/firmware et les artefacts préexistants restent non stagés et hors des commits cognitifs de cet audit.
 
 **Matrice scénario → modules → sorties → effets :** [`COGNITIVE_HARNESS_SCENARIO_MATRIX.md`](COGNITIVE_HARNESS_SCENARIO_MATRIX.md). Elle distingue preuves locales, live et manquantes.
 
@@ -21,7 +21,7 @@ Cette carte est un modèle du flux logiciel établi par les appels et reçus aud
 
 **État global :** **3/10 pistes closes (30 %)**, inchangé. Les principales lacunes encore actives sont les tours de suivi classés `uncertain`, la sélection de la bonne profondeur de preuve affective, la distinction cause d’un événement interne et cause du profil courant, la mémoire/profil multi-tour et leurs effets persistants, l’attribution des tâches différées, et la chaîne interne pensée→arbitrage→action→résultat observé. La preuve d’exécution seule ne valide pas la qualité sémantique.
 
-**Date de mise à jour :** 27 décembre 2026. Le nom `...2026-11-11.md` conserve la date de création.
+**Date de mise à jour :** 29 décembre 2026. Le nom `...2026-11-11.md` conserve la date de création.
 
 ### Contrat final de langue, de voix et de concision — cause corrigée localement — 27 décembre 2026
 
