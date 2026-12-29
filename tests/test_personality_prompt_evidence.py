@@ -4,7 +4,10 @@ from cognition.ai_system import PersonalityState
 from cognition.persona_bridge import (
     PERSONALITY_EVIDENCE_INSTRUCTIONS,
     personality_evidence_prompt_block,
+    personality_evidence_section_from_prompt,
+    should_protect_personality_evidence,
 )
+from cognition.prompt_context_budget import fit_system_prompt_to_context
 from cognition.self_concept import SelfConceptSystem
 
 
@@ -48,6 +51,58 @@ def test_main_personality_prompt_block_distinguishes_disposition_from_feeling():
     assert "A stored self-concept belief, drive, or aspiration about connection records a modeled belief or direction" in block
     assert "not establish subjective emotion, bodily sensation, attachment, or a felt bond" in block
     assert PERSONALITY_EVIDENCE_INSTRUCTIONS in block
+
+
+def test_uncertain_semantic_self_report_route_protects_personality_evidence():
+    assert should_protect_personality_evidence({
+        "status": "uncertain",
+        "kind": "uncertain",
+        "top_kind": "self_report",
+    })
+    assert should_protect_personality_evidence(
+        None, assistant_self_profile_query=True,
+    )
+    assert should_protect_personality_evidence(
+        None, affect_self_report_query=True,
+    )
+    assert not should_protect_personality_evidence({
+        "status": "uncertain",
+        "kind": "uncertain",
+        "top_kind": "topic",
+    })
+
+
+def test_personality_evidence_survives_final_prompt_compaction():
+    block = personality_evidence_prompt_block(
+        "Modeled personality tendencies: curiosity and emotional empathy."
+    )
+    prompt = (
+        "Identity and answer policy.\n"
+        + ("early contextual material. " * 420)
+        + "\n"
+        + block
+        + "\n━━ SELF-CONCEPT ━━\n"
+        + ("late contextual material. " * 420)
+    )
+    ordinary_fitted, ordinary_receipt = fit_system_prompt_to_context(
+        prompt,
+        "What do you like about your personality, and why?",
+        context_tokens=4096,
+        output_tokens=512,
+    )
+    assert ordinary_receipt["status"] == "compacted"
+    assert block not in ordinary_fitted
+
+    protected_fitted, protected_receipt = fit_system_prompt_to_context(
+        prompt,
+        "What do you like about your personality, and why?",
+        context_tokens=4096,
+        output_tokens=512,
+        protected_tail=block,
+    )
+    assert protected_receipt["protected_tail_preserved"] is True
+    assert protected_fitted.endswith(block)
+    assert personality_evidence_section_from_prompt(protected_fitted) == block
 
 
 def test_personality_bootstrap_migrates_only_inferred_empathy_statement(tmp_path):

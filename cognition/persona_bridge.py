@@ -66,6 +66,37 @@ def personality_evidence_prompt_block(personality_summary: str) -> str:
     )
 
 
+def personality_evidence_section_from_prompt(system_prompt: str) -> str:
+    """Return the complete personality evidence block from an assembled prompt."""
+    prompt = str(system_prompt or "")
+    heading = "━━ YOUR PERSONALITY RIGHT NOW ━━"
+    next_heading = "━━ SELF-CONCEPT ━━"
+    start = prompt.find(heading)
+    if start < 0:
+        return ""
+    end = prompt.find(next_heading, start + len(heading))
+    return prompt[start:end if end >= 0 else len(prompt)].strip()
+
+
+def should_protect_personality_evidence(
+    semantic_turn_kind: object,
+    *,
+    assistant_self_profile_query: bool = False,
+    affect_self_report_query: bool = False,
+) -> bool:
+    """Protect personality evidence on semantically routed self-description turns."""
+    if assistant_self_profile_query or affect_self_report_query:
+        return True
+    if not isinstance(semantic_turn_kind, dict):
+        return False
+    status = str(semantic_turn_kind.get("status") or "").strip().casefold()
+    kind = str(semantic_turn_kind.get("kind") or "").strip().casefold()
+    top_kind = str(semantic_turn_kind.get("top_kind") or "").strip().casefold()
+    return (status == "classified" and kind == "self_report") or (
+        status == "uncertain" and top_kind == "self_report"
+    )
+
+
 def _get_foreground_chat_executor():
     """Keep user-facing prompt and generation workers out of the shared pool."""
     global _FOREGROUND_CHAT_EXECUTOR
@@ -13322,6 +13353,43 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _prompt_ctx_limit = 4096
                 _protected_prompt_tail = ""
                 _protected_prompt_sections = [PERSONAL_STATE_EVIDENCE_CONTRACT]
+                _personality_evidence_delivery_block = ""
+                _personality_semantic_kind = _memory_profile_intent.get(
+                    "semantic_turn_kind"
+                )
+                if not isinstance(_personality_semantic_kind, dict):
+                    _personality_semantic_kind = {}
+                if should_protect_personality_evidence(
+                    _personality_semantic_kind,
+                    assistant_self_profile_query=_assistant_self_profile_query,
+                    affect_self_report_query=_affect_self_report_query,
+                ):
+                    _personality_evidence_delivery_block = (
+                        personality_evidence_section_from_prompt(system_prompt)
+                    )
+                    if _personality_evidence_delivery_block:
+                        _protected_prompt_sections.append(
+                            _personality_evidence_delivery_block
+                        )
+                        self._record_turn_stage(
+                            "personality_evidence_context", "injected_protected_tail",
+                            "The semantic self-description route protects the modeled personality evidence and its grounding contract from prompt compaction.",
+                            output={
+                                "type": "personality_evidence_delivery_receipt",
+                                "semantic_status": str(_personality_semantic_kind.get("status") or ""),
+                                "semantic_kind": str(_personality_semantic_kind.get("kind") or ""),
+                                "semantic_top_kind": str(_personality_semantic_kind.get("top_kind") or ""),
+                                "evidence_chars": len(_personality_evidence_delivery_block),
+                                "evidence_sha256": hashlib.sha256(
+                                    _personality_evidence_delivery_block.encode(
+                                        "utf-8", errors="replace"
+                                    )
+                                ).hexdigest(),
+                                "protected_from_prompt_trimming": True,
+                            },
+                            consumes=("semantic_turn_classification", "prompt_assembly"),
+                            turn_id=_audit_turn_id,
+                        )
                 if _recall_evidence_tail:
                     system_prompt += "\n\n" + _recall_evidence_tail
                     _protected_prompt_sections.append(_recall_evidence_tail)
@@ -13787,6 +13855,34 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     consumes=("prompt_assembly", "turn_input"),
                     turn_id=_audit_turn_id,
                 )
+                if _personality_evidence_delivery_block:
+                    _personality_evidence_retained = (
+                        _personality_evidence_delivery_block in system_prompt
+                        and bool(_prompt_budget_receipt.get("protected_tail_preserved"))
+                    )
+                    self._record_turn_stage(
+                        "personality_evidence_prompt_delivery",
+                        "retained" if _personality_evidence_retained else "missing_after_prompt_budget",
+                        "Confirms the exact personality evidence block survived final provider prompt budgeting.",
+                        output={
+                            "type": "personality_evidence_prompt_delivery_receipt",
+                            "status": (
+                                "retained" if _personality_evidence_retained
+                                else "missing_after_prompt_budget"
+                            ),
+                            "evidence_chars": len(_personality_evidence_delivery_block),
+                            "evidence_sha256": hashlib.sha256(
+                                _personality_evidence_delivery_block.encode(
+                                    "utf-8", errors="replace"
+                                )
+                            ).hexdigest(),
+                            "protected_tail_preserved": bool(
+                                _prompt_budget_receipt.get("protected_tail_preserved")
+                            ),
+                        },
+                        consumes=("personality_evidence_context", "prompt_context_budget"),
+                        turn_id=_audit_turn_id,
+                    )
                 if _recall_evidence_tail:
                     _recall_evidence_retained = bool(
                         _recall_evidence_tail in system_prompt
