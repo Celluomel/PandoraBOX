@@ -87,6 +87,8 @@ def summarize_output(value: Any) -> dict[str, Any]:
         receipt_fields: dict[str, Any] = {}
         receipt_enum_fields = {
             "outcome_status", "status", "reason_code", "effect_status",
+            "scope", "conversation_antecedent_status",
+            "semantic_user_source_status", "conversation_relation_status",
             "aspiration_planning", "goal_plan_schedule_status", "persistence_status",
             "cag_status", "workspace_status", "durability", "organism_sync",
             "event_status",
@@ -97,6 +99,7 @@ def summarize_output(value: Any) -> dict[str, Any]:
         }
         receipt_numeric_fields = {
             "cycle", "goal_plans_synchronized", "goal_plans_scheduled",
+            "source_user_offset",
             "goal_plans_pending", "pending_count", "history_count",
             "module_count", "observed_count", "tick_count", "error_count",
             "initialized_unobserved_count", "unavailable_count",
@@ -124,6 +127,21 @@ def summarize_output(value: Any) -> dict[str, Any]:
         for key in receipt_numeric_fields:
             item = value.get(key)
             if isinstance(item, int) and not isinstance(item, bool):
+                receipt_fields[key] = item
+        # Scope-resolution receipts need opaque source linkage to prove which
+        # prior user message governed a persistence decision. Keep only
+        # bounded hexadecimal digests, never source text or arbitrary refs.
+        for key in (
+            "source_user_input_sha256", "semantic_user_source_ref",
+            "conversation_antecedent_source_ref",
+            "conversation_relation_source_ref",
+        ):
+            item = value.get(key)
+            if (
+                isinstance(item, str)
+                and 16 <= len(item) <= 64
+                and all(character in "0123456789abcdefABCDEF" for character in item)
+            ):
                 receipt_fields[key] = item
         for key in (
             "aspiration_plan_exists", "arc_changed",

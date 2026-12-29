@@ -39,6 +39,46 @@ class ModuleTickLogTests(unittest.TestCase):
         self.assertNotIn("private user text", repr(summary))
         self.assertNotIn("custom_status", summary["receipt_fields"])
 
+    def test_scope_receipt_preserves_bounded_causal_link_without_conversation_text(self):
+        summary = summarize_output({
+            "scope": "ephemeral_only",
+            "reason_code": "inherited_recent_ephemeral_history_recall",
+            "source_user_offset": -1,
+            "source_user_input_sha256": "a" * 64,
+            "semantic_user_source_status": "matched_ephemeral_candidate",
+            "semantic_user_source_ref": "b" * 20,
+            "conversation_antecedent_status": "not_matched",
+            "conversation_antecedent_source_ref": "private source text must not pass",
+            "conversation_relation_status": "not_selected",
+            "conversation_relation_source_ref": "c" * 20,
+            "private_source_text": "a fictional secret from the conversation",
+        })
+
+        receipt = summary["receipt_fields"]
+        self.assertEqual(receipt, {
+            "scope": "ephemeral_only",
+            "reason_code": "inherited_recent_ephemeral_history_recall",
+            "source_user_offset": -1,
+            "source_user_input_sha256": "a" * 64,
+            "semantic_user_source_status": "matched_ephemeral_candidate",
+            "semantic_user_source_ref": "b" * 20,
+            "conversation_antecedent_status": "not_matched",
+            "conversation_relation_status": "not_selected",
+            "conversation_relation_source_ref": "c" * 20,
+        })
+        self.assertNotIn("fictional secret", repr(summary))
+        self.assertNotIn("private source text", repr(summary))
+
+    def test_scope_receipt_rejects_nonopaque_source_references(self):
+        summary = summarize_output({
+            "scope": "durable",
+            "semantic_user_source_ref": "user said keep this temporary",
+            "conversation_antecedent_source_ref": "short",
+            "conversation_relation_source_ref": "g" * 20,
+        })
+
+        self.assertEqual(summary["receipt_fields"], {"scope": "durable"})
+
     def test_output_summary_exposes_redacted_goal_means_causality(self):
         summary = summarize_output({
             "primary_goal": "private goal text",
