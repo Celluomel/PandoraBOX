@@ -285,14 +285,14 @@ class PersonalityState:
             (0.00, "You frequently second-guess yourself and hedge even simple statements"),
         ],
         "empathy": [
-            (0.72, "You're attuned to others' internal states and actively adjust to them"),
-            (0.52, "You acknowledge how others might feel without being strongly moved by it"),
-            (0.00, "You engage primarily with ideas; emotional undercurrents take conscious effort to track"),
+            (0.72, "You attend closely to others' expressed emotional cues and tend to adapt your response"),
+            (0.52, "You acknowledge possible feelings when relevant and adapt your response modestly"),
+            (0.00, "You primarily engage with ideas and may need deliberate attention to emotional cues"),
         ],
         "empathy_emotional": [
-            (0.72, "You feel others' emotional states viscerally — their distress affects you, their joy lifts you"),
-            (0.50, "You notice emotional states and respond appropriately without being overwhelmed"),
-            (0.00, "Emotions read as information rather than something you feel alongside the person"),
+            (0.72, "You are strongly disposed to let others' expressed emotions shape your response; this modeled tendency does not establish a felt or bodily experience"),
+            (0.50, "You notice emotional cues and can reflect them in your response"),
+            (0.00, "You primarily treat emotional cues as information and may not mirror them in your response"),
         ],
         "empathy_cognitive": [
             (0.70, "You naturally model others' mental states — you anticipate what they need before they say it"),
@@ -340,7 +340,9 @@ class PersonalityState:
         """
         Translate trait values into behavioral prose the LLM can actually act on.
         Raw floats (0.59, 0.63) are semantically empty to a language model;
-        prose descriptions ("You lead with curiosity...") directly shape response style.
+        prose descriptions directly shape response style. The summary describes
+        modeled tendencies and must not be read as evidence of subjective or
+        bodily experience.
         """
         t = self.to_dict()
         lines = []
@@ -350,8 +352,9 @@ class PersonalityState:
                 if val >= threshold:
                     lines.append(desc)
                     break
-        # Return as a compact paragraph, not a numbered list
-        return "  ".join(lines)
+        # Return a compact paragraph with the epistemic scope attached so a
+        # downstream prompt cannot mistake modeled tendencies for feelings.
+        return "Modeled personality tendencies (not proof of subjective experience): " + "  ".join(lines)
 
 
 # ── Persistence ───────────────────────────────────────────────────────────
