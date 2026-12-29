@@ -162,6 +162,68 @@ def test_ephemeral_memory_scope_inherits_from_selected_adjacent_reply_relation()
     assert resolved["conversation_relation_source_ref"] == relation["source_ref"]
 
 
+def test_ephemeral_scope_follows_selected_assistant_antecedent_to_its_opted_out_source():
+    import hashlib
+
+    source_message = (
+        "For this temporary exchange, amber means caution and teal means readiness. "
+        "Please do not retain these details as lasting memory or profile facts."
+    )
+    source = {
+        "durable_memory_opt_out": True,
+        "durable_memory_scope_status": "classified_ephemeral_only",
+    }
+    antecedent = {
+        "status": "selected",
+        "source_kind": "active_dialogue",
+        "source_ref": "assistant-answer-ref",
+        "source_question_ref": hashlib.sha256(source_message.encode()).hexdigest()[:20],
+        "similarity": 0.71,
+        "margin": 0.08,
+    }
+
+    resolved = resolve_durable_memory_scope(
+        {
+            "intent": "uncertain",
+            "semantic_turn_kind": {
+                "status": "uncertain",
+                "top_kind": "other",
+                "top_similarity": 0.51,
+            },
+        },
+        [source],
+        [source_message],
+        conversation_antecedent=antecedent,
+    )
+
+    assert resolved["scope"] == "ephemeral_only"
+    assert resolved["conversation_antecedent_status"] == "matched_ephemeral_source"
+    assert resolved["conversation_antecedent_source_ref"] == "assistant-answer-ref"
+    assert resolved["source_user_input_sha256"] == hashlib.sha256(source_message.encode()).hexdigest()
+
+
+def test_ephemeral_scope_does_not_follow_antecedent_to_another_user_source():
+    import hashlib
+
+    source_message = "The ephemeral detail should remain in this exchange only."
+    antecedent = {
+        "status": "selected",
+        "source_kind": "active_dialogue",
+        "source_ref": "assistant-answer-ref",
+        "source_question_ref": hashlib.sha256(b"a different source question").hexdigest()[:20],
+        "similarity": 0.71,
+        "margin": 0.08,
+    }
+    resolved = resolve_durable_memory_scope(
+        {"intent": "uncertain"},
+        [{"durable_memory_opt_out": True}],
+        [source_message],
+        conversation_antecedent=antecedent,
+    )
+    assert resolved["scope"] == "durable"
+    assert resolved["reason_code"] == "current_turn_not_linked_to_ephemeral_history"
+
+
 def test_ephemeral_memory_scope_rejects_relation_for_different_prior_message():
     import hashlib
 

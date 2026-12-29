@@ -93,6 +93,7 @@ def resolve_durable_memory_scope(
     prior_user_messages: list[str] | tuple[str, ...] = (),
     *,
     adjacent_dialogue_relation: dict[str, Any] | None = None,
+    conversation_antecedent: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve durable-write permission for this turn and relevant follow-ups.
 
@@ -183,6 +184,34 @@ def resolve_durable_memory_scope(
         if isinstance(adjacent_dialogue_relation, dict) else {}
     )
     adjacent_source_ref = str(adjacent_relation.get("source_ref") or "")
+    antecedent = (
+        conversation_antecedent
+        if isinstance(conversation_antecedent, dict) else {}
+    )
+    antecedent_source_ref = str(antecedent.get("source_ref") or "")
+    antecedent_question_ref = str(antecedent.get("source_question_ref") or "")
+    antecedent_kind = str(antecedent.get("source_kind") or "").casefold()
+    antecedent_selected = (
+        antecedent.get("status") == "selected"
+        and bool(antecedent_source_ref)
+        and bool(antecedent_question_ref)
+        and antecedent_kind not in {"", "archive_summary"}
+    )
+    source_user_input_sha256 = None
+    antecedent_matches_ephemeral_source = False
+    if prior_user_messages and active_source_offset is not None:
+        source_index = len(prior_user_messages) + active_source_offset
+        if 0 <= source_index < len(prior_user_messages):
+            source_user_input_sha256 = hashlib.sha256(
+                str(prior_user_messages[source_index] or "").encode(
+                    "utf-8", errors="replace",
+                )
+            ).hexdigest()
+            antecedent_matches_ephemeral_source = bool(
+                antecedent_selected
+                and antecedent_question_ref
+                == source_user_input_sha256[:len(antecedent_question_ref)]
+            )
     latest_prior_message_ref = ""
     if prior_user_messages:
         latest_prior_message_ref = hashlib.sha256(
@@ -207,6 +236,7 @@ def resolve_durable_memory_scope(
         current_intent.get("intent") == "history_recall"
         or current_intent.get("last_user_question_recall") is True
         or adjacent_relation_selected
+        or antecedent_matches_ephemeral_source
         or (
             kind_name in {"prior_answer_content_recall", "prior_answer_revision"}
             and kind_similarity >= 0.68
@@ -216,20 +246,20 @@ def resolve_durable_memory_scope(
         )
     )
     if history_recall:
-        source_user_input_sha256 = None
-        if prior_user_messages:
-            source_index = len(prior_user_messages) + active_source_offset
-            if 0 <= source_index < len(prior_user_messages):
-                source_user_input_sha256 = hashlib.sha256(
-                    str(prior_user_messages[source_index] or "").encode(
-                        "utf-8", errors="replace",
-                    )
-                ).hexdigest()
         return {
             "scope": "ephemeral_only",
             "reason_code": "inherited_recent_ephemeral_history_recall",
             "source_user_offset": active_source_offset,
             "source_user_input_sha256": source_user_input_sha256,
+            "conversation_antecedent_status": (
+                "matched_ephemeral_source"
+                if antecedent_matches_ephemeral_source
+                else "not_matched"
+            ),
+            "conversation_antecedent_source_ref": (
+                antecedent_source_ref[:64]
+                if antecedent_matches_ephemeral_source else None
+            ),
             "conversation_relation_status": (
                 "selected" if adjacent_relation_selected else "not_selected"
             ),
