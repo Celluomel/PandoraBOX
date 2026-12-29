@@ -26,6 +26,8 @@ from cognition.memory_retrieval import (
     tokenize,
 )
 from cognition.profile_flow import (
+    _DURABLE_MEMORY_DEFAULT_EXAMPLES,
+    _DURABLE_MEMORY_OPTOUT_EXAMPLES,
     _is_semantic_response_revision_candidate,
     _is_last_user_question_recall_candidate,
     classify_exact_value_recall_targets,
@@ -39,6 +41,40 @@ from cognition.profile_flow import (
     _resolve_memory_profile_centroid_route,
     warm_memory_profile_router,
 )
+
+
+def test_memory_profile_router_classifies_ephemeral_scope_semantically_across_languages():
+    class SemanticEmbedder:
+        model_name = "text-embedding-nomic-embed-text-v1.5"
+        embedding_space_id = "test:memory-scope:text-embedding-nomic-embed-text-v1.5"
+
+        def encode_interactive_with_metadata(self, texts):
+            vectors = []
+            for text in texts:
+                normalized = " ".join(str(text).split())
+                if normalized in _DURABLE_MEMORY_OPTOUT_EXAMPLES:
+                    vectors.append([1.0, 0.0, 0.0])
+                elif normalized in _DURABLE_MEMORY_DEFAULT_EXAMPLES:
+                    vectors.append([0.0, 1.0, 0.0])
+                else:
+                    vectors.append([0.0, 0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    routed = classify_memory_profile_intents(
+        [
+            "Ne conserve cette information que pour la conversation en cours, sans la mémoriser durablement.",
+            "Keep this information only in the current conversation and do not remember it later.",
+            "Please save this fact so you can recall it in a later conversation.",
+            "A simple unrelated question.",
+        ],
+        embedder=SemanticEmbedder(),
+    )
+
+    assert routed[0]["durable_memory_opt_out"] is True
+    assert routed[0]["durable_memory_scope_status"] == "classified_ephemeral_only"
+    assert routed[1]["durable_memory_opt_out"] is True
+    assert routed[2]["durable_memory_opt_out"] is False
+    assert routed[3]["durable_memory_opt_out"] is False
 
 
 def test_response_revision_uses_converging_instruction_and_revision_semantics():

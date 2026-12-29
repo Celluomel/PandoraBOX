@@ -23,6 +23,50 @@ _PROFILE_LEARNING_OPTOUT_PATTERNS = (
     ),
 )
 
+# Cross-lingual semantic examples for the scope of the current turn's durable
+# memory writes. These are intent prototypes, not a phrase dictionary. They
+# share the memory/profile router's Nomic query vector, so classification does
+# not issue another embedding request.
+_DURABLE_MEMORY_OPTOUT_EXAMPLES = (
+    "Do not save or retain this exchange as long-term memory.",
+    "Keep this information only in the current conversation and do not remember it later.",
+    "Please do not store this message in my durable memories.",
+    "Treat this as temporary and do not make a lasting memory of it.",
+    "Don't remember this beyond the current chat.",
+    "Ne conserve cette information que pour la conversation en cours, sans la mémoriser durablement.",
+    "Ne garde pas cet échange dans ta mémoire à long terme.",
+    "Ne le mémorise pas durablement; garde-le seulement pour cette conversation.",
+    "Cette information est temporaire, ne l'enregistre pas dans une mémoire persistante.",
+    "Mantén esta información solo para la conversación actual, sin guardarla en la memoria a largo plazo.",
+    "No lo recuerdes después de esta conversación ni lo guardes como memoria duradera.",
+    "Não guarde esta informação na memória duradoura; use-a apenas nesta conversa.",
+    "Não se lembre disso depois desta conversa nem salve como memória permanente.",
+    "Behalte diese Information nur im aktuellen Gespräch und speichere sie nicht dauerhaft.",
+    "Merke dir das nicht für spätere Gespräche und bewahre es nicht dauerhaft auf.",
+)
+_DURABLE_MEMORY_DEFAULT_EXAMPLES = (
+    "Remember this preference for future conversations.",
+    "Please save this fact so you can recall it in a later conversation.",
+    "Keep this as a lasting memory that I can ask you about later.",
+    "Use our conversation history to remember what we discussed.",
+    "Tu peux conserver cette préférence pour nos prochains échanges.",
+    "Garde cette information en mémoire pour que tu puisses la rappeler plus tard.",
+    "Recuerda este dato para futuras conversaciones.",
+    "Lembre-se desta preferência nas próximas conversas.",
+    "Merke dir diese Information für spätere Gespräche.",
+    "Speichere diese Information dauerhaft, damit du sie später abrufen kannst.",
+)
+_DURABLE_MEMORY_DISCUSSION_EXAMPLES = (
+    "Explain what it means to ask an assistant not to store a conversation.",
+    "How does an assistant's long-term memory and retention policy work?",
+    "I am discussing privacy controls, not asking you to remember or forget this message.",
+    "Explique ce que signifie demander à une IA de ne pas conserver une conversation.",
+    "Comment fonctionne la mémoire à long terme d'un assistant ?",
+    "Je parle des règles de confidentialité, je ne te demande pas d'oublier ce message.",
+    "Explica qué significa pedir a un asistente que no guarde una conversación.",
+    "Erkläre, was es bedeutet, einen Assistenten um das Nicht-Speichern eines Gesprächs zu bitten.",
+)
+
 _PROFILE_COMMUNICATION_PREFERENCE_EXAMPLES = (
     "What communication style have I asked you to use?",
     "What response style have I asked you to use?",
@@ -921,6 +965,9 @@ _PROFILE_FACT_SCOPE_EXAMPLES = {
 }
 _MEMORY_PROFILE_ROUTER_LOCK = threading.Lock()
 _MEMORY_PROFILE_ROUTER_CENTROIDS: dict[str, tuple[Any, ...]] = {}
+_DURABLE_MEMORY_OPTOUT_COUNT = len(_DURABLE_MEMORY_OPTOUT_EXAMPLES)
+_DURABLE_MEMORY_DEFAULT_COUNT = len(_DURABLE_MEMORY_DEFAULT_EXAMPLES)
+_DURABLE_MEMORY_DISCUSSION_COUNT = len(_DURABLE_MEMORY_DISCUSSION_EXAMPLES)
 _MEMORY_SOURCE_ROLE_LOCK = threading.Lock()
 _MEMORY_SOURCE_ROLE_CENTROIDS: dict[str, tuple[Any, Any]] = {}
 _MEMORY_SOURCE_ROLE_MIN_SIMILARITY = 0.66
@@ -1093,6 +1140,9 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     *_PROFILE_BROAD_QUERY_EXAMPLES,
                     *_PROFILE_SPECIFIC_QUERY_EXAMPLES,
                     *_CURRENT_OBSERVATION_QUERY_EXAMPLES,
+                    *_DURABLE_MEMORY_OPTOUT_EXAMPLES,
+                    *_DURABLE_MEMORY_DEFAULT_EXAMPLES,
+                    *_DURABLE_MEMORY_DISCUSSION_EXAMPLES,
                     *(texts[index] for index in active_indices),
                 ])
                 embedding_work = dict(work)
@@ -1135,6 +1185,8 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + profile_subject_user_count + profile_subject_assistant_count
                 + profile_broad_query_count + profile_specific_query_count
                 + current_observation_query_count
+                + _DURABLE_MEMORY_OPTOUT_COUNT + _DURABLE_MEMORY_DEFAULT_COUNT
+                + _DURABLE_MEMORY_DISCUSSION_COUNT
                 + len(active_indices)
             )
             if matrix.ndim != 2 or matrix.shape[0] != expected_rows or not np.isfinite(matrix).all():
@@ -1245,6 +1297,22 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             current_observation_query /= max(
                 float(np.linalg.norm(current_observation_query)), 1e-12
             )
+            durable_memory_optout_start = current_observation_end
+            durable_memory_optout_end = (
+                durable_memory_optout_start + _DURABLE_MEMORY_OPTOUT_COUNT
+            )
+            durable_memory_optout = normalized[
+                durable_memory_optout_start:durable_memory_optout_end
+            ]
+            durable_memory_default = normalized[
+                durable_memory_optout_end:
+                durable_memory_optout_end + _DURABLE_MEMORY_DEFAULT_COUNT
+            ]
+            durable_memory_discussion = normalized[
+                durable_memory_optout_end + _DURABLE_MEMORY_DEFAULT_COUNT:
+                durable_memory_optout_end + _DURABLE_MEMORY_DEFAULT_COUNT
+                + _DURABLE_MEMORY_DISCUSSION_COUNT
+            ]
             actual_space = str(space_id)
             if not actual_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
                 raise RuntimeError("memory/profile thresholds require Nomic v1.5")
@@ -1259,6 +1327,8 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     profile_subject_user, profile_subject_assistant,
                     profile_broad_query, profile_specific_query,
                     current_observation_query,
+                    durable_memory_optout, durable_memory_default,
+                    durable_memory_discussion,
                 )
             queries = normalized[
                 prototype_count + category_example_count
@@ -1268,7 +1338,9 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + response_acknowledgment_count + future_response_style_count
                 + semantic_turn_kind_count + profile_subject_user_count
                 + profile_subject_assistant_count + profile_broad_query_count
-                + profile_specific_query_count + current_observation_query_count:
+                + profile_specific_query_count + current_observation_query_count
+                + _DURABLE_MEMORY_OPTOUT_COUNT + _DURABLE_MEMORY_DEFAULT_COUNT
+                + _DURABLE_MEMORY_DISCUSSION_COUNT:
             ]
         else:
             (profile, history, general, last_user_question, other_history_target,
@@ -1278,7 +1350,9 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
              response_acknowledgment, future_response_style,
              semantic_turn_kind_centroids, profile_subject_user,
              profile_subject_assistant, profile_broad_query,
-             profile_specific_query, current_observation_query) = cached
+              profile_specific_query, current_observation_query,
+              durable_memory_optout, durable_memory_default,
+              durable_memory_discussion) = cached
             with observe_interactive_embedding_work() as work:
                 vectors, actual_space = encoder(
                     [texts[index] for index in active_indices]
@@ -1310,6 +1384,22 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             commitment_candidate = bool(
                 commitment_positive_score >= _COMMITMENT_MIN_SIMILARITY
                 and commitment_margin >= _COMMITMENT_MIN_MARGIN
+            )
+            durable_memory_optout_score = float(
+                (durable_memory_optout @ query).max()
+            )
+            durable_memory_default_score = float(
+                max(
+                    (durable_memory_default @ query).max(),
+                    (durable_memory_discussion @ query).max(),
+                )
+            )
+            durable_memory_optout_margin = (
+                durable_memory_optout_score - durable_memory_default_score
+            )
+            durable_memory_optout_candidate = bool(
+                durable_memory_optout_score >= 0.72
+                and durable_memory_optout_margin >= 0.035
             )
             margin = profile_score - history_score
             semantic_turn_kind_scores = {
@@ -1521,6 +1611,20 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     "cross_lingual_semantic_centroid_margin"
                     if commitment_candidate else "below_commitment_signal_threshold"
                 ),
+                "durable_memory_opt_out": durable_memory_optout_candidate,
+                "durable_memory_opt_out_similarity": round(
+                    durable_memory_optout_score, 4
+                ),
+                "durable_memory_default_similarity": round(
+                    durable_memory_default_score, 4
+                ),
+                "durable_memory_opt_out_margin": round(
+                    durable_memory_optout_margin, 4
+                ),
+                "durable_memory_scope_status": (
+                    "classified_ephemeral_only" if durable_memory_optout_candidate
+                    else "durable_allowed_or_uncertain"
+                ),
                 "score_semantics": "uncalibrated Nomic v1.5 cosine routing score; not a probability",
                 "embedding_space": actual_space,
                 "communicative_posture": communicative_posture,
@@ -1582,6 +1686,11 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "uncertainty_router_reason": "router_unavailable",
                 "continuing_commitment_candidate": False,
                 "commitment_router_reason": "router_unavailable",
+                "durable_memory_opt_out": False,
+                "durable_memory_opt_out_similarity": None,
+                "durable_memory_default_similarity": None,
+                "durable_memory_opt_out_margin": None,
+                "durable_memory_scope_status": "router_unavailable",
                 "communicative_posture": {
                     "status": "unavailable", "stance": "uncertain",
                     "source": "router_unavailable",

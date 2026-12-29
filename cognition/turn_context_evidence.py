@@ -352,6 +352,12 @@ def response_learning_evidence(receipt: Mapping[str, Any]) -> dict:
         "memory_deduplicated_count": _count("memory_deduplicated_count"),
         "personal_fact_attempted_count": _count("personal_fact_attempted_count"),
         "personal_fact_persisted_count": _count("personal_fact_persisted_count"),
+        "durable_memory_scope": (
+            str(receipt.get("durable_memory_scope"))
+            if receipt.get("durable_memory_scope") in {"durable", "ephemeral_only"}
+            else "unreported"
+        ),
+        "durable_memory_suppressed": bool(receipt.get("durable_memory_suppressed")),
         "failed_operations": [str(item)[:48] for item in failed[:8]],
         "quality": quality,
     }
@@ -3893,6 +3899,13 @@ def audit_safe_turn_summary(
             receipt["memory_profile_intent_status"] = memory_profile_status
         if isinstance(value.get("last_user_question_recall"), bool):
             receipt["last_user_question_recall"] = value["last_user_question_recall"]
+        if isinstance(value.get("durable_memory_opt_out"), bool):
+            receipt["durable_memory_opt_out"] = value["durable_memory_opt_out"]
+        durable_memory_scope_status = str(value.get("durable_memory_scope_status") or "")
+        if durable_memory_scope_status in {
+            "classified_ephemeral_only", "durable_allowed_or_uncertain", "router_unavailable",
+        }:
+            receipt["durable_memory_scope_status"] = durable_memory_scope_status
         if isinstance(value.get("response_format_revision"), bool):
             receipt["response_format_revision"] = value["response_format_revision"]
         response_revision_reason = str(value.get("response_format_revision_reason") or "")
@@ -3917,6 +3930,9 @@ def audit_safe_turn_summary(
             "response_format_revision_similarity",
             "response_format_revision_competitor_similarity",
             "response_format_revision_margin",
+            "durable_memory_opt_out_similarity",
+            "durable_memory_default_similarity",
+            "durable_memory_opt_out_margin",
         ):
             number = value.get(key)
             if isinstance(number, (int, float)) and not isinstance(number, bool):

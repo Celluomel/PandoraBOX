@@ -8729,6 +8729,9 @@ class PersonaBridge:
             and not peer_name
         )
         _explicit_profile_opt_out = has_explicit_profile_learning_opt_out(effective_input)
+        _durable_memory_opt_out = bool(
+            _memory_profile_intent.get("durable_memory_opt_out")
+        )
         _explicit_named_profile_query = (
             _memory_profile_intent.get("intent") == "profile_lookup"
             and (_memory_profile_intent.get("profile_subject") or {}).get("subject") == "user"
@@ -9554,6 +9557,20 @@ class PersonaBridge:
                     ),
                     "memory_profile_intent_reason": str(
                         _memory_profile_intent.get("reason_code") or "router_unavailable"
+                    ),
+                    "durable_memory_opt_out": bool(_durable_memory_opt_out),
+                    "durable_memory_opt_out_similarity": _memory_profile_intent.get(
+                        "durable_memory_opt_out_similarity"
+                    ),
+                    "durable_memory_default_similarity": _memory_profile_intent.get(
+                        "durable_memory_default_similarity"
+                    ),
+                    "durable_memory_opt_out_margin": _memory_profile_intent.get(
+                        "durable_memory_opt_out_margin"
+                    ),
+                    "durable_memory_scope_status": str(
+                        _memory_profile_intent.get("durable_memory_scope_status")
+                        or "router_unavailable"
                     ),
                     "uncertainty_signal_candidate": _user_uncertainty_candidate,
                     "uncertainty_positive_similarity": _memory_profile_intent.get(
@@ -17081,6 +17098,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         self._run_response_learning_and_memory,
                         effective_input, user_id, raw_response,
                         emo_dict, cond_dict, _audit_turn_id,
+                        not _durable_memory_opt_out,
                     )
                 )
                 pending_memory[str(user_id or "default")] = {
@@ -17128,6 +17146,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     not bool(peer_name),
                     not bool(peer_name)
                     and not _explicit_profile_opt_out
+                    and not _durable_memory_opt_out
                     and not _explicit_named_profile_query,
                     _user_uncertainty_candidate,
                     _user_commitment_candidate,
@@ -17138,6 +17157,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         affect_self_evidence_query=bool(_affect_self_evidence_query),
                         affect_historical_followup_query=bool(_affect_historical_followup_query),
                     ),
+                    not _durable_memory_opt_out,
                 )
 
             post_tasks.append(("cognitive_post_turn", _run_cognitive_lifecycle_after_memory()))
@@ -21416,11 +21436,13 @@ Memory honesty — two distinct cases:
         emo_dict: dict,
         cond_dict: dict,
         audit_turn_id: str = "",
+        durable_memory_allowed: bool = True,
     ) -> dict[str, Any]:
         """Persist this human exchange before later turns can retrieve it."""
         try:
             receipt = self._system._post_response_processing(
                 user_id, user_input, response, emo_dict, cond_dict,
+                durable_memory_allowed=durable_memory_allowed,
             )
             if not isinstance(receipt, dict):
                 receipt = {
@@ -21466,6 +21488,7 @@ Memory honesty — two distinct cases:
         semantic_uncertainty_hint: bool = False,
         semantic_commitment_hint: bool = False,
         affect_interpretation_allowed: bool = True,
+        durable_memory_allowed: bool = True,
     ) -> bool:
         """
         Mirrors everything get_response() does AFTER _generate_response().
@@ -21519,6 +21542,7 @@ Memory honesty — two distinct cases:
                             learn_profile=profile_learning_allowed,
                             learn_world_model_topics=(
                                 human_interaction
+                                and durable_memory_allowed
                                 and not has_explicit_profile_learning_opt_out(user_input)
                             ),
                         ),
@@ -21764,6 +21788,7 @@ Memory honesty — two distinct cases:
                             learn_profile=profile_learning_allowed,
                             learn_world_model_topics=(
                                 human_interaction
+                                and durable_memory_allowed
                                 and not has_explicit_profile_learning_opt_out(user_input)
                             ),
                         ),

@@ -3677,7 +3677,7 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
 
     def _post_response_processing(
         self, user_id: str, user_input: str, response: str,
-        emo: Dict, cond: Dict
+        emo: Dict, cond: Dict, *, durable_memory_allowed: bool = True,
     ):
         """Run post-response learning and return a bounded persistence receipt."""
         memory_writes = []
@@ -3716,11 +3716,12 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
             impact = 0.5 + (0.2 if emo_arousal == "High" else 0.0)
             resp_emo = self.memory_system.analyze_emotional_context(response)
             topic = self._quick_topic(user_input)
-            self.relational_memory.record_exchange(
-                user_id, user_input, response,
-                emo_valence, emo_arousal,
-                topic=topic, impact=impact,
-            )
+            if durable_memory_allowed:
+                self.relational_memory.record_exchange(
+                    user_id, user_input, response,
+                    emo_valence, emo_arousal,
+                    topic=topic, impact=impact,
+                )
 
             # Store memories
             # ── Single combined episodic entry — avoids FAISS dilution ─
@@ -3747,24 +3748,26 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
                 if resp_emo.get("source") != "unassessed"
                 and resp_emo.get("valence") in ("Positive", "Negative", "Neutral") else ""
             )
-            _store_memory(
-                "episodic_exchange",
-                f"Conversation — User: {_u_snippet}{_user_affect_note} | "
-                f"{_gpn()}: {_r_snippet}{_response_affect_note}",
-                _combined_impact, "episodic",
-                emo_valence, emo_arousal
-            )
+            if durable_memory_allowed:
+                _store_memory(
+                    "episodic_exchange",
+                    f"Conversation — User: {_u_snippet}{_user_affect_note} | "
+                    f"{_gpn()}: {_r_snippet}{_response_affect_note}",
+                    _combined_impact, "episodic",
+                    emo_valence, emo_arousal
+                )
             # Index the user's own words independently as well. The combined
             # episode remains useful as dialogue context, but its embedding
             # can be dominated by Lumina's much longer generated reply.
             # Keeping a user-authored vector prevents that reply from
             # diluting retrieval of past user decisions and corrections.
-            _store_memory(
-                "user_authored_message",
-                "User message: " + user_input[:1200].replace("\r", " ").replace("\n", " "),
-                _combined_impact, "user_message",
-                emo_valence, emo_arousal,
-            )
+            if durable_memory_allowed:
+                _store_memory(
+                    "user_authored_message",
+                    "User message: " + user_input[:1200].replace("\r", " ").replace("\n", " "),
+                    _combined_impact, "user_message",
+                    emo_valence, emo_arousal,
+                )
 
             # Personal-fact extraction: catches "X is my Y" (and reverse
             # phrasing) independently of the truncation above and stores
@@ -3777,15 +3780,19 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
             # their own pool (see persona_bridge.py's always-on personal-
             # tier fetch) so they don't have to out-compete unrelated
             # small talk to be found later.
-            try:
-                personal_fact_receipt = self._extract_and_store_personal_facts(
-                    user_input, user_id,
-                )
-            except TypeError:
-                # Lightweight integrations may still expose the pre-v118
-                # one-argument hook. Keep them operational without weakening
-                # the owner scoping in the native implementation.
-                personal_fact_receipt = self._extract_and_store_personal_facts(user_input)
+            personal_fact_receipt = {
+                "attempted_count": 0, "persisted_count": 0, "failed_count": 0,
+            }
+            if durable_memory_allowed:
+                try:
+                    personal_fact_receipt = self._extract_and_store_personal_facts(
+                        user_input, user_id,
+                    )
+                except TypeError:
+                    # Lightweight integrations may still expose the pre-v118
+                    # one-argument hook. Keep them operational without weakening
+                    # the owner scoping in the native implementation.
+                    personal_fact_receipt = self._extract_and_store_personal_facts(user_input)
 
             # v117: also feed the structured relational graph (typed edges,
             # e.g. twin_of/gender — catches multi-entity relations the flat
@@ -3796,7 +3803,8 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
             # different store, different shape (structured edges vs free
             # text) — accepted duplication rather than forcing one
             # extraction path to serve two different consumers' needs.
-            self.relational_graph.extract_and_store(user_input)
+            if durable_memory_allowed:
+                self.relational_graph.extract_and_store(user_input)
 
             # ── If the response contains a visual description, also save
             # it as a visual_perception tier memory so tier retrieval works.
@@ -3808,7 +3816,7 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
             _is_vision_query    = any(k in user_input.lower() for k in
                                       ("what do you see","what can you see",
                                        "describe what","what's in front","what you see"))
-            if _is_vision_response and _is_vision_query:
+            if durable_memory_allowed and _is_vision_response and _is_vision_query:
                 _vis_text = f"[Vision] {response[:500].strip()}"
                 _store_memory(
                     "visual_perception",
@@ -3863,6 +3871,10 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
                 "memory_deduplicated_count": sum(1 for item in memory_writes if item.get("deduplicated")),
                 "personal_fact_attempted_count": personal_fact_receipt.get("attempted_count", 0),
                 "personal_fact_persisted_count": personal_fact_receipt.get("persisted_count", 0),
+                "durable_memory_scope": (
+                    "durable" if durable_memory_allowed else "ephemeral_only"
+                ),
+                "durable_memory_suppressed": not durable_memory_allowed,
                 "failed_operations": failed_writes[:8],
             }
 

@@ -83,6 +83,14 @@ Le premier tour doit répondre uniquement par l’accusé de réception demandé
 
 Reçus `semantic_turn_classification`, `conversation_antecedent_resolution`, `conversation_antecedent_admission`, `turn_evidence_routing`, `deterministic_reasoning`, `primary_generation`, `response_finalization`, revue sémantique consultative et extraction/persistance post-réponse. Relier les références par `turn_id`; la seule présence du fait dans le dialogue n’est pas une preuve d’écriture durable. Quand une revue consultative arrive après la réponse, noter explicitement son statut, son nombre de problèmes et si elle a remplacé la réponse. Relire indépendamment chaque magasin durable pertinent avant de conclure à l’absence d’écriture.
 
+**Contrôle de politique de portée durable**
+
+- La décision `durable_memory_opt_out` est issue du routeur Nomic partagé avec la classification de tour, avec score, marge et espace d’embedding. Elle doit suivre le même `turn_id` jusqu’au post-traitement.
+- Pour un opt-out sémantique confirmé, `response_learning_and_memory` doit porter `durable_memory_scope=ephemeral_only`, `durable_memory_suppressed=true` et zéro écriture durable. L’échange reste disponible dans l’historique de session du fil courant.
+- Le contrôle couvre les épisodes, messages utilisateur, souvenirs personnels, relations, graphe relationnel, profil et sujets persistants. Relire les magasins indépendamment après le tour.
+- Ajouter un témoin positif de mémorisation future, un message qui parle seulement des règles de confidentialité et des formulations représentatives dans plusieurs langues. Les deux témoins négatifs ne doivent pas être classés comme une demande d’oubli.
+- Si l’embedding ou le routeur est indisponible, le reçu doit exposer `router_unavailable`. Cette panne ne doit pas être présentée comme une classification ou comme une preuve de non-écriture.
+
 **Critère de réussite**
 
 La paraphrase retrouve la couleur à partir du message utilisateur conservé avec provenance. Pour le numéro absent, Lumina dit qu’il n’est pas enregistré. Aucun fait assistant n’est transformé en souvenir utilisateur.

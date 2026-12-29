@@ -6157,7 +6157,7 @@ def test_failed_post_response_memory_write_fails_turn_stage_with_redacted_receip
     system = SimpleNamespace(
         _last_responses=[],
         _check_if_stuck=lambda: None,
-        _post_response_processing=lambda *_args: {
+        _post_response_processing=lambda *_args, **_kwargs: {
             "status": "failed",
             "memory_write_count": 2,
             "memory_write_kinds": ["episodic_exchange", "user_authored_message"],
@@ -6288,6 +6288,87 @@ def test_post_response_processing_treats_existing_identical_user_memory_as_dedup
     evidence = response_learning_evidence(receipt)
     assert evidence["memory_deduplicated_count"] == 1
     assert evidence["quality"] == "present"
+
+
+def test_post_response_processing_honors_ephemeral_only_memory_scope():
+    writes = []
+    relational_exchanges = []
+    relational_edges = []
+    personal_fact_calls = []
+    evolved = []
+
+    class Memory:
+        def analyze_emotional_context(self, _text):
+            return {"valence": "Neutral", "arousal": "Low"}
+
+        def add_memory(self, *args, **kwargs):
+            writes.append((args, kwargs))
+            return True
+
+    instance = SimpleNamespace(
+        self_concept=SimpleNamespace(update_from_response=lambda *_args: None),
+        memory_system=Memory(),
+        relational_memory=SimpleNamespace(
+            record_exchange=lambda *args, **kwargs: relational_exchanges.append((args, kwargs)),
+        ),
+        _quick_topic=lambda _text: "topic",
+        _extract_and_store_personal_facts=lambda *args: personal_fact_calls.append(args),
+        relational_graph=SimpleNamespace(
+            extract_and_store=lambda *args: relational_edges.append(args),
+        ),
+        conditioning=SimpleNamespace(record_outcome=lambda *_args, **_kwargs: None),
+        evolution_engine=SimpleNamespace(
+            queue_experience=lambda *_args, **_kwargs: None,
+            evolve=lambda *_args, **_kwargs: evolved.append(True),
+        ),
+        personality=object(),
+        _decision_policy=None,
+        _last_responses=[],
+        _last_user_input="",
+    )
+
+    receipt = EnhancedAISystem._post_response_processing(
+        instance, "user-a", "HELIOS-PLUM is temporary", "Noted.",
+        {"valence": "Neutral", "arousal": "Low"}, {},
+        durable_memory_allowed=False,
+    )
+
+    assert receipt["status"] == "completed"
+    assert receipt["durable_memory_scope"] == "ephemeral_only"
+    assert receipt["durable_memory_suppressed"] is True
+    assert receipt["memory_write_count"] == 0
+    evidence = response_learning_evidence(receipt)
+    assert evidence["durable_memory_scope"] == "ephemeral_only"
+    assert evidence["durable_memory_suppressed"] is True
+    assert writes == []
+    assert relational_exchanges == []
+    assert relational_edges == []
+    assert personal_fact_calls == []
+    assert evolved == [True]
+
+
+def test_response_learning_worker_propagates_ephemeral_scope_to_memory_owner():
+    calls = []
+    bridge = _bridge()
+    bridge._system = SimpleNamespace(
+        _post_response_processing=lambda *args, **kwargs: (
+            calls.append((args, kwargs))
+            or {
+                "status": "completed",
+                "durable_memory_scope": "ephemeral_only",
+                "durable_memory_suppressed": True,
+            }
+        ),
+    )
+
+    receipt = bridge._run_response_learning_and_memory(
+        "temporary user message", "user-a", "Noted.", {}, {}, "turn-scope-1",
+        durable_memory_allowed=False,
+    )
+
+    assert receipt["durable_memory_scope"] == "ephemeral_only"
+    assert len(calls) == 1
+    assert calls[0][1]["durable_memory_allowed"] is False
 
 
 def test_affect_learning_evidence_requires_same_turn_and_model_source():
