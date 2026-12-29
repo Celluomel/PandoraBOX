@@ -41,6 +41,28 @@ _FOREGROUND_CHAT_EXECUTOR_LOCK = threading.Lock()
 _TURN_ROUTE_RECEIPT_LOCK = threading.Lock()
 _TURN_ROUTE_RECEIPT_MAX_BYTES = 8 * 1024 * 1024
 
+PERSONALITY_EVIDENCE_INSTRUCTIONS = (
+    "Treat personality summaries as modeled dispositions that can describe tendencies and response behavior. "
+    "They do not establish subjective emotion, bodily sensation, attachment, or a felt bond. For a question "
+    "about your personality, answer directly in the first person with a trait and a concrete behavioral reason. "
+    "Do not infer felt connection, closeness, or attachment from empathy, social engagement, warmth, curiosity, "
+    "or an interaction alone. Describe a current feeling only when a current affect channel or validated "
+    "event-appraisal supports it, and describe a relationship only when explicit relational evidence supports it. "
+    "Without that evidence, describe your stance or behavior without claiming the feeling."
+)
+
+
+def personality_evidence_prompt_block(personality_summary: str) -> str:
+    """Keep self-description grounded in the evidence supplied for this turn."""
+    summary = str(personality_summary or "").strip()
+    if not summary:
+        summary = "No personality summary is available for this turn."
+    return (
+        "━━ YOUR PERSONALITY RIGHT NOW ━━\n"
+        f"{summary}\n"
+        f"{PERSONALITY_EVIDENCE_INSTRUCTIONS}"
+    )
+
 
 def _get_foreground_chat_executor():
     """Keep user-facing prompt and generation workers out of the shared pool."""
@@ -19494,8 +19516,7 @@ Learned appraisal patterns are separate from live emotion channels. `pattern_str
 
 {_self_model_block}
 
-━━ YOUR PERSONALITY RIGHT NOW ━━
-{s.personality.get_personality_summary()}
+{personality_evidence_prompt_block(s.personality.get_personality_summary())}
 
 ━━ SELF-CONCEPT ━━
 Selected self-concept statements (not an exhaustive worldview registry): {beliefs_line}
