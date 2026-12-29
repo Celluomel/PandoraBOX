@@ -114,6 +114,115 @@ def test_ephemeral_memory_scope_inherits_through_semantic_history_recall():
     assert len(resolved["source_user_input_sha256"]) == 64
 
 
+def test_ephemeral_memory_scope_inherits_from_selected_adjacent_reply_relation():
+    import hashlib
+
+    prior_message = "The fictional audit marker stays in this conversation only."
+    source = {
+        "durable_memory_opt_out": True,
+        "durable_memory_scope_status": "classified_ephemeral_only",
+    }
+    current_followup = {
+        "intent": "uncertain",
+        "history_similarity": 0.6897,
+        "profile_similarity": 0.6214,
+        "general_similarity": 0.6866,
+        "semantic_turn_kind": {
+            "status": "uncertain",
+            "top_kind": "prior_answer_content_recall",
+            "top_similarity": 0.7577,
+        },
+    }
+    relation = {
+        "status": "selected",
+        "matched_role": "assistant_reply",
+        "source_ref": hashlib.sha256(prior_message.encode()).hexdigest()[:20],
+        "answer_source_ref": "prior-assistant-source-ref",
+        "answer_similarity": 0.794,
+        "relation_margin": 0.0122,
+        "embedding_space": (
+            "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+        ),
+    }
+
+    resolved = resolve_durable_memory_scope(
+        current_followup,
+        [source],
+        [prior_message],
+        adjacent_dialogue_relation=relation,
+    )
+
+    assert resolved["scope"] == "ephemeral_only"
+    assert resolved["reason_code"] == "inherited_recent_ephemeral_history_recall"
+    assert resolved["source_user_offset"] == -1
+    assert resolved["conversation_relation_status"] == "selected"
+    assert resolved["conversation_relation_source_ref"] == relation["source_ref"]
+
+
+def test_ephemeral_memory_scope_rejects_relation_for_different_prior_message():
+    import hashlib
+
+    current_followup = {
+        "intent": "uncertain",
+        "semantic_turn_kind": {
+            "status": "uncertain",
+            "top_kind": "prior_answer_content_recall",
+            "top_similarity": 0.7577,
+        },
+    }
+    relation = {
+        "status": "selected",
+        "matched_role": "assistant_reply",
+        "source_ref": hashlib.sha256(b"a different prior message").hexdigest()[:20],
+        "answer_source_ref": "prior-assistant-source-ref",
+        "embedding_space": (
+            "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+        ),
+    }
+
+    resolved = resolve_durable_memory_scope(
+        current_followup,
+        [{"durable_memory_opt_out": True}],
+        ["The fictional audit marker stays in this conversation only."],
+        adjacent_dialogue_relation=relation,
+    )
+
+    assert resolved["scope"] == "durable"
+    assert resolved["reason_code"] == "current_turn_not_linked_to_ephemeral_history"
+
+
+def test_ephemeral_memory_scope_does_not_inherit_topic_overlap_without_reply_relation():
+    source = {"durable_memory_opt_out": True}
+    current_followup = {
+        "intent": "uncertain",
+        "history_similarity": 0.69,
+        "profile_similarity": 0.62,
+        "general_similarity": 0.68,
+        "semantic_turn_kind": {
+            "status": "uncertain",
+            "top_kind": "prior_answer_content_recall",
+            "top_similarity": 0.7577,
+        },
+    }
+    topic_only = {
+        "status": "related_topic_only",
+        "matched_role": "user_question",
+        "source_ref": "prior-user-source-ref",
+        "answer_source_ref": "prior-assistant-source-ref",
+        "answer_similarity": 0.794,
+        "relation_margin": 0.0122,
+    }
+
+    resolved = resolve_durable_memory_scope(
+        current_followup,
+        [source],
+        adjacent_dialogue_relation=topic_only,
+    )
+
+    assert resolved["scope"] == "durable"
+    assert resolved["reason_code"] == "current_turn_not_linked_to_ephemeral_history"
+
+
 def test_ephemeral_memory_scope_does_not_spread_to_unrelated_topic():
     source = {"durable_memory_opt_out": True}
     unrelated = {

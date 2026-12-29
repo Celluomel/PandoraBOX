@@ -73,18 +73,42 @@ def test_prompt_builder_receives_profile_predecessor_and_future():
     assert isinstance(predecessor_future.orelse, ast.Name)
     assert predecessor_future.orelse.id == "_profile_learning_predecessor_future"
 
-    prompt_call = next(
+    prompt_dispatch = next(
         node for node in ast.walk(lifecycle)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "to_thread"
+        and node.func.attr == "run_in_executor"
         and any(
-            isinstance(arg, ast.Attribute)
-            and arg.attr == "_build_prompt_and_cache"
-            for arg in node.args
+            isinstance(child, ast.Name)
+            and child.id == "_run_prompt_context_worker"
+            for child in ast.walk(node)
         )
     )
-    forwarded = {keyword.arg: keyword.value for keyword in prompt_call.keywords}
+    assert len(prompt_dispatch.args) >= 2
+    partial_call = prompt_dispatch.args[1]
+    assert isinstance(partial_call, ast.Call)
+    assert isinstance(partial_call.func, ast.Name)
+    assert partial_call.func.id == "partial"
+    assert len(partial_call.args) >= 2
+    worker = partial_call.args[1]
+    assert isinstance(worker, ast.Name)
+    assert worker.id == "_run_prompt_context_worker"
+
+    worker_helper = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_run_prompt_context_worker"
+    )
+    builder_forward = next(
+        node for node in ast.walk(worker_helper)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_build_prompt_and_cache"
+    )
+    assert any(isinstance(arg, ast.Starred) for arg in builder_forward.args)
+    assert any(keyword.arg is None for keyword in builder_forward.keywords)
+
+    forwarded = {keyword.arg: keyword.value for keyword in partial_call.keywords}
     assert isinstance(forwarded["profile_learning_predecessor"], ast.Name)
     assert forwarded["profile_learning_predecessor"].id == "profile_learning_predecessor"
     assert isinstance(forwarded["_profile_learning_predecessor_future"], ast.IfExp)

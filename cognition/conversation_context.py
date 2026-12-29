@@ -2677,7 +2677,7 @@ def resolve_semantic_adjacent_user_question(
     embedder: Any = None,
     min_similarity: float = 0.82,
     contextual_min_similarity: float = 0.75,
-    minimum_relation_margin: float = 0.015,
+    minimum_relation_margin: float = 0.01,
     strong_margin_min_similarity: float = 0.60,
     strong_minimum_relation_margin: float = 0.07,
     repeated_question_min_similarity: float = 0.90,

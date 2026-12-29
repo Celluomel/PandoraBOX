@@ -2385,6 +2385,40 @@ def test_adjacent_answer_specific_semantic_margin_recovers_link_below_global_thr
     assert route["reason_code"] == "semantic_adjacent_reply_selected"
 
 
+def test_adjacent_reply_relation_accepts_calibrated_contextual_margin_from_live_receipt():
+    import math
+
+    class NomicLikeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            assert len(values) == 5
+            question = 0.7818
+            answer = 0.794
+            weaker_segment = 0.71
+            return [
+                [1.0, 0.0],
+                [question, math.sqrt(1.0 - question * question)],
+                [answer, math.sqrt(1.0 - answer * answer)],
+                [weaker_segment, math.sqrt(1.0 - weaker_segment * weaker_segment)],
+                [answer, math.sqrt(1.0 - answer * answer)],
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    relation = resolve_semantic_adjacent_user_question(
+        "From what was just said, what was the fictional code and the memory limit?",
+        "Keep this fictional marker only in the current conversation and do not retain it.",
+        prior_answer=(
+            "The fictional marker is AUBE-94M. I will treat it as temporary and not retain it."
+        ),
+        embedder=NomicLikeEmbedder(),
+    )
+
+    assert relation["answer_similarity"] == 0.794
+    assert relation["question_similarity"] == 0.7818
+    assert relation["relation_margin"] == 0.0122
+    assert relation["minimum_relation_margin"] == 0.01
+    assert relation["status"] == "selected"
+    assert relation["reason_code"] == "semantic_prior_answer_relation_by_margin"
+
+
 def test_adjacent_semantic_margin_rejects_topic_match_that_favors_prior_question():
     import math
 

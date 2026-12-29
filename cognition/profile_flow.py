@@ -90,6 +90,8 @@ def resolve_durable_memory_scope(
     current_intent: dict[str, Any],
     prior_user_intents: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
     prior_user_messages: list[str] | tuple[str, ...] = (),
+    *,
+    adjacent_dialogue_relation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve durable-write permission for this turn and relevant follow-ups.
 
@@ -175,9 +177,35 @@ def resolve_durable_memory_scope(
         general_score = float(current_intent.get("general_similarity") or 0.0)
     except (TypeError, ValueError, OverflowError):
         kind_similarity = history_score = profile_score = general_score = 0.0
+    adjacent_relation = (
+        adjacent_dialogue_relation
+        if isinstance(adjacent_dialogue_relation, dict) else {}
+    )
+    adjacent_source_ref = str(adjacent_relation.get("source_ref") or "")
+    latest_prior_message_ref = ""
+    if prior_user_messages:
+        latest_prior_message_ref = hashlib.sha256(
+            str(prior_user_messages[-1] or "").encode("utf-8", errors="replace")
+        ).hexdigest()[:20]
+    try:
+        from utils.shared_embedder import is_calibrated_quality_space
+        adjacent_relation_space_is_calibrated = is_calibrated_quality_space(
+            adjacent_relation.get("embedding_space")
+        )
+    except Exception:
+        adjacent_relation_space_is_calibrated = False
+    adjacent_relation_selected = (
+        adjacent_relation.get("status") == "selected"
+        and adjacent_relation.get("matched_role") == "assistant_reply"
+        and bool(adjacent_source_ref)
+        and adjacent_source_ref == latest_prior_message_ref
+        and bool(adjacent_relation.get("answer_source_ref"))
+        and adjacent_relation_space_is_calibrated
+    )
     history_recall = (
         current_intent.get("intent") == "history_recall"
         or current_intent.get("last_user_question_recall") is True
+        or adjacent_relation_selected
         or (
             kind_name in {"prior_answer_content_recall", "prior_answer_revision"}
             and kind_similarity >= 0.68
@@ -201,6 +229,13 @@ def resolve_durable_memory_scope(
             "reason_code": "inherited_recent_ephemeral_history_recall",
             "source_user_offset": active_source_offset,
             "source_user_input_sha256": source_user_input_sha256,
+            "conversation_relation_status": (
+                "selected" if adjacent_relation_selected else "not_selected"
+            ),
+            "conversation_relation_source_ref": (
+                adjacent_source_ref[:64]
+                if adjacent_relation_selected else None
+            ),
         }
     return {
         "scope": "durable",

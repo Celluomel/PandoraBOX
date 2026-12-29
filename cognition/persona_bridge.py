@@ -8252,7 +8252,7 @@ class PersonaBridge:
                     "contextual_min_similarity", 0.75,
                 ),
                 "minimum_relation_margin": _adjacent_user_question_relation.get(
-                    "minimum_relation_margin", 0.015,
+                    "minimum_relation_margin", 0.01,
                 ),
                 "strong_margin_min_similarity": _adjacent_user_question_relation.get(
                     "strong_margin_min_similarity", 0.60,
@@ -8741,6 +8741,10 @@ class PersonaBridge:
             _memory_profile_intent,
             _intent_batch[1:] if isinstance(_intent_batch, list) else (),
             _route_user_messages,
+            adjacent_dialogue_relation=(
+                _adjacent_user_question_relation
+                if isinstance(_adjacent_user_question_relation, dict) else None
+            ),
         )
         _current_memory_scope_classifier_status = str(
             _memory_profile_intent.get("durable_memory_scope_status") or "unavailable"
@@ -8772,7 +8776,10 @@ class PersonaBridge:
                 **_durable_memory_scope_resolution,
                 "current_scope_classifier_status": _current_memory_scope_classifier_status,
             },
-            consumes=("memory_profile_intent", "conversation_history"),
+            consumes=("memory_profile_intent", "conversation_history") + (
+                ("adjacent_user_question_relation",)
+                if isinstance(_adjacent_user_question_relation, dict) else ()
+            ),
             turn_id=_audit_turn_id,
         )
         _explicit_named_profile_query = (
