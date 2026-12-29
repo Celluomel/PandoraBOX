@@ -1005,12 +1005,17 @@ def arbitrate_dialogue_response_route(
         str(adjacent_question_relation_reason_code or "").casefold()
         == "semantic_prior_question_reask"
     )
-    adjacent_revision = bool(
+    adjacent_context_available = bool(
         adjacent_context_selected
         and has_exchange
-        and not prior_question_reask
         and str(semantic_dialogue_act or "").casefold()
         not in {"delegated_choice", "independent_topic"}
+    )
+    adjacent_revision = bool(
+        adjacent_context_available
+        and not prior_question_reask
+        and str(semantic_dialogue_act or "").casefold()
+        in {"follow_up", "prior_answer_content_recall"}
     )
     dialogue_revision = bool(
         (
@@ -1028,6 +1033,12 @@ def arbitrate_dialogue_response_route(
             if verified_adjacent_relation
             else "ambiguous_turn_defaults_to_adjacent_exchange"
         )
+    elif adjacent_context_available and not response_revision:
+        reason_code = (
+            "adjacent_question_reask_keeps_current_request_primary"
+            if prior_question_reask
+            else "adjacent_exchange_context_only_current_request_primary"
+        )
     elif immediate_follow_up_preferred and not response_revision:
         reason_code = "classified_follow_up_uses_immediate_exchange"
     elif dialogue_revision:
@@ -1041,7 +1052,7 @@ def arbitrate_dialogue_response_route(
         "explicit_memory_recall": bool(profile_recall and not dialogue_revision),
         "overrode_profile_recall": bool(profile_recall and dialogue_revision),
         "antecedent_selected": antecedent_revision,
-        "adjacent_context_selected": adjacent_revision,
+        "adjacent_context_selected": adjacent_context_available,
         "immediate_follow_up_preferred": bool(immediate_follow_up_preferred),
         "reason_code": reason_code,
     }
