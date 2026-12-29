@@ -2,7 +2,10 @@ from types import SimpleNamespace
 
 from cognition.global_workspace import GlobalWorkspace, workspace_focus_label
 from cognition.workspace_state_sync import sync_workspace_state
-from cognition.cognitive_organism import _global_workspace_prompt_fragment
+from cognition.cognitive_organism import (
+    _global_workspace_prompt_fragment,
+    _workspace_focus_prompt_freshness,
+)
 from cognition.workspace_competition import WorkspaceCompetition
 from cognition.persona_bridge import _workspace_focus_state_provenance
 
@@ -191,3 +194,65 @@ def test_published_winner_overrides_lagging_workspace_snapshot_focus():
     )
 
     assert fragment.startswith("[Global workspace] focus: selected cognitive goal")
+
+
+def test_workspace_prompt_focus_requires_a_fresh_cycle_stamped_winner():
+    organism = SimpleNamespace(
+        _v32_workspace_winner={
+            "type": "goal", "topic": "current goal", "score": 0.8,
+        },
+        _v32_workspace_winner_cycle=8,
+        _loop=SimpleNamespace(_slow_cycle_count=9),
+    )
+
+    assert _workspace_focus_prompt_freshness(organism) == (
+        True, "winner_fresh", 1,
+    )
+
+    organism._loop._slow_cycle_count = 10
+    assert _workspace_focus_prompt_freshness(organism) == (
+        False, "winner_stale", 2,
+    )
+
+
+def test_workspace_prompt_focus_suppresses_unstamped_and_explicit_empty_winners():
+    unstamped = SimpleNamespace(
+        _v32_workspace_winner={"type": "goal", "topic": "old goal"},
+        _loop=SimpleNamespace(_slow_cycle_count=5),
+    )
+    assert _workspace_focus_prompt_freshness(unstamped) == (
+        False, "winner_cycle_provenance_missing", None,
+    )
+
+    empty = SimpleNamespace(
+        _v32_workspace_winner={"type": "no_winner", "topic": ""},
+        _v32_workspace_winner_cycle=5,
+        _loop=SimpleNamespace(_slow_cycle_count=5),
+    )
+    assert _workspace_focus_prompt_freshness(empty) == (
+        False, "explicit_no_winner", None,
+    )
+
+
+def test_workspace_prompt_focus_accepts_fresh_attributed_snapshot_without_winner():
+    workspace = GlobalWorkspace()
+    workspace.update_state("workspace_competition", focus="current workspace topic")
+    organism = SimpleNamespace(workspace=workspace)
+
+    assert _workspace_focus_prompt_freshness(organism) == (
+        True, "snapshot_focus_fresh", None,
+    )
+
+
+def test_suppressing_stale_focus_keeps_independent_workspace_context_available():
+    state = GlobalWorkspace().get_state()
+    state.focus = "stale internal goal"
+    state.context_by_source = {
+        "introspective_observer": {"introspection": {"state": "reflecting"}},
+    }
+
+    fragment = _global_workspace_prompt_fragment(state, include_focus=False)
+
+    assert "stale internal goal" not in fragment
+    assert "introspective_observer" in fragment
+    assert "reflecting" in fragment

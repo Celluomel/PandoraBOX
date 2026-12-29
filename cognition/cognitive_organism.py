@@ -614,6 +614,54 @@ def _workspace_state_for_prompt(organism: Any) -> Any:
     return getattr(organism, "_v32_workspace_state", None)
 
 
+def _workspace_focus_prompt_freshness(organism: Any) -> tuple[bool, str, int | None]:
+    """Require current provenance before a workspace focus can steer chat.
+
+    Internal action selection already rejects stale arbitration winners. Keep
+    conversational prompt injection under an equivalent freshness contract,
+    while leaving independently sourced workspace context available.
+    """
+    winner = getattr(organism, "_v32_workspace_winner", None)
+    if isinstance(winner, dict):
+        if winner.get("type") == "no_winner":
+            return False, "explicit_no_winner", None
+        loop = getattr(organism, "_loop", None)
+        try:
+            source_cycle = int(getattr(organism, "_v32_workspace_winner_cycle"))
+            current_cycle = int(getattr(loop, "_slow_cycle_count"))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return False, "winner_cycle_provenance_missing", None
+        age_cycles = current_cycle - source_cycle
+        if age_cycles < 0:
+            return False, "winner_cycle_provenance_invalid", None
+        if age_cycles > 1:
+            return False, "winner_stale", age_cycles
+        focus = str(winner.get("topic") or winner.get("name") or "").strip()
+        if not focus:
+            return False, "winner_focus_empty", age_cycles
+        return True, "winner_fresh", age_cycles
+
+    state = _workspace_state_for_prompt(organism)
+    if state is None:
+        return False, "workspace_unavailable", None
+    if not isinstance(state, dict):
+        to_dict = getattr(state, "to_dict", None)
+        state = to_dict() if callable(to_dict) else {}
+    focus = str(state.get("focus") or "").strip()
+    field_provenance = state.get("field_provenance")
+    writer = field_provenance.get("focus") if isinstance(field_provenance, dict) else None
+    try:
+        updated_at = float(writer.get("timestamp")) if isinstance(writer, dict) else 0.0
+        age_seconds = time.time() - updated_at
+    except (TypeError, ValueError, OverflowError):
+        return False, "snapshot_focus_provenance_missing", None
+    if not focus or not math.isfinite(age_seconds) or age_seconds < 0:
+        return False, "snapshot_focus_provenance_invalid", None
+    if age_seconds > 300.0:
+        return False, "snapshot_focus_stale", None
+    return True, "snapshot_focus_fresh", None
+
+
 def _add_owner_scoped_memory_intrusion_context(
     budget: Any, recalled: Any, user_id: str,
 ) -> None:
@@ -1336,8 +1384,16 @@ class CognitiveOrganism:
         _workspace_context_by_source: dict[str, dict[str, Any]] = {}
         _gw_frag = ""
         _published_focus = None
+        _workspace_focus_allowed = False
+        _workspace_focus_freshness_reason = "workspace_unavailable"
+        _workspace_focus_age_cycles = None
         try:
             _ws_state = _workspace_state_for_prompt(self)
+            (
+                _workspace_focus_allowed,
+                _workspace_focus_freshness_reason,
+                _workspace_focus_age_cycles,
+            ) = _workspace_focus_prompt_freshness(self)
             if _ws_state is not None:
                 _workspace_context_by_source = copy.deepcopy(
                     getattr(_ws_state, "context_by_source", None) or {}
@@ -1351,7 +1407,10 @@ class CognitiveOrganism:
                 _gw_frag = _global_workspace_prompt_fragment(
                     _ws_state, published_focus=_published_focus,
                     include_uncertainties=False,
-                    include_focus=not suppress_current_workspace_focus,
+                    include_focus=(
+                        not suppress_current_workspace_focus
+                        and _workspace_focus_allowed
+                    ),
                 )
                 if _gw_frag:
                     budget.add("global_workspace_context", "global_workspace", _gw_frag)
@@ -1787,6 +1846,14 @@ class CognitiveOrganism:
                 _workspace_contribution_receipt["scope_reason"] = (
                     "prior_exchange_is_the_focus_followup_referent"
                 )
+            elif not _workspace_focus_allowed:
+                _workspace_contribution_receipt["focus_suppressed"] = True
+                _workspace_contribution_receipt["scope_reason"] = (
+                    _workspace_focus_freshness_reason
+                )
+            _workspace_contribution_receipt["focus_age_cycles"] = (
+                _workspace_focus_age_cycles
+            )
             source_receipts.append(_workspace_contribution_receipt)
             workspace_selection = budget.selection_receipt(
                 "epistemic_context", "global_workspace_uncertainty",
