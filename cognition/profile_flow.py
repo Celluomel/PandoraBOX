@@ -85,6 +85,7 @@ _DURABLE_MEMORY_DISCUSSION_EXAMPLES = (
 )
 _DURABLE_MEMORY_OPT_IN_MIN_SIMILARITY = 0.78
 _DURABLE_MEMORY_OPT_IN_MIN_MARGIN = 0.06
+_SEMANTIC_USER_SOURCE_MIN_SIMILARITY = 0.62
 
 
 def resolve_durable_memory_scope(
@@ -204,9 +205,13 @@ def resolve_durable_memory_scope(
         user_source.get("status") == "selected"
         and len(user_source_ref) >= 16
     )
+    user_source_candidates = user_source.get("supporting_candidates")
+    if not isinstance(user_source_candidates, (list, tuple)):
+        user_source_candidates = ()
     source_user_input_sha256 = None
     antecedent_matches_ephemeral_source = False
     semantic_user_source_matches_ephemeral_source = False
+    semantic_user_source_candidate_matches_ephemeral_source = False
     if prior_user_messages and active_source_offset is not None:
         source_index = len(prior_user_messages) + active_source_offset
         if 0 <= source_index < len(prior_user_messages):
@@ -216,11 +221,29 @@ def resolve_durable_memory_scope(
             ).hexdigest()
             normalized_source_ref = hashlib.sha256(
                 " ".join(source_message.split()).encode("utf-8", errors="replace")
-            ).hexdigest()[:len(user_source_ref)] if user_source_ref else ""
+            ).hexdigest()[:20]
             semantic_user_source_matches_ephemeral_source = bool(
                 user_source_selected
-                and user_source_ref == normalized_source_ref
+                and user_source_ref == normalized_source_ref[:len(user_source_ref)]
             )
+            if not semantic_user_source_matches_ephemeral_source:
+                for candidate in user_source_candidates:
+                    if not isinstance(candidate, dict):
+                        continue
+                    candidate_ref = str(candidate.get("source_ref") or "")
+                    try:
+                        candidate_similarity = float(candidate.get("similarity") or 0.0)
+                    except (TypeError, ValueError, OverflowError):
+                        candidate_similarity = 0.0
+                    if (
+                        len(candidate_ref) >= 16
+                        and candidate_ref == normalized_source_ref[:len(candidate_ref)]
+                        and math.isfinite(candidate_similarity)
+                        and candidate_similarity >= _SEMANTIC_USER_SOURCE_MIN_SIMILARITY
+                    ):
+                        semantic_user_source_candidate_matches_ephemeral_source = True
+                        user_source_ref = candidate_ref
+                        break
             antecedent_matches_ephemeral_source = bool(
                 antecedent_selected
                 and antecedent_question_ref
@@ -252,6 +275,7 @@ def resolve_durable_memory_scope(
         or adjacent_relation_selected
         or antecedent_matches_ephemeral_source
         or semantic_user_source_matches_ephemeral_source
+        or semantic_user_source_candidate_matches_ephemeral_source
         or (
             kind_name in {"prior_answer_content_recall", "prior_answer_revision"}
             and kind_similarity >= 0.68
@@ -276,13 +300,16 @@ def resolve_durable_memory_scope(
                 if antecedent_matches_ephemeral_source else None
             ),
             "semantic_user_source_status": (
-                "matched_ephemeral_source"
-                if semantic_user_source_matches_ephemeral_source
+                "matched_ephemeral_source" if semantic_user_source_matches_ephemeral_source
+                else "matched_ephemeral_candidate" if semantic_user_source_candidate_matches_ephemeral_source
                 else "not_matched"
             ),
             "semantic_user_source_ref": (
                 user_source_ref[:64]
-                if semantic_user_source_matches_ephemeral_source else None
+                if (
+                    semantic_user_source_matches_ephemeral_source
+                    or semantic_user_source_candidate_matches_ephemeral_source
+                ) else None
             ),
             "conversation_relation_status": (
                 "selected" if adjacent_relation_selected else "not_selected"

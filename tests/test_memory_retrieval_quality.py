@@ -251,6 +251,55 @@ def test_ephemeral_scope_rejects_selected_user_source_for_another_opt_out_messag
     assert resolved["reason_code"] == "current_turn_not_linked_to_ephemeral_history"
 
 
+def test_ephemeral_scope_follows_ambiguous_source_candidate_when_exact_source_is_opted_out():
+    import hashlib
+
+    source_message = (
+        "For this temporary exchange, the fictional beacon Nacre-82R uses violet "
+        "for calm harbor and orange for restricted shallows. Use these details "
+        "only in this chat; do not save them as lasting memory or profile facts."
+    )
+    source_ref = hashlib.sha256(" ".join(source_message.split()).encode()).hexdigest()[:20]
+
+    resolved = resolve_durable_memory_scope(
+        {"intent": "uncertain"},
+        [{"durable_memory_opt_out": True}],
+        [source_message],
+        semantic_user_source={
+            "status": "ambiguous",
+            "source_ref": "",
+            "supporting_candidates": [
+                {"source_ref": "different-source-ref", "similarity": 0.681},
+                {"source_ref": source_ref, "similarity": 0.664},
+            ],
+        },
+    )
+
+    assert resolved["scope"] == "ephemeral_only"
+    assert resolved["reason_code"] == "inherited_recent_ephemeral_history_recall"
+    assert resolved["semantic_user_source_status"] == "matched_ephemeral_candidate"
+    assert resolved["semantic_user_source_ref"] == source_ref
+
+
+def test_ephemeral_scope_does_not_follow_weak_ambiguous_source_candidate():
+    import hashlib
+
+    source_message = "The ephemeral detail should remain in this exchange only."
+    source_ref = hashlib.sha256(" ".join(source_message.split()).encode()).hexdigest()[:20]
+    resolved = resolve_durable_memory_scope(
+        {"intent": "uncertain"},
+        [{"durable_memory_opt_out": True}],
+        [source_message],
+        semantic_user_source={
+            "status": "ambiguous",
+            "supporting_candidates": [{"source_ref": source_ref, "similarity": 0.619}],
+        },
+    )
+
+    assert resolved["scope"] == "durable"
+    assert resolved["reason_code"] == "current_turn_not_linked_to_ephemeral_history"
+
+
 def test_ephemeral_scope_does_not_follow_antecedent_to_another_user_source():
     import hashlib
 
