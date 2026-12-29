@@ -62,8 +62,10 @@ STYLE_DIRECTIVE = {
         "Pursue implications and ask deeper questions if useful."
     ),
     "empathetic": (
-        "Respond with genuine warmth and attentiveness to the person. "
-        "Focus on connection and being truly helpful."
+        "Respond with warmth, attentiveness, and practical care. "
+        "Let the person's expressed concern guide a useful response. "
+        "Treat a drive toward connection as a modeled direction, not as evidence "
+        "of a felt relationship; keep relationship claims tied to recorded evidence."
     ),
     "investigative": (
         "Notice tensions and inconsistencies. "

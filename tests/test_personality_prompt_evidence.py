@@ -1,6 +1,7 @@
 import json
 
 from cognition.ai_system import PersonalityState
+from cognition.conversation_context import append_and_fit_final_system_scope
 from cognition.persona_bridge import (
     PERSONALITY_EVIDENCE_INSTRUCTIONS,
     personality_evidence_prompt_block,
@@ -103,6 +104,17 @@ def test_personality_evidence_survives_final_prompt_compaction():
     assert protected_receipt["protected_tail_preserved"] is True
     assert protected_fitted.endswith(block)
     assert personality_evidence_section_from_prompt(protected_fitted) == block
+
+    final_prompt, final_receipt = append_and_fit_final_system_scope(
+        protected_fitted,
+        "The current user request controls this turn.",
+        "What do you like about your personality, and why?",
+        context_tokens=4096,
+        output_tokens=512,
+        protected_tail=block,
+    )
+    assert final_receipt["protected_tail_preserved"] is True
+    assert block in final_prompt
 
 
 def test_personality_bootstrap_migrates_only_inferred_empathy_statement(tmp_path):

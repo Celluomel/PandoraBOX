@@ -15796,11 +15796,19 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     and _research_candidate_contract
                     and _research_candidate_contract in system_prompt
                 )
+                _personality_evidence_final_retained = bool(
+                    _personality_evidence_delivery_block
+                    and _personality_evidence_delivery_block in system_prompt
+                )
                 _final_evidence_delivery_status = (
                     "retained"
                     if (
                         (not _protected_camera_sections or _camera_prompt_retained)
                         and (not _turn_research_context or _research_prompt_retained)
+                        and (
+                            not _personality_evidence_delivery_block
+                            or _personality_evidence_final_retained
+                        )
                         and (
                             not _semantic_user_source_selected
                             or _semantic_source_retained
@@ -15810,7 +15818,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 self._record_turn_stage(
                     "final_provider_prompt_evidence_delivery",
                     _final_evidence_delivery_status,
-                    "Verifies same-turn local camera and external research evidence at the provider handoff, after all prompt budgeting and scope edits.",
+                    "Verifies all protected same-turn camera, research, dialogue-source and personality evidence at the provider handoff, after all prompt budgeting and scope edits.",
                     output={
                         "type": "final_provider_prompt_evidence_delivery_receipt",
                         "camera": {
@@ -15840,6 +15848,16 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 str(_semantic_user_source.get("source_ref") or "")[:20]
                                 if isinstance(_semantic_user_source, dict) else ""
                             ),
+                        },
+                        "personality_evidence": {
+                            "expected": bool(_personality_evidence_delivery_block),
+                            "retained": _personality_evidence_final_retained,
+                            "evidence_characters": len(_personality_evidence_delivery_block),
+                            "evidence_sha256": hashlib.sha256(
+                                _personality_evidence_delivery_block.encode(
+                                    "utf-8", errors="replace",
+                                )
+                            ).hexdigest() if _personality_evidence_delivery_block else "",
                         },
                         "protected_tail_preserved": bool(
                             _prompt_budget_receipt.get("protected_tail_preserved")

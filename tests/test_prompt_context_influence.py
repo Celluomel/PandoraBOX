@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cognition.arbitration import ArbitrationDecision
+from cognition.arbitration import ArbitrationDecision, STYLE_DIRECTIVE
 from cognition.phenomenal_binder import ExperientialMoment
 from cognition.prompt_context_budget import (
     PromptContextBudget,
@@ -172,10 +172,7 @@ class PromptContextInfluenceTests(unittest.TestCase):
             secondary_drives=["connect"],
             reasoning_style="empathetic",
             temperature=0.72,
-            depth_directive=(
-                "Respond with genuine warmth and attentiveness to the person. "
-                "Focus on connection and being truly helpful."
-            ),
+            depth_directive=STYLE_DIRECTIVE["empathetic"],
         )
         arbitration = decision.prompt_injection(
             ecology_fragment="Right now you are most motivated by helping and connecting.",
@@ -204,6 +201,9 @@ class PromptContextInfluenceTests(unittest.TestCase):
         self.assertIn("self_interruption", selected)
         self.assertIn("attention_focus", selected)
         self.assertIn("Arbitration decision", assembled)
+        self.assertIn("Respond with warmth, attentiveness", arbitration)
+        self.assertIn("modeled direction", arbitration)
+        self.assertNotIn("Focus on connection", arbitration)
         self.assertLessEqual(budget._total_used, TOTAL_TOKEN_CAP)
 
     def test_relevant_self_correction_has_reserved_budget_before_identity_history(self):
