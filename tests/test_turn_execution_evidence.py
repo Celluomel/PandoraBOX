@@ -1918,16 +1918,42 @@ def test_specific_historical_affect_route_overrides_generic_memory_recall():
 
 def test_historical_affect_route_requires_admitted_conversation_antecedent():
     assert _historical_affect_route_admission(
-        True, {"admitted": True, "reason_code": "semantic_match"},
+        True, {
+            "admitted": True,
+            "reason_code": "classified_follow_up_act",
+        },
+        {"status": "classified", "kind": "follow_up"},
     ) == {
         "status": "admitted_with_conversation_antecedent",
         "admitted": True,
     }
     assert _historical_affect_route_admission(
+        True,
+        {"admitted": True, "reason_code": "adjacent_question_relation_verified"},
+        {"status": "uncertain", "kind": "uncertain"},
+    ) == {
+        "status": "blocked_without_qualified_affect_follow_up",
+        "admitted": False,
+        "reason_code": "antecedent_act_not_a_follow_up",
+        "semantic_turn_status": "uncertain",
+        "semantic_turn_kind": "uncertain",
+    }
+    assert _historical_affect_route_admission(
+        True, {"admitted": True, "reason_code": "semantic_match"},
+        {"status": "classified", "kind": "topic"},
+    )["admitted"] is False
+    assert _historical_affect_route_admission(
+        True, {"admitted": True, "reason_code": "explicit_semantic_response_revision"},
+        {"status": "uncertain", "kind": "topic"},
+    )["admitted"] is True
+    assert _historical_affect_route_admission(
         True, {"admitted": False, "reason_code": "antecedent_not_selected"},
     ) == {
-        "status": "blocked_without_admitted_conversation_antecedent",
+        "status": "blocked_without_qualified_affect_follow_up",
         "admitted": False,
+        "reason_code": "antecedent_not_admitted",
+        "semantic_turn_status": "unavailable",
+        "semantic_turn_kind": "unavailable",
     }
     assert _historical_affect_route_admission(True, None)["admitted"] is False
     assert _historical_affect_route_admission(

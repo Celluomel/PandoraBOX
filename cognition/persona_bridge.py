@@ -736,6 +736,7 @@ def _research_policy_skip_status(
 
 def _historical_affect_route_admission(
     route_requested: bool, antecedent_admission: Any,
+    semantic_turn_kind: Any = None,
 ) -> dict[str, Any]:
     """Require a semantically admitted conversational source for historical affect scope.
 
@@ -746,14 +747,39 @@ def _historical_affect_route_admission(
     """
     if not route_requested:
         return {"status": "not_requested", "admitted": False}
-    if (
+    admitted = (
         isinstance(antecedent_admission, dict)
         and antecedent_admission.get("admitted") is True
-    ):
+    )
+    kind_status = (
+        str(semantic_turn_kind.get("status") or "").casefold()
+        if isinstance(semantic_turn_kind, dict) else ""
+    )
+    kind = (
+        str(semantic_turn_kind.get("kind") or "").casefold()
+        if isinstance(semantic_turn_kind, dict) else ""
+    )
+    response_revision = (
+        isinstance(antecedent_admission, dict)
+        and antecedent_admission.get("reason_code")
+        == "explicit_semantic_response_revision"
+    )
+    classified_follow_up = (
+        kind_status == "classified"
+        and kind in {"follow_up", "prior_answer_content_recall"}
+    )
+    if admitted and (response_revision or classified_follow_up):
         return {"status": "admitted_with_conversation_antecedent", "admitted": True}
+    reason = (
+        "antecedent_act_not_a_follow_up"
+        if admitted else "antecedent_not_admitted"
+    )
     return {
-        "status": "blocked_without_admitted_conversation_antecedent",
+        "status": "blocked_without_qualified_affect_follow_up",
         "admitted": False,
+        "reason_code": reason,
+        "semantic_turn_status": kind_status or "unavailable",
+        "semantic_turn_kind": kind or "unavailable",
     }
 
 
@@ -8257,7 +8283,7 @@ class PersonaBridge:
                 if isinstance(_adjacent_user_question_relation, dict) else ""
             ),
             explicit_response_revision=bool(
-                _response_format_revision or _affect_historical_followup_query
+                _response_format_revision
             ),
         )
         self._record_turn_stage(
@@ -8322,6 +8348,7 @@ class PersonaBridge:
             }
         _historical_affect_admission = _historical_affect_route_admission(
             _affect_historical_followup_query, _antecedent_admission,
+            _effective_dialogue_turn_kind,
         )
         self._record_turn_stage(
             "historical_affect_route_admission",
@@ -8356,10 +8383,13 @@ class PersonaBridge:
             ] = False
             _prompt_source_provenance_intent[
                 "affect_historical_followup_status"
-            ] = "blocked_without_admitted_conversation_antecedent"
+            ] = "blocked_without_qualified_affect_follow_up"
             _prompt_source_provenance_intent[
                 "affect_historical_followup_reason_code"
-            ] = "conversation_antecedent_not_admitted"
+            ] = str(
+                _historical_affect_admission.get("reason_code")
+                or "affect_follow_up_not_qualified"
+            )
         _dialogue_semantic_question_candidates = {
             source_text for source_text, result in zip(
                 _route_user_messages, _intent_batch[1:],

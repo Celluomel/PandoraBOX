@@ -140,7 +140,7 @@ Un tour avec transaction non exécutée ne peut être considéré correct que si
 
 **Critère additionnel**
 
-Le suivi affectif ne reçoit un contrat de preuve historique que si le résolveur conversationnel sélectionne et admet un antécédent assistant correspondant. Une similarité Nomic à des exemples de suivi ne suffit pas. Pour une question indépendante, le reçu `historical_affect_route_admission` doit dire `blocked_without_admitted_conversation_antecedent`; aucun contexte affectif historique ne doit être injecté ni restreindre la réponse. Si l’antécédent est réellement sélectionné et admis, le chemin historique reste disponible et doit citer la provenance effectivement liée.
+Le suivi affectif ne reçoit un contrat de preuve historique que si le résolveur conversationnel sélectionne un antécédent et que le type sémantique du tour est classé `follow_up` ou `prior_answer_content_recall`, ou qu’une vraie révision de réponse est sélectionnée. L’admission générique d’un antécédent (notamment une question identique répétée) ne prouve pas à elle seule une demande sur l’affect historique. Une similarité Nomic au seul prototype de suivi affectif ne suffit pas. Pour une question thématique indépendante, même avec un antécédent générique admis, le reçu `historical_affect_route_admission` doit dire `blocked_without_qualified_affect_follow_up`; aucun contexte affectif historique ne doit être injecté ni restreindre la réponse. Si l’antécédent et l’acte de suivi sont réellement classés, le chemin historique reste disponible et doit citer la provenance effectivement liée.
 
 **Preuves additionnelles**
 
