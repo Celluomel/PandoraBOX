@@ -1697,6 +1697,106 @@ def _persist_safe_turn_timing_receipt(
         return False
 
 
+def _persist_safe_post_response_receipt(
+    turn_id: str,
+    trace: Any,
+    *,
+    stage_names=(),
+    collector_status: str = "completed",
+    log_path: str | None = None,
+) -> bool:
+    """Persist terminal post-response stage states without dialogue content."""
+    import os
+    from pathlib import Path
+
+    if os.environ.get("LUMINA_MODULE_EXECUTION_AUDIT") != "1" or not isinstance(trace, dict):
+        return False
+    safe_turn_id = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(turn_id or ""))[:96]
+    if not safe_turn_id:
+        return False
+    status = str(collector_status or "").strip().lower()
+    if status not in {"completed", "failed", "cancelled"}:
+        return False
+
+    stages = trace.get("stages")
+    if not isinstance(stages, dict):
+        stages = {}
+    safe_names = []
+    for raw_name in stage_names or ():
+        name = str(raw_name or "")
+        if re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", name) and name not in safe_names:
+            safe_names.append(name)
+        if len(safe_names) >= 32:
+            break
+
+    stage_records = {}
+    missing = []
+    for name in safe_names:
+        stage = stages.get(name)
+        if not isinstance(stage, dict):
+            missing.append(name)
+            continue
+        stage_status = str(stage.get("status") or "unknown")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", stage_status):
+            stage_status = "invalid_status"
+        record = {"status": stage_status}
+        quality = stage.get("output_quality")
+        if isinstance(quality, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", quality):
+            record["output_quality"] = quality
+        fingerprint = stage.get("output_fingerprint")
+        if isinstance(fingerprint, str) and re.fullmatch(r"[a-fA-F0-9]{64}", fingerprint):
+            record["output_fingerprint"] = fingerprint.lower()
+        consumes = stage.get("consumes")
+        if isinstance(consumes, list):
+            safe_consumes = []
+            for item in consumes[:16]:
+                if not isinstance(item, dict):
+                    continue
+                source = str(item.get("stage") or "")
+                source_fingerprint = item.get("fingerprint")
+                if not re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", source):
+                    continue
+                safe_item = {"stage": source}
+                if isinstance(source_fingerprint, str) and re.fullmatch(
+                    r"[a-fA-F0-9]{64}", source_fingerprint
+                ):
+                    safe_item["fingerprint"] = source_fingerprint.lower()
+                safe_consumes.append(safe_item)
+            if safe_consumes:
+                record["consumes"] = safe_consumes
+        stage_records[name] = record
+
+    if not safe_names:
+        return False
+    if log_path is None:
+        log_path = str(
+            Path(__file__).resolve().parents[1]
+            / "logs" / "cognitive_turn_post_response_receipts.jsonl"
+        )
+    payload = {
+        "schema": "cognitive_turn_post_response_receipt.v1",
+        "turn_id": safe_turn_id,
+        "collector_status": status,
+        "stage_names": safe_names,
+        "stages": stage_records,
+        "missing_stages": missing,
+        "recorded_at": time.time(),
+    }
+    try:
+        target = Path(log_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+        with _TURN_ROUTE_RECEIPT_LOCK:
+            encoded_size = len(line.encode("utf-8")) + 1
+            if target.exists() and target.stat().st_size + encoded_size > _TURN_ROUTE_RECEIPT_MAX_BYTES:
+                target.replace(target.with_name(target.name + ".1"))
+            with target.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(line + "\n")
+        return True
+    except (OSError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def _deterministic_projection_label(validation_method: str) -> tuple[str, str]:
     """Name deterministic validation by the evidence actually projected."""
     if validation_method == "exact_named_profile_projection_match":
@@ -7107,6 +7207,7 @@ class PersonaBridge:
         self, awaitable, turn_id: str, stage_names=(),
     ) -> asyncio.Task:
         """Retain post-response work without holding the response stream open."""
+        stage_names = tuple(stage_names or ())
         task = asyncio.create_task(
             awaitable, name=f"lumina-post-response-{str(turn_id)[:48]}",
         )
@@ -7118,14 +7219,32 @@ class PersonaBridge:
 
         def _release(completed):
             background.discard(completed)
+            collector_status = "completed"
             if not completed.cancelled():
                 error = completed.exception()
                 if error is not None:
+                    collector_status = "failed"
                     logger.error(
                         "Post-response receipt collector failed for turn %s: %s",
                         turn_id, type(error).__name__,
                         exc_info=(type(error), error, error.__traceback__),
                     )
+            else:
+                collector_status = "cancelled"
+            try:
+                final_trace = self.get_turn_trace(turn_id)
+            except (AttributeError, TypeError):
+                final_trace = None
+            if not _persist_safe_post_response_receipt(
+                turn_id,
+                final_trace,
+                stage_names=stage_names,
+                collector_status=collector_status,
+            ):
+                logger.debug(
+                    "Post-response audit receipt unavailable for turn %s",
+                    turn_id,
+                )
 
         task.add_done_callback(_release)
         for stage_name in stage_names:

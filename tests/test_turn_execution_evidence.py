@@ -50,6 +50,7 @@ from cognition.persona_bridge import (
     _persist_safe_turn_route_receipt,
     _persist_safe_conversation_context_receipt,
     _persist_safe_turn_timing_receipt,
+    _persist_safe_post_response_receipt,
     _workspace_focus_state_provenance,
     _verified_workspace_focus_candidate,
     _minimal_current_focus_context_eligible,
@@ -5619,6 +5620,108 @@ def test_audit_mode_persists_stage_timing_without_turn_content(tmp_path):
     ]
     assert "private_prompt" not in repr(record)
     assert "output_fingerprint" not in repr(record)
+
+
+def test_audit_mode_persists_terminal_post_response_receipt_without_dialogue(tmp_path):
+    destination = tmp_path / "post-response-receipts.jsonl"
+    trace = {
+        "scope": "human",
+        "stages": {
+            "response_learning_and_memory": {
+                "status": "completed",
+                "output_quality": "present",
+                "output_fingerprint": "a" * 64,
+                "detail": "private dialogue must not be persisted",
+                "consumes": [
+                    {"stage": "response_finalization", "fingerprint": "b" * 64},
+                    {"stage": "bad stage name", "fingerprint": "private"},
+                ],
+            },
+            "human_profile_learning": {"status": "awaiting_semantic_extraction"},
+        },
+    }
+
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "0"}):
+        assert not _persist_safe_post_response_receipt(
+            "turn-post-response-1", trace,
+            stage_names=("response_learning_and_memory",),
+            log_path=str(destination),
+        )
+        assert not destination.exists()
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}):
+        assert _persist_safe_post_response_receipt(
+            "turn-post-response-1", trace,
+            stage_names=("response_learning_and_memory", "human_profile_learning"),
+            log_path=str(destination),
+        )
+
+    record = json.loads(destination.read_text(encoding="utf-8"))
+    assert record["schema"] == "cognitive_turn_post_response_receipt.v1"
+    assert record["turn_id"] == "turn-post-response-1"
+    assert record["collector_status"] == "completed"
+    assert record["stages"]["response_learning_and_memory"] == {
+        "status": "completed",
+        "output_quality": "present",
+        "output_fingerprint": "a" * 64,
+        "consumes": [{"stage": "response_finalization", "fingerprint": "b" * 64}],
+    }
+    assert record["stages"]["human_profile_learning"]["status"] == "awaiting_semantic_extraction"
+    assert "private dialogue" not in repr(record)
+    assert "private" not in repr(record)
+
+
+def test_post_response_scheduler_persists_final_stage_state(tmp_path):
+    import asyncio
+    import time
+
+    bridge = PersonaBridge.__new__(PersonaBridge)
+    bridge._turn_trace_lock = threading.RLock()
+    bridge._turn_trace_history = []
+    bridge._turn_stage_health = {}
+    bridge._last_turn_trace = {
+        "turn_id": "turn-post-response-scheduler-1",
+        "scope": "human",
+        "status": "completed",
+        "started_monotonic_ns": time.perf_counter_ns(),
+        "stages": {},
+        "stage_events": [],
+        "context_sources": {},
+    }
+    bridge._post_response_tasks = set()
+    destination = tmp_path / "scheduled-final-receipt.jsonl"
+    real_persist = _persist_safe_post_response_receipt
+
+    async def collected_effect():
+        await asyncio.sleep(0.01)
+        bridge._record_turn_stage(
+            "response_learning_and_memory", "completed",
+            output={"status": "completed", "private_dialogue": "never persist"},
+            consumes=("response_finalization",),
+            turn_id="turn-post-response-scheduler-1",
+        )
+
+    async def exercise():
+        task = bridge._schedule_post_response_collection(
+            collected_effect(), "turn-post-response-scheduler-1",
+            ("response_learning_and_memory",),
+        )
+        await task
+        await asyncio.sleep(0)
+        assert not bridge._post_response_tasks
+
+    with patch.dict("os.environ", {"LUMINA_MODULE_EXECUTION_AUDIT": "1"}), patch(
+        "cognition.persona_bridge._persist_safe_post_response_receipt",
+        side_effect=lambda *args, **kwargs: real_persist(
+            *args, log_path=str(destination), **kwargs,
+        ),
+    ):
+        asyncio.run(exercise())
+
+    record = json.loads(destination.read_text(encoding="utf-8"))
+    assert record["turn_id"] == "turn-post-response-scheduler-1"
+    assert record["stages"]["response_learning_and_memory"]["status"] == "completed"
+    assert "private_dialogue" not in repr(record)
+    assert "never persist" not in repr(record)
 
 
 def test_turn_stage_timeline_retains_early_events_and_reports_truncation():
