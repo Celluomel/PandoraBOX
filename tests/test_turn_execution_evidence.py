@@ -3,6 +3,7 @@ import ast
 import contextvars
 import inspect
 import json
+import textwrap
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from cognition.ai_system import EnhancedAISystem
 from cognition.ai_system import generate_semantic_hash
 from cognition.persona_bridge import (
     PersonaBridge,
+    _historical_affect_route_admission,
     _conditional_prior_affect_source_contract,
     _affect_state_prompt_values,
     _arbitrate_affect_history_memory_routes,
@@ -1914,6 +1916,25 @@ def test_specific_historical_affect_route_overrides_generic_memory_recall():
     ) == (True, False)
 
 
+def test_historical_affect_route_requires_admitted_conversation_antecedent():
+    assert _historical_affect_route_admission(
+        True, {"admitted": True, "reason_code": "semantic_match"},
+    ) == {
+        "status": "admitted_with_conversation_antecedent",
+        "admitted": True,
+    }
+    assert _historical_affect_route_admission(
+        True, {"admitted": False, "reason_code": "antecedent_not_selected"},
+    ) == {
+        "status": "blocked_without_admitted_conversation_antecedent",
+        "admitted": False,
+    }
+    assert _historical_affect_route_admission(True, None)["admitted"] is False
+    assert _historical_affect_route_admission(
+        False, {"admitted": True},
+    ) == {"status": "not_requested", "admitted": False}
+
+
 def test_selected_current_affect_evidence_route_overrides_generic_memory_recall():
     common = {
         "current_affect_evidence_route": True,
@@ -2742,6 +2763,77 @@ def test_source_provenance_carries_live_observation_absence_into_prompt():
     assert body_source["fresh_count"] == 0
     assert "live Body observations: no_current_evidence (fresh_count=0, stale_count=0)" in rendered
     assert "Configuration and remembered conversation do not establish current data flow" in rendered
+
+
+def test_source_provenance_blocks_unreceipted_goal_write_claims():
+    provenance = _prompt_source_provenance({
+        "goal_persistence_intent": {
+            "status": "classified",
+            "output_fingerprint": "a" * 64,
+            "output_quality": "present",
+        },
+        "goal_write_gate": {
+            "status": "not_executed",
+            "output_fingerprint": "b" * 64,
+            "output_quality": "present",
+        },
+    })
+
+    rendered = _render_prompt_source_provenance(provenance)
+
+    assert "goal_write_gate" in provenance["prompt_dependencies"]
+    assert provenance["effects"]["user_requested_goal_write"] == {
+        "status": "not_executed",
+        "stage": "goal_write_gate",
+    }
+    assert "user-requested GoalEngine write effect: not_executed" in rendered
+    assert "Do not say that a goal was created, saved, or verified" in rendered
+    assert "do not invent a goal ID" in rendered
+
+
+def test_source_provenance_does_not_infer_goal_write_from_missing_receipt():
+    provenance = _prompt_source_provenance({})
+    rendered = _render_prompt_source_provenance(provenance)
+
+    assert provenance["effects"]["user_requested_goal_write"]["status"] == "not_recorded_for_turn"
+    assert "Goal-write execution is not recorded for this turn" in rendered
+
+
+def test_unexecuted_goal_write_receipt_precedes_prompt_provenance_assembly():
+    response_tree = ast.parse(textwrap.dedent(inspect.getsource(PersonaBridge._get_response_stream_impl)))
+    receipt_calls = []
+    lifecycle_calls = []
+    for node in ast.walk(response_tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "_record_turn_stage":
+            if len(node.args) >= 2 and all(isinstance(arg, ast.Constant) for arg in node.args[:2]):
+                if (node.args[0].value, node.args[1].value) == ("goal_write_gate", "not_executed"):
+                    receipt_calls.append(node)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "_stream_with_full_lifecycle":
+            lifecycle_calls.append(node)
+
+    assert len(receipt_calls) == 1
+    assert len(lifecycle_calls) == 1
+    assert receipt_calls[0].lineno < lifecycle_calls[0].lineno
+
+    source_path = Path(inspect.getsourcefile(PersonaBridge))
+    module_tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    persona_class = next(
+        node for node in module_tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    lifecycle_method = next(
+        node for node in persona_class.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_prompt_source_provenance"
+        for node in ast.walk(lifecycle_method)
+    )
 
 
 def test_source_provenance_recognizes_each_injected_affect_prompt_route():

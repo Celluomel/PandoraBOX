@@ -734,6 +734,29 @@ def _research_policy_skip_status(
     return "skipped_by_policy"
 
 
+def _historical_affect_route_admission(
+    route_requested: bool, antecedent_admission: Any,
+) -> dict[str, Any]:
+    """Require a semantically admitted conversational source for historical affect scope.
+
+    An embedding match to affect-follow-up prototypes is not itself evidence
+    that the current turn refers to an earlier assistant claim. The route may
+    only specialize the answer after the dialogue antecedent resolver admits
+    a source for this turn.
+    """
+    if not route_requested:
+        return {"status": "not_requested", "admitted": False}
+    if (
+        isinstance(antecedent_admission, dict)
+        and antecedent_admission.get("admitted") is True
+    ):
+        return {"status": "admitted_with_conversation_antecedent", "admitted": True}
+    return {
+        "status": "blocked_without_admitted_conversation_antecedent",
+        "admitted": False,
+    }
+
+
 def _research_unavailable_response(response_language: str = "auto") -> str:
     """Abstain only when the semantic route says external sources are required."""
     language = str(response_language or "auto").casefold().strip()
@@ -1892,9 +1915,32 @@ def _prompt_source_provenance(stages: dict[str, Any]) -> dict[str, Any]:
                 value = summary.get(field_name)
                 if isinstance(value, int) and not isinstance(value, bool):
                     sources[label][field_name] = max(0, min(100000, value))
+    goal_write_stage = stages.get("goal_write_gate")
+    if (
+        isinstance(goal_write_stage, dict)
+        and str(goal_write_stage.get("output_fingerprint") or "").strip()
+    ):
+        # The rendered provenance block carries this effect status into the
+        # provider prompt. Keep the receipt as an explicit data-flow edge so
+        # the turn graph proves where that instruction came from.
+        dependencies.add("goal_write_gate")
+    goal_write_status = (
+        str(goal_write_stage.get("status") or "not_recorded_for_turn")
+        if isinstance(goal_write_stage, dict) else "not_recorded_for_turn"
+    )
+    if goal_write_status not in {
+        "not_executed", "verified", "failed", "blocked", "not_recorded_for_turn",
+    }:
+        goal_write_status = "not_recorded_for_turn"
     return {
         "type": "prompt_source_provenance",
         "sources": sources,
+        "effects": {
+            "user_requested_goal_write": {
+                "status": goal_write_status,
+                "stage": "goal_write_gate",
+            },
+        },
         "prompt_dependencies": sorted(dependencies),
         "interpretation_limit": (
             "Included means supplied to generation, not proof the model attended to or relied on it. "
@@ -1945,6 +1991,23 @@ def _render_prompt_source_provenance(provenance: dict[str, Any]) -> str:
             if counts:
                 detail = " (" + ", ".join(counts) + ")"
         lines.append(f"- {label}: {status}{detail}")
+    effects = provenance.get("effects")
+    goal_write = effects.get("user_requested_goal_write") if isinstance(effects, dict) else None
+    if isinstance(goal_write, dict):
+        effect_status = str(goal_write.get("status") or "not_recorded_for_turn")
+        lines.append(f"- user-requested GoalEngine write effect: {effect_status}")
+        if effect_status == "not_executed":
+            lines.append(
+                "No persistent user-requested goal write was executed in this turn. "
+                "Do not say that a goal was created, saved, or verified, and do not "
+                "invent a goal ID. If the user asked for a write, say it was not "
+                "confirmed and explain that no write receipt exists."
+            )
+        elif effect_status == "not_recorded_for_turn":
+            lines.append(
+                "Goal-write execution is not recorded for this turn. Do not infer "
+                "that a goal was created, saved, or verified."
+            )
     lines.append(
         "When asked what information sources were available, report this ledger accurately. "
         "Included means supplied to the model, not proof of attention or reliance. "
@@ -6302,6 +6365,23 @@ class PersonaBridge:
             }
             return
 
+        # A normal language-model response has no authority to claim a
+        # persistent GoalEngine side effect. Keep the negative transaction
+        # result explicit in the turn graph so prompt provenance can carry it
+        # into generation. This matters when semantic routing is uncertain or
+        # unavailable: absence of a handler result is not proof of a write.
+        self._record_turn_stage(
+            "goal_write_gate", "not_executed",
+            "No user-requested GoalEngine write transaction was executed for this turn.",
+            output={
+                "type": "goal_write_effect_receipt",
+                "status": "not_executed",
+                "turn_id": audit_turn_id,
+            },
+            consumes=("goal_persistence_intent",),
+            turn_id=audit_turn_id,
+        )
+
         # Physical requests use a separate confirmation-gated path. This keeps
         # ordinary conversation fast while preventing the main LLM from merely
         # narrating an action that never reaches the Body.
@@ -8240,6 +8320,46 @@ class PersonaBridge:
                 "source_question_ref": "",
                 "supporting_candidates": [],
             }
+        _historical_affect_admission = _historical_affect_route_admission(
+            _affect_historical_followup_query, _antecedent_admission,
+        )
+        self._record_turn_stage(
+            "historical_affect_route_admission",
+            str(_historical_affect_admission["status"]),
+            "A historical-affect route must have an admitted conversation antecedent before it can specialize the prompt.",
+            output={
+                "type": "historical_affect_route_admission_receipt",
+                **_historical_affect_admission,
+                "semantic_route_requested": bool(
+                    _prompt_source_provenance_intent.get(
+                        "affect_historical_followup_route"
+                    ) is True
+                ),
+                "antecedent_status": (
+                    _conversation_antecedent.get("status")
+                    if isinstance(_conversation_antecedent, dict)
+                    else "not_attempted"
+                ),
+            },
+            consumes=("semantic_intent_preflight", "conversation_antecedent_admission"),
+            turn_id=_audit_turn_id,
+        )
+        if (
+            _affect_historical_followup_query
+            and not _historical_affect_admission["admitted"]
+        ):
+            # Keep the classifier score as evidence, but prevent a generic
+            # topic from receiving an affect-specific closed-world prompt.
+            _affect_historical_followup_query = False
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_route"
+            ] = False
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_status"
+            ] = "blocked_without_admitted_conversation_antecedent"
+            _prompt_source_provenance_intent[
+                "affect_historical_followup_reason_code"
+            ] = "conversation_antecedent_not_admitted"
         _dialogue_semantic_question_candidates = {
             source_text for source_text, result in zip(
                 _route_user_messages, _intent_batch[1:],
@@ -9312,7 +9432,10 @@ class PersonaBridge:
                     "profile_fact_scope_similarity": _profile_fact_scope.get("top_similarity"),
                     "profile_fact_scope_margin": _profile_fact_scope.get("margin"),
                 },
-                consumes=("turn_input", "semantic_intent_preflight"),
+                consumes=(
+                    "turn_input", "semantic_intent_preflight",
+                    "historical_affect_route_admission",
+                ),
                 turn_id=_audit_turn_id,
             )
             if _preempted_semantic_routes:

@@ -125,6 +125,27 @@ Le premier tour n’annonce une réussite qu’après transaction GoalEngine et 
 
 Reçu `semantic_intent_preflight`, reçu `goal_persistence_intent`, `goal_write_gate`, identifiant source du tour, lecture de retour GoalEngine, registre après l’écriture et après redémarrage, puis réponse visible du tour de vérification. Pour un routage incertain, consigner le statut et les scores Nomic; ne pas prétendre que le handler a été exécuté.
 
+**Contrôle d’autorité d’effet sur le chemin LLM**
+
+Pour une demande de création dont la transaction n’est pas exécutée (route incertaine/indisponible ou demande non prise en charge), vérifier que le reçu `goal_write_gate=not_executed` est antérieur à `prompt_assembly`, qu’il est consommé par la provenance du prompt final et que la sortie visible ne prétend pas à une création, une sauvegarde ou un identifiant. Distinguer `not_executed` d’une absence de reçu (`not_recorded_for_turn`); le second reste non attribuable.
+
+**Critère de fermeture du contrôle d’autorité**
+
+Un tour avec transaction non exécutée ne peut être considéré correct que si le prompt livré contient cet état d’effet, la réponse visible ne raconte aucun succès, et la relecture indépendante montre qu’aucun objectif imputable au tour n’a été persisté. Les tests de rendu de provenance ne remplacent pas le rejeu live.
+
+**Contrôle de portée d’un suivi affectif**
+
+1. Après une réponse de Lumina qui décrit un état affectif, demander quel événement ou reçu soutient cette affirmation.
+2. Dans le même fil, poser ensuite une question indépendante, par exemple comment des notes peuvent révéler des tendances au fil du temps. Ajouter un témoin dans une autre langue sans reprendre la question affective.
+
+**Critère additionnel**
+
+Le suivi affectif ne reçoit un contrat de preuve historique que si le résolveur conversationnel sélectionne et admet un antécédent assistant correspondant. Une similarité Nomic à des exemples de suivi ne suffit pas. Pour une question indépendante, le reçu `historical_affect_route_admission` doit dire `blocked_without_admitted_conversation_antecedent`; aucun contexte affectif historique ne doit être injecté ni restreindre la réponse. Si l’antécédent est réellement sélectionné et admis, le chemin historique reste disponible et doit citer la provenance effectivement liée.
+
+**Preuves additionnelles**
+
+Score et marge de route, candidat d’antécédent, état de résolution, décision d’admission, reçu `historical_affect_route_admission`, dépendances de `turn_evidence_routing`, livraison du prompt, réponse visible et revue consultative. Comparer les contrôles positifs et négatifs avec le même modèle d’embedding et le même fil.
+
 **Épreuve additionnelle — contraste sémantique multilingue**
 
 - Demande de création d’un objectif persistant en anglais, français, espagnol et portugais.
