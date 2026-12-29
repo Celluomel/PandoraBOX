@@ -3358,6 +3358,17 @@ def audit_safe_turn_summary(
             receipt["affect_self_integration_query"] = value["affect_self_integration_query"]
         if isinstance(value.get("affect_self_evidence_query"), bool):
             receipt["affect_self_evidence_query"] = value["affect_self_evidence_query"]
+        query_chars = value.get("semantic_router_query_chars")
+        if isinstance(query_chars, int) and not isinstance(query_chars, bool):
+            receipt["semantic_router_query_chars"] = max(0, min(20000, query_chars))
+        query_digest = str(value.get("semantic_router_query_sha256") or "")
+        if re.fullmatch(r"[a-f0-9]{64}", query_digest):
+            receipt["semantic_router_query_sha256"] = query_digest
+        embedding_space = str(value.get("semantic_router_embedding_space") or "")
+        if embedding_space.endswith(":text-embedding-nomic-embed-text-v1.5"):
+            receipt["semantic_router_embedding_space"] = (
+                "text-embedding-nomic-embed-text-v1.5"
+            )
         if isinstance(value.get("affect_history_memory_route_overridden"), bool):
             receipt["affect_history_memory_route_overridden"] = value[
                 "affect_history_memory_route_overridden"

@@ -5290,6 +5290,11 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
         "affect_self_evidence_negative_similarity": 0.6956,
         "affect_self_evidence_margin": 0.1797,
         "affect_self_evidence_reason": "cross_lingual_semantic_prototype_margin",
+        "semantic_router_query_chars": 129,
+        "semantic_router_query_sha256": "a" * 64,
+        "semantic_router_embedding_space": (
+            "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+        ),
         "private_query": "must not be copied",
     }
     receipt = audit_safe_turn_summary(source)
@@ -5306,7 +5311,20 @@ def test_affect_self_evidence_route_is_preserved_as_safe_turn_receipt():
     assert receipt["affect_self_evidence_negative_similarity"] == 0.6956
     assert receipt["affect_self_evidence_margin"] == 0.1797
     assert receipt["affect_self_evidence_reason"] == "cross_lingual_semantic_prototype_margin"
+    assert receipt["semantic_router_query_chars"] == 129
+    assert receipt["semantic_router_query_sha256"] == "a" * 64
+    assert receipt["semantic_router_embedding_space"] == "text-embedding-nomic-embed-text-v1.5"
     assert "private_query" not in repr(receipt)
+
+    invalid_provenance = audit_safe_turn_summary({
+        **source,
+        "semantic_router_query_chars": -5,
+        "semantic_router_query_sha256": "not-a-digest",
+        "semantic_router_embedding_space": "private endpoint with credentials",
+    })
+    assert invalid_provenance["semantic_router_query_chars"] == 0
+    assert "semantic_router_query_sha256" not in invalid_provenance
+    assert "semantic_router_embedding_space" not in invalid_provenance
 
     current_evidence_override = audit_safe_turn_summary({
         **source,
