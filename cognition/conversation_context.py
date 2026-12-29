@@ -383,10 +383,17 @@ def current_turn_scope_instruction(
                 + referent + archived_referent
             )
         return (
-            "CURRENT TURN SCOPE: More than one prior dialogue passage is similarly plausible, "
-            "so none has been established as the referent. Answer a self-contained current "
-            "request directly. If it depends on an earlier passage, ask one brief clarification; "
-            "do not substitute the immediately preceding answer or a different decision route."
+            "CURRENT TURN SCOPE: Semantic passage retrieval did not identify one unique "
+            "antecedent. This is uncertainty in passage ranking, not proof that the dialogue "
+            "itself is unresolved. Inspect the supplied role-tagged conversation in sequence, "
+            "including relevant user statements, later corrections, and assistant replies. "
+            "When the current request asks for a comparison or update across those turns, "
+            "combine the supported details and distinguish earlier from current values. "
+            "Treat user messages as evidence of what the user said and assistant messages as "
+            "unverified generated replies. Answer when the conversation establishes the "
+            "referent and requested details; ask one brief clarification only when the "
+            "conversation itself leaves a material ambiguity. Do not select an older topic "
+            "merely because its embedding score is close."
         )
 
     if status == "uncertain":

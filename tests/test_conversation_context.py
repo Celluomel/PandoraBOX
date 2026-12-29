@@ -2890,15 +2890,40 @@ def test_uncertain_self_contained_turn_does_not_inherit_topic_without_antecedent
     assert "do not carry over an older topic" in instruction
 
 
-def test_ambiguous_antecedent_requests_clarification_instead_of_defaulting_to_latest():
+def test_ambiguous_antecedent_asks_dialogue_model_to_resolve_full_turn_sequence():
     instruction = current_turn_scope_instruction(
         {"status": "uncertain", "kind": "uncertain"},
         has_recent_dialogue=True,
         antecedent_resolution_status="ambiguous",
     )
 
-    assert "none has been established as the referent" in instruction
-    assert "do not substitute the immediately preceding answer" in instruction
+    assert "not proof that the dialogue itself is unresolved" in instruction
+    assert "Inspect the supplied role-tagged conversation in sequence" in instruction
+    assert "later corrections" in instruction
+    assert "distinguish earlier from current values" in instruction
+    assert "only when the conversation itself leaves a material ambiguity" in instruction
+
+    history = [
+        {"role": "user", "content": "For BRACKEN-52P, teal means closed inlet."},
+        {"role": "assistant", "content": "I will keep that detail for this exchange only."},
+        {"role": "user", "content": "Correction: teal means inspection pending."},
+        {"role": "assistant", "content": "Understood: teal now means inspection pending."},
+    ]
+    policy = provider_history_policy(
+        "ambiguous",
+        {"status": "uncertain", "kind": "uncertain"},
+        adjacent_question_relation_status="related_topic_only",
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["max_history_messages"] == 6
+
+    anchor, count = recent_dialogue_anchor(
+        history,
+        "What does teal mean now, and what did it mean before the correction?",
+    )
+    assert count == 4
+    assert anchor.index("User: For BRACKEN-52P") < anchor.index("User: Correction")
+    assert "Lumina: Understood: teal now means inspection pending." in anchor
 
 
 def test_only_classified_dialogue_selection_skips_goal_means():
