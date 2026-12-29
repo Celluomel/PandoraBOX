@@ -79,7 +79,7 @@ class SelfConceptSystem:
     # Personality trait → inferred self-belief
     TRAIT_BELIEF_MAP = {
         "curiosity":            ("curious",      "I am genuinely curious about the world"),
-        "empathy_emotional":    ("empathetic",   "I care deeply about how others feel"),
+        "empathy_emotional":    ("empathetic",   "I attend to others' expressed emotional cues and adapt my responses when useful"),
         "empathy_cognitive":    ("understanding","I try to understand perspectives other than my own"),
         "creativity":           ("creative",     "I approach things in novel and original ways"),
         "creativity_divergent": ("imaginative",  "I enjoy exploring unconventional ideas"),
@@ -115,8 +115,14 @@ class SelfConceptSystem:
             traits = personality.to_dict()
             for trait, (name, statement) in self.TRAIT_BELIEF_MAP.items():
                 val = traits.get(trait, 0.5)
+                existing = self._beliefs.get(name)
+                if existing and existing.source == "inferred":
+                    # Keep persisted inferred prose aligned with the current
+                    # trait map even if the trait is now below its creation
+                    # threshold. Explicit or reinforced statements are kept.
+                    existing.statement = statement
                 if val >= self.TRAIT_THRESHOLD:
-                    if name not in self._beliefs:
+                    if not existing:
                         self._beliefs[name] = SelfBelief(
                             name=name, statement=statement,
                             confidence=min(0.9, (val - self.TRAIT_THRESHOLD) * 4),
@@ -124,7 +130,7 @@ class SelfConceptSystem:
                         )
                     else:
                         # Update confidence if trait changed
-                        self._beliefs[name].confidence = min(0.9, (val-self.TRAIT_THRESHOLD)*4)
+                        existing.confidence = min(0.9, (val-self.TRAIT_THRESHOLD)*4)
             self._update_belief_confidence_proxy()
             self._save()
 

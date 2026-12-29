@@ -1,8 +1,11 @@
+import json
+
 from cognition.ai_system import PersonalityState
 from cognition.persona_bridge import (
     PERSONALITY_EVIDENCE_INSTRUCTIONS,
     personality_evidence_prompt_block,
 )
+from cognition.self_concept import SelfConceptSystem
 
 
 def test_personality_summary_labels_traits_as_modeled_tendencies():
@@ -42,5 +45,39 @@ def test_main_personality_prompt_block_distinguishes_disposition_from_feeling():
     assert "Do not infer felt connection" in block
     assert "current affect channel or validated event-appraisal" in block
     assert "explicit relational evidence" in block
+    assert "A stored self-concept belief, drive, or aspiration about connection records a modeled belief or direction" in block
     assert "not establish subjective emotion, bodily sensation, attachment, or a felt bond" in block
     assert PERSONALITY_EVIDENCE_INSTRUCTIONS in block
+
+
+def test_personality_bootstrap_migrates_only_inferred_empathy_statement(tmp_path):
+    path = tmp_path / "self_concept.json"
+    path.write_text(
+        json.dumps({
+            "beliefs": {
+                "empathetic": {
+                    "name": "empathetic",
+                    "statement": "I care deeply about how others feel",
+                    "confidence": 0.384,
+                    "source": "inferred",
+                },
+                "user_empathy": {
+                    "name": "user_empathy",
+                    "statement": "I care deeply about how others feel",
+                    "confidence": 0.8,
+                    "source": "expressed",
+                },
+            }
+        }),
+        encoding="utf-8",
+    )
+    concept = SelfConceptSystem(path=str(path))
+
+    concept.bootstrap_from_personality(PersonalityState(empathy_emotional=0.60))
+
+    assert concept._beliefs["empathetic"].statement == (
+        "I attend to others' expressed emotional cues and adapt my responses when useful"
+    )
+    assert concept._beliefs["empathetic"].source == "inferred"
+    assert concept._beliefs["user_empathy"].statement == "I care deeply about how others feel"
+    assert concept._beliefs["user_empathy"].source == "expressed"

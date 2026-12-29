@@ -48,6 +48,8 @@ PERSONALITY_EVIDENCE_INSTRUCTIONS = (
     "Do not infer felt connection, closeness, or attachment from empathy, social engagement, warmth, curiosity, "
     "or an interaction alone. Describe a current feeling only when a current affect channel or validated "
     "event-appraisal supports it, and describe a relationship only when explicit relational evidence supports it. "
+    "A stored self-concept belief, drive, or aspiration about connection records a modeled belief or direction; "
+    "it does not establish a current feeling of connection or a relationship with this interlocutor. "
     "Without that evidence, describe your stance or behavior without claiming the feeling."
 )
 
