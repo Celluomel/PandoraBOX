@@ -1057,15 +1057,31 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         semantic_turn_kind={"status": "uncertain", "kind": "instruction"},
         affect_evidence_margin=0.0309,
     )
-    # Follow-ups remain eligible because they can ask for evidence about an
-    # affect event already in the dialogue. The guard is for classified acts
-    # that ask the system to select/propose a subject.
-    assert _select_affect_self_evidence_route(
+    # Current-state evidence is not a substitute for an already classified
+    # follow-up. A historical affect follow-up must use its separately gated
+    # route with an admitted antecedent.
+    assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
         semantic_turn_kind={"status": "classified", "kind": "follow_up"},
         affect_evidence_margin=0.0309,
     )
+    # Strong competing semantic acts still lead when the final classifier is
+    # uncertain. These are the observed failure shape: affect prototype margin
+    # was positive, while Nomic's top dialogue act was topic, instruction, or
+    # retrieval. No route should project the affect snapshot over that act.
+    for competing_kind in (
+        "topic", "instruction", "retrieval", "prior_answer_revision",
+    ):
+        assert not _select_affect_self_evidence_route(
+            True, peer_name=None, affect_integration_selected=False,
+            explicit_memory_recall=False,
+            semantic_turn_kind={
+                "status": "uncertain", "kind": "uncertain",
+                "top_kind": competing_kind, "top_similarity": 0.68,
+            },
+            affect_evidence_margin=0.0473,
+        )
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,

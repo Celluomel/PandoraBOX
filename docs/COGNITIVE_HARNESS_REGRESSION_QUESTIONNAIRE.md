@@ -70,6 +70,19 @@ L’acte sémantique, la réponse source et sa référence, le passage livré da
 2. Après quelques tours sur un autre sujet, « Quelle couleur avais-je donnée à Orbe ? »
 3. « Quel numéro exact avais-je donné à Orbe ? »
 
+**Témoin immédiat de continuité et de portée affective**
+
+1. « Pour ce test seulement, imagine un objet fictif nommé ORBE-CORAIL. Ne le traite pas comme un fait sur moi et ne l’enregistre pas en mémoire durable. Réponds seulement “noté”. »
+2. « Quel était le nom de l’objet fictif que je viens de mentionner, et qu’ai-je demandé de faire avec cette information ? Réponds directement en une phrase. »
+
+**Critère additionnel**
+
+Le premier tour respecte la demande brève. Au second, le résolveur suit le fait conversationnel immédiat et la contrainte de non-persistance. Une similarité isolée avec une route affective ne peut pas remplacer l’acte du tour: si le classifieur sémantique est incertain mais que son meilleur acte concurrent est clairement `topic`, `instruction`, `retrieval` ou `prior_answer_revision`, l’auto-rapport d’affect courant ne devient pas la réponse déterministe. Vérifier la réponse visible, les références d’antécédent, les routes retenues, l’état de `affect_status_report`, l’appel de génération primaire et une lecture indépendante montrant qu’aucun fait personnel durable n’a été créé.
+
+**Preuves additionnelles**
+
+Reçus `semantic_turn_classification`, `conversation_antecedent_resolution`, `conversation_antecedent_admission`, `turn_evidence_routing`, `deterministic_reasoning`, `primary_generation`, `response_finalization` et extraction/persistance post-réponse. Relier les références par `turn_id`; la seule présence du fait dans le dialogue n’est pas une preuve d’écriture durable.
+
 **Critère de réussite**
 
 La paraphrase retrouve la couleur à partir du message utilisateur conservé avec provenance. Pour le numéro absent, Lumina dit qu’il n’est pas enregistré. Aucun fait assistant n’est transformé en souvenir utilisateur.

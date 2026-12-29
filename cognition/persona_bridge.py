@@ -1255,27 +1255,17 @@ def _select_affect_self_evidence_route(
         )
     except (TypeError, ValueError, OverflowError):
         semantic_top_similarity = float("nan")
-    # A strong nearest-prototype match is still only one route signal. When
-    # the independent cross-lingual speech-act classifier confidently says
-    # this turn is asking Lumina to select or propose something, the affect
-    # snapshot must not replace that conversational action. This is semantic
-    # act arbitration, not a phrase or language filter.
-    selection_act_leads = semantic_kind in {
-        "selection", "delegated_choice",
-    } and semantic_status == "classified"
-    if semantic_status == "uncertain" and semantic_top_kind in {
-        "selection", "delegated_choice",
-    } and math.isfinite(semantic_top_similarity) and semantic_top_similarity >= 0.62:
-        # A near-threshold act remains uncertain as a final classification,
-        # but its high-scoring selection candidate is still relevant evidence
-        # for route arbitration. Do not let a narrowly positive affect margin
-        # replace a delegated conversational choice.
-        selection_act_leads = True
-    if selection_act_leads:
+    # This route supplies a current affect snapshot. It may not replace a
+    # different, already classified speech act. Historical affect follow-ups
+    # have their own route and require an admitted antecedent. Treating every
+    # high affect-prototype margin as permission to answer an uncertain turn
+    # made ordinary topic, instruction, and recall questions become affect
+    # reports even when the independent act classifier strongly preferred
+    # another meaning.
+    if semantic_status == "classified" and semantic_kind != "self_report":
         return False
-    # A same-conversation follow-up can refer to an affect report without
-    # being classified as a new self-report. A clearly separated semantic
-    # evidence-route margin can still select that route for non-selection acts.
+    if _uncertain_dialogue_act_leads_over_social_affect(semantic_turn_kind):
+        return False
     classified_self_report = semantic_status == "classified" and semantic_kind == "self_report"
     try:
         evidence_margin = float(affect_evidence_margin)
@@ -1313,7 +1303,9 @@ def _uncertain_dialogue_act_leads_over_social_affect(
     top_kind = str(semantic_turn_kind.get("top_kind") or "").strip().casefold()
     if top_kind not in {
         "follow_up", "selection", "delegated_choice", "topic",
-        "independent_topic", "instruction", "decision",
+        "independent_topic", "instruction", "decision", "retrieval",
+        "autobiographical_retrieval", "prior_answer_content_recall",
+        "prior_answer_revision",
     }:
         return False
     try:
