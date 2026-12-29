@@ -105,7 +105,9 @@ class RippleEvent:
     domain:       str = ""
     stakes:       float = 0.0     # 0–1, how significant is this ripple?
     is_positive:  bool = True
-    note:         str = ""        # what specifically creates this ripple
+    # Keep only a category-level explanation. Raw user text is conversation
+    # context and must not be copied into this module's durable history.
+    note:         str = ""
 
 
 @dataclass
@@ -300,7 +302,10 @@ class SocietalAwarenessEngine:
             domain=best,
             stakes=stakes,
             is_positive=is_positive,
-            note=text[:80],
+            # The ripple ledger measures broad interaction patterns. Persisting
+            # a text excerpt here bypasses the turn's memory/profile scope and
+            # can retain explicitly temporary user content.
+            note="",
         )
 
     # ── Persistence ──────────────────────────────────────────────────────────
