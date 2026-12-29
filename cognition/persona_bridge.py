@@ -15010,8 +15010,24 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _continuity_exchange is _response_revision_exchange
                     ),
                 ):
+                    _continuity_reply = str(
+                        _continuity_exchange.get("answer_text")
+                        or _continuity_exchange.get("passage") or ""
+                    ).strip()
+                    _continuity_reply_already_in_scope = bool(
+                        _continuity_exchange.get("source_kind") not in {
+                            "archive_summary", "semantic_candidate_set",
+                        }
+                        and _continuity_reply
+                        and scope_contains_quoted_passage(
+                            _turn_scope_note, _continuity_reply[:1800],
+                        )
+                    )
                     _previous_round_capsule = previous_round_continuity_capsule(
                         _continuity_exchange,
+                        prior_reply_already_in_scope=(
+                            _continuity_reply_already_in_scope
+                        ),
                     )
                     if _previous_round_capsule:
                         _capsule_adjacent_dialogue_fallback = bool(
@@ -15062,7 +15078,14 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                     str(_continuity_exchange.get("source_kind") or "")
                                     if str(_continuity_exchange.get("source_kind") or "")
                                     in {"semantic_candidate_set", "archive_summary"}
-                                    else "extractive_role_attributed"
+                                    else (
+                                        "question_only_prior_reply_already_in_scope"
+                                        if _continuity_reply_already_in_scope
+                                        else "extractive_role_attributed"
+                                    )
+                                ),
+                                "prior_reply_already_in_scope": (
+                                    _continuity_reply_already_in_scope
                                 ),
                                 "llm_summary_call": False,
                                 "character_count": len(_previous_round_capsule),

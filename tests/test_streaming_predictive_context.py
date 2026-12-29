@@ -63,7 +63,7 @@ class StreamingPredictiveContextTests(unittest.TestCase):
             if keyword.arg == "conversation_history"
         )
         self.assertIsInstance(history_keyword.value, ast.Name)
-        self.assertEqual(history_keyword.value.id, "conversation_history")
+        self.assertEqual(history_keyword.value.id, "_history_messages")
 
         self.assertIn("semantic_turn_kind", {
             arg.arg for arg in builder.args.args + builder.args.kwonlyargs

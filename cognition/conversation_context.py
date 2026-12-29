@@ -1796,13 +1796,17 @@ def arbitrate_focus_projection_to_dialogue(
     return result
 
 
-def previous_round_continuity_capsule(exchange: Any) -> str:
+def previous_round_continuity_capsule(
+    exchange: Any, *, prior_reply_already_in_scope: bool = False,
+) -> str:
     """Build a compact, role-attributed transcript capsule for a linked follow-up.
 
     This is deliberately extractive: an extra LLM summary call could distort the
     referent, add latency, or turn a prior assistant claim into a fact. The
     capsule keeps the prior user request and Lumina reply together and labels
-    the latter as conversational context only.
+    the latter as conversational context only. If the reply is already quoted
+    once in the current-turn scope, the capsule carries only the user request
+    and records that the reply must not be duplicated.
     """
     if not isinstance(exchange, dict):
         return ""
@@ -1858,10 +1862,19 @@ def previous_round_continuity_capsule(exchange: Any) -> str:
         exchange.get("question_text") or exchange.get("source_question") or ""
     ).strip()
     answer = str(exchange.get("answer_text") or exchange.get("passage") or "").strip()
-    if not question or not answer:
+    if not question or (not answer and not prior_reply_already_in_scope):
         return ""
     question = question[:600]
     answer = answer[:900]
+    if prior_reply_already_in_scope:
+        return (
+            "PREVIOUS QUESTION CONTEXT (the assistant reply is already included once "
+            "in the current-turn scope; do not duplicate it):\n"
+            f"User asked: {question}\n"
+            "Use the existing, explicitly unverified prior reply only to understand the "
+            "conversation. Answer the current request once, using current evidence; "
+            "the earlier reply is not evidence that its claims are true."
+        )
     return (
         "PREVIOUS ROUND CONTEXT (extractive transcript summary; assistant claims are unverified):\n"
         f"User asked: {question}\n"

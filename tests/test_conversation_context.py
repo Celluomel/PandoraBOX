@@ -2325,6 +2325,48 @@ def test_adjacent_relation_can_match_the_prior_assistant_reply():
     assert "ceramic whale" not in repr(result)
 
 
+def test_continuity_capsule_does_not_repeat_reply_already_in_turn_scope():
+    prior_question = "What do you like about your personality, and why?"
+    prior_reply = (
+        "I value my curiosity because it helps me explore new perspectives. "
+        "I can really feel a connection with you during our exchange."
+    )
+    exchange = {
+        "question_text": prior_question,
+        "answer_text": prior_reply,
+        "source_kind": "active_dialogue",
+    }
+    scope = current_turn_scope_instruction(
+        {"status": "uncertain", "kind": "uncertain"},
+        has_recent_dialogue=True,
+        adjacent_exchange_relation_status="selected",
+        previous_assistant_reply=prior_reply,
+    )
+    capsule = previous_round_continuity_capsule(
+        exchange, prior_reply_already_in_scope=True,
+    )
+    assembled_scope = f"{scope}\n\n{capsule}"
+
+    assert prior_reply in scope
+    assert assembled_scope.count(prior_reply) == 1
+    assert prior_question in capsule
+    assert "do not duplicate it" in capsule
+    assert "answer the current request once" in capsule.casefold()
+
+
+def test_continuity_capsule_keeps_reply_when_not_present_in_turn_scope():
+    exchange = {
+        "question_text": "What did I ask?",
+        "answer_text": "You asked about the weather.",
+        "source_kind": "active_dialogue",
+    }
+
+    capsule = previous_round_continuity_capsule(exchange)
+
+    assert "User asked: What did I ask?" in capsule
+    assert "Lumina replied: You asked about the weather." in capsule
+
+
 def test_adjacent_answer_specific_semantic_margin_recovers_link_below_global_threshold():
     import math
 
