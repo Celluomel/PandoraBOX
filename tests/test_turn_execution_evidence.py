@@ -208,6 +208,25 @@ def test_current_focus_progress_response_distinguishes_action_execution_from_goa
     assert "effect on the goal" in answer
 
 
+def test_current_focus_progress_response_does_not_render_selection_diagnostics():
+    answer = _current_focus_progress_response(
+        "notice pull toward",
+        candidate_type="thought",
+        selection_reason=(
+            "score components: priority=0.787, curiosity_boost=0.125, "
+            "score before persistence=0.734"
+        ),
+        progress_status="unverified",
+        response_language="en",
+    )
+
+    assert "notice pull toward" in answer
+    assert "Progress is unverified" in answer
+    assert "thought" not in answer
+    assert "score components" not in answer
+    assert "0.787" not in answer
+
+
 def test_source_backed_planner_answer_preempts_ambiguous_focus_progress_answer():
     selected, source = _select_planner_or_focus_progress_answer(
         "Latest plan outcome: operation X; effect not measured.",

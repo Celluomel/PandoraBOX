@@ -1086,8 +1086,6 @@ def _current_focus_progress_response(
     """Render current focus and progress strictly from linked turn evidence."""
     subject = " ".join(str(focus or "").split()).strip()[:240]
     source = " ".join(str(source_origin or source_kind or "").split()).strip()[:80]
-    candidate_kind = re.sub(r"[^A-Za-z0-9_.:-]", "", str(candidate_type or ""))[:48]
-    candidate_reason = " ".join(str(selection_reason or "").split()).strip()[:240]
     status = str(progress_status or "unverified")
     assessment = str(assessment_status or "not_recorded")
     evidence = str(evidence_status or "unverified")
@@ -1100,10 +1098,6 @@ def _current_focus_progress_response(
             else "Je ne peux pas confirmer mon focus actuel à partir d’une sélection récente."
         )
         provenance = f" Source enregistrée : {source}" if source else ""
-        if candidate_kind:
-            provenance += f" Candidat retenu : {candidate_kind}."
-        if candidate_reason:
-            provenance += f" Motif de sélection consigné : {candidate_reason}."
         if cycle > 0:
             provenance += f" (cycle {cycle})"
         if status == "verified_success":
@@ -1123,10 +1117,6 @@ def _current_focus_progress_response(
         else "I can’t confirm my current focus from a fresh workspace selection."
     )
     provenance = f" Recorded source: {source}" if source else ""
-    if candidate_kind:
-        provenance += f" Selected candidate type: {candidate_kind}."
-    if candidate_reason:
-        provenance += f" Recorded selection rationale: {candidate_reason}."
     if cycle > 0:
         provenance += f" (cycle {cycle})"
     if status == "verified_success":
