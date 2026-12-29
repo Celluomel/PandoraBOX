@@ -1043,6 +1043,33 @@ def _prior_focus_cause_unrecorded_response(
     )
 
 
+def _prior_focus_followup_grounding_block(*, cause_status: str) -> str:
+    """Keep follow-ups grounded without putting arbitration telemetry in prompts.
+
+    Detailed selection evidence remains in turn receipts for audit. Models have
+    reproduced score components as user-facing prose even when told to treat
+    them as diagnostics, so generation receives the evidence boundary only.
+    """
+    if str(cause_status or "unknown") == "not_recorded_in_focus_answer_receipt":
+        return (
+            "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
+            "The preceding assistant reply is the referent for this question. The linked "
+            "record establishes the selected focus and its recorded status, but does not "
+            "establish an ongoing activity or explain the label's meaning. Answer the "
+            "follow-up directly: if elaborating, separate the literal label from a clearly "
+            "marked interpretation, and say when no further event or action is recorded. "
+            "If asked why this focus was selected, state that its cause was not recorded. "
+            "Do not turn another-time goal, pressure, or plausible narrative into evidence."
+        )
+    return (
+        "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
+        "The preceding assistant reply is the referent for this question. Keep the "
+        "linked source and its recorded status distinct from interpretations. Do not "
+        "infer a cause or ongoing activity from a different-time workspace state or "
+        "from conversational plausibility."
+    )
+
+
 def _current_focus_progress_response(
     focus: Any,
     *,
@@ -13780,53 +13807,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _cause_status = str(
                         _focus_followup_grounding_output.get("cause_status") or "unknown"
                     )
-                    _recorded_candidate_type = re.sub(
-                        r"[^A-Za-z0-9_.:-]", "",
-                        str(_focus_followup_grounding_output.get("candidate_type") or ""),
-                    )[:48]
-                    _recorded_selection_reason = " ".join(str(
-                        _focus_followup_grounding_output.get("selection_reason") or ""
-                    ).split())[:240]
-                    _recorded_score_components = _safe_workspace_score_evidence(
-                        _focus_followup_grounding_output.get("score_components")
-                    )
-                    _recorded_selection_evidence_data = _safe_workspace_selection_evidence(
-                        _focus_followup_grounding_output.get("selection_evidence")
-                    )
-                    _recorded_selection_evidence = ""
-                    if _recorded_candidate_type or _recorded_selection_reason or _recorded_score_components:
-                        _recorded_selection_evidence = (
-                            "\nRecorded selection evidence: "
-                            + (f"candidate type={_recorded_candidate_type}; " if _recorded_candidate_type else "")
-                            + (
-                                "typed score components="
-                                + json.dumps(_recorded_score_components, sort_keys=True)
-                                + "; competition="
-                                + json.dumps(_recorded_selection_evidence_data, sort_keys=True)
-                                + ". "
-                                if _recorded_score_components else
-                                f"selection rationale={_recorded_selection_reason}. "
-                                if _recorded_selection_reason else ""
-                            )
-                            + "This records how the candidate was represented or scored; it is not, by itself, a definition, a user-visible event, or proof that an operation is underway."
-                        )
-                    _focus_followup_grounding_block = (
-                        "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
-                        "The preceding assistant reply is the referent for this question. The linked "
-                        "record establishes the selected focus and its recorded status, but does not "
-                        "establish an ongoing activity or explain the label's meaning. Answer the "
-                        "follow-up directly: if elaborating, separate the literal label from a clearly "
-                        "marked interpretation, and say when no further event or action is recorded. "
-                        "If asked why this focus was selected, state that its cause was not recorded. "
-                        "Do not turn another-time goal, pressure, or plausible narrative into evidence."
-                        + _recorded_selection_evidence
-                        if _cause_status == "not_recorded_in_focus_answer_receipt" else
-                        "━━ PRIOR FOCUS FOLLOW-UP: EVIDENCE BOUNDARY ━━\n"
-                        "The preceding assistant reply is the referent for this question. Keep the "
-                        "linked source and its recorded status distinct from interpretations. Do not "
-                        "infer a cause or ongoing activity from a different-time workspace state or "
-                        "from conversational plausibility."
-                        + _recorded_selection_evidence
+                    _focus_followup_grounding_block = _prior_focus_followup_grounding_block(
+                        cause_status=_cause_status,
                     )
                     system_prompt += "\n\n" + _focus_followup_grounding_block
                     _protected_prompt_sections.append(_focus_followup_grounding_block)

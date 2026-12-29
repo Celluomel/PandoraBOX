@@ -332,7 +332,16 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     from cognition.persona_bridge import (
         _prior_focus_answer_cause_evidence,
         _prior_focus_cause_unrecorded_response,
+        _prior_focus_followup_grounding_block,
     )
+
+    grounding = _prior_focus_followup_grounding_block(
+        cause_status="not_recorded_in_focus_answer_receipt",
+    )
+    assert "preceding assistant reply is the referent" in grounding
+    assert "cause was not recorded" in grounding
+    assert "score components" not in grounding.casefold()
+    assert "candidate type" not in grounding.casefold()
 
     fingerprint = "a" * 64
     prior_turn = {

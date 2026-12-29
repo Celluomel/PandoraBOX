@@ -941,3 +941,7 @@ Validation : 519 tests, 25 sous-tests, 9 avertissements préexistants, zéro éc
 | Validation locale | Panel Nomic réel: le contrôle « notes et tendances » sans phrase de refus conserve une marge affective de 0,0170 et ne sélectionne pas la route; la formulation exacte du tour live, avec son témoin « ne pas enregistrer d’objectif », sélectionne à tort la route avec une marge de 0,0473. Le suivi explicite « quel événement explique le sentiment de ta dernière réponse ? » obtient 1,0000 contre 0,8016 et reste routable. Suites ciblées: **579 réussies**, **28 sous-tests**, **9 avertissements**, zéro échec; compilation et `git diff --check` réussissent. | La règle d’admission a des tests unitaires. Il reste à redémarrer le processus, rejouer le suivi positif et le sujet indépendant, puis vérifier le texte visible et le graphe complet. |
 
 La piste affect/introspection reste ouverte et le total global reste **3/10**. La validation live de la correction et la qualité du texte final ne sont pas encore établies.
+
+### Suivi du focus — télémétrie de sélection
+
+Le suivi de focus ajoutait au prompt les composantes numériques du score et la comparaison des candidats. Ces détails restent dans les reçus d’audit, tandis que le prompt de génération reçoit maintenant seulement la limite de preuve et le lien au tour précédent. Quatre suites passent **191 tests**. Aucun service Lumina n’est actuellement à l’écoute sur les ports observés, donc le nouveau comportement reste à valider en live. Cette correction ne ferme pas la piste et le total reste **3/10**.
