@@ -9289,6 +9289,15 @@ class PersonaBridge:
                         _prompt_source_provenance_intent.get("affect_self_integration_reason_code") or "unavailable"
                     ),
                     "affect_self_evidence_query": _affect_self_evidence_query,
+                    "semantic_router_query_chars": _prompt_source_provenance_intent.get(
+                        "query_chars"
+                    ),
+                    "semantic_router_query_sha256": _prompt_source_provenance_intent.get(
+                        "query_sha256"
+                    ),
+                    "semantic_router_embedding_space": str(
+                        _prompt_source_provenance_intent.get("embedding_space") or "unavailable"
+                    ),
                     "affect_self_evidence_status": str(
                         _prompt_source_provenance_intent.get("affect_self_evidence_status") or "unavailable"
                     ),

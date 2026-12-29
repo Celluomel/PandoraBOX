@@ -1549,8 +1549,16 @@ def classify_prompt_source_provenance_intent(
     generation and the Global Workspace route available.
     """
     value = " ".join(str(user_input or "").split()).strip()
+    query_sha256 = (
+        hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
+        if value else None
+    )
     if not value:
-        return {"status": "empty_input", "route": False, "reason_code": "empty_input"}
+        return {
+            "status": "empty_input", "route": False,
+            "reason_code": "empty_input", "query_chars": 0,
+            "query_sha256": None,
+        }
     try:
         if embedder is None:
             from utils.shared_embedder import get_quality_embedder
@@ -2462,6 +2470,9 @@ def classify_prompt_source_provenance_intent(
         return {
             "status": status,
             "route": route,
+            "query_chars": len(value),
+            "query_sha256": query_sha256,
+            "embedding_space": str(actual_space),
             "positive_similarity": round(positive_score, 4),
             "negative_similarity": round(negative_score, 4),
             "margin": round(margin, 4),
@@ -2590,6 +2601,8 @@ def classify_prompt_source_provenance_intent(
         return {
             "status": "router_unavailable",
             "route": False,
+            "query_chars": len(value),
+            "query_sha256": query_sha256,
             "reason_code": type(exc).__name__,
             "score_semantics": "unavailable; preserve normal generation",
             "software_architecture_status": "router_unavailable",

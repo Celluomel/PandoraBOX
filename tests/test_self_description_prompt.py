@@ -2,6 +2,7 @@ import unittest
 import threading
 import ast
 import inspect
+import hashlib
 from pathlib import Path
 import tempfile
 
@@ -1081,6 +1082,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(workspace_architecture["global_workspace_state_route"])
         self.assertFalse(unavailable["route"])
         self.assertEqual(unavailable["status"], "router_unavailable")
+        unavailable_query = "Which records remain open?"
+        self.assertEqual(unavailable["query_chars"], len(unavailable_query))
+        self.assertEqual(
+            unavailable["query_sha256"],
+            hashlib.sha256(unavailable_query.encode("utf-8")).hexdigest(),
+        )
+        self.assertNotIn("query_text", unavailable)
         self.assertTrue(current_workspace["global_workspace_state_route"])
         self.assertTrue(selected_workspace["global_workspace_state_route"])
         self.assertEqual(
@@ -1178,6 +1186,22 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertTrue(
             compound_affect_with_recorded_cause["affect_self_evidence_route"],
             repr(compound_affect_with_recorded_cause),
+        )
+        compound_query = (
+            "Comment te sens-tu en ce moment ? Quelle cause est effectivement "
+            "enregistrée pour ces états ?"
+        )
+        self.assertEqual(
+            compound_affect_with_recorded_cause["query_chars"], len(compound_query),
+        )
+        self.assertEqual(
+            compound_affect_with_recorded_cause["query_sha256"],
+            hashlib.sha256(compound_query.encode("utf-8")).hexdigest(),
+        )
+        self.assertNotIn("query_text", compound_affect_with_recorded_cause)
+        self.assertEqual(
+            compound_affect_with_recorded_cause["embedding_space"],
+            "unit-test:text-embedding-nomic-embed-text-v1.5",
         )
         self.assertEqual(
             compound_affect_with_recorded_cause["affect_self_evidence_status"],
