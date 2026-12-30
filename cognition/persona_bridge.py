@@ -22,7 +22,6 @@ Public API consumed by app.py
 import asyncio
 import contextvars
 import datetime as _dt
-import html
 import hashlib
 import json
 import logging
@@ -625,19 +624,33 @@ def _normalize_body_prompt_context_bundle(
 
 
 def _format_current_focus_prompt_evidence(
-    focus: Any, selection_reason: Any = "",
+    focus: Any, selection_reason: Any = "", candidate_type: Any = "",
 ) -> str:
-    """Expose the selected focus and bounded rationale as data, not instruction."""
+    """Expose a safe focus rationale summary as data, not raw scoring text."""
     subject = " ".join(str(focus or "").split()).strip()[:240]
     if not subject:
         return ""
     evidence = f"Recorded current cognitive focus: {subject}."
     rationale = " ".join(str(selection_reason or "").split()).strip()[:240]
     if rationale:
+        candidate_kind = re.sub(
+            r"[^A-Za-z0-9_.:-]", "", str(candidate_type or ""),
+        ).casefold()[:48]
+        if candidate_kind == "goal":
+            rationale_summary = (
+                "The Workspace ranked this goal using its priority and available-energy "
+                "signals, adjusted by cognitive pressure. This is a partial summary of "
+                "the recorded selection basis."
+            )
+        else:
+            rationale_summary = (
+                "A system selection rationale is recorded, but its structured basis is "
+                "not available in a form that supports a reliable explanation."
+            )
         evidence += (
             "\nRecorded system selection rationale (this describes the selection rule, "
             "not an external event or subjective motive): "
-            + html.escape(rationale, quote=True)
+                + rationale_summary
         )
     return evidence
 
@@ -12584,6 +12597,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         _format_current_focus_prompt_evidence(
                             _workspace_candidate["focus"],
                             _workspace_candidate.get("selection_reason"),
+                            _workspace_candidate.get("candidate_type"),
                         )
                     )
                     system_prompt += (

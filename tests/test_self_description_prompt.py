@@ -214,6 +214,12 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("state only the missing linked evidence or assessment", contract)
         self.assertNotIn("answer in one concise sentence", contract)
 
+    def test_current_focus_answer_contract_keeps_selection_reason_bounded(self):
+        contract = CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT
+        self.assertIn("do not volunteer it when the user only asks what your focus is", contract)
+        self.assertIn("not as an external event, subjective motive, or felt cause", contract)
+        self.assertIn("do not expose internal score arithmetic", contract)
+
     def test_route_competition_uses_same_top_k_similarity_reducer(self):
         import numpy as np
 
