@@ -159,6 +159,10 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("runtimeRelevantPaths.Count -eq 0", source)
         self.assertIn("brain_source_dirty_at_launch", source)
         self.assertIn("Last readiness check:", source)
+        self.assertIn("function Get-ShutdownCompleteCount", source)
+        self.assertIn("Graceful persistence flush completed", source)
+        self.assertIn("ShutdownCompleteBaseline", source)
+        self.assertIn("refusing to terminate it", source)
         import re
         pattern_source = re.search(r"\$normalized -notmatch '([^']+)'", source)
         self.assertIsNotNone(pattern_source)

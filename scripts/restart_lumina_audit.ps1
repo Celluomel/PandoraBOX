@@ -44,6 +44,19 @@ function Get-WinProcess([int]$ProcessId) {
     Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction SilentlyContinue
 }
 
+function Get-ShutdownCompleteCount {
+    $count = 0
+    foreach ($path in @($stdoutPath, $stderrPath)) {
+        if (Test-Path -LiteralPath $path) {
+            $count += @(
+                Get-Content -LiteralPath $path -ErrorAction SilentlyContinue |
+                    Where-Object { $_ -match 'Shutdown complete\.' }
+            ).Count
+        }
+    }
+    return $count
+}
+
 function Get-AuditProfilePath([int]$ProcessId) {
     Join-Path (Split-Path -Parent $profileBasePath) "runtime_python_execution.$ProcessId.json"
 }
@@ -83,6 +96,7 @@ function Get-VerifiedAuditInstance([switch]$AllowLegacyApp) {
         return [pscustomobject]@{
             ServerPid = $serverPid
             WrapperPid = $wrapperPid
+            LauncherPid = [int]$wrapper.ParentProcessId
             Network = $network
             Server = $server
             Wrapper = $wrapper
@@ -112,6 +126,7 @@ function Get-VerifiedAuditInstance([switch]$AllowLegacyApp) {
     [pscustomobject]@{
         ServerPid = $serverPid
         WrapperPid = $wrapperPid
+        LauncherPid = [int]$wrapper.ParentProcessId
         Network = $network
         Server = $server
         Wrapper = $wrapper
@@ -138,15 +153,61 @@ function Test-PortsFree {
     return $true
 }
 
-function Wait-ForPortsFree([int[]]$ProcessIds, [int]$TimeoutSeconds = 45) {
+function Wait-ForPortsFree(
+    [int[]]$ProcessIds,
+    [int]$TimeoutSeconds = 45,
+    [int]$ShutdownCompleteBaseline = 0
+) {
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
         $alive = @($ProcessIds | Where-Object { Get-WinProcess $_ })
-        if ($alive.Count -eq 0 -and (Test-PortsFree)) { return }
+        if (Test-PortsFree) {
+            if ($alive.Count -eq 0) { return }
+            if ((Get-ShutdownCompleteCount) -gt $ShutdownCompleteBaseline) {
+                # This app can log a completed persistence flush and close its
+                # listeners while an internal-loop thread keeps the Python
+                # process alive. Only the exact PIDs already verified as this
+                # repository's server/wrapper/start.bat tree are eligible here.
+                $verified = @()
+                foreach ($id in $alive) {
+                    $process = Get-WinProcess ([int]$id)
+                    if (-not $process) { continue }
+                    $isAuditPython = (
+                        $process.Name -ieq 'python.exe' -and
+                        $process.CommandLine -match 'scripts[\\/]audit_llm_calls\.py\s+app\.py' -and
+                        (
+                            $process.ExecutablePath -ieq (Join-Path $repoRoot 'venv\Scripts\python.exe') -or
+                            $process.ExecutablePath -match '\\Python311\\python\.exe$'
+                        )
+                    )
+                    $isStartBatch = (
+                        $process.Name -ieq 'cmd.exe' -and
+                        $process.CommandLine -match 'call start\.bat'
+                    )
+                    if (-not ($isAuditPython -or $isStartBatch)) {
+                        throw "PID $id remains after Shutdown complete but no longer matches the verified Lumina audit process tree; refusing to terminate it."
+                    }
+                    $verified += [int]$id
+                }
+                if ($verified.Count -gt 0) {
+                    Stop-Process -Id $verified -Force -ErrorAction Stop
+                    $stopDeadline = [DateTime]::UtcNow.AddSeconds(10)
+                    do {
+                        $stillAlive = @($verified | Where-Object { Get-WinProcess $_ })
+                        if ($stillAlive.Count -eq 0 -and (Test-PortsFree)) {
+                            Write-Output 'Graceful persistence flush completed; terminated only verified residual Lumina launcher processes.'
+                            return
+                        }
+                        Start-Sleep -Milliseconds 250
+                    } while ([DateTime]::UtcNow -lt $stopDeadline)
+                    throw "Verified Lumina shutdown completed, but residual process IDs remain after cleanup: $($stillAlive -join ', ')."
+                }
+            }
+        }
         Start-Sleep -Milliseconds 300
     } while ([DateTime]::UtcNow -lt $deadline)
     $network = Get-LuminaListeners
-    throw "Graceful shutdown did not release the audit process/ports in ${TimeoutSeconds}s. Remaining PIDs: $($network.OwnerIds -join ', '). No force-kill was attempted."
+    throw "Graceful shutdown did not prove completion and release the audit process/ports in ${TimeoutSeconds}s. Listener PIDs: $($network.OwnerIds -join ', '). No unverified process was terminated."
 }
 
 function New-AuditControlToken {
@@ -346,6 +407,9 @@ Ensure-FrontendDistribution
 $instance = Get-VerifiedAuditInstance -AllowLegacyApp
 if ($instance) {
     Write-Output "Gracefully stopping verified Lumina audit PID $($instance.ServerPid)."
+    $shutdownCompleteBaseline = Get-ShutdownCompleteCount
+    $shutdownProcessIds = @([int]$instance.ServerPid, [int]$instance.WrapperPid)
+    if ([int]$instance.LauncherPid -gt 0) { $shutdownProcessIds += [int]$instance.LauncherPid }
     $controlToken = if (Test-Path -LiteralPath $controlTokenPath) {
         (Get-Content -LiteralPath $controlTokenPath -Raw).Trim()
     } else { '' }
@@ -364,7 +428,7 @@ if ($instance) {
         }
     }
     if ($shutdownScheduled) {
-        Wait-ForPortsFree @($instance.ServerPid, $instance.WrapperPid)
+        Wait-ForPortsFree -ProcessIds $shutdownProcessIds -ShutdownCompleteBaseline $shutdownCompleteBaseline
     } else {
         Write-Output 'Trying the legacy console control path for an older audit process.'
         if (-not ('LuminaAuditConsoleControl' -as [type])) {
@@ -389,7 +453,7 @@ public static class LuminaAuditConsoleControl {
         if (-not $sent) {
             throw "Ctrl+Break failed for verified wrapper $($instance.WrapperPid) (Win32 error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())). No force-kill was attempted."
         }
-        Wait-ForPortsFree @($instance.ServerPid, $instance.WrapperPid)
+        Wait-ForPortsFree -ProcessIds $shutdownProcessIds -ShutdownCompleteBaseline $shutdownCompleteBaseline
     }
 } elseif (-not (Test-PortsFree)) {
     throw 'A configured Lumina port remains occupied by an unidentified process; refusing to start a second instance.'
