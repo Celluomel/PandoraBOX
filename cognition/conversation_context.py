@@ -1524,6 +1524,8 @@ def arbitrate_focus_route_with_dialogue(
     *,
     has_preceding_exchange: bool,
     prior_question_relation: Any = None,
+    focus_route_margin: Any = None,
+    strong_focus_route_margin: float = 0.10,
 ) -> dict[str, Any]:
     """Keep a deterministic focus route from swallowing a related dialogue turn.
 
@@ -1541,9 +1543,16 @@ def arbitrate_focus_route_with_dialogue(
         "self_report_similarity": None,
         "follow_up_similarity": None,
         "self_report_follow_up_margin": None,
+        "focus_route_margin": None,
     }
     if not focus_route:
         return result
+    try:
+        route_margin = float(focus_route_margin)
+    except (TypeError, ValueError, OverflowError):
+        route_margin = float("nan")
+    if math.isfinite(route_margin):
+        result["focus_route_margin"] = round(route_margin, 6)
     status = str(semantic_turn_kind.get("status") or "").casefold() if isinstance(
         semantic_turn_kind, dict
     ) else ""
@@ -1563,6 +1572,23 @@ def arbitrate_focus_route_with_dialogue(
             status="deferred_to_dialogue",
             reason_code="classified_independent_topic_is_not_focus_report",
         )
+        return result
+    if (
+        status == "classified"
+        and kind == "topic"
+        and math.isfinite(route_margin)
+        and route_margin >= max(0.0, float(strong_focus_route_margin))
+        and not (
+            has_preceding_exchange
+            and isinstance(prior_question_relation, dict)
+            and str(prior_question_relation.get("status") or "").casefold() == "selected"
+        )
+    ):
+        # ``topic`` is a broad semantic-dialogue fallback, not a competing
+        # task. Preserve a clearly selected, specific semantic focus route.
+        # A selected relation to the previous question still belongs to the
+        # dialogue pipeline and must retain authority.
+        result.update(status="kept", reason_code="strong_specific_focus_route_over_generic_topic")
         return result
     if status == "classified" and kind not in {
         "self_report", "current_focus", "focus_report",

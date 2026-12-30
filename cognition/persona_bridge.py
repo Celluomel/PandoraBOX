@@ -9101,6 +9101,15 @@ class PersonaBridge:
                 _memory_profile_intent.get("semantic_turn_kind"),
                 has_preceding_exchange=bool(_response_revision_exchange),
                 prior_question_relation=_adjacent_user_question_relation,
+                focus_route_margin=(
+                    _prompt_source_provenance_intent.get(
+                        "current_focus_progress_margin"
+                    )
+                    if _current_focus_progress_route_requested
+                    else _prompt_source_provenance_intent.get(
+                        "current_cognitive_focus_margin"
+                    )
+                ),
             )
             _focus_route_allowed = bool(_focus_route_dialogue_arbitration.get("route"))
             _current_cognitive_focus_query = bool(

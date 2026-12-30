@@ -308,6 +308,43 @@ def test_current_focus_route_defers_generic_topic_when_adjacent_relation_is_sele
     assert result["reason_code"] == "classified_non_self_report_act"
 
 
+def test_current_focus_route_beats_generic_topic_when_specific_route_margin_is_strong():
+    result = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "classified", "kind": "topic"},
+        has_preceding_exchange=True,
+        focus_route_margin=0.2386,
+    )
+
+    assert result["route"] is True
+    assert result["status"] == "kept"
+    assert result["reason_code"] == "strong_specific_focus_route_over_generic_topic"
+    assert result["focus_route_margin"] == 0.2386
+
+
+def test_current_focus_route_does_not_override_generic_topic_without_route_margin():
+    result = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "classified", "kind": "topic"},
+        has_preceding_exchange=True,
+    )
+
+    assert result["route"] is False
+    assert result["reason_code"] == "classified_non_self_report_act"
+
+
+def test_current_focus_route_keeps_selected_dialogue_relation_authoritative():
+    result = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "classified", "kind": "topic"},
+        has_preceding_exchange=True,
+        prior_question_relation={"status": "selected"},
+        focus_route_margin=0.2386,
+    )
+
+    assert result["route"] is False
+
+
 def test_current_focus_route_preserves_self_report_but_suppresses_independent_topic():
     relation = {"status": "selected"}
     assert arbitrate_focus_route_with_dialogue(
