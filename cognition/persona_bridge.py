@@ -10967,6 +10967,9 @@ class PersonaBridge:
                 external_search_suppression_receipt=_search_suppression_receipt,
                 semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
                 current_cognitive_focus_query=_current_cognitive_focus_query,
+                current_cognitive_focus_intent=(
+                    _prompt_source_provenance_intent.get("current_cognitive_focus_route") is True
+                ),
                 focus_dialogue_generation=_focus_dialogue_generation,
                 suppress_focus_dialogue_memory=_suppress_focus_dialogue_memory,
                 suppress_current_focus_context=_suppress_current_focus_context,
@@ -17667,6 +17670,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         external_search_suppression_receipt: str = "",
         semantic_turn_kind: dict[str, Any] | None = None,
         current_cognitive_focus_query: bool = False,
+        current_cognitive_focus_intent: bool = False,
         focus_dialogue_generation: bool = False,
         suppress_focus_dialogue_memory: bool = False,
         suppress_current_focus_context: bool = False,
@@ -19941,6 +19945,7 @@ Memory honesty — two distinct cases:
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
                         current_cognitive_focus_query=current_cognitive_focus_query,
+                        current_cognitive_focus_intent=current_cognitive_focus_intent,
                         focus_dialogue_generation=focus_dialogue_generation,
                     )
                     self._record_turn_stage(
@@ -19976,6 +19981,7 @@ Memory honesty — two distinct cases:
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
                         current_cognitive_focus_query=current_cognitive_focus_query,
+                        current_cognitive_focus_intent=current_cognitive_focus_intent,
                         focus_dialogue_generation=focus_dialogue_generation,
                     )
                     self._record_turn_stage(
@@ -24446,6 +24452,7 @@ Memory honesty — two distinct cases:
         continuing_commitment_candidate: bool = False,
         assistant_self_profile_query: bool = False,
         current_cognitive_focus_query: bool = False,
+        current_cognitive_focus_intent: bool = False,
         focus_dialogue_generation: bool = False,
     ) -> bool:
         """
@@ -24496,6 +24503,7 @@ Memory honesty — two distinct cases:
                     "semantic_turn_kind": semantic_kind_name,
                     "assistant_self_profile_query": bool(assistant_self_profile_query),
                     "current_cognitive_focus_query": bool(current_cognitive_focus_query),
+                    "current_cognitive_focus_intent": bool(current_cognitive_focus_intent),
                     "focus_dialogue_generation": bool(focus_dialogue_generation),
                     "continuing_commitment_candidate": bool(
                         continuing_commitment_candidate
@@ -24576,6 +24584,14 @@ Memory honesty — two distinct cases:
                 "_llm_should_search selected required external evidence from semantic route"
             )
             return True
+        if current_cognitive_focus_intent:
+            _record_decision(
+                "NO", reason="semantic_current_focus_intent_no_external_search",
+            )
+            logger.info(
+                "_llm_should_search skipped judge for semantic current-focus intent"
+            )
+            return False
         if focus_dialogue_generation:
             # The source-aware dialogue arbiter has already established that
             # this turn continues a focus exchange. External search cannot
