@@ -1739,14 +1739,15 @@ def arbitrate_focus_projection_to_dialogue(
     *,
     has_preceding_exchange: bool,
     focus_only_context: bool,
+    focus_route_arbitration: Any = None,
 ) -> dict[str, Any]:
-    """Use the primary dialogue model when an uncertain act leads as follow-up.
+    """Use the primary dialogue model when evidence routes a turn to dialogue.
 
     This does not select or admit a prior source. It only prevents the
     deterministic focus projection from short-circuiting the primary model;
     the bounded role-tagged dialogue remains responsible for resolving the
-    current request. The rule applies only to an otherwise focus-only turn,
-    so an independently selected composite route is preserved.
+    current request. It preserves a prior source-aware deferral, while an
+    independently selected non-follow-up route remains unchanged.
     """
     result: dict[str, Any] = {
         "defer_projection": False,
@@ -1754,6 +1755,37 @@ def arbitrate_focus_projection_to_dialogue(
         "reason_code": "focus_projection_remains_eligible",
         "top_kind": "",
     }
+    # The earlier, source-aware route arbitration already considered the
+    # semantic relation to the adjacent exchange. Preserve that decision here
+    # rather than asking the speech-act classifier to infer it a second time.
+    # Only relation/follow-up reasons defer the focus projection. Choices and
+    # independent topics still follow their own dialogue routes.
+    route_arbitration = (
+        focus_route_arbitration if isinstance(focus_route_arbitration, dict) else {}
+    )
+    route_reason = str(route_arbitration.get("reason_code") or "").casefold()
+    dialogue_followup_reasons = {
+        "focus_self_report_repeats_prior_question_topic",
+        "classified_follow_up",
+        "classified_turn_semantically_relates_to_prior_question",
+        "current_turn_semantically_relates_to_prior_question",
+        "unavailable_act_same_question_topic_continues_dialogue",
+        "unavailable_act_prior_answer_relation_selected",
+    }
+    if (
+        has_preceding_exchange
+        and route_arbitration.get("route") is False
+        and str(route_arbitration.get("status") or "").casefold()
+        == "deferred_to_dialogue"
+        and route_reason in dialogue_followup_reasons
+    ):
+        result.update(
+            defer_projection=True,
+            status="deferred_to_primary_dialogue",
+            reason_code="focus_route_arbitration_deferred_to_dialogue",
+            route_reason_code=route_reason,
+        )
+        return result
     if not focus_only_context:
         result["reason_code"] = "another_route_already_requires_generation"
         return result

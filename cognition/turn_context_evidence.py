@@ -2075,6 +2075,7 @@ def audit_safe_turn_summary(
 
     if value.get("type") in {
         "current_cognitive_focus_context_receipt",
+        "current_focus_answer_receipt",
         "current_focus_progress_answer_receipt",
     }:
         receipt_type = str(value.get("type"))
@@ -2087,7 +2088,7 @@ def audit_safe_turn_summary(
         for key in (
             "source_kind", "source_origin", "source_status", "progress_status",
             "assessment_status", "goal_outcome_status", "evidence_status",
-            "selected_answer_source", "candidate_type",
+            "selected_answer_source", "candidate_type", "claim_validation",
         ):
             item = str(value.get(key) or "")[:96]
             if item and re.fullmatch(r"[A-Za-z0-9_.:-]{1,96}", item):

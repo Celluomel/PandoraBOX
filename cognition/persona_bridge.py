@@ -4053,6 +4053,50 @@ def _prior_focus_answer_cause_evidence(
         "adjacent_answer_available": bool(adjacent_answer_fingerprint),
     }
 
+
+def _current_focus_answer_receipt_payload(trace: Any) -> dict[str, Any] | None:
+    """Link an exact primary-generated answer to its verified focus context."""
+    if not isinstance(trace, dict):
+        return None
+    stages = trace.get("stages")
+    if not isinstance(stages, dict):
+        return None
+    context_stage = stages.get("current_cognitive_focus_context")
+    context_summary = (
+        context_stage.get("output_summary")
+        if isinstance(context_stage, dict) else None
+    )
+    primary = stages.get("primary_generation")
+    finalized = stages.get("response_finalization")
+    if (
+        not isinstance(context_summary, dict)
+        or context_summary.get("source_verified") is not True
+        or not isinstance(primary, dict)
+        or primary.get("status") != "completed"
+        or not isinstance(finalized, dict)
+        or finalized.get("status") != "completed"
+    ):
+        return None
+    primary_fingerprint = str(primary.get("output_fingerprint") or "").casefold()
+    answer_fingerprint = str(finalized.get("output_fingerprint") or "").casefold()
+    if (
+        not re.fullmatch(r"[a-f0-9]{64}", primary_fingerprint)
+        or primary_fingerprint != answer_fingerprint
+    ):
+        return None
+    return {
+        "type": "current_focus_answer_receipt",
+        "answer_fingerprint": answer_fingerprint,
+        "source_verified": True,
+        "source_kind": context_summary.get("source_kind"),
+        "source_origin": context_summary.get("source_origin"),
+        "source_status": context_summary.get("source_status"),
+        "candidate_type": context_summary.get("candidate_type"),
+        "selection_reason": context_summary.get("selection_reason"),
+        "source_cycle": context_summary.get("source_cycle"),
+        "claim_validation": "not_independently_assessed",
+    }
+
 # Research MCP — lazy-imported after PandoraBOX boots so memory_system is ready
 _research_mcp_instance = None
 
@@ -10722,6 +10766,7 @@ class PersonaBridge:
             _memory_profile_intent.get("semantic_turn_kind"),
             has_preceding_exchange=bool(_response_revision_exchange),
             focus_only_context=_focus_only_dialogue_context_candidate,
+            focus_route_arbitration=_focus_route_dialogue_arbitration,
         )
         _focus_dialogue_generation = bool(
             _focus_projection_dialogue_arbitration.get("defer_projection")
@@ -10734,12 +10779,16 @@ class PersonaBridge:
         _minimal_current_focus_context = bool(
             _focus_only_context_candidate and not _focus_dialogue_generation
         )
-        if _focus_only_context_candidate or _focus_only_dialogue_context_candidate:
+        if (
+            _focus_only_context_candidate
+            or _focus_only_dialogue_context_candidate
+            or _focus_dialogue_generation
+        ):
             self._record_turn_stage(
                 "current_focus_dialogue_resolution",
                 "deferred_to_primary_dialogue"
                 if _focus_dialogue_generation else "focus_projection_retained",
-                "A semantically leading but uncertain follow-up keeps bounded dialogue in the primary generation path; no prior source is selected by this decision."
+                "A source-aware route deferral keeps the adjacent exchange in the primary dialogue path; no prior answer is treated as factual by this decision."
                 if _focus_dialogue_generation else
                 "The current-focus source projection remains eligible; uncertain act scores did not independently create a dialogue link.",
                 output={
@@ -10747,6 +10796,10 @@ class PersonaBridge:
                     "reason_code": str(
                         _focus_projection_dialogue_arbitration.get("reason_code")
                         or "unavailable"
+                    ),
+                    "route_reason_code": str(
+                        _focus_projection_dialogue_arbitration.get("route_reason_code")
+                        or ""
                     ),
                     "semantic_top_kind": str(
                         _focus_projection_dialogue_arbitration.get("top_kind") or ""
@@ -12838,7 +12891,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         consumes=("current_focus_progress_answer",),
                         turn_id=_audit_turn_id,
                     )
-        elif _suppress_current_focus_context and _current_cognitive_focus_query and not peer_name:
+        elif _focus_dialogue_generation and not peer_name:
             from cognition.self_description import CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
 
             system_prompt += "\n\n" + CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
@@ -17200,6 +17253,31 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             consumes=("output_safety",),
             turn_id=_audit_turn_id,
         )
+        # Preserve the source-to-visible-answer link for a generated current-
+        # focus answer. This records that verified focus context was available
+        # to the generation path; it does not certify the answer's claims or
+        # invent an event-level cause.
+        try:
+            _focus_answer_receipt = (
+                _current_focus_answer_receipt_payload(self._last_turn_trace)
+                if _current_cognitive_focus_query
+                and not _focus_dialogue_generation
+                and not peer_name else None
+            )
+            if _focus_answer_receipt:
+                self._record_turn_stage(
+                    "current_focus_answer", "generated_with_verified_focus_source",
+                    "Links the finalized visible answer to its verified focus context; claim correctness remains unassessed and no event cause is inferred.",
+                    output=_focus_answer_receipt,
+                    consumes=(
+                        "current_cognitive_focus_context",
+                        "primary_generation",
+                        "response_finalization",
+                    ),
+                    turn_id=_audit_turn_id,
+                )
+        except Exception:
+            logger.debug("Could not record current focus answer provenance", exc_info=True)
         # Persist compact provenance beside the exact visible assistant answer.
         # A prompt source receipt proves availability only, never factual support.
         try:

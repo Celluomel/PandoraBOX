@@ -35,6 +35,8 @@ from cognition.persona_bridge import (
     _prior_assistant_evidence_detail,
     _prior_assistant_evidence_summary,
     _prior_assistant_trace_evidence,
+    _prior_focus_answer_cause_evidence,
+    _current_focus_answer_receipt_payload,
     _deterministic_projection_label,
     _prompt_assembly_dependencies,
     _affect_status_report_dependencies,
@@ -8471,6 +8473,107 @@ def test_prior_answer_trace_link_uses_message_turn_id_when_recent_index_omits_tu
     assert evidence["trace_linked"] is True
     assert evidence["turn_id"] == "exact-source-turn"
     assert evidence["fingerprint"] == fingerprint
+
+
+def test_generated_focus_answer_receipt_links_exact_visible_answer_to_workspace_source():
+    answer = "My current cognitive focus is coherence of reasoning."
+    answer_fingerprint, _ = _turn_output_evidence(answer)
+    trace = {"recent_turns": [{
+        "turn_id": "focus-answer-turn",
+        "scope": "human",
+        "status": "completed",
+        "stages": {
+            "current_cognitive_focus_context": {
+                "status": "injected",
+                "output_summary": {
+                    "type": "current_cognitive_focus_context_receipt",
+                    "source_verified": True,
+                    "source_kind": "global_workspace_state",
+                    "source_origin": "recursive_deliberation",
+                    "source_cycle": 193,
+                },
+            },
+            "current_focus_answer": {
+                "status": "generated_with_verified_focus_source",
+                "output_summary": {
+                    "type": "current_focus_answer_receipt",
+                    "answer_fingerprint": answer_fingerprint,
+                    "source_verified": True,
+                    "source_kind": "global_workspace_state",
+                    "source_origin": "recursive_deliberation",
+                    "source_cycle": 193,
+                    "selection_reason": "selected from workspace candidate evidence",
+                    "claim_validation": "not_independently_assessed",
+                },
+            },
+        },
+    }]}
+
+    evidence = _prior_focus_answer_cause_evidence(
+        trace, answer_fingerprint[:20], answer,
+    )
+
+    assert evidence["status"] == "linked_focus_answer"
+    assert evidence["prior_turn_id"] == "focus-answer-turn"
+    assert evidence["link_method"] == "focus_answer_receipt"
+    assert evidence["source_verified"] is True
+    assert evidence["source_origin"] == "recursive_deliberation"
+    assert evidence["selection_reason"] == "selected from workspace candidate evidence"
+    assert evidence["cause_status"] == "not_recorded_in_focus_answer_receipt"
+
+
+def test_current_focus_answer_receipt_summary_keeps_only_bounded_provenance():
+    answer_fingerprint = "a" * 64
+    summary = audit_safe_turn_summary({
+        "type": "current_focus_answer_receipt",
+        "answer_fingerprint": answer_fingerprint,
+        "source_verified": True,
+        "source_kind": "global_workspace_state",
+        "source_origin": "recursive_deliberation",
+        "source_cycle": 193,
+        "selection_reason": "workspace selection rationale",
+        "claim_validation": "not_independently_assessed",
+        "answer": "private visible answer must not enter audit summary",
+    })
+
+    assert summary["type"] == "current_focus_answer_receipt"
+    assert summary["answer_fingerprint"] == answer_fingerprint
+    assert summary["source_verified"] is True
+    assert summary["source_cycle"] == 193
+    assert "selection_reason" in summary
+    assert "answer" not in summary
+
+
+def test_current_focus_answer_receipt_requires_exact_primary_to_final_answer_link():
+    answer_fingerprint = "b" * 64
+    trace = {"stages": {
+        "current_cognitive_focus_context": {
+            "output_summary": {
+                "source_verified": True,
+                "source_kind": "global_workspace_state",
+                "source_origin": "recursive_deliberation",
+                "source_cycle": 193,
+                "selection_reason": "workspace selection rationale",
+            },
+        },
+        "primary_generation": {
+            "status": "completed",
+            "output_fingerprint": answer_fingerprint,
+        },
+        "response_finalization": {
+            "status": "completed",
+            "output_fingerprint": answer_fingerprint,
+        },
+    }}
+
+    receipt = _current_focus_answer_receipt_payload(trace)
+    assert receipt is not None
+    assert receipt["answer_fingerprint"] == answer_fingerprint
+    assert receipt["source_verified"] is True
+    assert receipt["claim_validation"] == "not_independently_assessed"
+
+    trace["stages"]["response_finalization"]["output_fingerprint"] = "c" * 64
+    assert _current_focus_answer_receipt_payload(trace) is None
 
 
 def test_prior_assistant_evidence_summary_keeps_text_out_of_trace_metadata():

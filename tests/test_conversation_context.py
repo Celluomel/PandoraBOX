@@ -545,6 +545,46 @@ def test_direct_focus_or_composite_route_keeps_existing_delivery_path():
     )["defer_projection"] is False
 
 
+def test_source_aware_focus_route_deferral_survives_projection_arbitration():
+    relation = {"status": "related_topic_only"}
+    route = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "classified", "kind": "self_report"},
+        has_preceding_exchange=True,
+        prior_question_relation=relation,
+    )
+
+    result = arbitrate_focus_projection_to_dialogue(
+        {"status": "classified", "kind": "self_report", "top_kind": "self_report"},
+        has_preceding_exchange=True,
+        focus_only_context=False,
+        focus_route_arbitration=route,
+    )
+
+    assert route["reason_code"] == "focus_self_report_repeats_prior_question_topic"
+    assert result["defer_projection"] is True
+    assert result["route_reason_code"] == route["reason_code"]
+
+
+def test_focus_projection_does_not_turn_independent_topic_into_focus_followup():
+    route = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "classified", "kind": "independent_topic"},
+        has_preceding_exchange=True,
+    )
+
+    result = arbitrate_focus_projection_to_dialogue(
+        {"status": "classified", "kind": "independent_topic", "top_kind": "independent_topic"},
+        has_preceding_exchange=True,
+        focus_only_context=False,
+        focus_route_arbitration=route,
+    )
+
+    assert route["reason_code"] == "classified_independent_topic_is_not_focus_report"
+    assert result["defer_projection"] is False
+    assert result["reason_code"] == "another_route_already_requires_generation"
+
+
 def test_anchor_keeps_three_recent_exchanges_for_elliptical_followups():
     history = [
         {"role": "user", "content": "De quoi parler ?"},
