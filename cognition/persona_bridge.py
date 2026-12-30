@@ -1146,6 +1146,23 @@ def _select_planner_or_focus_progress_answer(
     return "", "none"
 
 
+def _semantic_preflight_route_receipt(
+    intent: dict, route_name: str, *, route_prefix: str | None = None,
+    metric_prefix: str | None = None,
+) -> dict:
+    """Project one bounded route receipt when status and score keys differ."""
+    route_key = str(route_prefix or route_name)
+    metric_key = str(metric_prefix or route_key)
+    return {
+        "status": str(intent.get(f"{route_key}_status") or "unavailable"),
+        "selected": intent.get(f"{route_key}_route") is True,
+        "positive_similarity": intent.get(f"{metric_key}_positive_similarity"),
+        "negative_similarity": intent.get(f"{metric_key}_negative_similarity"),
+        "margin": intent.get(f"{metric_key}_margin"),
+        "reason_code": str(intent.get(f"{metric_key}_reason_code") or "unavailable"),
+    }
+
+
 def _arbitrate_factual_plan_routes(
     factual_plan_query: bool,
     routes: dict[str, bool],
@@ -6418,38 +6435,28 @@ class PersonaBridge:
         _semantic_preflight_space = str(
             _prompt_source_provenance_intent.get("embedding_space") or ""
         )
-        _semantic_route_evidence = {}
-        for _route_name, _route_prefix in (
-            ("global_workspace_state", "global_workspace_state"),
-            ("current_cognitive_focus", "current_cognitive_focus"),
-            ("current_focus_progress_evidence", "current_focus_progress_evidence"),
-        ):
-            _semantic_route_evidence[_route_name] = {
-                "status": str(
-                    _prompt_source_provenance_intent.get(
-                        f"{_route_prefix}_status"
-                    ) or "unavailable"
-                ),
-                "selected": (
-                    _prompt_source_provenance_intent.get(
-                        f"{_route_prefix}_route"
-                    ) is True
-                ),
-                "positive_similarity": _prompt_source_provenance_intent.get(
-                    f"{_route_prefix}_positive_similarity"
-                ),
-                "negative_similarity": _prompt_source_provenance_intent.get(
-                    f"{_route_prefix}_negative_similarity"
-                ),
-                "margin": _prompt_source_provenance_intent.get(
-                    f"{_route_prefix}_margin"
-                ),
-                "reason_code": str(
-                    _prompt_source_provenance_intent.get(
-                        f"{_route_prefix}_reason_code"
-                    ) or "unavailable"
-                ),
-            }
+        _semantic_route_evidence = {
+            "global_workspace_state": _semantic_preflight_route_receipt(
+                _prompt_source_provenance_intent, "global_workspace_state",
+            ),
+            "current_cognitive_focus": _semantic_preflight_route_receipt(
+                _prompt_source_provenance_intent, "current_cognitive_focus",
+            ),
+            "current_focus_progress_evidence": _semantic_preflight_route_receipt(
+                _prompt_source_provenance_intent,
+                "current_focus_progress_evidence",
+                metric_prefix="current_focus_progress",
+            ),
+            "active_goal_plan_state": _semantic_preflight_route_receipt(
+                _prompt_source_provenance_intent, "active_goal_plan_state",
+            ),
+            "active_goal_progress_interpretation": _semantic_preflight_route_receipt(
+                _prompt_source_provenance_intent, "active_goal_progress_interpretation",
+            ),
+            "affect_self_evidence": _semantic_preflight_route_receipt(
+                _prompt_source_provenance_intent, "affect_self_evidence",
+            ),
+        }
         self._record_turn_stage(
             "semantic_intent_preflight",
             str(_prompt_source_provenance_intent.get("status") or "unavailable"),

@@ -58,6 +58,7 @@ from cognition.persona_bridge import (
     _verified_current_focus_progress_status,
     _current_focus_progress_response,
     _select_planner_or_focus_progress_answer,
+    _semantic_preflight_route_receipt,
     _arbitrate_factual_plan_routes,
     _arbitrate_factual_plan_with_semantic_competitors,
     _factual_plan_route_requested,
@@ -76,6 +77,30 @@ from cognition.turn_context_evidence import (
     response_learning_evidence,
 )
 from core.turn_execution_context import current_turn_id
+
+
+def test_semantic_route_receipt_reads_distinct_progress_score_prefix():
+    intent = {
+        "current_focus_progress_evidence_status": "current_focus_progress_evidence_intent",
+        "current_focus_progress_evidence_route": True,
+        "current_focus_progress_positive_similarity": 0.81,
+        "current_focus_progress_negative_similarity": 0.70,
+        "current_focus_progress_margin": 0.11,
+        "current_focus_progress_reason_code": "cross_lingual_semantic_prototype_margin",
+    }
+    receipt = _semantic_preflight_route_receipt(
+        intent,
+        "current_focus_progress_evidence",
+        metric_prefix="current_focus_progress",
+    )
+    assert receipt == {
+        "status": "current_focus_progress_evidence_intent",
+        "selected": True,
+        "positive_similarity": 0.81,
+        "negative_similarity": 0.70,
+        "margin": 0.11,
+        "reason_code": "cross_lingual_semantic_prototype_margin",
+    }
 
 
 def _prompt_context_worker_partial(lifecycle):
@@ -4977,6 +5002,14 @@ def test_body_route_arbitration_receipts_are_safe_and_preserve_winner():
                 "reason_code": "cross_lingual_semantic_prototype_margin",
                 "user_text": "private focus query",
             },
+            "active_goal_plan_state": {
+                "status": "not_active_goal_plan_state_intent",
+                "selected": False,
+                "positive_similarity": 0.7641,
+                "negative_similarity": 0.6864,
+                "margin": 0.0778,
+                "reason_code": "nearest_semantic_prototype_margin",
+            },
             "unknown_route": {"status": "must_not_be_exposed"},
         },
         "user_text": "private text",
@@ -5007,6 +5040,14 @@ def test_body_route_arbitration_receipts_are_safe_and_preserve_winner():
         "positive_similarity": 0.67,
         "negative_similarity": 0.63,
         "margin": 0.04,
+    }
+    assert semantic["route_evidence"]["active_goal_plan_state"] == {
+        "status": "not_active_goal_plan_state_intent",
+        "selected": False,
+        "reason_code": "nearest_semantic_prototype_margin",
+        "positive_similarity": 0.7641,
+        "negative_similarity": 0.6864,
+        "margin": 0.0778,
     }
     assert "unknown_route" not in semantic["route_evidence"]
     assert semantic["score_semantics"] == "uncalibrated_similarity_not_probability"

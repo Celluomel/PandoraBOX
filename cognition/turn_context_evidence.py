@@ -1274,6 +1274,9 @@ def audit_safe_turn_summary(
                 "global_workspace_state",
                 "current_cognitive_focus",
                 "current_focus_progress_evidence",
+                "active_goal_plan_state",
+                "active_goal_progress_interpretation",
+                "affect_self_evidence",
             ):
                 raw_route = raw_route_evidence.get(name)
                 if not isinstance(raw_route, dict):

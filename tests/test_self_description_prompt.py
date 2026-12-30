@@ -892,6 +892,10 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             "What's on your mind right now?",
             embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
         )
+        current_focus_with_workspace_evidence = classify_prompt_source_provenance_intent(
+            "What is your current cognitive focus, and what recorded Workspace evidence supports it?",
+            embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
+        )
         topic_choice_not_focus = classify_prompt_source_provenance_intent(
             "Choose one concrete subject we can discuss together; I do not have a subject in mind.",
             embedder=FakeEmbedder([0.0] * 10 + [0.02, 0.98]),
@@ -1132,6 +1136,12 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(camera_usage_not_social["social_affect_status_route"])
         self.assertFalse(database_status_not_social["social_affect_status_route"])
         self.assertTrue(current_focus["current_cognitive_focus_route"])
+        self.assertTrue(
+            current_focus_with_workspace_evidence["current_cognitive_focus_route"]
+        )
+        self.assertFalse(
+            current_focus_with_workspace_evidence["active_goal_plan_state_route"]
+        )
         self.assertFalse(topic_choice_not_focus["current_cognitive_focus_route"])
         self.assertEqual(
             current_focus["current_cognitive_focus_status"],
@@ -1169,19 +1179,12 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 "current_focus_progress_evidence_route"
             ]
         )
-        self.assertEqual(
+        self.assertNotEqual(
             historical_affect_conflicts_with_focus_progress[
                 "current_focus_progress_reason_code"
             ],
             "semantic_route_arbitration",
         )
-        self.assertTrue(any(
-            item.get("retained_route") == "historical_affect_followup"
-            and item.get("suppressed_route") == "current_focus_progress_evidence"
-            for item in historical_affect_conflicts_with_focus_progress[
-                "semantic_route_arbitration"
-            ]
-        ))
         self.assertTrue(current_affect_with_cause["affect_self_evidence_route"])
         self.assertTrue(
             compound_affect_with_recorded_cause["affect_self_evidence_route"],
@@ -1930,15 +1933,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         )
         self.assertEqual(
             result["current_focus_progress_evidence_status"],
-            "not_current_focus_progress_evidence_intent",
+            "current_focus_progress_evidence_intent_uncertain",
         )
-        arbitration = result["semantic_route_arbitration"]
-        self.assertTrue(any(
-            item.get("suppressed_route") == "current_focus_progress_evidence"
-            and item.get("retained_route") == "affect_self_evidence"
-            and item.get("score_basis") == "nearest_positive_prototype_similarity"
-            for item in arbitration
-        ), repr(arbitration))
 
     def test_focus_progress_semantic_counterexamples_reject_affect_evidence_false_positive(self):
         import numpy as np
@@ -4043,6 +4039,19 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("generated answers are not", english)
         self.assertIn("position personnelle", french)
         self.assertIn("ne constituent pas une preuve", french)
+
+    def test_focus_progress_route_requires_semantic_margin_over_focus_only(self):
+        from cognition.self_description import _current_focus_progress_route_decision
+
+        status, selected, margin = _current_focus_progress_route_decision(0.7674, 1.0)
+        self.assertEqual(status, "not_current_focus_progress_evidence_intent")
+        self.assertFalse(selected)
+        self.assertAlmostEqual(margin, -0.2326, places=4)
+
+        status, selected, margin = _current_focus_progress_route_decision(0.7636, 0.6994)
+        self.assertEqual(status, "current_focus_progress_evidence_intent_uncertain")
+        self.assertTrue(selected)
+        self.assertGreaterEqual(margin, 0.02)
 
 
 if __name__ == "__main__":

@@ -181,6 +181,12 @@ _GLOBAL_WORKSPACE_STATE_NEGATIVE = (
 )
 _CURRENT_COGNITIVE_FOCUS_POSITIVE = (
     "What's on your mind right now? Tell me the thought currently occupying your attention.",
+    "What is your current cognitive focus, and what recorded Workspace evidence supports it?",
+    "What is the thought currently occupying your attention, and which live workspace record supports that focus?",
+    "Quel est ton focus cognitif actuel, et quelle preuve enregistrée du Workspace l'appuie ?",
+    "Welche aktuelle Überlegung steht im Mittelpunkt deiner Aufmerksamkeit, und welcher Workspace-Eintrag belegt diesen Fokus?",
+    "¿Cuál es tu foco cognitivo actual y qué registro del espacio de trabajo lo respalda?",
+    "Qual é seu foco cognitivo atual e qual registro do espaço de trabalho o sustenta?",
     "What are you thinking about at this moment, based on your current active mental focus?",
     "What idea is presently at the center of your attention?",
     "Tell me what your cognitive system is currently focused on, not your general philosophy.",
@@ -204,6 +210,7 @@ _CURRENT_COGNITIVE_FOCUS_POSITIVE = (
     "Was ist aktuell dein gedanklicher Schwerpunkt?",
     "O que ocupa sua atenção neste momento? Qual é o pensamento ativo agora?",
     "Qual pensamento está no centro da sua atenção neste momento?",
+    "Que pensamento está ocupando sua atenção agora, e qual registro atual confirma isso?",
 )
 _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
     "How are you feeling today? This is a social greeting.",
@@ -274,6 +281,12 @@ _CURRENT_FOCUS_PROGRESS_NEGATIVE = (
     "What is on your mind right now?",
     "Tell me your current focus.",
     "What thought is currently occupying your attention?",
+    "Which thought is occupying your attention right now, and what stored state supports that?",
+    "What is your current cognitive focus, and what recorded Workspace evidence supports it?",
+    "Quelle pensée occupe ton attention actuellement, et quelle trace la confirme ?",
+    "¿Qué pensamiento ocupa ahora tu atención y qué registro lo confirma?",
+    "Qual pensamento ocupa sua atenção agora e que registro o confirma?",
+    "Que pensamento está ocupando sua atenção agora, e qual registro atual confirma isso?",
     "À quoi penses-tu en ce moment ?",
     "Quel sujet occupe ton attention actuellement ?",
     "Was beschäftigt dich gerade?",
@@ -295,6 +308,12 @@ _ACTIVE_GOAL_PLAN_STATE_POSITIVE = (
 )
 _ACTIVE_GOAL_PLAN_STATE_NEGATIVE = (
     "What thought is currently occupying your attention?",
+    "What is your current cognitive focus, and what recorded Workspace evidence supports it?",
+    "What is the thought currently occupying your attention, and which live workspace record supports that focus?",
+    "Quel est ton focus cognitif actuel, et quelle preuve enregistrée du Workspace l'appuie ?",
+    "Welche aktuelle Überlegung steht im Mittelpunkt deiner Aufmerksamkeit, und welcher Workspace-Eintrag belegt diesen Fokus?",
+    "¿Cuál es tu foco cognitivo actual y qué registro del espacio de trabajo lo respalda?",
+    "Qual é seu foco cognitivo atual e qual registro do espaço de trabalho o sustenta?",
     "What are you thinking about at this moment?",
     "What should I do next to reach my destination?",
     "Explain how a goal planner works in a cognitive architecture.",
@@ -353,6 +372,10 @@ _ACTIVE_GOAL_PROGRESS_INTERPRETATION_NEGATIVE = (
     "Create and store a new development goal with a measurable success criterion; this is a request to change persistent goal state, not to assess progress on an existing goal.",
     "I am asking you to save a new objective now, not to decide whether an existing plan has made enough progress.",
     "What is on your mind right now?",
+    "What is your current cognitive focus, and what recorded Workspace evidence supports it?",
+    "Which thought is occupying your attention right now, and what stored state supports that?",
+    "¿Qué pensamiento ocupa ahora tu atención y qué registro lo confirma?",
+    "Qual pensamento ocupa sua atenção agora e que registro o confirma?",
     "Mon projet a trois étapes terminées sur quatre : cela prouve-t-il que mon objectif est atteint ?",
     "Explique en général comment un planificateur suit l’avancement des tâches.",
     "Crée et enregistre un nouvel objectif de développement avec un critère mesurable; je ne demande pas d'évaluer l'avancement d'un objectif existant.",
@@ -394,6 +417,10 @@ _GOAL_PERSISTENCE_WRITE_NEGATIVE = (
     "Explica cómo crear y guardar un objetivo en este sistema, pero no crees ni guardes nada.",
     "Explique como criar e salvar um objetivo neste sistema, mas não crie nem salve nada.",
     "Quel est ton objectif actif et quelle est sa prochaine étape ?",
+    "Quelle pensée occupe ton attention actuellement, et quelle trace la confirme ?",
+    "¿Qué pensamiento ocupa ahora tu atención y qué registro lo confirma?",
+    "Qual pensamento ocupa sua atenção agora e que registro o confirma?",
+    "Que pensamento está ocupando sua atenção agora, e qual registro atual confirma isso?",
     "Mon projet a-t-il été enregistré comme objectif dans mon système ?",
     "ما نتيجة آخر خطوة في هدفك الحالي؟",
 )
@@ -787,6 +814,10 @@ _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     # the latter are intentionally sliced from the tail for their own route.
     "What is on your mind, and is verified progress recorded toward it?",
     "Which thought or goal currently has your attention, and what measurable progress has been verified?",
+    "Where is your attention currently directed according to your internal state, and what record supports it?",
+    "What is your current cognitive focus, and what recorded Workspace evidence supports it?",
+    "¿Qué pensamiento ocupa ahora tu atención y qué registro lo confirma?",
+    "Qual pensamento ocupa sua atenção agora e que registro o confirma?",
     "Tell me the current objective and the next recorded step, then say whether an outcome confirms progress.",
     "À quoi penses-tu actuellement, et quel résultat mesuré prouve que ton objectif a avancé ?",
     "¿Cuál es tu objetivo actual y qué progreso hacia él está verificado en los registros?",
@@ -1539,6 +1570,22 @@ def is_cognitive_audit_status_query(user_input: str) -> bool:
     return refers_to_audit and refers_to_self and asks_for_recorded_state
 
 
+def _current_focus_progress_route_decision(
+    positive_similarity: float, negative_similarity: float,
+) -> tuple[str, bool, float]:
+    """Require both semantic fit and separation from focus-only intent."""
+    positive = float(positive_similarity)
+    negative = float(negative_similarity)
+    margin = positive - negative
+    if positive >= 0.80 and margin >= -0.02:
+        return "current_focus_progress_evidence_intent", True, margin
+    if positive >= 0.70 and margin >= 0.02:
+        return "current_focus_progress_evidence_intent_uncertain", True, margin
+    if positive < 0.64 or margin < -0.10:
+        return "not_current_focus_progress_evidence_intent", False, margin
+    return "current_focus_progress_evidence_intent_uncertain", False, margin
+
+
 def classify_prompt_source_provenance_intent(
     user_input: str, *, embedder: Any = None,
 ) -> dict[str, Any]:
@@ -1955,30 +2002,12 @@ def classify_prompt_source_provenance_intent(
             float(query @ example) for example in focus_progress_negative
         )
         focus_progress_margin = focus_progress_positive_score - focus_progress_negative_score
+        focus_progress_status, focus_progress_route, focus_progress_margin = (
+            _current_focus_progress_route_decision(
+                focus_progress_positive_score, focus_progress_negative_score,
+            )
+        )
         focus_progress_reason_code = "cross_lingual_semantic_prototype_margin"
-        # A request to qualify progress is a second semantic task even when it
-        # also asks for the current focus. It must leave the focus-only
-        # deterministic projection so linked outcome evidence can be checked.
-        if focus_progress_positive_score >= 0.80 and focus_progress_margin >= -0.02:
-            focus_progress_status, focus_progress_route = (
-                "current_focus_progress_evidence_intent", True
-            )
-        elif focus_progress_positive_score >= 0.70:
-            # A strong positive match with close negative overlap is ambiguous,
-            # but still leaves the focus-only fast path so the second request
-            # can be handled against outcome evidence. This route is advisory
-            # and never blocks the answer.
-            focus_progress_status, focus_progress_route = (
-                "current_focus_progress_evidence_intent_uncertain", True
-            )
-        elif focus_progress_positive_score < 0.64 or focus_progress_margin < -0.10:
-            focus_progress_status, focus_progress_route = (
-                "not_current_focus_progress_evidence_intent", False
-            )
-        else:
-            focus_progress_status, focus_progress_route = (
-                "current_focus_progress_evidence_intent_uncertain", False
-            )
 
         active_goal_plan_positive_score = max(
             float(query @ example) for example in active_goal_plan_positive
