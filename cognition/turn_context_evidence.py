@@ -1838,6 +1838,7 @@ def audit_safe_turn_summary(
             "skipped_voice_mode",
             "required_without_semantic_act_corroboration",
             "semantic_continuing_commitment_no_external_search",
+            "semantic_current_focus_no_external_search",
         }:
             reason = "unknown"
         semantic_turn_kind_status = str(
@@ -1872,6 +1873,9 @@ def audit_safe_turn_summary(
             "semantic_turn_kind": semantic_turn_kind,
             "continuing_commitment_candidate": bool(
                 value.get("continuing_commitment_candidate")
+            ),
+            "current_cognitive_focus_query": bool(
+                value.get("current_cognitive_focus_query")
             ),
             "source_requirement_corroborated": source_requirement_corroborated,
             "mode": mode,

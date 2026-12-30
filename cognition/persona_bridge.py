@@ -19923,6 +19923,7 @@ Memory honesty — two distinct cases:
                         semantic_turn_kind=semantic_turn_kind,
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
+                        current_cognitive_focus_query=current_cognitive_focus_query,
                     )
                     self._record_turn_stage(
                         "research_judge", "completed",
@@ -19956,6 +19957,7 @@ Memory honesty — two distinct cases:
                         semantic_turn_kind=semantic_turn_kind,
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
+                        current_cognitive_focus_query=current_cognitive_focus_query,
                     )
                     self._record_turn_stage(
                         "research_judge", "completed",
@@ -20002,6 +20004,12 @@ Memory honesty — two distinct cases:
                             _research_decision_details.get(
                                 "assistant_self_profile_query",
                                 _assistant_self_profile_query,
+                            )
+                        ),
+                        "current_cognitive_focus_query": bool(
+                            _research_decision_details.get(
+                                "current_cognitive_focus_query",
+                                current_cognitive_focus_query,
                             )
                         ),
                         "source_requirement_corroborated": bool(
@@ -20109,6 +20117,12 @@ Memory honesty — two distinct cases:
                             _research_decision_details.get(
                                 "assistant_self_profile_query",
                                 _assistant_self_profile_query,
+                            )
+                        ),
+                        "current_cognitive_focus_query": bool(
+                            _research_decision_details.get(
+                                "current_cognitive_focus_query",
+                                current_cognitive_focus_query,
                             )
                         ),
                         "source_requirement_corroborated": bool(
@@ -24412,6 +24426,7 @@ Memory honesty — two distinct cases:
         semantic_turn_kind: dict[str, Any] | None = None,
         continuing_commitment_candidate: bool = False,
         assistant_self_profile_query: bool = False,
+        current_cognitive_focus_query: bool = False,
     ) -> bool:
         """
         Ask the LLM whether research is required, useful, or irrelevant.
@@ -24460,6 +24475,7 @@ Memory honesty — two distinct cases:
                     "semantic_turn_kind_status": semantic_kind_status,
                     "semantic_turn_kind": semantic_kind_name,
                     "assistant_self_profile_query": bool(assistant_self_profile_query),
+                    "current_cognitive_focus_query": bool(current_cognitive_focus_query),
                     "continuing_commitment_candidate": bool(
                         continuing_commitment_candidate
                     ),
@@ -24539,6 +24555,18 @@ Memory honesty — two distinct cases:
                 "_llm_should_search selected required external evidence from semantic route"
             )
             return True
+        if current_cognitive_focus_query:
+            # A resolved internal-focus route is answered from the current
+            # Workspace snapshot. External search cannot establish what this
+            # process is attending to, and a search miss must not replace the
+            # in-process answer with a research abstention.
+            _record_decision(
+                "NO", reason="semantic_current_focus_no_external_search",
+            )
+            logger.info(
+                "_llm_should_search skipped judge for current cognitive focus route"
+            )
+            return False
         if (
             continuing_commitment_candidate
             and str(semantic_kind.get("status") or "").casefold() == "uncertain"

@@ -364,6 +364,25 @@ def test_resolved_assistant_self_profile_skips_redundant_search_judge():
     assert details["reason"] == "resolved_assistant_self_profile_no_external_search"
 
 
+def test_current_focus_route_skips_external_search_judge_even_in_always_mode():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "REQUIRED")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "What is your current cognitive focus, and what recorded Workspace evidence supports it?",
+        always_eligible_topics=True,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+        current_cognitive_focus_query=True,
+        decision_details=details,
+    ) is False
+    assert calls == []
+    assert details["category"] == "none"
+    assert details["semantic_judge_called"] is False
+    assert details["current_cognitive_focus_query"] is True
+    assert details["reason"] == "semantic_current_focus_no_external_search"
+
+
 def test_research_judge_receives_recent_dialogue_as_context_not_as_new_request():
     calls = []
 
