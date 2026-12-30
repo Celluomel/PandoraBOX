@@ -79,6 +79,15 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         )
         for call in calls
     )
+    assert all(
+        any(
+            keyword.arg == "focus_dialogue_generation"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "focus_dialogue_generation"
+            for keyword in call.keywords
+        )
+        for call in calls
+    )
     policy_skip = next(
         node for node in ast.walk(function)
         if isinstance(node, ast.Call)
@@ -381,6 +390,25 @@ def test_current_focus_route_skips_external_search_judge_even_in_always_mode():
     assert details["semantic_judge_called"] is False
     assert details["current_cognitive_focus_query"] is True
     assert details["reason"] == "semantic_current_focus_no_external_search"
+
+
+def test_source_aware_focus_followup_skips_external_search_judge_in_always_mode():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "REQUIRED")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "What selection factors did the Workspace record for that focus?",
+        always_eligible_topics=True,
+        semantic_turn_kind={"status": "classified", "kind": "topic"},
+        focus_dialogue_generation=True,
+        decision_details=details,
+    ) is False
+    assert calls == []
+    assert details["category"] == "none"
+    assert details["semantic_judge_called"] is False
+    assert details["focus_dialogue_generation"] is True
+    assert details["reason"] == "semantic_focus_dialogue_no_external_search"
 
 
 def test_research_judge_receives_recent_dialogue_as_context_not_as_new_request():
