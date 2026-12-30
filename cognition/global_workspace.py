@@ -152,6 +152,9 @@ class WorkspaceState:
     # a flattened compatibility projection for older consumers; collisions in
     # that projection must not erase the independent contributions here.
     context_by_source:     Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # Timestamp each source/field independently. A later update to one field
+    # must not make its sibling fields appear fresh to prompt consumers.
+    context_field_provenance_by_source: Dict[str, Dict[str, float]] = field(default_factory=dict)
 
     # Latest writer per structured field. Unlike ``updated_by`` (a bounded
     # activity log), this survives unrelated high-frequency workspace writes
@@ -181,6 +184,9 @@ class WorkspaceState:
             "confidence":         round(self.confidence, 4),
             "context":            copy.deepcopy(self.context),
             "context_by_source":  copy.deepcopy(self.context_by_source),
+            "context_field_provenance_by_source": copy.deepcopy(
+                self.context_field_provenance_by_source
+            ),
             "field_provenance":   copy.deepcopy(self.field_provenance),
             "updated_by":         copy.deepcopy(self.updated_by[-10:]),
             "last_updated":       round(self.last_updated, 3),
@@ -421,6 +427,16 @@ class GlobalWorkspace:
         contribution.update(payload)
         by_source[source_key] = contribution
         self._state.context_by_source = by_source
+
+        provenance_by_source = copy.deepcopy(
+            self._state.context_field_provenance_by_source or {}
+        )
+        source_provenance = dict(provenance_by_source.get(source_key) or {})
+        updated_at = round(time.time(), 3)
+        for field_name in payload:
+            source_provenance[str(field_name)] = updated_at
+        provenance_by_source[source_key] = source_provenance
+        self._state.context_field_provenance_by_source = provenance_by_source
 
         flat_context = copy.deepcopy(self._state.context or {})
         flat_context.update(payload)

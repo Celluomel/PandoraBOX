@@ -5,6 +5,7 @@ from cognition.workspace_state_sync import sync_workspace_state
 from cognition.cognitive_organism import (
     _global_workspace_prompt_fragment,
     _workspace_focus_prompt_freshness,
+    _workspace_prompt_context_projection,
 )
 from cognition.workspace_competition import WorkspaceCompetition
 from cognition.persona_bridge import _workspace_focus_state_provenance
@@ -256,3 +257,45 @@ def test_suppressing_stale_focus_keeps_independent_workspace_context_available()
     assert "stale internal goal" not in fragment
     assert "introspective_observer" in fragment
     assert "reflecting" in fragment
+
+
+def test_workspace_context_projection_keeps_fresh_fields_and_reports_stale_siblings():
+    snapshot = {
+        "context_by_source": {
+            "world_model": {
+                "objects": ["chair"],
+                "old_summary": "last known scene",
+                "legacy_unstamped": "cannot claim current",
+            },
+        },
+        "context_field_provenance_by_source": {
+            "world_model": {
+                "objects": 970.0,
+                "old_summary": 600.0,
+            },
+        },
+    }
+
+    fresh, suppressed = _workspace_prompt_context_projection(
+        snapshot, now=1000.0, max_age_seconds=300.0,
+    )
+
+    assert fresh == {"world_model": {"objects": ["chair"]}}
+    assert suppressed == [
+        {
+            "source": "world_model", "field": "legacy_unstamped",
+            "reason": "missing_timestamp", "age_seconds": None,
+        },
+        {
+            "source": "world_model", "field": "old_summary",
+            "reason": "stale", "age_seconds": 400.0,
+        },
+    ]
+    fragment = _global_workspace_prompt_fragment(
+        SimpleNamespace(uncertainty_sources=[]),
+        include_focus=False,
+        context_by_source=fresh,
+    )
+    assert "chair" in fragment
+    assert "last known scene" not in fragment
+    assert "cannot claim current" not in fragment

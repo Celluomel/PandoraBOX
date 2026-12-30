@@ -427,6 +427,70 @@ def _workspace_value_glance(value: Any, *, depth: int = 0) -> str:
     return f"{type(value).__name__}"
 
 
+WORKSPACE_PROMPT_CONTEXT_MAX_AGE_SECONDS = 300.0
+
+
+def _workspace_prompt_context_projection(
+    workspace_state: Any, *, now: float | None = None,
+    max_age_seconds: float = WORKSPACE_PROMPT_CONTEXT_MAX_AGE_SECONDS,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Keep only independently timestamped, fresh source fields for chat."""
+    source_map = getattr(workspace_state, "context_by_source", None)
+    provenance_map = getattr(
+        workspace_state, "context_field_provenance_by_source", None,
+    )
+    if isinstance(workspace_state, dict):
+        source_map = workspace_state.get("context_by_source", source_map)
+        provenance_map = workspace_state.get(
+            "context_field_provenance_by_source", provenance_map,
+        )
+    if not isinstance(source_map, dict):
+        return {}, []
+    if not isinstance(provenance_map, dict):
+        provenance_map = {}
+    current_time = float(time.time() if now is None else now)
+    max_age = max(0.0, float(max_age_seconds))
+    fresh: dict[str, dict[str, Any]] = {}
+    suppressed: list[dict[str, Any]] = []
+    for source, fields in sorted(source_map.items(), key=lambda pair: str(pair[0])):
+        if not isinstance(fields, dict):
+            continue
+        source_name = str(source)[:120]
+        source_times = provenance_map.get(source) or provenance_map.get(source_name) or {}
+        source_times = source_times if isinstance(source_times, dict) else {}
+        for field_name, value in sorted(fields.items(), key=lambda pair: str(pair[0])):
+            field = str(field_name)[:120]
+            reason = "fresh"
+            age_seconds = None
+            try:
+                updated_at = float(source_times.get(field_name))
+                age_seconds = current_time - updated_at
+                if not math.isfinite(updated_at) or age_seconds < -0.01:
+                    reason = "invalid_timestamp"
+                elif age_seconds > max_age:
+                    reason = "stale"
+                else:
+                    # Workspace timestamps are rounded to milliseconds. A
+                    # just-written value can therefore appear a fraction of
+                    # a millisecond in the future on immediate readback.
+                    age_seconds = max(0.0, age_seconds)
+            except (TypeError, ValueError, OverflowError):
+                reason = "missing_timestamp"
+            if reason == "fresh":
+                fresh.setdefault(source_name, {})[field] = value
+            else:
+                suppressed.append({
+                    "source": source_name,
+                    "field": field,
+                    "reason": reason,
+                    "age_seconds": (
+                        round(age_seconds, 3) if age_seconds is not None
+                        and math.isfinite(age_seconds) else None
+                    ),
+                })
+    return fresh, suppressed
+
+
 def _workspace_context_payload(
     context_by_source: dict[str, Any], *, include_values: bool,
 ) -> str:
@@ -453,6 +517,7 @@ def _global_workspace_prompt_fragment(
     workspace_state: Any, *, published_focus: str | None = None,
     include_uncertainties: bool = True,
     include_focus: bool = True,
+    context_by_source: dict[str, Any] | None = None,
 ) -> str:
     """Render the current Global Workspace focus and supporting context.
 
@@ -463,7 +528,8 @@ def _global_workspace_prompt_fragment(
         return ""
     hypotheses = (getattr(workspace_state, "active_hypotheses", None) or []) if include_focus else []
     policy = (getattr(workspace_state, "executive_policy", None) or {}) if include_focus else {}
-    context_by_source = getattr(workspace_state, "context_by_source", None) or {}
+    if context_by_source is None:
+        context_by_source = getattr(workspace_state, "context_by_source", None) or {}
     uncertainty_fragment = (
         _global_workspace_uncertainty_fragment(workspace_state)
         if include_uncertainties else ""
@@ -558,6 +624,7 @@ def _global_workspace_prompt_fragment(
 def _workspace_context_contribution_receipt(
     context_by_source: Any, prompt_text: str, selection: dict[str, Any],
     expected_fragment: str = "",
+    suppressed_fields: Any = None,
 ) -> dict[str, Any]:
     """Attribute prompt inclusion to the exact source-scoped snapshot used."""
     source_map = context_by_source if isinstance(context_by_source, dict) else {}
@@ -583,14 +650,29 @@ def _workspace_context_contribution_receipt(
         and fields_present
         and (exact_fragment_present if expected_fragment else True)
     )
+    suppressed = [
+        {
+            "source": str(item.get("source") or "")[:120],
+            "field": str(item.get("field") or "")[:120],
+            "reason": str(item.get("reason") or "")[:40],
+            "age_seconds": item.get("age_seconds"),
+        }
+        for item in (suppressed_fields or [])
+        if isinstance(item, dict)
+    ][:80]
     return {
         "stage": "global_workspace_context_contributions",
-        "status": "injected" if included else "omitted_by_prompt_budget" if names else "empty",
+        "status": (
+            "injected" if included else
+            "omitted_by_prompt_budget" if names else
+            "suppressed_stale_or_unattributed" if suppressed else "empty"
+        ),
         "context_source_count": len(names),
         "context_source_names": names,
         "context_source_fields": field_map,
         "context_contributions_included": included,
         "context_fields_included": bool(included and fields_present),
+        "context_fields_suppressed": suppressed,
         "context_projection_fingerprint": (
             hashlib.sha256(expected_fragment.encode("utf-8", errors="replace")).hexdigest()
             if expected_fragment else ""
@@ -655,8 +737,9 @@ def _workspace_focus_prompt_freshness(organism: Any) -> tuple[bool, str, int | N
         age_seconds = time.time() - updated_at
     except (TypeError, ValueError, OverflowError):
         return False, "snapshot_focus_provenance_missing", None
-    if not focus or not math.isfinite(age_seconds) or age_seconds < 0:
+    if not focus or not math.isfinite(age_seconds) or age_seconds < -0.01:
         return False, "snapshot_focus_provenance_invalid", None
+    age_seconds = max(0.0, age_seconds)
     if age_seconds > 300.0:
         return False, "snapshot_focus_stale", None
     return True, "snapshot_focus_fresh", None
@@ -1382,6 +1465,7 @@ class CognitiveOrganism:
         # while the canonical workspace snapshot supplies recent source records.
         # Do not synchronously recompute the attention/arbitration chain here.
         _workspace_context_by_source: dict[str, dict[str, Any]] = {}
+        _workspace_context_suppressed_fields: list[dict[str, Any]] = []
         _gw_frag = ""
         _published_focus = None
         _workspace_focus_allowed = False
@@ -1395,8 +1479,11 @@ class CognitiveOrganism:
                 _workspace_focus_age_cycles,
             ) = _workspace_focus_prompt_freshness(self)
             if _ws_state is not None:
-                _workspace_context_by_source = copy.deepcopy(
-                    getattr(_ws_state, "context_by_source", None) or {}
+                (
+                    _workspace_context_by_source,
+                    _workspace_context_suppressed_fields,
+                ) = _workspace_prompt_context_projection(
+                    _ws_state,
                 )
                 _published_winner = getattr(self, "_v32_workspace_winner", None)
                 _published_focus = None
@@ -1411,6 +1498,7 @@ class CognitiveOrganism:
                         not suppress_current_workspace_focus
                         and _workspace_focus_allowed
                     ),
+                    context_by_source=_workspace_context_by_source,
                 )
                 if _gw_frag:
                     budget.add("global_workspace_context", "global_workspace", _gw_frag)
@@ -1840,6 +1928,7 @@ class CognitiveOrganism:
             )
             _workspace_contribution_receipt = _workspace_context_contribution_receipt(
                 _workspace_context_by_source, result, _workspace_selection, _gw_frag,
+                suppressed_fields=_workspace_context_suppressed_fields,
             )
             if suppress_current_workspace_focus:
                 _workspace_contribution_receipt["focus_suppressed"] = True

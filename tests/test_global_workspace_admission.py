@@ -106,6 +106,15 @@ def test_context_key_collision_retains_each_source_contribution():
         "radar": {"nearest_object": {"range_m": 1.8}},
     }
     assert state.to_dict()["context_by_source"] == state.context_by_source
+    assert set(state.context_field_provenance_by_source) == {
+        "visual_perception", "radar",
+    }
+    assert set(state.context_field_provenance_by_source["visual_perception"]) == {
+        "nearest_object",
+    }
+    assert state.to_dict()["context_field_provenance_by_source"] == (
+        state.context_field_provenance_by_source
+    )
 
 
 def test_context_updates_keep_prior_fields_from_the_same_source():
@@ -118,6 +127,9 @@ def test_context_updates_keep_prior_fields_from_the_same_source():
     assert state.context_by_source == {
         "introspection": {"mode": "reflective", "question": "why?"},
         "world_model": {"mode": "observing"},
+    }
+    assert set(state.context_field_provenance_by_source["introspection"]) == {
+        "mode", "question",
     }
 
 
