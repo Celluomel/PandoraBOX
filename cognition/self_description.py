@@ -516,6 +516,7 @@ def _arbitrate_semantic_route_pair(
     *,
     dominance_margin: float = 0.05,
     score_basis: str = "route_margin",
+    close_score_winner: str | None = None,
 ) -> tuple[bool, bool, list[dict[str, Any]]]:
     """Prefer the clearer semantic route when two incompatible routes pass.
 
@@ -527,6 +528,26 @@ def _arbitrate_semantic_route_pair(
         return bool(first_route), bool(second_route), []
     delta = float(first_score) - float(second_score)
     if abs(delta) < dominance_margin:
+        if close_score_winner == first_name:
+            return True, False, [{
+                "suppressed_route": second_name,
+                "retained_route": first_name,
+                "first_score": round(float(first_score), 4),
+                "second_score": round(float(second_score), 4),
+                "score_difference": round(abs(delta), 4),
+                "score_basis": score_basis,
+                "reason_code": "specific_route_on_close_semantic_scores",
+            }]
+        if close_score_winner == second_name:
+            return False, True, [{
+                "suppressed_route": first_name,
+                "retained_route": second_name,
+                "first_score": round(float(first_score), 4),
+                "second_score": round(float(second_score), 4),
+                "score_difference": round(abs(delta), 4),
+                "score_basis": score_basis,
+                "reason_code": "specific_route_on_close_semantic_scores",
+            }]
         # A close result may represent a genuine compound request; keep both
         # routes available rather than guessing from its wording.
         return True, True, []
@@ -2230,15 +2251,20 @@ def classify_prompt_source_provenance_intent(
         # A question about the current attention item can also resemble a
         # request for the entire Global Workspace snapshot. These routes have
         # incompatible answer surfaces: the latter is a diagnostic dump,
-        # while the former should report only the selected focus. Resolve a
-        # clear semantic preference before either handler is allowed to run;
-        # retain both only when the evidence is genuinely close.
+        # while the former should report only the selected focus. Compare their
+        # nearest positive-prototype similarities, which share the same model
+        # and reducer. When those scores are close, prefer the narrower focus
+        # projection instead of activating both handlers and letting the broad
+        # snapshot overwrite the answer. Full-snapshot requests retain their
+        # route when their own positive evidence is clearly stronger.
         workspace_route, current_focus_route, workspace_focus_arbitration = (
             _arbitrate_semantic_route_pair(
-                "global_workspace_state", workspace_route, workspace_margin,
-                "current_cognitive_focus", current_focus_route, current_focus_margin,
-                dominance_margin=0.05,
-                score_basis="route_margin",
+                "global_workspace_state", workspace_route, workspace_positive_score,
+                "current_cognitive_focus", current_focus_route,
+                current_focus_positive_score,
+                dominance_margin=0.03,
+                score_basis="nearest_positive_prototype_similarity",
+                close_score_winner="current_cognitive_focus",
             )
         )
         affect_evidence_positive_score = max(

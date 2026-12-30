@@ -341,37 +341,48 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(decisions[0]["retained_route"], "affect_self_evidence")
 
         # A current-focus request and a full workspace snapshot are distinct
-        # answer surfaces. Use their semantic route margins, preserving a
-        # genuine compound request only when the evidence is close.
+        # answer surfaces. Captured live scores show that route-specific
+        # margins can rank the broad snapshot above the better positive focus
+        # match. Compare nearest positive-prototype similarities instead.
         workspace, focus, decisions = _arbitrate_semantic_route_pair(
-            "global_workspace_state", True, 0.0545,
-            "current_cognitive_focus", True, 0.1276,
-            dominance_margin=0.05,
-            score_basis="route_margin",
+            "global_workspace_state", True, 0.7602,
+            "current_cognitive_focus", True, 0.8042,
+            dominance_margin=0.03,
+            score_basis="nearest_positive_prototype_similarity",
+            close_score_winner="current_cognitive_focus",
         )
         self.assertFalse(workspace)
         self.assertTrue(focus)
         self.assertEqual(decisions[0]["retained_route"], "current_cognitive_focus")
+        self.assertEqual(
+            decisions[0]["score_basis"],
+            "nearest_positive_prototype_similarity",
+        )
 
         workspace, focus, decisions = _arbitrate_semantic_route_pair(
-            "global_workspace_state", True, 0.15,
-            "current_cognitive_focus", True, 0.06,
-            dominance_margin=0.05,
-            score_basis="route_margin",
+            "global_workspace_state", True, 0.9226,
+            "current_cognitive_focus", True, 0.7130,
+            dominance_margin=0.03,
+            score_basis="nearest_positive_prototype_similarity",
+            close_score_winner="current_cognitive_focus",
         )
         self.assertTrue(workspace)
         self.assertFalse(focus)
         self.assertEqual(decisions[0]["retained_route"], "global_workspace_state")
 
         workspace, focus, decisions = _arbitrate_semantic_route_pair(
-            "global_workspace_state", True, 0.12,
-            "current_cognitive_focus", True, 0.10,
-            dominance_margin=0.05,
-            score_basis="route_margin",
+            "global_workspace_state", True, 0.801,
+            "current_cognitive_focus", True, 0.812,
+            dominance_margin=0.03,
+            score_basis="nearest_positive_prototype_similarity",
+            close_score_winner="current_cognitive_focus",
         )
-        self.assertTrue(workspace)
+        self.assertFalse(workspace)
         self.assertTrue(focus)
-        self.assertEqual(decisions, [])
+        self.assertEqual(
+            decisions[0]["reason_code"],
+            "specific_route_on_close_semantic_scores",
+        )
 
 
     def test_focus_adjacent_route_arbitration_uses_semantic_evidence_and_preserves_close_multi_intent(self):
