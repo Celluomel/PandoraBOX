@@ -2711,6 +2711,7 @@ def resolve_semantic_adjacent_user_question(
     embedder: Any = None,
     min_similarity: float = 0.82,
     contextual_min_similarity: float = 0.75,
+    question_topic_min_similarity: float = 0.82,
     minimum_relation_margin: float = 0.01,
     strong_margin_min_similarity: float = 0.60,
     strong_minimum_relation_margin: float = 0.07,
@@ -2737,6 +2738,7 @@ def resolve_semantic_adjacent_user_question(
         "answer_similarity": None,
         "minimum_similarity": round(float(min_similarity), 4),
         "contextual_min_similarity": round(float(contextual_min_similarity), 4),
+        "question_topic_min_similarity": round(float(question_topic_min_similarity), 4),
         "minimum_relation_margin": round(float(minimum_relation_margin), 4),
         "strong_margin_min_similarity": round(float(strong_margin_min_similarity), 4),
         "strong_minimum_relation_margin": round(float(strong_minimum_relation_margin), 4),
@@ -2855,7 +2857,7 @@ def resolve_semantic_adjacent_user_question(
                     else "semantic_prior_answer_relation_by_margin"
                 ),
             )
-        elif question_similarity >= float(min_similarity):
+        elif question_similarity >= float(question_topic_min_similarity):
             result.update(status="related_topic_only", reason_code="topic_overlap_without_answer_relation")
         else:
             result.update(status="no_semantic_match", reason_code="below_similarity_threshold")

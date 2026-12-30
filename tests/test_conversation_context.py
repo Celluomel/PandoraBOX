@@ -2306,6 +2306,45 @@ def test_same_domain_independent_question_is_topic_overlap_not_follow_up():
     assert provider_history_policy(admission["status"])["include_recent_history"] is False
 
 
+def test_focus_follow_up_uses_contextual_question_topic_similarity_without_claiming_answer_support():
+    class NomicLikeEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            assert len(values) == 4
+            vector = lambda score: [score, math.sqrt(1.0 - score * score)]
+            return [
+                [1.0, 0.0], vector(0.7954), vector(0.5038), vector(0.5038),
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    current = "Why is that your current focus?"
+    previous_question = "What is your current cognitive focus? Answer in one concise sentence."
+    previous_answer = (
+        "My current cognitive focus is cognitive architecture, which means I am examining "
+        "how my processing system is organized and selected right now."
+    )
+    default_relation = resolve_semantic_adjacent_user_question(
+        current, previous_question, prior_answer=previous_answer,
+        embedder=NomicLikeEmbedder(),
+    )
+    focus_relation = resolve_semantic_adjacent_user_question(
+        current, previous_question, prior_answer=previous_answer,
+        embedder=NomicLikeEmbedder(), question_topic_min_similarity=0.75,
+    )
+
+    assert default_relation["status"] == "no_semantic_match"
+    assert focus_relation["status"] == "related_topic_only"
+    assert focus_relation["reason_code"] == "topic_overlap_without_answer_relation"
+    assert focus_relation["question_similarity"] == 0.7954
+    assert focus_relation["answer_similarity"] == 0.5038
+    route = arbitrate_focus_route_with_dialogue(
+        True,
+        {"status": "classified", "kind": "self_report"},
+        has_preceding_exchange=True,
+        prior_question_relation=focus_relation,
+    )
+    assert route["route"] is False
+    assert route["reason_code"] == "focus_self_report_repeats_prior_question_topic"
+
+
 def test_high_semantic_similarity_to_adjacent_question_selects_its_answer_as_reask():
     class NomicLikeEmbedder:
         def encode_interactive_with_metadata(self, values):

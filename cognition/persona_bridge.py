@@ -8355,26 +8355,30 @@ class PersonaBridge:
                 has_exchange=bool(_response_revision_exchange),
             )
         )
+        _include_focus_self_report_relation = bool(
+            _prompt_source_provenance_intent.get(
+                "current_cognitive_focus_route"
+            ) is True
+            or _prompt_source_provenance_intent.get(
+                "current_focus_progress_evidence_route"
+            ) is True
+        )
         if (
             not peer_name
             and _response_revision_exchange
             and should_resolve_semantic_adjacent_user_question(
                 _scope_semantic_kind,
                 has_exchange=True,
-                include_focus_self_report=bool(
-                    _prompt_source_provenance_intent.get(
-                        "current_cognitive_focus_route"
-                    ) is True
-                    or _prompt_source_provenance_intent.get(
-                        "current_focus_progress_evidence_route"
-                    ) is True
-                ),
+                include_focus_self_report=_include_focus_self_report_relation,
             )
         ):
             _adjacent_user_question_relation = resolve_semantic_adjacent_user_question(
                 effective_input,
                 str(_response_revision_exchange.get("question_text") or ""),
                 prior_answer=str(_response_revision_exchange.get("answer_text") or ""),
+                question_topic_min_similarity=(
+                    0.75 if _include_focus_self_report_relation else 0.82
+                ),
             )
             _relation_receipt = {
                 "type": "adjacent_user_question_relation_receipt",
@@ -8388,6 +8392,9 @@ class PersonaBridge:
                 "minimum_similarity": _adjacent_user_question_relation.get("minimum_similarity", 0.82),
                 "contextual_min_similarity": _adjacent_user_question_relation.get(
                     "contextual_min_similarity", 0.75,
+                ),
+                "question_topic_min_similarity": _adjacent_user_question_relation.get(
+                    "question_topic_min_similarity", 0.82,
                 ),
                 "minimum_relation_margin": _adjacent_user_question_relation.get(
                     "minimum_relation_margin", 0.01,
