@@ -1324,6 +1324,19 @@ def test_verified_adjacent_exchange_keeps_provider_history_when_archive_is_ambig
     assert policy["max_history_messages"] == 2
 
 
+def test_verified_adjacent_exchange_overrides_archive_no_match():
+    policy = provider_history_policy(
+        "no_semantic_match",
+        {"status": "uncertain", "kind": "uncertain"},
+        adjacent_question_relation_status="selected",
+    )
+
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "verified_adjacent_exchange_overrides_archive_scope"
+    assert policy["antecedent_status"] == "no_semantic_match"
+    assert policy["max_history_messages"] == 2
+
+
 def test_related_adjacent_topic_keeps_exchange_when_antecedent_is_ambiguous():
     policy = provider_history_policy(
         "ambiguous",

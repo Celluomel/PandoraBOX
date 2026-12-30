@@ -626,7 +626,7 @@ def provider_history_policy(
             "max_history_messages": 2,
         }
     if adjacent_relation == "selected" and status in {
-        "selected", "ambiguous", "unavailable", "not_attempted", ""
+        "selected", "ambiguous", "no_semantic_match", "unavailable", "not_attempted", ""
     }:
         # A direct semantic link to the immediately preceding exchange is
         # stronger evidence for local continuity than a separate archive
