@@ -22,6 +22,7 @@ Public API consumed by app.py
 import asyncio
 import contextvars
 import datetime as _dt
+import html
 import hashlib
 import json
 import logging
@@ -623,10 +624,22 @@ def _normalize_body_prompt_context_bundle(
     }
 
 
-def _format_current_focus_prompt_evidence(focus: Any) -> str:
-    """Expose the selected focus to generation without leaking ranking telemetry."""
+def _format_current_focus_prompt_evidence(
+    focus: Any, selection_reason: Any = "",
+) -> str:
+    """Expose the selected focus and bounded rationale as data, not instruction."""
     subject = " ".join(str(focus or "").split()).strip()[:240]
-    return f"Recorded current cognitive focus: {subject}." if subject else ""
+    if not subject:
+        return ""
+    evidence = f"Recorded current cognitive focus: {subject}."
+    rationale = " ".join(str(selection_reason or "").split()).strip()[:240]
+    if rationale:
+        evidence += (
+            "\nRecorded system selection rationale (this describes the selection rule, "
+            "not an external event or subjective motive): "
+            + html.escape(rationale, quote=True)
+        )
+    return evidence
 
 
 def _dominant_thought_prompt_fragment(
@@ -12569,7 +12582,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _current_focus_source_updated_at = float(_workspace_candidate["updated_at"])
                     _current_focus_source_fragment = (
                         _format_current_focus_prompt_evidence(
-                            _workspace_candidate["focus"]
+                            _workspace_candidate["focus"],
+                            _workspace_candidate.get("selection_reason"),
                         )
                     )
                     system_prompt += (

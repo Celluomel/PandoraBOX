@@ -206,8 +206,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         contract = CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT
         self.assertIn("latest user message", contract)
         self.assertIn("recent role-tagged exchange", contract)
-        self.assertIn("not why it was selected", contract)
-        self.assertIn("only if a current structured record supports it", contract)
+        self.assertIn("selection rationale as that recorded rationale", contract)
+        self.assertIn("Explain an event cause only when a current structured record supports it", contract)
         self.assertIn("Preserve the epistemic status and modality", contract)
         self.assertIn("tentative, planned, attempted, ongoing, unverified, and completed are distinct", contract)
         self.assertIn("do not turn an unverified progress statement into a claim that work is actively underway", contract)
