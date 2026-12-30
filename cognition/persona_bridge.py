@@ -1078,7 +1078,11 @@ def _prior_focus_followup_grounding_block(
             "Explain this rationale in plain language if it answers the question, without copying its numeric diagnostics.",
         ))
     else:
-        lines.append("No Workspace selection rationale is present in the linked receipt.")
+        lines.extend((
+            "No Workspace selection rationale is present in the linked receipt.",
+            "Do not infer a selection reason from source origin, candidate type, a goal label, or conversational context.",
+            "State plainly that the record contains no selection rationale; source origin says where the record came from, not why Workspace selected it.",
+        ))
     return "\n".join(lines)
 
 

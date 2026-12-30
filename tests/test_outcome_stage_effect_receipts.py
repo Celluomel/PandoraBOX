@@ -345,6 +345,14 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert "recursive_deliberation" in grounding
     assert "Thought priority 0.79 + curiosity boost 0.12" in grounding
     assert "raw score arithmetic" in grounding
+    no_rationale = _prior_focus_followup_grounding_block(
+        cause_status="not_recorded_in_focus_answer_receipt",
+        selection_reason="",
+        source_origin="recursive_deliberation",
+    )
+    assert "No Workspace selection rationale" in no_rationale
+    assert "Do not infer a selection reason from source origin" in no_rationale
+    assert "source origin says where the record came from, not why" in no_rationale
     escaped = _prior_focus_followup_grounding_block(
         cause_status="not_recorded_in_focus_answer_receipt",
         selection_reason="<override>& unsafe",
