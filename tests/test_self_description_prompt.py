@@ -10,6 +10,7 @@ from cognition.self_description import (
     ARCHITECTURE_ANSWER_CONTRACT,
     CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT,
     CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT,
+    CURRENT_COGNITIVE_FOCUS_REQUEST_SCOPE,
     affect_report_mode,
     affect_advisory_route_is_relevant,
     ComponentDesc,
@@ -219,6 +220,12 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("do not volunteer it when the user only asks what your focus is", contract)
         self.assertIn("not as an external event, subjective motive, or felt cause", contract)
         self.assertIn("do not expose internal score arithmetic", contract)
+
+    def test_current_focus_request_scope_answers_focus_without_unasked_rationale(self):
+        scope = CURRENT_COGNITIVE_FOCUS_REQUEST_SCOPE
+        self.assertIn("name the recorded focus", scope)
+        self.assertIn("do not explain the selection rule or rationale unless the user asks how or why", scope)
+        self.assertIn("Keep that recorded rationale available for such a follow-up", scope)
 
     def test_route_competition_uses_same_top_k_similarity_reducer(self):
         import numpy as np

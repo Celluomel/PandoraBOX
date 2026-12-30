@@ -12510,6 +12510,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             from cognition.self_description import (
                 CURRENT_COGNITIVE_FOCUS_ANSWER_CONTRACT,
                 CURRENT_COGNITIVE_FOCUS_DIALOGUE_CONTRACT,
+                CURRENT_COGNITIVE_FOCUS_REQUEST_SCOPE,
             )
 
             _focus_stages = (
@@ -12683,12 +12684,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "only state a cause if one is recorded."
                 )
             else:
-                _generation_input += (
-                    "\n\nAnswer the latest question directly and naturally. Use the "
-                    "recorded focus as evidence, and distinguish it from any interpretation. "
-                    "Do not expose internal score arithmetic or invent an event, feeling, "
-                    "cause, motive, or ongoing activity."
-                )
+                _generation_input += "\n\n" + CURRENT_COGNITIVE_FOCUS_REQUEST_SCOPE
             _focus_context_dependencies = ["turn_evidence_routing"]
             if _minimal_current_focus_context:
                 _focus_context_dependencies.append("global_workspace_prompt_source")
