@@ -1336,6 +1336,43 @@ def test_related_adjacent_topic_keeps_exchange_when_antecedent_is_ambiguous():
     assert policy["max_history_messages"] == 2
 
 
+def test_generic_topic_with_unresolved_relation_keeps_only_adjacent_exchange():
+    history = [
+        {"role": "user", "content": "An older unrelated question."},
+        {"role": "assistant", "content": "An older unrelated answer."},
+        {"role": "user", "content": "Tell me about your feelings."},
+        {"role": "assistant", "content": "I feel steady and curious right now."},
+    ]
+    policy = provider_history_policy(
+        "not_admitted",
+        {"status": "classified", "kind": "topic", "margin": 0.0361},
+        adjacent_question_relation_status="no_semantic_match",
+    )
+
+    bounded = recent_dialogue_messages(
+        history,
+        "Please phrase that more naturally.",
+        max_messages=int(policy["max_history_messages"]),
+    )
+
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "unresolved_adjacent_topic_keeps_exchange_available"
+    assert policy["max_history_messages"] == 2
+    assert bounded == history[-2:]
+
+
+def test_semantically_independent_topic_still_omits_adjacent_history():
+    policy = provider_history_policy(
+        "not_admitted",
+        {"status": "classified", "kind": "independent_topic"},
+        adjacent_question_relation_status="no_semantic_match",
+    )
+
+    assert policy["include_recent_history"] is False
+    assert policy["reason_code"] == "adjacent_semantic_relation_not_found"
+    assert "max_history_messages" not in policy
+
+
 def test_unavailable_dialogue_resolution_preserves_native_history():
     for status in ("", "unavailable", "embedding_failed", "not_attempted"):
         policy = provider_history_policy(status)

@@ -640,18 +640,23 @@ def provider_history_policy(
             "max_history_messages": 2,
         }
     if (
-        adjacent_relation == "related_topic_only"
-        and semantic_status == "classified"
+        semantic_status == "classified"
         and semantic_kind == "topic"
+        and adjacent_relation in {"related_topic_only", "no_semantic_match"}
     ):
-        # Topic overlap is weaker than an answer-to-question link, but it is
-        # still evidence that the immediately preceding exchange may clarify
-        # a request about the current discussion. Do not send an empty history
-        # just because the antecedent resolver could not select one archive
-        # record; keep only the adjacent pair as conditional provider context.
+        # A generic topic classification does not establish that the current
+        # turn is independent of the conversation. The adjacent relation model
+        # can also miss elliptical follow-ups. Keep only the adjacent pair so
+        # generation can resolve the user's meaning while the current request
+        # remains authoritative. Explicit `independent_topic` has a separate
+        # semantic class and continues to receive no transcript context.
         return {
             "include_recent_history": True,
-            "reason_code": "related_adjacent_topic_keeps_exchange_available",
+            "reason_code": (
+                "related_adjacent_topic_keeps_exchange_available"
+                if adjacent_relation == "related_topic_only"
+                else "unresolved_adjacent_topic_keeps_exchange_available"
+            ),
             "antecedent_status": status or "not_attempted",
             "max_history_messages": 2,
         }
