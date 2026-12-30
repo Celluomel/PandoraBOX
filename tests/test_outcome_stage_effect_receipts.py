@@ -776,6 +776,18 @@ def test_global_workspace_prompt_receipt_proves_all_open_uncertainty_refs_includ
             "radar": ["nearest_object"],
         },
         "context_contributions_included": True,
+        "workspace_focus_included": True,
+        "scope_reason": "current_turn_workspace_context",
+        "source_cycle": 41,
+        "age_cycles": 1,
+        "source_evidence_ref": "a" * 64,
+        "focus_type": "thought",
+        "focus_score": 0.63,
+        "focus_ref": "b" * 20,
+        "context_fields_suppressed": [{
+            "source": "world_model", "field": "scene", "reason": "stale",
+            "age_seconds": 912.4, "value": "private scene content must not enter audit summary",
+        }],
         "evidence": "private user quote must not enter audit summary",
     })
 
@@ -787,7 +799,20 @@ def test_global_workspace_prompt_receipt_proves_all_open_uncertainty_refs_includ
     assert summary["context_source_count"] == 2
     assert summary["context_source_names"] == ["vision", "radar"]
     assert summary["context_contributions_included"] is True
+    assert summary["workspace_focus_included"] is True
+    assert summary["scope_reason"] == "current_turn_workspace_context"
+    assert summary["source_cycle"] == 41
+    assert summary["age_cycles"] == 1
+    assert summary["source_evidence_ref"] == "a" * 64
+    assert summary["focus_type"] == "thought"
+    assert summary["focus_score"] == 0.63
+    assert summary["focus_ref"] == "b" * 20
+    assert summary["context_fields_suppressed"] == [{
+        "source": "world_model", "field": "scene", "reason": "stale",
+        "age_seconds": 912.4,
+    }]
     assert "private user quote" not in repr(summary)
+    assert "private scene content" not in repr(summary)
 
 
 def test_semantic_extraction_summary_preserves_non_topic_skip_reason():

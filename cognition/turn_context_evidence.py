@@ -1267,6 +1267,42 @@ def audit_safe_turn_summary(
         space = str(value.get("embedding_space") or "")
         if space not in {"nomic_v1.5", "unavailable"}:
             space = "unavailable"
+        route_evidence = {}
+        raw_route_evidence = value.get("route_evidence")
+        if isinstance(raw_route_evidence, dict):
+            for name in (
+                "global_workspace_state",
+                "current_cognitive_focus",
+                "current_focus_progress_evidence",
+            ):
+                raw_route = raw_route_evidence.get(name)
+                if not isinstance(raw_route, dict):
+                    continue
+                route_status = str(raw_route.get("status") or "unavailable")
+                if not re.fullmatch(r"[a-z0-9_]{1,64}", route_status):
+                    route_status = "unavailable"
+                reason_code = str(raw_route.get("reason_code") or "unavailable")
+                if not re.fullmatch(r"[a-z0-9_]{1,80}", reason_code):
+                    reason_code = "unavailable"
+                route = {
+                    "status": route_status,
+                    "selected": raw_route.get("selected") is True,
+                    "reason_code": reason_code,
+                }
+                for metric in (
+                    "positive_similarity", "negative_similarity", "margin",
+                ):
+                    raw_metric = raw_route.get(metric)
+                    try:
+                        number = float(raw_metric)
+                    except (TypeError, ValueError, OverflowError):
+                        number = float("nan")
+                    route[metric] = (
+                        round(number, 4)
+                        if math.isfinite(number) and -2.0 <= number <= 2.0
+                        else None
+                    )
+                route_evidence[name] = route
         return {
             "type": "semantic_intent_preflight_receipt",
             "quality": "present" if status != "unavailable" and route_count is not None else "unverified",
@@ -1274,6 +1310,8 @@ def audit_safe_turn_summary(
             "embedding_space": space,
             "selected_routes": routes,
             "selected_route_count": route_count,
+            "route_evidence": route_evidence,
+            "score_semantics": "uncalibrated_similarity_not_probability",
         }
 
     if value.get("type") == "body_observation_intent_preflight_receipt":
@@ -2327,10 +2365,40 @@ def audit_safe_turn_summary(
                     re.sub(r"[^A-Za-z0-9_.:-]", "", str(field or ""))[:120]
                     for field in raw_fields[:64] if field
                 ]
-        return {
+        suppressed_context_fields = []
+        raw_suppressed = value.get("context_fields_suppressed")
+        if isinstance(raw_suppressed, (list, tuple)):
+            for item in raw_suppressed[:80]:
+                if not isinstance(item, dict):
+                    continue
+                source = re.sub(
+                    r"[^A-Za-z0-9_.:-]", "", str(item.get("source") or "")
+                )[:120]
+                field = re.sub(
+                    r"[^A-Za-z0-9_.:-]", "", str(item.get("field") or "")
+                )[:120]
+                reason = re.sub(
+                    r"[^A-Za-z0-9_.:-]", "", str(item.get("reason") or "")
+                )[:40]
+                safe_item = {"source": source, "field": field, "reason": reason}
+                age = item.get("age_seconds")
+                if isinstance(age, (int, float)) and not isinstance(age, bool) and math.isfinite(float(age)):
+                    safe_item["age_seconds"] = max(0.0, min(315360000.0, float(age)))
+                suppressed_context_fields.append(safe_item)
+
+        receipt = {
             "type": "global_workspace_prompt_receipt",
             "quality": "present",
             "context_included": bool(value.get("context_included")),
+            "workspace_focus_included": bool(value.get("workspace_focus_included")),
+            "scope_reason": (
+                value.get("scope_reason")
+                if value.get("scope_reason") in {
+                    "current_turn_workspace_context",
+                    "prior_exchange_focus_followup",
+                }
+                else "unknown"
+            ),
             "context_source_count": max(
                 0, min(100000, int(value.get("context_source_count", len(context_names)) or 0))
             ),
@@ -2338,9 +2406,22 @@ def audit_safe_turn_summary(
             "context_source_fields": context_fields,
             "context_contributions_included": bool(value.get("context_contributions_included")),
             "context_fields_included": bool(value.get("context_fields_included")),
+            "context_fields_suppressed": suppressed_context_fields,
             "context_projection_fingerprint": re.sub(
                 r"[^A-Fa-f0-9]", "", str(value.get("context_projection_fingerprint") or "")
             )[:64],
+            "source_cycle": None,
+            "age_cycles": None,
+            "source_evidence_ref": re.sub(
+                r"[^A-Fa-f0-9]", "", str(value.get("source_evidence_ref") or "")
+            )[:64],
+            "focus_type": re.sub(
+                r"[^A-Za-z0-9_.:-]", "", str(value.get("focus_type") or "")
+            )[:40],
+            "focus_score": None,
+            "focus_ref": re.sub(
+                r"[^A-Fa-f0-9]", "", str(value.get("focus_ref") or "")
+            )[:20],
             "open_uncertainty_source_count": source_count,
             "uncertainty_synthesis_included": bool(
                 value.get("uncertainty_synthesis_included")
@@ -2364,6 +2445,18 @@ def audit_safe_turn_summary(
             "uncertainty_source_turn_ids": turns,
             "uncertainty_source_types": source_types,
         }
+        for field_name in ("source_cycle", "age_cycles"):
+            number = value.get(field_name)
+            if isinstance(number, int) and not isinstance(number, bool):
+                receipt[field_name] = max(0, min(1000000000, number))
+        focus_score = value.get("focus_score")
+        if (
+            isinstance(focus_score, (int, float))
+            and not isinstance(focus_score, bool)
+            and math.isfinite(float(focus_score))
+        ):
+            receipt["focus_score"] = max(0.0, min(1.0, float(focus_score)))
+        return receipt
 
     if value.get("type") == "global_workspace_state_snapshot_receipt":
         def _safe_names(raw: Any, limit: int = 32) -> list[str]:

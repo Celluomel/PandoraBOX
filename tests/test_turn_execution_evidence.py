@@ -4967,6 +4967,18 @@ def test_body_route_arbitration_receipts_are_safe_and_preserve_winner():
         "embedding_space": "nomic_v1.5",
         "selected_routes": ["affect_self_evidence"],
         "selected_route_count": 1,
+        "route_evidence": {
+            "current_cognitive_focus": {
+                "status": "current_cognitive_focus_intent_uncertain",
+                "selected": False,
+                "positive_similarity": 0.67,
+                "negative_similarity": 0.63,
+                "margin": 0.04,
+                "reason_code": "cross_lingual_semantic_prototype_margin",
+                "user_text": "private focus query",
+            },
+            "unknown_route": {"status": "must_not_be_exposed"},
+        },
         "user_text": "private text",
     })
     body = audit_safe_turn_summary({
@@ -4988,6 +5000,16 @@ def test_body_route_arbitration_receipts_are_safe_and_preserve_winner():
         "user_text": "private text",
     })
     assert semantic["selected_routes"] == ["affect_self_evidence"]
+    assert semantic["route_evidence"]["current_cognitive_focus"] == {
+        "status": "current_cognitive_focus_intent_uncertain",
+        "selected": False,
+        "reason_code": "cross_lingual_semantic_prototype_margin",
+        "positive_similarity": 0.67,
+        "negative_similarity": 0.63,
+        "margin": 0.04,
+    }
+    assert "unknown_route" not in semantic["route_evidence"]
+    assert semantic["score_semantics"] == "uncalibrated_similarity_not_probability"
     assert body["route"] is True
     assert arbitration["body_route_suppressed"] is True
     assert arbitration["status"] == "deferred_to_semantic_route"

@@ -6418,6 +6418,38 @@ class PersonaBridge:
         _semantic_preflight_space = str(
             _prompt_source_provenance_intent.get("embedding_space") or ""
         )
+        _semantic_route_evidence = {}
+        for _route_name, _route_prefix in (
+            ("global_workspace_state", "global_workspace_state"),
+            ("current_cognitive_focus", "current_cognitive_focus"),
+            ("current_focus_progress_evidence", "current_focus_progress_evidence"),
+        ):
+            _semantic_route_evidence[_route_name] = {
+                "status": str(
+                    _prompt_source_provenance_intent.get(
+                        f"{_route_prefix}_status"
+                    ) or "unavailable"
+                ),
+                "selected": (
+                    _prompt_source_provenance_intent.get(
+                        f"{_route_prefix}_route"
+                    ) is True
+                ),
+                "positive_similarity": _prompt_source_provenance_intent.get(
+                    f"{_route_prefix}_positive_similarity"
+                ),
+                "negative_similarity": _prompt_source_provenance_intent.get(
+                    f"{_route_prefix}_negative_similarity"
+                ),
+                "margin": _prompt_source_provenance_intent.get(
+                    f"{_route_prefix}_margin"
+                ),
+                "reason_code": str(
+                    _prompt_source_provenance_intent.get(
+                        f"{_route_prefix}_reason_code"
+                    ) or "unavailable"
+                ),
+            }
         self._record_turn_stage(
             "semantic_intent_preflight",
             str(_prompt_source_provenance_intent.get("status") or "unavailable"),
@@ -6432,6 +6464,7 @@ class PersonaBridge:
                 ),
                 "selected_routes": _semantic_preflight_routes[:16],
                 "selected_route_count": len(_semantic_preflight_routes),
+                "route_evidence": _semantic_route_evidence,
             },
             consumes=("turn_input",),
             turn_id=audit_turn_id,
