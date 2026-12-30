@@ -376,7 +376,7 @@ def test_current_focus_route_yields_to_classified_conversation_choice_without_hi
     assert explicit_self_report["route"] is True
 
 
-def test_current_focus_route_yields_when_uncertain_semantic_candidate_is_not_self_report():
+def test_current_focus_route_keeps_uncertain_act_without_selected_dialogue_relation():
     result = arbitrate_focus_route_with_dialogue(
         True,
         {
@@ -385,8 +385,20 @@ def test_current_focus_route_yields_when_uncertain_semantic_candidate_is_not_sel
         },
         has_preceding_exchange=False,
     )
-    assert result["route"] is False
-    assert result["reason_code"] == "uncertain_non_self_report_act_leads_semantically"
+    assert result["route"] is True
+    assert result["reason_code"] == "no_preceding_exchange"
+
+    related_result = arbitrate_focus_route_with_dialogue(
+        True,
+        {
+            "status": "uncertain", "kind": "uncertain", "top_kind": "selection",
+            "scores": {"selection": 0.61, "self_report": 0.60, "topic": 0.58},
+        },
+        has_preceding_exchange=True,
+        prior_question_relation={"status": "selected"},
+    )
+    assert related_result["route"] is False
+    assert related_result["reason_code"] == "current_turn_semantically_relates_to_prior_question"
 
     self_report_candidate = arbitrate_focus_route_with_dialogue(
         True,

@@ -1603,29 +1603,6 @@ def arbitrate_focus_route_with_dialogue(
             reason_code="classified_non_self_report_act",
         )
         return result
-    if status == "uncertain" and isinstance(semantic_turn_kind, dict):
-        candidate = str(semantic_turn_kind.get("top_kind") or "").casefold()
-        scores = semantic_turn_kind.get("scores")
-        if not candidate and isinstance(scores, dict):
-            finite_scores: list[tuple[str, float]] = []
-            for name, value in scores.items():
-                try:
-                    score = float(value)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if math.isfinite(score):
-                    finite_scores.append((str(name).casefold(), score))
-            if finite_scores:
-                candidate = max(finite_scores, key=lambda item: item[1])[0]
-        if candidate and candidate not in {
-            "self_report", "current_focus", "focus_report",
-        }:
-            result.update(
-                route=False,
-                status="deferred_to_dialogue",
-                reason_code="uncertain_non_self_report_act_leads_semantically",
-            )
-            return result
     if not has_preceding_exchange:
         result.update(status="kept", reason_code="no_preceding_exchange")
         return result
