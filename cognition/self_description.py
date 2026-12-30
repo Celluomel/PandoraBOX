@@ -211,6 +211,27 @@ _CURRENT_COGNITIVE_FOCUS_POSITIVE = (
     "O que ocupa sua atenção neste momento? Qual é o pensamento ativo agora?",
     "Qual pensamento está no centro da sua atenção neste momento?",
     "Que pensamento está ocupando sua atenção agora, e qual registro atual confirma isso?",
+    # Requests for the Workspace's recorded selection basis are a distinct
+    # semantic act from asking what is currently in focus. Keep these examples
+    # at the tail so the same Nomic embedding pass can score that narrower act
+    # against the preceding current-focus examples, without a language-pattern
+    # trigger or a second inference request.
+    "What recorded factors made Workspace select that focus?",
+    "Why did the Global Workspace choose that thought for attention?",
+    "Which selection rationale is actually recorded for your current focus?",
+    "On what evidence did Workspace rank that thought highest?",
+    "Pourquoi le Workspace a-t-il sélectionné cette pensée comme focus ?",
+    "Quels facteurs de sélection sont effectivement enregistrés pour ce focus ?",
+    "Quelle raison enregistrée explique le choix de cette pensée par le Workspace ?",
+    "¿Qué factores registrados hicieron que el Workspace seleccionara ese foco?",
+    "¿Qué motivo de selección consta realmente para ese foco?",
+    "Welche aufgezeichneten Faktoren führten dazu, dass der Workspace diesen Fokus auswählte?",
+    "Welche Auswahlbegründung ist für diesen Fokus tatsächlich gespeichert?",
+    "Quais fatores registrados levaram o Workspace a selecionar esse foco?",
+)
+_CURRENT_FOCUS_SELECTION_RATIONALE_EXAMPLE_COUNT = 12
+_CURRENT_FOCUS_SELECTION_RATIONALE_LANGUAGES = (
+    "en", "en", "en", "en", "fr", "fr", "fr", "es", "es", "de", "de", "pt",
 )
 _CURRENT_COGNITIVE_FOCUS_NEGATIVE = (
     "How are you feeling today? This is a social greeting.",
@@ -2018,6 +2039,56 @@ def classify_prompt_source_provenance_intent(
         else:
             current_focus_status, current_focus_route = "current_cognitive_focus_intent_uncertain", False
 
+        # A question about the recorded *reason for selecting* a focus is
+        # narrower than a current-focus report. The route is computed from
+        # multilingual Nomic prototypes already included in the batched
+        # embedding pass. Earlier current-focus examples act as semantic
+        # negatives, so a plain "what is your focus?" does not activate this
+        # route. These similarity scores are not calibrated probabilities.
+        focus_rationale_example_count = _CURRENT_FOCUS_SELECTION_RATIONALE_EXAMPLE_COUNT
+        if len(current_focus_positive) <= focus_rationale_example_count:
+            raise ValueError("current-focus rationale prototypes lack contrast examples")
+        focus_rationale_positive = current_focus_positive[-focus_rationale_example_count:]
+        focus_rationale_negative = current_focus_positive[:-focus_rationale_example_count]
+        focus_rationale_positive_score = max(
+            float(query @ example) for example in focus_rationale_positive
+        )
+        focus_rationale_negative_score = max(
+            float(query @ example) for example in focus_rationale_negative
+        )
+        focus_rationale_margin = (
+            focus_rationale_positive_score - focus_rationale_negative_score
+        )
+        if focus_rationale_positive_score >= 0.68 and focus_rationale_margin >= 0.04:
+            focus_rationale_status, focus_rationale_route = (
+                "current_focus_selection_rationale_intent", True
+            )
+        elif focus_rationale_positive_score < 0.60 or focus_rationale_margin < 0.0:
+            focus_rationale_status, focus_rationale_route = (
+                "not_current_focus_selection_rationale_intent", False
+            )
+        else:
+            focus_rationale_status, focus_rationale_route = (
+                "current_focus_selection_rationale_intent_uncertain", False
+            )
+        focus_rationale_example_similarities = [
+            float(query @ example) for example in focus_rationale_positive
+        ]
+        focus_rationale_language = _CURRENT_FOCUS_SELECTION_RATIONALE_LANGUAGES[
+            int(max(range(len(focus_rationale_example_similarities)),
+                    key=focus_rationale_example_similarities.__getitem__))
+        ]
+        if focus_rationale_route:
+            # This narrower route is also a current-focus dialogue request.
+            # Let its contrastive margin participate in the existing dialogue
+            # handoff so the adjacent answer remains the referent.
+            current_focus_status = "current_cognitive_focus_intent"
+            current_focus_route = True
+            current_focus_positive_score = max(
+                current_focus_positive_score, focus_rationale_positive_score,
+            )
+            current_focus_margin = max(current_focus_margin, focus_rationale_margin)
+
         focus_progress_positive_score = max(
             float(query @ example) for example in focus_progress_positive
         )
@@ -2566,6 +2637,19 @@ def classify_prompt_source_provenance_intent(
             "current_cognitive_focus_negative_similarity": round(current_focus_negative_score, 4),
             "current_cognitive_focus_margin": round(current_focus_margin, 4),
             "current_cognitive_focus_reason_code": current_focus_reason_code,
+            "current_focus_selection_rationale_status": focus_rationale_status,
+            "current_focus_selection_rationale_route": focus_rationale_route,
+            "current_focus_selection_rationale_positive_similarity": round(
+                focus_rationale_positive_score, 4
+            ),
+            "current_focus_selection_rationale_negative_similarity": round(
+                focus_rationale_negative_score, 4
+            ),
+            "current_focus_selection_rationale_margin": round(focus_rationale_margin, 4),
+            "current_focus_selection_rationale_reason_code": (
+                "cross_lingual_semantic_prototype_margin"
+            ),
+            "current_focus_selection_rationale_language": focus_rationale_language,
             "current_focus_progress_evidence_status": focus_progress_status,
             "current_focus_progress_evidence_route": focus_progress_route,
             "current_focus_progress_positive_similarity": round(focus_progress_positive_score, 4),

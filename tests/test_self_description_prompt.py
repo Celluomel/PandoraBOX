@@ -756,6 +756,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _AFFECT_SELF_INTEGRATION_POSITIVE, _AFFECT_SELF_INTEGRATION_NEGATIVE,
                     _SOCIAL_AFFECT_STATUS_POSITIVE, _SOCIAL_AFFECT_STATUS_NEGATIVE,
                     _CURRENT_COGNITIVE_FOCUS_POSITIVE, _CURRENT_COGNITIVE_FOCUS_NEGATIVE,
+                    _CURRENT_FOCUS_SELECTION_RATIONALE_EXAMPLE_COUNT,
                     _AFFECT_SELF_EVIDENCE_POSITIVE, _AFFECT_SELF_EVIDENCE_NEGATIVE,
                     _CURRENT_FOCUS_PROGRESS_POSITIVE, _CURRENT_FOCUS_PROGRESS_NEGATIVE,
                     _ACTIVE_GOAL_PLAN_STATE_POSITIVE, _ACTIVE_GOAL_PLAN_STATE_NEGATIVE,
@@ -771,7 +772,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                     _PERSONAL_WORLDVIEW_NEGATIVE,
                 )
                 if isinstance(texts, str) or len(texts) == 1:
-                    query = list(self.query_vector) + [0.0] * max(0, 28 - len(self.query_vector))
+                    query = list(self.query_vector) + [0.0] * max(0, 30 - len(self.query_vector))
                     return np.asarray([query], dtype="float64"), self.embedding_space_id
                 vectors = []
                 for value in texts[:-1]:
@@ -795,6 +796,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
                     elif value in _SOCIAL_AFFECT_STATUS_NEGATIVE:
                         vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+                    elif value in _CURRENT_COGNITIVE_FOCUS_POSITIVE[-_CURRENT_FOCUS_SELECTION_RATIONALE_EXAMPLE_COUNT:]:
+                        vectors.append([0.0] * 28 + [1.0, 0.0])
                     elif value in _CURRENT_COGNITIVE_FOCUS_POSITIVE:
                         vectors.append([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
                     elif value in _CURRENT_COGNITIVE_FOCUS_NEGATIVE:
@@ -835,7 +838,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                         vectors.append([0.0] * 28)
                 vectors.append(self.query_vector)
                 vectors = [
-                    list(vector) + [0.0] * max(0, 28 - len(vector))
+                    list(vector) + [0.0] * max(0, 30 - len(vector))
                     for vector in vectors
                 ]
                 vectors = (
@@ -919,6 +922,14 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         current_focus_with_workspace_evidence = classify_prompt_source_provenance_intent(
             "What is your current cognitive focus, and what recorded Workspace evidence supports it?",
             embedder=FakeEmbedder([0.0] * 10 + [0.98, 0.02]),
+        )
+        current_focus_selection_rationale = classify_prompt_source_provenance_intent(
+            "Quels facteurs de sélection sont effectivement enregistrés pour ce focus ?",
+            embedder=FakeEmbedder([0.0] * 28 + [0.98, 0.02]),
+        )
+        current_focus_selection_rationale_english = classify_prompt_source_provenance_intent(
+            "What recorded factors made Workspace select that focus?",
+            embedder=FakeEmbedder([0.0] * 28 + [0.98, 0.02]),
         )
         topic_choice_not_focus = classify_prompt_source_provenance_intent(
             "Choose one concrete subject we can discuss together; I do not have a subject in mind.",
@@ -1163,6 +1174,22 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertTrue(
             current_focus_with_workspace_evidence["current_cognitive_focus_route"]
         )
+        self.assertTrue(current_focus_selection_rationale["current_cognitive_focus_route"])
+        self.assertTrue(
+            current_focus_selection_rationale["current_focus_selection_rationale_route"]
+        )
+        self.assertEqual(
+            current_focus_selection_rationale["current_focus_selection_rationale_status"],
+            "current_focus_selection_rationale_intent",
+        )
+        self.assertTrue(
+            current_focus_selection_rationale_english[
+                "current_focus_selection_rationale_route"
+            ]
+        )
+        self.assertFalse(
+            current_focus_selection_rationale_english["current_focus_progress_evidence_route"]
+        )
         self.assertFalse(
             current_focus_with_workspace_evidence["active_goal_plan_state_route"]
         )
@@ -1179,6 +1206,7 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(affect_question_not_focus["current_cognitive_focus_route"])
         self.assertFalse(philosophy_not_focus["current_cognitive_focus_route"])
         self.assertTrue(german_focus["current_cognitive_focus_route"])
+        self.assertFalse(german_focus["current_focus_selection_rationale_route"])
         self.assertTrue(german_focus_borderline["current_cognitive_focus_route"])
         self.assertTrue(internal_landscape_followup["current_cognitive_focus_route"])
         self.assertFalse(german_affect_not_focus["current_cognitive_focus_route"])

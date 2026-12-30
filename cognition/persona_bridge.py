@@ -1086,6 +1086,42 @@ def _prior_focus_followup_grounding_block(
     return "\n".join(lines)
 
 
+def _unrecorded_focus_selection_rationale_response(language: Any) -> str:
+    """Project a missing rationale from a linked receipt without inference."""
+    locale = str(language or "en").casefold().replace("_", "-").split("-")[0]
+    responses = {
+        "fr": (
+            "Le reçu lié ne contient aucune raison de sélection. Sa provenance indique d’où vient l’enregistrement, pas pourquoi le Workspace a retenu ce focus."
+        ),
+        "en": (
+            "The linked receipt contains no selection rationale. Its source tells me where the record came from, not why the Workspace selected that focus."
+        ),
+        "es": (
+            "El recibo vinculado no contiene una justificación de selección. Su procedencia indica de dónde viene el registro, no por qué el Workspace eligió ese foco."
+        ),
+        "de": (
+            "Der verknüpfte Beleg enthält keine Auswahlbegründung. Seine Herkunft zeigt, woher der Eintrag stammt, nicht warum der Workspace diesen Fokus ausgewählt hat."
+        ),
+        "pt": (
+            "O registro vinculado não contém uma justificativa de seleção. A origem indica de onde veio o registro, não por que o Workspace escolheu esse foco."
+        ),
+    }
+    return responses.get(locale, responses["en"])
+
+
+def _focus_selection_rationale_absence_is_linked(
+    semantic_route: Any, grounding: Any,
+) -> bool:
+    """Require both a semantic rationale request and an exact linked receipt."""
+    if semantic_route is not True or not isinstance(grounding, dict):
+        return False
+    if grounding.get("status") not in {
+        "linked_focus_answer", "linked_unverified_focus_answer",
+    }:
+        return False
+    return not " ".join(str(grounding.get("selection_reason") or "").split()).strip()
+
+
 def _current_focus_progress_response(
     focus: Any,
     *,
@@ -6502,6 +6538,10 @@ class PersonaBridge:
             "current_cognitive_focus": _semantic_preflight_route_receipt(
                 _prompt_source_provenance_intent, "current_cognitive_focus",
             ),
+            "current_focus_selection_rationale": _semantic_preflight_route_receipt(
+                _prompt_source_provenance_intent,
+                "current_focus_selection_rationale",
+            ),
             "current_focus_progress_evidence": _semantic_preflight_route_receipt(
                 _prompt_source_provenance_intent,
                 "current_focus_progress_evidence",
@@ -8999,6 +9039,7 @@ class PersonaBridge:
         _software_architecture_query = False
         _global_workspace_state_query = False
         _current_cognitive_focus_query = False
+        _current_focus_selection_rationale_query = False
         _current_focus_route_requested = False
         _current_focus_progress_evidence_query = False
         _focus_route_dialogue_arbitration: dict[str, Any] = {
@@ -9149,8 +9190,21 @@ class PersonaBridge:
                 and not _affect_self_integration_query
                 and not _affect_historical_followup_query
             )
+            _current_focus_selection_rationale_query = bool(
+                _prompt_source_provenance_intent.get(
+                    "current_focus_selection_rationale_route"
+                ) is True
+                and not peer_name
+                and not _explicit_memory_recall
+                and not _explicit_named_profile_query
+            )
             _current_focus_route_requested = bool(
-                _prompt_source_provenance_intent.get("current_cognitive_focus_route") is True
+                (
+                    _prompt_source_provenance_intent.get(
+                        "current_cognitive_focus_route"
+                    ) is True
+                    or _current_focus_selection_rationale_query
+                )
                 and not peer_name
                 and not _explicit_memory_recall
                 and not _explicit_named_profile_query
@@ -9174,7 +9228,9 @@ class PersonaBridge:
                     )
                     if _current_focus_progress_route_requested
                     else _prompt_source_provenance_intent.get(
-                        "current_cognitive_focus_margin"
+                        "current_focus_selection_rationale_margin"
+                        if _current_focus_selection_rationale_query
+                        else "current_cognitive_focus_margin"
                     )
                 ),
             )
@@ -9906,6 +9962,7 @@ class PersonaBridge:
             _software_architecture_query = False
             _global_workspace_state_query = False
             _current_cognitive_focus_query = False
+            _current_focus_selection_rationale_query = False
             _current_focus_progress_evidence_query = False
             _active_goal_plan_state_query = False
             _active_goal_execution_report_query = False
@@ -11708,6 +11765,50 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
             else ""
         )
+        if _focus_selection_rationale_absence_is_linked(
+            _current_focus_selection_rationale_query,
+            _prior_focus_grounding,
+        ):
+            _rationale_language = str(
+                _prompt_source_provenance_intent.get(
+                    "current_focus_selection_rationale_language"
+                ) or "en"
+            )
+            try:
+                from managers.settings_manager import config as _rationale_lang_cfg
+                _configured_rationale_language = str(
+                    getattr(_rationale_lang_cfg, "RESPONSE_LANGUAGE", "auto") or "auto"
+                ).casefold().strip()
+                if _configured_rationale_language not in {"", "auto", "automatic"}:
+                    _rationale_language = _configured_rationale_language
+            except Exception:
+                pass
+            _deterministic_response = _unrecorded_focus_selection_rationale_response(
+                _rationale_language,
+            )
+            self._record_turn_stage(
+                "current_focus_selection_rationale_answer",
+                "rendered_from_linked_receipt",
+                "A semantic Nomic route requested the Workspace selection basis, and the linked focus-answer receipt contains no selection rationale. The response reports that record boundary without inferring one from provenance.",
+                output={
+                    "type": "current_focus_selection_rationale_answer_receipt",
+                    "prior_turn_id": str(_prior_focus_grounding.get("prior_turn_id") or ""),
+                    "source_stage": str(_prior_focus_grounding.get("source_stage") or ""),
+                    "link_method": str(_prior_focus_grounding.get("link_method") or ""),
+                    "source_verified": _prior_focus_grounding.get("source_verified") is True,
+                    "selection_rationale_status": "not_recorded",
+                    "source_origin_is_selection_reason": False,
+                    "response_sha256": hashlib.sha256(
+                        _deterministic_response.encode("utf-8", errors="replace")
+                    ).hexdigest(),
+                },
+                consumes=(
+                    "prior_focus_answer_grounding",
+                    "semantic_intent_preflight",
+                    "turn_input",
+                ),
+                turn_id=_audit_turn_id,
+            )
         _historical_affect_source_gap_response_text = ""
         _historical_affect_linked_source_response_text = ""
         _research_abstention_selected = False

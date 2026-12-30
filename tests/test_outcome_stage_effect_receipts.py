@@ -332,6 +332,8 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     from cognition.persona_bridge import (
         _prior_focus_answer_cause_evidence,
         _prior_focus_followup_grounding_block,
+        _focus_selection_rationale_absence_is_linked,
+        _unrecorded_focus_selection_rationale_response,
     )
 
     grounding = _prior_focus_followup_grounding_block(
@@ -353,6 +355,21 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert "No Workspace selection rationale" in no_rationale
     assert "Do not infer a selection reason from source origin" in no_rationale
     assert "source origin says where the record came from, not why" in no_rationale
+    assert _focus_selection_rationale_absence_is_linked(True, {
+        "status": "linked_focus_answer", "selection_reason": "",
+    })
+    assert not _focus_selection_rationale_absence_is_linked(False, {
+        "status": "linked_focus_answer", "selection_reason": "",
+    })
+    assert not _focus_selection_rationale_absence_is_linked(True, {
+        "status": "unlinked", "selection_reason": "",
+    })
+    assert not _focus_selection_rationale_absence_is_linked(True, {
+        "status": "linked_focus_answer", "selection_reason": "priority ranking",
+    })
+    assert "contains no selection rationale" in _unrecorded_focus_selection_rationale_response("en")
+    assert "ne contient aucune raison de sélection" in _unrecorded_focus_selection_rationale_response("fr")
+    assert "no selection rationale" not in _unrecorded_focus_selection_rationale_response("es")
     escaped = _prior_focus_followup_grounding_block(
         cause_status="not_recorded_in_focus_answer_receipt",
         selection_reason="<override>& unsafe",
