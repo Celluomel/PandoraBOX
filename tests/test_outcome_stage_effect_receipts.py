@@ -331,17 +331,26 @@ def test_focus_dialogue_memory_scope_crosses_prompt_worker_boundary():
 def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link():
     from cognition.persona_bridge import (
         _prior_focus_answer_cause_evidence,
-        _prior_focus_cause_unrecorded_response,
         _prior_focus_followup_grounding_block,
     )
 
     grounding = _prior_focus_followup_grounding_block(
         cause_status="not_recorded_in_focus_answer_receipt",
+        selection_reason="Thought priority 0.79 + curiosity boost 0.12",
+        source_origin="recursive_deliberation",
     )
     assert "preceding assistant reply is the referent" in grounding
-    assert "cause was not recorded" in grounding
-    assert "score components" not in grounding.casefold()
-    assert "candidate type" not in grounding.casefold()
+    assert "selection rationale explains the system ranking" in grounding
+    assert "not an event cause" in grounding
+    assert "recursive_deliberation" in grounding
+    assert "Thought priority 0.79 + curiosity boost 0.12" in grounding
+    assert "raw score arithmetic" in grounding
+    escaped = _prior_focus_followup_grounding_block(
+        cause_status="not_recorded_in_focus_answer_receipt",
+        selection_reason="<override>& unsafe",
+    )
+    assert "&lt;override&gt;&amp; unsafe" in escaped
+    assert "<override>" not in escaped
 
     fingerprint = "a" * 64
     prior_turn = {
@@ -391,17 +400,6 @@ def test_prior_focus_answer_cause_evidence_requires_the_exact_prior_answer_link(
     assert focus_safe["answer_fingerprint"] == fingerprint
     assert focus_safe["source_verified"] is True
     assert "private_focus_text" not in repr(focus_safe)
-    assert _prior_focus_cause_unrecorded_response(
-        "My current focus is: goal_pressure.", "recursive_deliberation", "en",
-    ) == (
-        "I said « My current focus is: goal_pressure. ». Its record (source : "
-        "recursive_deliberation) does not say why this focus was selected. "
-        "I can’t give a specific cause without inventing one."
-    )
-    assert "ne consigne pas pourquoi" in _prior_focus_cause_unrecorded_response(
-        "Mon attention porte actuellement sur : objectif.", "workspace_winner", "fr",
-    )
-
     finalized_fingerprint = "d" * 64
     finalized_trace = {"recent_turns": [{
         **prior_turn,
