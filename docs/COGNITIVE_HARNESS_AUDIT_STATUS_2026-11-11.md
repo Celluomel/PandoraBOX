@@ -2,9 +2,9 @@
 
 **Méthode permanente :** suivre [`COGNITIVE_HARNESS_AUDIT_METHOD.md`](COGNITIVE_HARNESS_AUDIT_METHOD.md) et les instructions racine [`AGENTS.md`](../AGENTS.md). L’audit suit les scénarios complets et relie présence, exécution, sorties, causalité, effets et qualité par identifiants. Il ne se limite ni au Body ni au comptage de modules.
 
-**État live courant — relevé du 30 décembre 2026 :** Lumina tourne sur le processus hôte PID `30456`, démarré par le redémarreur d’audit. `/status` indique `ready=true`, audit activé, `/next/` répond HTTP 200, et le profil d’exécution correspond exactement au commit `363c58a8e45a24c308c055e01833b2c1f3bf922e`. Les ports vérifiés sont `8080`, `8765` et `8786`. Les PID et SHA des entrées historiques restent des preuves historiques, pas l’état courant.
+**État live courant — relevé du 30 décembre 2026 :** depuis Edge sur l’hôte, `http://127.0.0.1:8765/status` répond `ready=true`, audit activé, PID `20488`, uptime `5178,8 s`, révision chargée `dd2d043ac79cacb403229786dbdc493375e97b7f`. Le commit distant `23cec707` est plus récent et n’est pas encore chargé. Le port `8080/next/` est également visible et connecté dans le même navigateur hôte. Les requêtes depuis le shell d’outils isolé expirent, tandis que le navigateur hôte atteint le port; cette différence indique une frontière de réseau localhost entre les deux environnements, pas un échec du listener Lumina.
 
-**Git et préservation du dépôt — relevé du 30 décembre 2026 :** `main` et `origin/main` pointent sur `363c58a8e45a24c308c055e01833b2c1f3bf922e`. Les changements Body/firmware et les artefacts préexistants restent non stagés et hors du lot cognitif.
+**Git et préservation du dépôt — relevé du 30 décembre 2026 :** `main` et `origin/main` pointent sur `23cec707` (`fix(audit): preserve specific focus route authority`). Les changements Body/firmware et les artefacts préexistants restent non stagés et hors du lot cognitif.
 
 **Matrice scénario → modules → sorties → effets :** [`COGNITIVE_HARNESS_SCENARIO_MATRIX.md`](COGNITIVE_HARNESS_SCENARIO_MATRIX.md). Elle distingue preuves locales, live et manquantes.
 
@@ -21,7 +21,7 @@ Cette carte est un modèle du flux logiciel établi par les appels et reçus aud
 
 **État global :** **3/10 pistes closes (30 %)**, inchangé. Les principales lacunes encore actives sont les tours de suivi classés `uncertain`, la sélection de la bonne profondeur de preuve affective, la distinction cause d’un événement interne et cause du profil courant, la mémoire/profil multi-tour et leurs effets persistants, l’attribution des tâches différées, et la chaîne interne pensée→arbitrage→action→résultat observé. La preuve d’exécution seule ne valide pas la qualité sémantique.
 
-**Date de mise à jour :** 29 décembre 2026. Le nom `...2026-11-11.md` conserve la date de création.
+**Date de mise à jour :** 30 décembre 2026. Le nom `...2026-11-11.md` conserve la date de création.
 
 ### Contrat final de langue, de voix et de concision — cause corrigée localement — 27 décembre 2026
 
