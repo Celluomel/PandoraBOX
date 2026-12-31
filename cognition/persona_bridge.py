@@ -15040,6 +15040,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _response_revision_exchange,
                     response_revision=bool(_response_format_revision),
                     shared_user_reference_selected=_shared_user_reference_selected,
+                    adjacent_relation_status=(
+                        _adjacent_user_question_relation.get("status")
+                        if isinstance(_adjacent_user_question_relation, dict) else ""
+                    ),
                 )
                 if isinstance(_dialogue_revision_source, dict):
                     _scope_reference_passage = str(
@@ -24857,6 +24861,7 @@ Memory honesty — two distinct cases:
             and str(semantic_kind.get("kind") or "").casefold()
             in {
                 "social", "retrieval", "autobiographical_retrieval", "self_report",
+                "prior_answer_content_recall", "prior_answer_revision",
             }
         ):
             # The cross-lingual semantic act router has already established

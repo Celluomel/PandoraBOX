@@ -425,6 +425,10 @@ def test_adjacent_relation_resolver_runs_for_ambiguous_contextual_kinds():
         {"status": "classified", "kind": "prior_answer_content_recall"},
         has_exchange=True,
     )
+    assert should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "prior_answer_revision"},
+        has_exchange=True,
+    )
     assert not should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "prior_answer_content_recall"},
         has_exchange=False,
@@ -939,6 +943,7 @@ def test_revision_route_explicitly_carries_the_adjacent_assistant_source():
     source = immediate_dialogue_revision_passage(
         {"status": "classified", "kind": "prior_answer_content_recall"},
         exchange,
+        adjacent_relation_status="selected",
     )
 
     assert source == {
@@ -955,6 +960,18 @@ def test_revision_route_explicitly_carries_the_adjacent_assistant_source():
     ) == source
     assert immediate_dialogue_revision_passage(
         {"status": "classified", "kind": "prior_answer_revision"}, exchange,
+    ) is None
+    assert immediate_dialogue_revision_passage(
+        {"status": "classified", "kind": "prior_answer_revision"}, exchange,
+        adjacent_relation_status="no_semantic_match",
+    ) is None
+    assert immediate_dialogue_revision_passage(
+        {"status": "classified", "kind": "prior_answer_revision"}, exchange,
+        adjacent_relation_status="selected",
+    ) == source
+    assert immediate_dialogue_revision_passage(
+        {"status": "classified", "kind": "prior_answer_revision"}, exchange,
+        response_revision=True,
     ) == source
     assert immediate_dialogue_revision_passage(
         {"status": "classified", "kind": "prior_answer_content_recall"}, exchange,

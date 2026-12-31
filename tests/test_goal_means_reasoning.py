@@ -114,6 +114,25 @@ class GoalMeansReasoningTests(unittest.TestCase):
             has_recent_dialogue=True,
         ) == "skipped_delegated_conversational_choice_scope"
 
+    def test_prior_answer_operations_do_not_enter_real_world_goal_means(self):
+        for semantic_kind in (
+            {"status": "classified", "kind": "prior_answer_revision"},
+            {"status": "classified", "kind": "prior_answer_content_recall"},
+        ):
+            assert goal_means_scope_skip_status(
+                semantic_turn_kind=semantic_kind,
+                has_recent_dialogue=True,
+            ) == "skipped_dialogue_content_operation_scope"
+
+        # A low-margin but semantically action-oriented turn still reaches the
+        # real-world decision analysis, as in the 150 m car-wash scenario.
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind={
+                "status": "uncertain", "kind": "uncertain",
+                "top_kind": "decision", "top_similarity": 0.7458,
+            },
+            has_recent_dialogue=True,
+        ) == ""
     def test_goal_means_yields_to_semantic_follow_up_when_exchange_exists(self):
         # A near-tie is explicitly uncertain, but follow_up is still the
         # leading semantic act. It must not be sent to a concrete-action

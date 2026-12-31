@@ -332,7 +332,10 @@ def test_required_research_judgment_without_resolved_semantic_act_cannot_veto_an
 
 
 def test_resolved_social_or_history_act_cannot_be_promoted_to_required_sources():
-    for kind in ("social", "retrieval", "self_report"):
+    for kind in (
+        "social", "retrieval", "self_report",
+        "prior_answer_content_recall", "prior_answer_revision",
+    ):
         details = {}
         calls = []
         bridge = _bridge(

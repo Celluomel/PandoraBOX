@@ -98,6 +98,14 @@ def goal_means_scope_skip_status(
     if isinstance(semantic_turn_kind, dict):
         status = str(semantic_turn_kind.get("status") or "").casefold()
         kind = str(semantic_turn_kind.get("kind") or "").casefold()
+        if status == "classified" and kind in {
+            "prior_answer_content_recall", "prior_answer_revision",
+        }:
+            # A classified request to recall or revise dialogue content is not
+            # a real-world means/goal decision. Keeping it out of the action
+            # validator avoids an auxiliary LLM call and prevents an unrelated
+            # prior answer from changing the current response scope.
+            return "skipped_dialogue_content_operation_scope"
         if status == "classified" and kind == "delegated_choice":
             return "skipped_delegated_conversational_choice_scope"
         if has_recent_dialogue:

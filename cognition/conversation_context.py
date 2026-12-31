@@ -1215,7 +1215,8 @@ def should_resolve_semantic_adjacent_user_question(
         and kind in {
             "follow_up", "selection", "delegated_choice", "topic",
             "prior_answer_content_recall",
-            "independent_topic", "retrieval", "unavailable", "self_report",
+            "prior_answer_revision", "independent_topic", "retrieval",
+            "unavailable", "self_report",
         }
     ) or (
         status == "classified"
@@ -3074,6 +3075,7 @@ def immediate_dialogue_revision_passage(
     *,
     response_revision: bool = False,
     shared_user_reference_selected: bool = False,
+    adjacent_relation_status: str = "",
 ) -> dict[str, str] | None:
     """Return the adjacent assistant source for a semantically routed revision."""
     if shared_user_reference_selected or not isinstance(exchange, dict):
@@ -3084,7 +3086,13 @@ def immediate_dialogue_revision_passage(
         and str(semantic_turn_kind.get("kind") or "").casefold()
         in {"prior_answer_content_recall", "prior_answer_revision"}
     )
-    if not (response_revision or semantic_revision):
+    if not response_revision and not semantic_revision:
+        return None
+    if (
+        semantic_revision
+        and not response_revision
+        and str(adjacent_relation_status or "").casefold() != "selected"
+    ):
         return None
     answer_text = str(exchange.get("answer_text") or "").strip()
     if not answer_text:
