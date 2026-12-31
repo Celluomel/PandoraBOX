@@ -411,7 +411,7 @@ def test_current_focus_route_keeps_uncertain_act_without_selected_dialogue_relat
     assert self_report_candidate["route"] is True
 
 
-def test_adjacent_relation_resolver_runs_for_generic_topic_but_not_explicit_decision():
+def test_adjacent_relation_resolver_runs_for_ambiguous_contextual_kinds():
     assert should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "independent_topic"}, has_exchange=True,
     )
@@ -435,17 +435,17 @@ def test_adjacent_relation_resolver_runs_for_generic_topic_but_not_explicit_deci
     assert not should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "decision"}, has_exchange=True,
     )
-    assert not should_resolve_semantic_adjacent_user_question(
+    assert should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "self_report"}, has_exchange=True,
+    )
+    assert not should_resolve_semantic_adjacent_user_question(
+        {"status": "classified", "kind": "self_report"}, has_exchange=False,
     )
     assert should_resolve_semantic_adjacent_user_question(
         {"status": "unavailable", "kind": "unavailable"}, has_exchange=True,
     )
     assert not should_resolve_semantic_adjacent_user_question(
         {"status": "unavailable"}, has_exchange=False,
-    )
-    assert not should_resolve_semantic_adjacent_user_question(
-        {"status": "classified", "kind": "self_report"}, has_exchange=True,
     )
     assert should_resolve_semantic_adjacent_user_question(
         {"status": "classified", "kind": "self_report"},

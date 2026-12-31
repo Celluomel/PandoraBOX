@@ -1202,8 +1202,9 @@ def should_resolve_semantic_adjacent_user_question(
     topic, independent topic, or retrieval as well as for uncertain acts.
     Retrieval can refer to an item in the immediately preceding answer, so it
     must be checked against that answer before being treated as an isolated
-    lookup. Explicit self-reports and practical decisions keep their own
-    semantic routes.
+    lookup. Self-report wording can also be a conversational follow-up. Its
+    class must not prevent the semantic relation check. A positive relation is
+    still required before adjacent context is selected.
     """
     if not has_exchange or not isinstance(semantic_turn_kind, dict):
         return False
@@ -1214,11 +1215,11 @@ def should_resolve_semantic_adjacent_user_question(
         and kind in {
             "follow_up", "selection", "delegated_choice", "topic",
             "prior_answer_content_recall",
-            "independent_topic", "retrieval", "unavailable",
+            "independent_topic", "retrieval", "unavailable", "self_report",
         }
     ) or (
         status == "classified"
-        and kind in {"self_report", "current_focus", "focus_report"}
+        and kind in {"current_focus", "focus_report"}
         and include_focus_self_report
     )
 
