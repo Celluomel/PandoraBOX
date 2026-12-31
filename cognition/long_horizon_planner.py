@@ -302,17 +302,62 @@ class LongHorizonPlanner:
             return False
 
         replacement = self._build_plan(aspiration)
-        if replacement is None or not replacement.steps:
-            return False
-
         now = time.time()
         completed_count = max(0, min(plan.steps_completed, len(plan.steps)))
+        superseded_reason = (
+            "no_modeled_operator_consequence"
+            if replacement is None or not replacement.steps
+            else "planner_model_state_simulation_updated"
+        )
         archived_suffix = []
         for step in plan.steps[completed_count:]:
             archived = asdict(step)
-            archived["superseded_reason"] = "planner_model_state_simulation_updated"
+            archived["superseded_reason"] = superseded_reason
             archived["superseded_at"] = now
             archived_suffix.append(archived)
+
+        if replacement is None or not replacement.steps:
+            with self._lock:
+                # Do not keep executing an obsolete pending suffix when the
+                # current model has no positive, supported consequence for
+                # any admissible operator. Preserve completed receipts and
+                # archive only the steps that no longer have a model.
+                current = self._plans.get(plan.aspiration_domain)
+                if current is not plan or current.steps_completed != completed_count:
+                    return False
+                plan.steps = list(plan.steps[:completed_count])
+                plan.steps_completed = completed_count
+                plan.horizon = len(plan.steps)
+                plan.status = "blocked"
+                plan.planning_model_version = PLANNER_MODEL_VERSION
+                plan.last_revised = now
+                plan.decision_revision += 1
+                plan.decision_updated_at = now
+                plan.superseded_steps = (
+                    list(plan.superseded_steps or []) + archived_suffix
+                )[-120:]
+                plan.current_decision = (
+                    "Blocked stale aspiration plan: no admissible operator has a "
+                    "positive finite predicted consequence. Completed receipts "
+                    f"were preserved ({completed_count}); pending steps were archived "
+                    f"({len(archived_suffix)})."
+                )
+                self._save()
+            logger.warning(
+                "[LongHorizonPlanner] blocked stale aspiration plan domain=%s; "
+                "no modeled operator consequence; preserved=%d archived=%d",
+                plan.aspiration_domain,
+                completed_count,
+                len(archived_suffix),
+            )
+            self._broadcast(
+                "long_horizon_planner.blocked",
+                f"[PlanBlocked] domain={plan.aspiration_domain}; "
+                "reason=no_modeled_operator_consequence; "
+                f"preserved={completed_count}; archived={len(archived_suffix)}",
+                0.62,
+            )
+            return True
 
         remaining_slots = max(1, len(plan.steps) - completed_count)
         replacement.steps = (

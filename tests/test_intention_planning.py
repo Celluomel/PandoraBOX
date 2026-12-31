@@ -374,6 +374,48 @@ class IntentionPlanningTests(unittest.TestCase):
         self.assertTrue(report["aspiration_plan_model_refresh_due"])
         self.assertEqual(report["aspiration_planning"], "scheduled")
 
+    def test_stale_plan_without_modeled_operator_is_blocked_without_losing_receipts(self):
+        class UnmodeledWorldModel(_WorldModel):
+            def predict_from_context(self, action_type, context):
+                self.contexts.append((action_type, list(context)))
+                return None
+
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, aspiration = self._planner(folder)
+            planner._organism._loop._world_self_dynamics = UnmodeledWorldModel()
+            completed = PlanStep(
+                sequence=0, action_type="philosophical", operation="self_question",
+                expected_cost=0.04, expected_gain=0.18, status="completed",
+                result="recorded result", execution_id="exec-kept",
+                cycle_id=7, output_ref="output-kept",
+            )
+            stale = Plan(
+                aspiration_domain="epistemic",
+                steps=[
+                    completed,
+                    PlanStep(sequence=1, action_type="philosophical", operation="self_question",
+                             expected_cost=0.04, expected_gain=0.18),
+                ],
+                resource_reserve=0.22, revision_trigger=0.25, horizon=2,
+                steps_completed=1, planning_model_version=1,
+            )
+            planner._plans["epistemic"] = stale
+
+            handled = planner._refresh_aspiration_plan_model(aspiration, stale)
+
+            self.assertTrue(handled)
+            self.assertEqual(stale.status, "blocked")
+            self.assertEqual(stale.planning_model_version, 2)
+            self.assertEqual(stale.steps_completed, 1)
+            self.assertEqual(len(stale.steps), 1)
+            self.assertEqual(stale.steps[0].execution_id, "exec-kept")
+            self.assertEqual(stale.steps[0].output_ref, "output-kept")
+            self.assertEqual(len(stale.superseded_steps), 1)
+            self.assertEqual(
+                stale.superseded_steps[0]["superseded_reason"],
+                "no_modeled_operator_consequence",
+            )
+
     def test_empty_store_bootstraps_and_persists_aspiration_plan(self):
         with tempfile.TemporaryDirectory() as folder:
             planner, _, _ = self._planner(folder)
