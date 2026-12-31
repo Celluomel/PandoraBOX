@@ -567,14 +567,18 @@ def filter_recall_query_records(
             # historical request. Require both multiple matching terms and a
             # minimum fraction of the identifying topic for longer queries.
             minimum_overlap = (
-                1 if prior_question_recall or filename_lookup else
-                min(len(focus), max(1, math.ceil(len(focus) * 0.8)))
-                if exact_value_lookup else
+                # Exact-value requests may include discourse qualifiers such
+                # as "earlier" that are absent from the source utterance.
+                # This is only candidate recall: explicit_recall_source_result
+                # still requires a distinct literal and a semantic query/source
+                # match before any value can be returned. Requiring 80% of all
+                # focus tokens here discarded valid source statements before
+                # that stronger evidence check could run.
+                1 if prior_question_recall or filename_lookup or exact_value_lookup else
                 min(len(focus), max(2, math.ceil(len(focus) * 0.5)))
             )
             minimum_ratio = (
-                0.0 if filename_lookup else
-                0.8 if exact_value_lookup else 0.5
+                0.0 if filename_lookup or exact_value_lookup else 0.5
             )
             if len(overlap) < minimum_overlap or len(overlap) / max(1, len(focus)) < minimum_ratio:
                 continue

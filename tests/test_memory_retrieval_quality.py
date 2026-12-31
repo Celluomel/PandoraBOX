@@ -14,6 +14,7 @@ from cognition.memory_retrieval import (
     explicit_recall_abstention_result,
     explicit_recall_source_result,
     explicit_recall_search_term_groups,
+    filter_recall_query_records,
     filter_recall_lane_for_route,
     faiss_l2_relevance,
     is_explicit_memory_recall_query,
@@ -1301,6 +1302,38 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         )
         self.assertIn("ambre-loutre-47", selected["answer"])
         self.assertEqual(selected["selection_method"], "nomic_query_source_similarity")
+
+    def test_exact_value_recall_candidate_keeps_source_without_discourse_qualifier(self):
+        query = (
+            "What exact marker did I ask you to remember earlier? "
+            "Reply with only the marker or say unavailable."
+        )
+        source = {
+            "id": "marker-source",
+            "memory_type": "user_message",
+            "relevance": 0.535,
+            "text": (
+                "User message: Please remember this exact marker for our "
+                "conversation: EMBER-VALE-5821."
+            ),
+        }
+        unrelated = {
+            "id": "marker-neighbor",
+            "memory_type": "user_message",
+            "relevance": 0.99,
+            "text": "User message: A marker can help organize a test conversation.",
+        }
+
+        candidates = filter_recall_query_records(
+            [unrelated, source], query=query,
+        )
+        self.assertEqual([item["id"] for item in candidates], ["marker-source"])
+        result = explicit_recall_source_result(
+            query, candidates, explicit_intent=True,
+            embedder=_ExactRecallEmbedder(),
+        )
+        self.assertEqual(result["status"], "supported_exact_value")
+        self.assertEqual(result["answer"], "EMBER-VALE-5821")
 
     def test_recent_semantic_recall_selects_relevant_user_turn_and_abstains_without_match(self):
         history = [
