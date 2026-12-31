@@ -936,6 +936,8 @@ class EnhancedMemorySystem:
         # separate from whether the current in-memory index snapshot is saved.
         self._index_reconcile_required = False
         self._index_snapshot_dirty = False
+        self._index_reconcile_schedule_lock = threading.Lock()
+        self._index_reconcile_worker_active = False
         self._init_embedding_model()
         self.faiss_index = self._load_or_build_index()
 
@@ -1293,49 +1295,124 @@ class EnhancedMemorySystem:
     def add_memory(self, text: str, impact_score: float = 0.5, memory_type: str = "general",
                    emotional_valence: str | None = "Neutral", arousal_level: str | None = "Medium",
                    memory_tier: str = "interaction", owner_user_id: Optional[str] = None) -> bool:
-        with self._lock:
-            try:
-                impact_score = validate_trait_value(impact_score)
-                if emotional_valence not in ("Positive","Negative","Neutral"):
-                    emotional_valence = None
-                if arousal_level not in ("Low","Medium","High"):
-                    arousal_level = None
-                if arousal_level == "High" and emotional_valence in ("Positive", "Negative"):
-                    impact_score = validate_trait_value(impact_score * 1.2)
+        try:
+            impact_score = validate_trait_value(impact_score)
+            if emotional_valence not in ("Positive","Negative","Neutral"):
+                emotional_valence = None
+            if arousal_level not in ("Low","Medium","High"):
+                arousal_level = None
+            if arousal_level == "High" and emotional_valence in ("Positive", "Negative"):
+                impact_score = validate_trait_value(impact_score * 1.2)
 
-                now = datetime.datetime.now().isoformat()
-                mid = self.persistence.add_memory({
-                    "text": text, "timestamp": now, "impact_score": impact_score,
-                    "emotional_valence": emotional_valence, "arousal_level": arousal_level,
-                    "memory_type": memory_type, "memory_tier": memory_tier,
-                    "owner_user_id": str(owner_user_id or "").strip() or None,
-                    "access_count": 0,
-                    "last_accessed": now,
-                    "semantic_hash": generate_semantic_hash(text, owner_user_id),
-                })
-                if mid is None:
-                    return False
-
-                if self.faiss_index is not None:
-                    try:
-                        vec = self._embed(memory_embedding_text(text, memory_type)).flatten()
-                        self.faiss_index.add_with_ids(vec.reshape(1,-1), np.array([mid], dtype=np.int64))
-                    except Exception as index_error:
-                        self._index_reconcile_required = True
-                        logger.warning(
-                            "Memory persisted; vector index reconciliation is pending: %s",
-                            index_error,
-                        )
-                else:
-                    self._index_reconcile_required = True
-                self._counter += 1
-                if self._counter % self.config.faiss.save_interval == 0:
-                    if not self._save_index():
-                        self._index_snapshot_dirty = True
-                return True
-            except Exception as e:
-                logger.error(f"add_memory failed: {e}")
+            now = datetime.datetime.now().isoformat()
+            # SQLite insertion is short and serialized with index reconciliation.
+            # Do not keep the memory/index lock while waiting for the embedding
+            # service. That request can be delayed by another LM Studio task.
+            mid = self.persistence.add_memory({
+                "text": text, "timestamp": now, "impact_score": impact_score,
+                "emotional_valence": emotional_valence, "arousal_level": arousal_level,
+                "memory_type": memory_type, "memory_tier": memory_tier,
+                "owner_user_id": str(owner_user_id or "").strip() or None,
+                "access_count": 0,
+                "last_accessed": now,
+                "semantic_hash": generate_semantic_hash(text, owner_user_id),
+            })
+            if mid is None:
                 return False
+            with self._lock:
+                self._counter += 1
+                index = self.faiss_index
+
+            if index is not None:
+                try:
+                    vec = self._embed(memory_embedding_text(text, memory_type)).flatten()
+                    with self._lock:
+                        current_index = self.faiss_index
+                        if current_index is not None:
+                            # A concurrent reconciliation may already have
+                            # indexed this SQLite row while its embedding ran.
+                            id_map = getattr(current_index, "id_map", None)
+                            already_present = False
+                            if id_map is not None and faiss is not None:
+                                ids = np.asarray(
+                                    faiss.vector_to_array(id_map), dtype=np.int64,
+                                ).reshape(-1)
+                                already_present = int(mid) in set(map(int, ids))
+                            if not already_present:
+                                current_index.add_with_ids(
+                                    vec.reshape(1, -1),
+                                    np.asarray([mid], dtype=np.int64),
+                                )
+                        else:
+                            self._index_reconcile_required = True
+                            self._schedule_index_reconciliation()
+                except Exception as index_error:
+                    with self._lock:
+                        self._index_reconcile_required = True
+                    logger.warning(
+                        "Memory persisted; vector index reconciliation is pending: %s",
+                        index_error,
+                    )
+                    self._schedule_index_reconciliation()
+            else:
+                with self._lock:
+                    self._index_reconcile_required = True
+                self._schedule_index_reconciliation()
+
+            with self._lock:
+                save_due = self._counter % self.config.faiss.save_interval == 0
+            if save_due and not self._save_index():
+                with self._lock:
+                    self._index_snapshot_dirty = True
+            return True
+        except Exception as e:
+            logger.error(f"add_memory failed: {e}")
+            return False
+
+    def _schedule_index_reconciliation(self) -> bool:
+        """Repair the vector snapshot off the foreground response path."""
+        schedule_lock = getattr(self, "_index_reconcile_schedule_lock", None)
+        if schedule_lock is None:
+            schedule_lock = threading.Lock()
+            self._index_reconcile_schedule_lock = schedule_lock
+        with schedule_lock:
+            if getattr(self, "_index_reconcile_worker_active", False):
+                return False
+            self._index_reconcile_worker_active = True
+
+        def reconcile_when_idle() -> None:
+            try:
+                # Foreground semantic work has priority. Retry on later turns
+                # if this bounded wait expires while chat remains active.
+                try:
+                    from utils.shared_embedder import interactive_priority_active
+                except Exception:
+                    interactive_priority_active = lambda: False
+                deadline = time.monotonic() + 30.0
+                while interactive_priority_active() and time.monotonic() < deadline:
+                    time.sleep(0.2)
+                if interactive_priority_active():
+                    return
+                with self._lock:
+                    index = self.faiss_index
+                    pending = bool(self._index_reconcile_required)
+                    if not pending or index is None:
+                        return
+                    reconciled = self._synchronize_index_with_memory_db(index)
+                    if reconciled:
+                        self._index_reconcile_required = False
+            except Exception as exc:
+                logger.warning("Background FAISS reconciliation failed: %s", exc)
+            finally:
+                with schedule_lock:
+                    self._index_reconcile_worker_active = False
+
+        threading.Thread(
+            target=reconcile_when_idle,
+            name="memory-faiss-reconcile",
+            daemon=True,
+        ).start()
+        return True
 
     def retrieve_memories(
         self, query: str, limit: Optional[int] = None,
@@ -1363,22 +1440,22 @@ class EnhancedMemorySystem:
         started = time.perf_counter()
         backend = "faiss"
         fallback_reason = None
+        reconciliation_mode = "not_required"
         vector_candidate_count = 0
         memories: List[Dict[str, Any]] = []
         limit = limit or self.config.max_memory_retrieval
         try:
             if getattr(self, "_index_reconcile_required", False):
-                with self._lock:
-                    index = self.faiss_index
-                    reconciled = bool(
-                        index is not None
-                        and self._synchronize_index_with_memory_db(index)
-                    )
-                    if reconciled:
-                        self._index_reconcile_required = False
-                    else:
-                        backend = "lexical"
-                        fallback_reason = "pending_index_reconciliation"
+                # Reconciliation can require an embedding endpoint call. Keep
+                # that work out of the visible turn and serve the still-valid
+                # SQLite rows through the existing lexical fallback meanwhile.
+                backend = "lexical"
+                fallback_reason = "pending_index_reconciliation"
+                reconciliation_mode = (
+                    "background_scheduled"
+                    if self._schedule_index_reconciliation()
+                    else "background_already_active_or_unavailable"
+                )
             if backend == "lexical":
                 pass
             elif self.embedding_model is None or self.faiss_index is None:
@@ -1394,7 +1471,13 @@ class EnhancedMemorySystem:
                     distances = indices = None
                     memories = []
                     while search_window > 0:
-                        distances, indices = self.faiss_index.search(q_vec, search_window)
+                        with self._lock:
+                            index = self.faiss_index
+                            if index is None:
+                                backend, fallback_reason = "lexical", "index_unavailable_during_search"
+                                break
+                            distances, indices = index.search(q_vec, search_window)
+                            index_size = int(index.ntotal)
                         valid_ids = [int(i) for i in indices[0] if i != -1]
                         vector_candidate_count = len(valid_ids)
                         if not valid_ids:
@@ -1408,7 +1491,7 @@ class EnhancedMemorySystem:
                             if owner_user_id:
                                 memories = [m for m in memories
                                             if m.get("owner_user_id") == owner_user_id]
-                        if memories or not owner_user_id or search_window >= self.faiss_index.ntotal:
+                        if memories or not owner_user_id or search_window >= index_size:
                             break
                         # The vector index is shared across profiles, while
                         # SQLite enforces owner scope. A small global top-k can
@@ -1417,7 +1500,7 @@ class EnhancedMemorySystem:
                         # same query until scoped candidates appear or the
                         # index is exhausted; never return another user's row.
                         search_window = min(
-                            int(self.faiss_index.ntotal),
+                            index_size,
                             max(search_window + 1, search_window * 2),
                         )
 
@@ -1497,6 +1580,7 @@ class EnhancedMemorySystem:
                 int(self.embedding_dim) if backend == "faiss" else None
             ),
             "fallback_reason": fallback_reason,
+            "index_reconciliation": reconciliation_mode,
             "vector_candidate_count": vector_candidate_count,
             "returned_count": len(memories),
             "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 2),
@@ -3250,6 +3334,14 @@ class EnhancedAISystem:
         memory = getattr(self, "memory_system", None)
         if memory is None:
             return False
+        lock = getattr(memory, "_lock", None)
+        if lock is None:
+            return self._flush_memory_index_unlocked(memory)
+        with lock:
+            return self._flush_memory_index_unlocked(memory)
+
+    @staticmethod
+    def _flush_memory_index_unlocked(memory: Any) -> bool:
         index = getattr(memory, "faiss_index", None)
         if getattr(memory, "_index_reconcile_required", False):
             synchronize = getattr(memory, "_synchronize_index_with_memory_db", None)
@@ -3257,10 +3349,7 @@ class EnhancedAISystem:
                 return False
             memory._index_reconcile_required = False
         saved = bool(memory._save_index())
-        if saved:
-            memory._index_snapshot_dirty = False
-        else:
-            memory._index_snapshot_dirty = True
+        memory._index_snapshot_dirty = not saved
         return saved
 
     @property

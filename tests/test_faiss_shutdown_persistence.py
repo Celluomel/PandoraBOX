@@ -1,6 +1,6 @@
 """FAISS index writes must survive a normal Lumina shutdown."""
 from pathlib import Path
-from threading import Lock, RLock, Thread
+from threading import Event, Lock, RLock, Thread
 from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -473,12 +473,71 @@ def test_retrieval_uses_one_call_lexical_fallback_and_keeps_faiss_for_retry():
     memory._retrieve_lexically.assert_called_once()
 
 
+def test_pending_index_reconciliation_uses_fast_lexical_recall_without_syncing_inline():
+    memory = EnhancedMemorySystem.__new__(EnhancedMemorySystem)
+    memory._lock = RLock()
+    memory._index_reconcile_required = True
+    memory.faiss_index = object()
+    memory.embedding_model = object()
+    memory.config = SimpleNamespace(max_memory_retrieval=4)
+    memory._schedule_index_reconciliation = Mock(return_value=True)
+    memory._synchronize_index_with_memory_db = Mock(
+        side_effect=AssertionError("reconciliation must stay off the chat path")
+    )
+    memory._retrieve_lexically = Mock(return_value=[{"text": "recent exchange"}])
+
+    memories, receipt = memory.retrieve_memories_with_receipt("follow-up")
+
+    assert memories == [{"text": "recent exchange"}]
+    assert receipt["backend"] == "lexical"
+    assert receipt["fallback_reason"] == "pending_index_reconciliation"
+    assert receipt["index_reconciliation"] == "background_scheduled"
+    memory._schedule_index_reconciliation.assert_called_once_with()
+    memory._synchronize_index_with_memory_db.assert_not_called()
+    memory._retrieve_lexically.assert_called_once_with(
+        "follow-up", 4, current_valence=None, owner_user_id=None,
+    )
+
+
+def test_background_reconciliation_is_single_flight_and_clears_pending_state(monkeypatch):
+    from utils import shared_embedder
+
+    monkeypatch.setattr(shared_embedder, "interactive_priority_active", lambda: False)
+    memory = EnhancedMemorySystem.__new__(EnhancedMemorySystem)
+    memory._lock = RLock()
+    memory._index_reconcile_required = True
+    memory.faiss_index = object()
+    sync_started = Event()
+    allow_sync_to_finish = Event()
+
+    def synchronize(_index):
+        sync_started.set()
+        assert allow_sync_to_finish.wait(timeout=2.0)
+        return True
+
+    memory._synchronize_index_with_memory_db = Mock(side_effect=synchronize)
+
+    assert memory._schedule_index_reconciliation() is True
+    assert sync_started.wait(timeout=2.0)
+    assert memory._schedule_index_reconciliation() is False
+    allow_sync_to_finish.set()
+
+    deadline = ai_system_module.time.monotonic() + 2.0
+    while memory._index_reconcile_worker_active and ai_system_module.time.monotonic() < deadline:
+        ai_system_module.time.sleep(0.01)
+
+    assert memory._index_reconcile_worker_active is False
+    assert memory._index_reconcile_required is False
+    memory._synchronize_index_with_memory_db.assert_called_once_with(memory.faiss_index)
+
+
 def test_memory_persisted_during_embedding_contention_marks_index_for_reconcile():
     index = SimpleNamespace(add_with_ids=Mock())
     memory = EnhancedMemorySystem.__new__(EnhancedMemorySystem)
     memory._lock = RLock()
     memory._counter = 0
     memory._index_reconcile_required = False
+    memory._schedule_index_reconciliation = Mock()
     memory.faiss_index = index
     memory.persistence = SimpleNamespace(add_memory=Mock(return_value=41))
     memory.config = SimpleNamespace(faiss=SimpleNamespace(save_interval=100))
@@ -491,6 +550,38 @@ def test_memory_persisted_during_embedding_contention_marks_index_for_reconcile(
     index.add_with_ids.assert_not_called()
     assert memory.faiss_index is index
     assert memory._index_reconcile_required is True
+    memory._schedule_index_reconciliation.assert_called_once_with()
+
+
+def test_memory_embedding_does_not_hold_index_lock():
+    memory = EnhancedMemorySystem.__new__(EnhancedMemorySystem)
+    memory._lock = RLock()
+    memory._counter = 0
+    memory._index_reconcile_required = False
+    memory._index_snapshot_dirty = False
+    memory.faiss_index = SimpleNamespace(add_with_ids=Mock())
+    memory.persistence = SimpleNamespace(add_memory=Mock(return_value=41))
+    memory.config = SimpleNamespace(faiss=SimpleNamespace(save_interval=100))
+    embedding_lock_was_available = Event()
+
+    def embed_while_another_thread_checks_the_lock(_text):
+        def acquire_memory_lock():
+            with memory._lock:
+                embedding_lock_was_available.set()
+
+        observer = Thread(target=acquire_memory_lock)
+        observer.start()
+        observer.join(timeout=1.0)
+        assert not observer.is_alive(), "embedding ran while the memory lock was held"
+        return np.ones((1, 3), dtype=np.float32)
+
+    memory._embed = Mock(side_effect=embed_while_another_thread_checks_the_lock)
+
+    assert memory.add_memory("retain this exchange", owner_user_id="fred") is True
+
+    assert embedding_lock_was_available.is_set()
+    memory.persistence.add_memory.assert_called_once()
+    memory.faiss_index.add_with_ids.assert_called_once()
 
 
 def test_shutdown_reconciles_pending_sqlite_rows_before_saving_index():

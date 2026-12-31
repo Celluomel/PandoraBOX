@@ -966,3 +966,13 @@ La projection déterministe de progression exposait aussi type de candidat et ju
 | Code correction | An uncertain act now vetoes an admitted affect route only when its own separation margin is at least 0.03 as well as its top similarity at least 0.62. | Score-and-margin arbitration; no language-specific phrase filter. |
 | Local tests | `test_turn_execution_evidence.py` + `test_self_description_prompt.py`: **374 passed**, 25 subtests passed, 9 existing warnings. | Targeted suites green. |
 | After-fix live replay | PID `15388`, audit enabled, runtime commit `26415191502d1194f59c77772930e75449032d41`, `/next/` 200. Exact prompt selected `affect_self_report_context=typed_evidence_snapshot`; `affect_status_report=completed`; primary generation skipped deterministically; semantic source projection passed; pipeline integrity consistent. Reply reported current channel offsets and a historical software update, explicitly saying it did not prove the cause of the overall state. No repeated paragraph. | This routing failure is fixed and live-verified for the reproduced scenario. Full affect interpretation and independent cause attribution remain open. Global audit **3/10 (30%)**. |
+
+### 2026-12-31 — Memory-retrieval contention
+
+| Scenario | Evidence | Result / next proof |
+|---|---|---|
+| Live short follow-up | Turn finished in 123.7 s; memory retrieval was 78.143 s. Nomic direct request took 11.3 ms; BM25 over 10,002 rows took 203.4 ms. Nearby logs show memory writes awaiting an active embedding request, followed by FAISS/SQLite synchronization. | Strong evidence points to synchronous FAISS reconciliation waiting on the embedder while retrieval held the memory lock. Lock ownership was not directly timed in the receipt, so this is not claimed as a fully instrumented proof. |
+| Local causal correction | Pending reconciliation now schedules a background worker; foreground retrieval uses SQLite-backed lexical recall. New-memory embedding occurs outside the memory/index lock, and shutdown flush synchronizes under the lock. The receipt reports reconciliation state. | Seven suites pass 657 tests, 20 subtests, 9 pre-existing warnings, including a deterministic single-flight worker lifecycle check. |
+| Live status | Host check-only reports PID 12688 ready in audit mode, HEAD/runtime SHA `b6b4570c`, clean source at launch, `/next/` 200 and configured ports 8080/8765/8786. | API port is working on the host. The fix is not loaded yet. After publish/restart, verify fast lexical fallback, background reconciliation completion, later FAISS recall and shutdown persistence. |
+
+This is a memory-latency milestone, not closure of the memory/continuity track. Global progress stays **3/10**.
