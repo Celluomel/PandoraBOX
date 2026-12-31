@@ -4,7 +4,7 @@
 
 **État live courant — relevé du 31 décembre 2026 à 17:50 UTC :** l’instance d’audit PID `15756` répond `ready=true`, avec audit activé et révision chargée `8ba88172d32ea7535f15c63cd8f14b3576f4080f`. `/next/` répond HTTP 200; les ports configurés 8080, 8765 et 8786 appartiennent à ce processus. Le redémarrage contrôlé a identifié puis arrêté gracieusement l’ancien PID `1764`, encore actif après le redémarrage du PC selon l’hypothèse utilisateur, avant de lancer une seule instance sur le nouveau commit.
 
-**Git et préservation du dépôt — relevé du 31 décembre 2026 :** `main`, `origin/main` et le processus live sont au commit `8ba88172`. Les modifications Body/firmware et les artefacts non suivis restent hors des commits cognitifs et n’ont pas été modifiés.
+**Git et préservation du dépôt — relevé du 31 décembre 2026 :** `main` et `origin/main` sont au commit `f2c15f4e`. Le processus live exécute le code du commit `8ba88172`; `f2c15f4e` ne contient que le rapport d’audit. Les modifications Body/firmware et les artefacts non suivis restent hors des commits cognitifs et n’ont pas été modifiés.
 
 **Matrice scénario → modules → sorties → effets :** [`COGNITIVE_HARNESS_SCENARIO_MATRIX.md`](COGNITIVE_HARNESS_SCENARIO_MATRIX.md). Elle distingue preuves locales, live et manquantes.
 
