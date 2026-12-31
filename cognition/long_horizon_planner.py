@@ -224,9 +224,21 @@ class LongHorizonPlanner:
             plan.source == "aspiration" and plan.status == "active"
             for plan in self._plans.values()
         )
+        has_stale_aspiration_plan = any(
+            plan.source == "aspiration"
+            and plan.status == "active"
+            and plan.planning_model_version < PLANNER_MODEL_VERSION
+            for plan in self._plans.values()
+        )
         # Bootstrap an empty/legacy store immediately. Once an aspiration plan
-        # exists, retain the deliberately slow long-horizon planning cadence.
-        cadence_due = not has_aspiration_plan or slow_cycle % PLAN_EVERY_N == 0
+        # exists, retain the deliberately slow planning cadence. A persisted
+        # plan from an obsolete model is the exception: refresh it on the next
+        # normal tick rather than leaving its old behavior active for 70 cycles.
+        cadence_due = (
+            not has_aspiration_plan
+            or has_stale_aspiration_plan
+            or slow_cycle % PLAN_EVERY_N == 0
+        )
         aspiration_status = "cadence_deferred"
         if not cadence_due:
             aspiration_status = "cadence_deferred"
@@ -259,6 +271,7 @@ class LongHorizonPlanner:
             "goal_plan_schedule_status": goal_plan_schedule_status,
             "aspiration_planning": aspiration_status,
             "aspiration_plan_exists": has_aspiration_plan,
+            "aspiration_plan_model_refresh_due": has_stale_aspiration_plan,
             "aspiration_action": autonomous_action,
         }
 

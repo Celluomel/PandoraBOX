@@ -352,6 +352,28 @@ class IntentionPlanningTests(unittest.TestCase):
                 "planner_model_state_simulation_updated",
             )
 
+    def test_stale_plan_refresh_bypasses_long_regular_planning_cadence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, _ = self._planner(folder)
+            planner._plans["epistemic"] = Plan(
+                aspiration_domain="epistemic",
+                steps=[PlanStep(
+                    sequence=0, action_type="philosophical", operation="self_question",
+                    expected_cost=0.04, expected_gain=0.18,
+                )],
+                resource_reserve=0.22, revision_trigger=0.25, horizon=1,
+                planning_model_version=1,
+            )
+
+            with patch(
+                "cognition.long_horizon_planner.threading.Thread",
+                return_value=NS(start=Mock()),
+            ):
+                report = planner.tick(22399)
+
+        self.assertTrue(report["aspiration_plan_model_refresh_due"])
+        self.assertEqual(report["aspiration_planning"], "scheduled")
+
     def test_empty_store_bootstraps_and_persists_aspiration_plan(self):
         with tempfile.TemporaryDirectory() as folder:
             planner, _, _ = self._planner(folder)
