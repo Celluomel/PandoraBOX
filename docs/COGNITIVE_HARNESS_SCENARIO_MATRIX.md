@@ -992,3 +992,13 @@ This is a memory-latency milestone, not closure of the memory/continuity track. 
 | Practical action control | 150 m car-wash question: semantic act uncertain, top `decision` (`0.7458`, margin `0.0285`); Goal-Means route margin `0.0136` and the analyzer ran. | Preserve this action path while removing dialogue-content false positives. |
 | Local cause fix | Prior-answer recall/revision semantic acts skip Goal-Means and the web-search judge. The adjacent assistant passage now requires a selected semantic relation unless a separate response-revision route is admitted. | No phrase or language filter. Broad decision act uncertainty remains eligible for Goal-Means. |
 | Local validation | Four affected suites pass **498 tests**; compile and diff checks pass. | Runtime remains on `1107a837`. Reload and three-case live positive/negative comparison are pending. Global audit remains **3/10 (30%)**. |
+
+### Live dialogue-content routing controls — 2026-12-31
+
+| Scenario | Required path | Live receipt / effect | Status |
+|---|---|---|---|
+| Independent arithmetic question | Direct answer; no unrelated prior-answer context, Goal-Means analysis, or search judge | Turn `lumina-1798722874534737800-1`: broad semantic label was still `prior_answer_revision`, but adjacent relation was `no_semantic_match`; context receipt shows 0 history messages; one foreground primary call only. | Narrow routing behavior verified live. Score visible-answer relevance separately. |
+| Explicit revision follow-up | Resolve the immediately previous assistant answer and retain it in bounded context | Turn `lumina-1798722882507454300-2`: relation `selected`; two provider-history messages retained; one foreground primary call. | Positive continuity control verified live. |
+| Practical action decision | Keep Goal-Means analysis available even if broad semantic turn kind is uncertain | Turn `lumina-1798722913456929600-3`: uncertain, top `decision`; Goal-Means then primary generation; no search judge. | Positive action control verified live. |
+
+These three controls validate the narrow dialogue-content routing correction on PID `11316`, revision `1b061d5d`. They do not prove general multi-turn continuity or close a global audit track.
