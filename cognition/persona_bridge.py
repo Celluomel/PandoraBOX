@@ -1782,7 +1782,10 @@ def _persist_safe_conversation_context_receipt(
         ),
         "adjacent_relation": summary_for(
             "adjacent_user_question_relation", "adjacent_user_question_relation_receipt",
-            ("status", "reason_code", "similarity", "margin"),
+            (
+                "status", "reason_code", "similarity", "margin",
+                "source_ref", "answer_source_ref",
+            ),
         ),
         "provider_history": summary_for(
             "provider_history_context", "provider_history_context_receipt",
@@ -1794,6 +1797,16 @@ def _persist_safe_conversation_context_receipt(
                 "adjacent_exchange_user_source_ref",
                 "adjacent_exchange_assistant_source_ref",
                 "durable_history_preserved",
+            ),
+        ),
+        "dialogue_revision": summary_for(
+            "dialogue_reference_revision_context",
+            "dialogue_reference_revision_receipt",
+            (
+                "route", "reference_selection", "route_reason_code", "source_ref",
+                "passage_fingerprint", "request_fingerprint",
+                "source_is_unverified_conversation", "no_reason_in_source_must_be_reported",
+                "historical_quote_supported", "quote_source_message_count",
             ),
         ),
     }

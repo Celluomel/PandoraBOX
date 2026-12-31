@@ -1004,3 +1004,11 @@ This is a memory-latency milestone, not closure of the memory/continuity track. 
 These three controls validate the narrow dialogue-content routing correction on PID `11316`, revision `1b061d5d`. They do not prove general multi-turn continuity or close a global audit track.
 
 The provider-history receipt now carries validated adjacent user/assistant source refs so the next live replay can verify the exact antecedent provenance. Local sanitizer and conversation-context suites pass 436 tests; reload and live receipt confirmation remain pending.
+
+### Current-answer brevity versus prior-answer revision — 2026-12-31
+
+| Scenario | Evidence | Cause / status |
+|---|---|---|
+| Concise standalone question | Live timing shows `response_format_revision=selected` and `dialogue_reference_revision_context=injected` despite adjacent relation `no_semantic_match` and zero provider-history messages. | The semantic revision prototype included examples that asked for a short answer to a current/previous question, allowing the wrong route to attach a stale assistant passage. Those examples were removed. |
+| Explicit answer rewrite | Live classifier admitted the rewrite route; relation scoring missed the short numeric answer, while the separate revision context still injected. | Source ref and passage fingerprint were not in the durable context receipt. The receipt now includes them and relation refs. Live verification is pending. |
+| Local validation | Three affected suites: 510 passed, 3 subtests passed, 9 warnings. | Pytest emitted a native FAISS `0xc0000008` traceback during collection but returned exit code 0. Treat this as a test-environment warning until independently diagnosed. |

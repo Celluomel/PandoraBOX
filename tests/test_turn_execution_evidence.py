@@ -5750,7 +5750,24 @@ def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp
                     "type": "adjacent_user_question_relation_receipt",
                     "status": "selected", "reason_code": "semantic_relation_selected",
                     "similarity": 0.82, "margin": 0.14,
+                    "source_ref": "f" * 20,
+                    "answer_source_ref": "0" * 20,
                     "private_text": "must not be persisted",
+                },
+            },
+            "dialogue_reference_revision_context": {
+                "output_summary": {
+                    "type": "dialogue_reference_revision_receipt",
+                    "route": "dialogue_response_revision",
+                    "reference_selection": "adjacent_exchange_default",
+                    "route_reason_code": "ambiguous_turn_defaults_to_adjacent_exchange",
+                    "source_ref": "c" * 20,
+                    "passage_fingerprint": "d" * 64,
+                    "request_fingerprint": "e" * 64,
+                    "source_is_unverified_conversation": True,
+                    "no_reason_in_source_must_be_reported": True,
+                    "quote_source_message_count": 1,
+                    "raw_dialogue": "must not be persisted",
                 },
             },
             "provider_history_context": {
@@ -5785,11 +5802,16 @@ def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp
     assert record["route_decision"]["adjacent_user_question_relation_status"] == "selected"
     assert record["route_decision"]["contextual_dialogue_selection_active"] is True
     assert record["antecedent"]["selected_candidate_count"] == 1
+    assert record["adjacent_relation"]["source_ref"] == "f" * 20
+    assert record["adjacent_relation"]["answer_source_ref"] == "0" * 20
     assert record["provider_history"]["provider_history_message_count"] == 2
     assert record["provider_history"]["history_message_limit"] == 2
     assert record["provider_history"]["adjacent_exchange_relation_status"] == "selected"
     assert record["provider_history"]["adjacent_exchange_user_source_ref"] == "a" * 20
     assert record["provider_history"]["adjacent_exchange_assistant_source_ref"] == "b" * 20
+    assert record["dialogue_revision"]["source_ref"] == "c" * 20
+    assert record["dialogue_revision"]["passage_fingerprint"] == "d" * 64
+    assert record["dialogue_revision"]["request_fingerprint"] == "e" * 64
     assert "private_text" not in repr(record)
     assert "raw_dialogue" not in repr(record)
     assert "must not be persisted" not in repr(record)

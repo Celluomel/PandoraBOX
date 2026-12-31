@@ -1097,17 +1097,10 @@ def _semantic_retrieval_supports_history_route(
 _RESPONSE_FORMAT_REVISION_EXAMPLES = (
     "Restate the answer you just gave in a shorter form.",
     "Give me a concise version of your previous answer.",
-    "In a short answer, answer the question I just asked.",
-    "Answer that same question briefly.",
     "That answer was long; give the same answer in one sentence.",
-    "Respond briefly to the question I asked in the previous turn.",
     "Rephrase your last response more concisely.",
     "Shorten that answer while preserving its meaning.",
-    "Réponds brièvement à la question précédente.",
-    "En une réponse courte, réponds à ma question précédente.",
     "Résume ta réponse précédente sans changer son sens.",
-    "En una respuesta breve, responde a la pregunta anterior.",
-    "Fasse deine vorherige Antwort kürzer und beantworte dieselbe Frage erneut.",
 )
 _RESPONSE_ACKNOWLEDGMENT_EXAMPLES = (
     "Please acknowledge receipt briefly.",

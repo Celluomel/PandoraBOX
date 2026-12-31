@@ -28,6 +28,7 @@ from cognition.memory_retrieval import (
 from cognition.profile_flow import (
     _DURABLE_MEMORY_DEFAULT_EXAMPLES,
     _DURABLE_MEMORY_OPTOUT_EXAMPLES,
+    _RESPONSE_FORMAT_REVISION_EXAMPLES,
     _is_semantic_response_revision_candidate,
     _is_last_user_question_recall_candidate,
     classify_exact_value_recall_targets,
@@ -468,6 +469,23 @@ def test_response_revision_uses_converging_instruction_and_revision_semantics():
     )
     assert not _is_semantic_response_revision_candidate(
         0.6221, 0.0399, instruction,
+    )
+
+
+def test_response_revision_prototypes_mean_rewrite_of_an_existing_answer():
+    # A concise-answer instruction for the current question is a style request,
+    # not a request to revise the previous assistant message. Keeping it out of
+    # this semantic prototype prevents it from pulling standalone questions
+    # into the prior-answer route.
+    assert "In a short answer, answer the question I just asked." not in (
+        _RESPONSE_FORMAT_REVISION_EXAMPLES
+    )
+    assert "Answer that same question briefly." not in _RESPONSE_FORMAT_REVISION_EXAMPLES
+    assert "Respond briefly to the question I asked in the previous turn." not in (
+        _RESPONSE_FORMAT_REVISION_EXAMPLES
+    )
+    assert "Restate the answer you just gave in a shorter form." in (
+        _RESPONSE_FORMAT_REVISION_EXAMPLES
     )
 
 
