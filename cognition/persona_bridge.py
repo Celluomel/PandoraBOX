@@ -309,6 +309,7 @@ from cognition.profile_flow import (
     classify_memory_profile_intents,
     classify_dialogue_recall_scope,
     dialogue_recall_scope_history_limit,
+    resolve_dialogue_recall_intent,
     resolve_durable_memory_scope,
     has_explicit_profile_learning_opt_out,
     is_assistant_self_profile_query,
@@ -8169,13 +8170,20 @@ class PersonaBridge:
             "status": "not_applicable", "scope": "not_applicable",
             "reason_code": "not_history_recall",
         }
-        if (
-            not peer_name
-            and _memory_profile_intent.get("intent") == "history_recall"
-        ):
+        _dialogue_scope_route_eligible = (
+            _memory_profile_intent.get("intent") == "history_recall"
+            or (
+                _memory_profile_intent.get("intent") == "uncertain"
+                and _memory_profile_intent.get("semantic_turn_kind") == "retrieval"
+            )
+        )
+        if not peer_name and _dialogue_scope_route_eligible:
             _dialogue_recall_scope = await _await_foreground_chat_work(
                 self, _audit_turn_id, "dialogue_recall_scope",
                 classify_dialogue_recall_scope, effective_input,
+            )
+            _memory_profile_intent = resolve_dialogue_recall_intent(
+                _memory_profile_intent, _dialogue_recall_scope,
             )
             _memory_profile_intent = {
                 **_memory_profile_intent,

@@ -1380,6 +1380,42 @@ def dialogue_recall_scope_history_limit(scope_result: Any) -> int:
     return _BROAD_HISTORY_RECALL_MAX_MESSAGES
 
 
+def resolve_dialogue_recall_intent(
+    profile_intent: Any,
+    scope_result: Any,
+) -> dict[str, Any]:
+    """Resolve an uncertain retrieval route when semantic scope is decisive.
+
+    This combines two independent Nomic outputs: the profile router must say
+    the turn is a retrieval, and the dialogue-scope router must classify its
+    target as current or historical. It does not promote uncertain or
+    non-retrieval turns based on scope alone.
+    """
+    if not isinstance(profile_intent, dict):
+        return {"status": "router_unavailable", "intent": "uncertain"}
+    if (
+        profile_intent.get("intent") != "uncertain"
+        or profile_intent.get("semantic_turn_kind") != "retrieval"
+        or not isinstance(scope_result, dict)
+        or scope_result.get("status") != "classified"
+        or scope_result.get("scope") not in {"current_exchange", "broader_history"}
+    ):
+        return dict(profile_intent)
+    return {
+        **profile_intent,
+        "intent": "history_recall",
+        "intent_candidate": "history_recall",
+        "intent_resolution_reason": "semantic_retrieval_and_dialogue_scope",
+        "dialogue_recall_intent_promotion": {
+            "status": "resolved",
+            "prior_intent": "uncertain",
+            "semantic_turn_kind": "retrieval",
+            "scope": scope_result["scope"],
+            "reason_code": "two_semantic_routes_agree",
+        },
+    }
+
+
 def _is_last_user_question_recall_candidate(
     similarity: float, margin: float,
 ) -> bool:

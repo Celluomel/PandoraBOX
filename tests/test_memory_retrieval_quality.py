@@ -35,6 +35,7 @@ from cognition.profile_flow import (
     classify_exact_value_recall_targets,
     classify_dialogue_recall_scope,
     dialogue_recall_scope_history_limit,
+    resolve_dialogue_recall_intent,
     classify_memory_profile_intents,
     resolve_durable_memory_scope,
     classify_memory_source_roles,
@@ -104,6 +105,20 @@ def test_dialogue_recall_scope_uses_semantic_evidence_and_preserves_broad_window
         assert dialogue_recall_scope_history_limit(local) == 4
         assert dialogue_recall_scope_history_limit(broad) == 48
         assert dialogue_recall_scope_history_limit(uncertain) == 48
+
+        resolved_broad = resolve_dialogue_recall_intent(
+            {"intent": "uncertain", "semantic_turn_kind": "retrieval"}, broad,
+        )
+        unresolved = resolve_dialogue_recall_intent(
+            {"intent": "uncertain", "semantic_turn_kind": "retrieval"}, uncertain,
+        )
+        unrelated = resolve_dialogue_recall_intent(
+            {"intent": "uncertain", "semantic_turn_kind": "social"}, broad,
+        )
+        assert resolved_broad["intent"] == "history_recall"
+        assert resolved_broad["dialogue_recall_intent_promotion"]["scope"] == "broader_history"
+        assert unresolved["intent"] == "uncertain"
+        assert "dialogue_recall_intent_promotion" not in unrelated
     finally:
         profile_flow._DIALOGUE_RECALL_SCOPE_CENTROIDS.pop(scope_key, None)
 
