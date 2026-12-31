@@ -221,6 +221,52 @@ class IntentionPlanningTests(unittest.TestCase):
                 for step in plan.steps
             ))
 
+    def test_aspiration_plan_advances_predicted_state_between_operator_choices(self):
+        class StateSensitiveWorldModel(_WorldModel):
+            def predict_from_context(self, action_type, context):
+                self.contexts.append((action_type, list(context)))
+                trust_gain = (
+                    0.18 if action_type in {"philosophical", "deep_reasoning"}
+                    else 0.03
+                )
+                if context[5] >= 0.78:
+                    trust_gain = 0.20 if action_type == "analytical" else 0.01
+                return _Prediction(cost=0.04, gain=trust_gain, confidence=0.8)
+
+            @staticmethod
+            def advance_context(context, self_deltas, world_deltas):
+                projected = list(context)
+                projected[0] = max(
+                    0.0, min(1.0, projected[0] + self_deltas.get("cognitive_energy", 0.0))
+                )
+                projected[5] = max(
+                    0.0, min(1.0, projected[5] + world_deltas.get("user_trust", 0.0))
+                )
+                return projected
+
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, aspiration = self._planner(folder)
+            world_model = StateSensitiveWorldModel()
+            planner._organism._loop._world_self_dynamics = world_model
+
+            plan = planner._build_plan(aspiration)
+
+            self.assertIsNotNone(plan)
+            self.assertGreaterEqual(len(plan.steps), 2)
+            self.assertEqual(plan.steps[0].action_type, "philosophical")
+            self.assertEqual(plan.steps[0].operation, "self_question")
+            self.assertEqual(plan.steps[1].action_type, "analytical")
+            self.assertEqual(plan.steps[1].operation, "memory_recall")
+            first_context = world_model.contexts[0][1]
+            second_context = next(
+                context for _, context in world_model.contexts
+                if context != first_context
+            )
+            self.assertGreater(second_context[5], first_context[5])
+            # Planning an internal operator must not invent another user
+            # interaction just because it advances the hypothetical state.
+            self.assertEqual(second_context[6], first_context[6])
+
     def test_empty_store_bootstraps_and_persists_aspiration_plan(self):
         with tempfile.TemporaryDirectory() as folder:
             planner, _, _ = self._planner(folder)

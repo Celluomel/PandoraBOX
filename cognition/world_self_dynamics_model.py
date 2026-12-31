@@ -416,7 +416,12 @@ class WorldSelfDynamicsModel:
             )
             trajectory.append(pred)
 
-            ctx = self._advance_context(ctx, pred.self_deltas, pred.world_deltas)
+            ctx = self._advance_context(
+                ctx,
+                pred.self_deltas,
+                pred.world_deltas,
+                increment_interaction=True,
+            )
 
         return trajectory
 
@@ -444,6 +449,8 @@ class WorldSelfDynamicsModel:
         ctx:          List[float],
         self_deltas:  Dict[str, float],
         world_deltas: Dict[str, float],
+        *,
+        increment_interaction: bool = False,
     ) -> List[float]:
         """
         Apply one step's predicted deltas to a context vector, producing a
@@ -458,10 +465,10 @@ class WorldSelfDynamicsModel:
         Only dims 0-3 (SELF_DELTA_DIMS) and dim 5 (user_trust, the first
         entry in WORLD_DELTA_DIMS) have a directly corresponding predicted
         delta. Dims 4, 6, 7 (novelty, interaction count, topic diversity)
-        have no prediction to apply — interaction_count_norm gets a small
-        deterministic increment (one more interaction genuinely did
-        happen, even in simulation), the other two are left unchanged
-        rather than guessed at.
+        have no predicted delta. They remain unchanged unless the caller
+        explicitly models a future interaction, in which case
+        interaction_count_norm advances by one. Internal planning does not
+        itself create a user interaction.
         """
         new_ctx = list(ctx)
 
@@ -474,12 +481,31 @@ class WorldSelfDynamicsModel:
         trust_delta = world_deltas.get("user_trust", 0.0)
         new_ctx[5] = round(max(0.0, min(1.0, new_ctx[5] + trust_delta)), 4)
 
-        # Interaction count genuinely advances by one real step even in
-        # a simulated trajectory — this isn't a guess, it's definitionally
-        # true that "one more interaction" has occurred per trajectory step.
-        new_ctx[6] = round(min(1.0, new_ctx[6] + (1.0 / 100)), 4)
+        if increment_interaction:
+            new_ctx[6] = round(min(1.0, new_ctx[6] + (1.0 / 100)), 4)
 
         return new_ctx
+
+    def advance_context(
+        self,
+        context: List[float],
+        self_deltas: Dict[str, float],
+        world_deltas: Dict[str, float],
+        *,
+        increment_interaction: bool = False,
+    ) -> List[float]:
+        """Return the next simulated state for a multi-step plan.
+
+        This public counterpart to ``_advance_context`` lets planners feed
+        predicted consequences into the next action-selection pass without
+        mutating the live organism state.
+        """
+        return self._advance_context(
+            list(context),
+            dict(self_deltas or {}),
+            dict(world_deltas or {}),
+            increment_interaction=increment_interaction,
+        )
 
     def advisory_for_temporal_projection(
         self,

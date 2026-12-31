@@ -2447,6 +2447,7 @@ class LongHorizonPlanner:
         for seq in range(min(HORIZON, 15)):
             # Select best action given projected state
             best_at, best_score, best_cost, best_gain = "analytical", 0.0, 0.05, 0.01
+            best_prediction = None
 
             for at in ["philosophical","deep_reasoning","analytical",
                        "social","creative","technical","emotional"]:
@@ -2476,6 +2477,7 @@ class LongHorizonPlanner:
                 if score > best_score:
                     best_at, best_score = at, score
                     best_cost, best_gain = cost, gain
+                    best_prediction = pred
 
             if best_score <= 0.0:
                 # No modeled action fits the remaining resource budget. Do
@@ -2487,6 +2489,38 @@ class LongHorizonPlanner:
                 operation=self._operation_for_style(best_at),
             ))
             energy = max(0.0, energy - best_cost)
+            advance_context = getattr(wsdm, "advance_context", None)
+            if best_prediction is not None and callable(advance_context):
+                try:
+                    projected = advance_context(
+                        ctx,
+                        best_prediction.self_deltas,
+                        best_prediction.world_deltas,
+                    )
+                    if isinstance(projected, (list, tuple)) and len(projected) == len(ctx):
+                        ctx = list(projected)
+                        # The planner's reserve check uses its projected cost.
+                        # Keep that state dimension aligned with the same
+                        # prediction even when the dynamics implementation
+                        # omits a configured delta for cognitive energy.
+                        if ctx:
+                            ctx[0] = min(ctx[0], energy)
+                    elif ctx:
+                        ctx = list(ctx)
+                        ctx[0] = min(ctx[0], energy)
+                except Exception as exc:
+                    logger.debug(
+                        "[LongHorizonPlanner] could not advance simulated context: %s",
+                        type(exc).__name__,
+                    )
+                    if ctx:
+                        ctx = list(ctx)
+                        ctx[0] = min(ctx[0], energy)
+            elif ctx:
+                # Compatibility with older test doubles and dynamics adapters.
+                # The actual WorldSelfDynamicsModel exposes advance_context.
+                ctx = list(ctx)
+                ctx[0] = min(ctx[0], energy)
 
         if not steps: return None
         return Plan(

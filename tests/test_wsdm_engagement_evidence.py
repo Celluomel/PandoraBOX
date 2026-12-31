@@ -13,6 +13,30 @@ from cognition.world_self_dynamics_model import DynamicsRecord, WorldSelfDynamic
 
 
 class WSDMEngagementEvidenceTests(unittest.TestCase):
+    def test_public_context_advance_applies_predictions_without_inventing_interaction(self):
+        model = WorldSelfDynamicsModel.__new__(WorldSelfDynamicsModel)
+        context = [0.8, 0.6, 0.5, 0.7, 0.2, 0.4, 0.3, 0.25]
+
+        projected = model.advance_context(
+            context,
+            {"cognitive_energy": -0.1, "attention": 0.05},
+            {"user_trust": 0.08},
+        )
+
+        self.assertEqual(projected[0], 0.7)
+        self.assertEqual(projected[2], 0.55)
+        self.assertEqual(projected[5], 0.48)
+        self.assertEqual(projected[6], context[6])
+        self.assertEqual(context[0], 0.8)
+
+        future_interaction = model.advance_context(
+            context,
+            {},
+            {},
+            increment_interaction=True,
+        )
+        self.assertEqual(future_interaction[6], 0.31)
+
     def test_concurrent_turn_outcomes_use_their_own_before_state(self):
         model = WorldSelfDynamicsModel.__new__(WorldSelfDynamicsModel)
         model._lock = threading.Lock()
