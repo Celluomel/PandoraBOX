@@ -14977,11 +14977,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         str(_adjacent_user_question_relation.get("status") or "")
                         if isinstance(_adjacent_user_question_relation, dict) else ""
                     ),
+                    existing_scope_reference=_scope_reference_passage,
+                    semantic_user_source_selected=_semantic_user_source_selected,
                 )
                 if (
                     isinstance(_verified_adjacent_passage, dict)
-                    and not _scope_reference_passage
-                    and not _semantic_user_source_selected
                 ):
                     _scope_reference_passage = str(
                         _verified_adjacent_passage.get("answer_text") or ""

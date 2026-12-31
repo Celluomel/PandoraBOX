@@ -3100,6 +3100,8 @@ def verified_adjacent_dialogue_passage(
     exchange: Any,
     *,
     adjacent_relation_status: str,
+    existing_scope_reference: str = "",
+    semantic_user_source_selected: bool = False,
 ) -> dict[str, str] | None:
     """Return the immediately preceding reply only after semantic relation succeeds.
 
@@ -3111,6 +3113,7 @@ def verified_adjacent_dialogue_passage(
     if (
         str(adjacent_relation_status or "").strip().casefold() != "selected"
         or not isinstance(exchange, dict)
+        or str(existing_scope_reference or "").strip()
     ):
         return None
     answer_text = str(exchange.get("answer_text") or "").strip()
@@ -3120,6 +3123,7 @@ def verified_adjacent_dialogue_passage(
         "answer_text": answer_text[:1800],
         "source_ref": str(exchange.get("assistant_source_ref") or "")[:24],
         "source_kind": "verified_adjacent_assistant_reply",
+        "coexisting_semantic_user_source": bool(semantic_user_source_selected),
     }
 
 

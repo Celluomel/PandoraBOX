@@ -2841,7 +2841,20 @@ def test_verified_adjacent_dialogue_passage_requires_selected_semantic_relation(
         "answer_text": "A receipt linked affect_regulation to two channel deltas.",
         "source_ref": "turn-source-123",
         "source_kind": "verified_adjacent_assistant_reply",
+        "coexisting_semantic_user_source": False,
     }
+    linked_passage = verified_adjacent_dialogue_passage(
+        exchange,
+        adjacent_relation_status="selected",
+        semantic_user_source_selected=True,
+    )
+    assert linked_passage["answer_text"] == exchange["answer_text"]
+    assert linked_passage["coexisting_semantic_user_source"] is True
+    assert verified_adjacent_dialogue_passage(
+        exchange,
+        adjacent_relation_status="selected",
+        existing_scope_reference="an already selected passage",
+    ) is None
 
 
 def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():
