@@ -3108,6 +3108,8 @@ def test_response_language_instruction_targets_final_provider_prompt_tail():
     })
     assert "first person" in style
     assert "Do not repeat" in style
+    assert "Honor any response-format or length constraint" in style
+    assert "return only that value" in style
     assert style_receipt == {
         "type": "response_style_delivery_receipt",
         "quality": "present",
@@ -3123,6 +3125,7 @@ def test_response_language_instruction_targets_final_provider_prompt_tail():
     assert verbose_mode == "verbose"
     assert verbose_limit is None
     assert "focused detail" in verbose_style
+    assert "Honor any response-format or length constraint" in verbose_style
     auto_instruction, auto_language = _final_response_language_instruction("auto")
     assert auto_instruction == ""
     assert auto_language == "auto"

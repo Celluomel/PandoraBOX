@@ -549,7 +549,12 @@ def _final_response_style_instruction(
             "the exact question in one to three sentences, aiming for about 50 words "
             f"and staying under {word_limit} words unless the user asks for detail or "
             "a necessary caveat requires more. Give the direct answer first. Do not "
-            "repeat the same explanation or add a second version of the answer.",
+            "repeat the same explanation or add a second version of the answer. "
+            "Honor any response-format or length constraint in the current user request "
+            "even when it is narrower than this default. If the user asks for only a "
+            "number, word, or other value, return only that value and omit commentary "
+            "or a follow-up question unless a brief caveat is required for correctness "
+            "or safety.",
             mode,
             word_limit,
         )
@@ -560,7 +565,11 @@ def _final_response_style_instruction(
         "when describing your own state, thoughts, or identity. Do not describe "
         "yourself as 'Lumina' in the third person in direct conversation. Give the "
         "direct answer first, then add focused detail only where it helps. Do not "
-        "repeat the same explanation or add a second version of the answer.",
+        "repeat the same explanation or add a second version of the answer. Honor "
+        "any response-format or length constraint in the current user request, even "
+        "when it is narrower than this default. If the user asks for only a number, "
+        "word, or other value, return only that value and omit commentary or a "
+        "follow-up question unless a brief caveat is required for correctness or safety.",
         mode,
         None,
     )
