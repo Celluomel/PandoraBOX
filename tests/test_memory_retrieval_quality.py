@@ -107,7 +107,11 @@ def test_dialogue_recall_scope_uses_semantic_evidence_and_preserves_broad_window
         assert dialogue_recall_scope_history_limit(uncertain) == 48
 
         resolved_broad = resolve_dialogue_recall_intent(
-            {"intent": "uncertain", "semantic_turn_kind": "retrieval"}, broad,
+            {
+                "intent": "uncertain",
+                "semantic_turn_kind": {"status": "classified", "kind": "retrieval"},
+            },
+            broad,
         )
         unresolved = resolve_dialogue_recall_intent(
             {"intent": "uncertain", "semantic_turn_kind": "retrieval"}, uncertain,

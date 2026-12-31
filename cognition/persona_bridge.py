@@ -8170,11 +8170,19 @@ class PersonaBridge:
             "status": "not_applicable", "scope": "not_applicable",
             "reason_code": "not_history_recall",
         }
+        _dialogue_scope_semantic_turn_kind = _memory_profile_intent.get(
+            "semantic_turn_kind"
+        )
+        _dialogue_scope_semantic_turn_kind_name = (
+            str(_dialogue_scope_semantic_turn_kind.get("kind") or "").casefold()
+            if isinstance(_dialogue_scope_semantic_turn_kind, dict)
+            else str(_dialogue_scope_semantic_turn_kind or "").casefold()
+        )
         _dialogue_scope_route_eligible = (
             _memory_profile_intent.get("intent") == "history_recall"
             or (
                 _memory_profile_intent.get("intent") == "uncertain"
-                and _memory_profile_intent.get("semantic_turn_kind") == "retrieval"
+                and _dialogue_scope_semantic_turn_kind_name == "retrieval"
             )
         )
         if not peer_name and _dialogue_scope_route_eligible:

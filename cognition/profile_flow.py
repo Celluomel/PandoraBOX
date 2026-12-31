@@ -1393,9 +1393,15 @@ def resolve_dialogue_recall_intent(
     """
     if not isinstance(profile_intent, dict):
         return {"status": "router_unavailable", "intent": "uncertain"}
+    semantic_turn_kind = profile_intent.get("semantic_turn_kind")
+    semantic_turn_kind_name = (
+        str(semantic_turn_kind.get("kind") or "").casefold()
+        if isinstance(semantic_turn_kind, dict)
+        else str(semantic_turn_kind or "").casefold()
+    )
     if (
         profile_intent.get("intent") != "uncertain"
-        or profile_intent.get("semantic_turn_kind") != "retrieval"
+        or semantic_turn_kind_name != "retrieval"
         or not isinstance(scope_result, dict)
         or scope_result.get("status") != "classified"
         or scope_result.get("scope") not in {"current_exchange", "broader_history"}
@@ -1409,7 +1415,7 @@ def resolve_dialogue_recall_intent(
         "dialogue_recall_intent_promotion": {
             "status": "resolved",
             "prior_intent": "uncertain",
-            "semantic_turn_kind": "retrieval",
+            "semantic_turn_kind": semantic_turn_kind_name,
             "scope": scope_result["scope"],
             "reason_code": "two_semantic_routes_agree",
         },
