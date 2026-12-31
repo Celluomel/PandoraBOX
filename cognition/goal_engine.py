@@ -1952,6 +1952,34 @@ class GoalEngine:
         active.sort(key=lambda g: g.priority * g.energy, reverse=True)
         
         return active
+
+    def get_cached_active_goals_for_reporting(
+        self, min_activation: Optional[float] = None,
+    ) -> List[Goal]:
+        """Return already-admitted goals for read-only reporting.
+
+        Prompt/context readers must not trigger embedding inference or mutate
+        durable goal state. This view only includes goals whose topic verdict
+        is already cached as accepted and whose causal source receipt verifies.
+        A cache miss is represented as unavailable in the report, and remains
+        eligible for the normal semantic admission/execution path.
+        """
+        threshold = min_activation or self.ACTIVATION_THRESHOLD
+        with self._lock:
+            active = []
+            for goal in self._goals.values():
+                if goal.status != "active":
+                    continue
+                normalized = " ".join(str(goal.topic or "").casefold().split())
+                if self._topic_quality_cache.get(normalized) is not True:
+                    continue
+                verified, _reason = self.goal_provenance_verdict(goal)
+                if not verified:
+                    continue
+                if (goal.priority * goal.energy) >= threshold:
+                    active.append(goal)
+        active.sort(key=lambda goal: goal.priority * goal.energy, reverse=True)
+        return active
     
     def get_goal_by_topic(self, topic: str) -> Optional[Goal]:
         """Find goal matching topic."""

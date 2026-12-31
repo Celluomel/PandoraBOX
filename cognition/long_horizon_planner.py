@@ -1644,8 +1644,11 @@ class LongHorizonPlanner:
         active_goals: List[Any] = []
         try:
             goal_engine = self._goal_engine()
-            if goal_engine is not None:
-                active_goals = goal_engine.get_active_goals(min_activation=0.10) or []
+            reporting_snapshot = getattr(
+                goal_engine, "get_cached_active_goals_for_reporting", None,
+            )
+            if callable(reporting_snapshot):
+                active_goals = reporting_snapshot(min_activation=0.10) or []
         except Exception:
             active_goals = []
 

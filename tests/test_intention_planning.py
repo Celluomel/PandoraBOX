@@ -187,6 +187,7 @@ class IntentionPlanningTests(unittest.TestCase):
                 }],
             )
             planner._organism.ai_system = NS(goal_engine=NS(
+                get_cached_active_goals_for_reporting=lambda min_activation=0.1: [goal],
                 get_active_goals=lambda min_activation=0.1: [goal],
             ))
 
@@ -256,6 +257,7 @@ class IntentionPlanningTests(unittest.TestCase):
                 NS(id="goal-b", topic="second", status="active"),
             ]
             planner._ai = NS(goal_engine=NS(
+                get_cached_active_goals_for_reporting=lambda min_activation=0.10: goals,
                 get_active_goals=lambda min_activation=0.10: goals,
             ))
             workers = []
@@ -319,6 +321,7 @@ class IntentionPlanningTests(unittest.TestCase):
                 desired_effect="Create a grounded understanding",
             )
             planner._ai = NS(goal_engine=NS(
+                get_cached_active_goals_for_reporting=lambda min_activation=0.10: [goal, second_goal, unplanned_goal],
                 get_active_goals=lambda min_activation=0.10: [goal, second_goal, unplanned_goal],
                 get_goal_by_id=lambda goal_id: {
                     goal.id: goal,
@@ -451,6 +454,7 @@ class IntentionPlanningTests(unittest.TestCase):
                 source_turn_id="",
             )
             goal_engine = NS(
+                get_cached_active_goals_for_reporting=lambda min_activation=0.1: [goal],
                 get_active_goals=lambda min_activation=0.1: [goal],
                 get_goal_by_id=lambda goal_id: goal if goal_id == goal.id else None,
             )
@@ -1615,6 +1619,7 @@ class IntentionPlanningTests(unittest.TestCase):
             ))
             planner._organism.ai_system = NS(
                 goal_engine=NS(
+                    get_cached_active_goals_for_reporting=lambda min_activation=0.1: [goal],
                     get_active_goals=lambda min_activation=0.1: [goal],
                     get_goal_by_id=lambda goal_id: goal if goal_id == goal.id else None,
                 )
@@ -1850,7 +1855,10 @@ class IntentionPlanningTests(unittest.TestCase):
                 source_concept_method="",
             )
             planner._organism.ai_system = NS(
-                goal_engine=NS(get_active_goals=lambda min_activation=0.1: [goal])
+                goal_engine=NS(
+                    get_cached_active_goals_for_reporting=lambda min_activation=0.1: [goal],
+                    get_active_goals=lambda min_activation=0.1: [goal],
+                )
             )
             plan = planner.ensure_goal_plan(goal)
             _reserve_step(planner, goal, "exec-g-factual")
@@ -2453,6 +2461,7 @@ class IntentionPlanningTests(unittest.TestCase):
             planner.ensure_goal_plan(unrelated)
             planner._organism.ai_system = NS(
                 goal_engine=NS(
+                    get_cached_active_goals_for_reporting=lambda min_activation=0.1: [unrelated, relevant],
                     get_active_goals=lambda min_activation=0.1: [unrelated, relevant]
                 )
             )
@@ -2479,6 +2488,7 @@ class IntentionPlanningTests(unittest.TestCase):
             goal.status = "completed"
             planner._organism.ai_system = NS(
                 goal_engine=NS(
+                    get_cached_active_goals_for_reporting=lambda min_activation=0.1: [],
                     get_active_goals=lambda min_activation=0.1: [],
                     get_goal_by_id=lambda goal_id: goal if goal_id == goal.id else None,
                 )

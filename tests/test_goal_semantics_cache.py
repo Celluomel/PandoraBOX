@@ -4,6 +4,7 @@ from unittest.mock import patch
 import numpy as np
 
 from cognition import goal_semantics
+from cognition.goal_engine import Goal, GoalEngine
 
 
 class _FakeEmbedder:
@@ -68,6 +69,55 @@ class GoalSemanticsCacheTests(unittest.TestCase):
         self.assertEqual(self.embedder.calls[1], ["topic beta"])
         np.testing.assert_array_equal(first[1], second[0])
         self.assertEqual(second.shape, (2, 2))
+
+    def test_reporting_snapshot_uses_cached_admission_without_semantic_inference(self):
+        engine = GoalEngine(None, persistence_file="/tmp/lumina-goal-report-test.json")
+        goal = Goal(
+            id="reported-goal", topic="grounded cognitive understanding",
+            origin="user", priority=0.8, energy=0.7,
+            created_cycle=2, last_active=2,
+            source_provenance_records=[{
+                "kind": "user_explicit_goal",
+                "method": "GoalEngine.create_user_requested_goal",
+                "ref": "turn:source-turn",
+                "source_turn_id": "source-turn",
+            }],
+        )
+        engine._goals[goal.id] = goal
+        engine._topic_quality_cache[goal.topic.casefold()] = True
+
+        with patch(
+            "cognition.goal_semantics.batch_topic_quality_diagnostics",
+            side_effect=AssertionError("reporting must not run semantic inference"),
+        ):
+            reported = engine.get_cached_active_goals_for_reporting(min_activation=0.1)
+
+        self.assertEqual([item.id for item in reported], [goal.id])
+        self.assertEqual(goal.status, "active")
+
+    def test_reporting_snapshot_omits_uncached_goal_without_mutating_it(self):
+        engine = GoalEngine(None, persistence_file="/tmp/lumina-goal-report-test.json")
+        goal = Goal(
+            id="uncached-goal", topic="grounded cognitive understanding",
+            origin="user", priority=0.8, energy=0.7,
+            created_cycle=2, last_active=2,
+            source_provenance_records=[{
+                "kind": "user_explicit_goal",
+                "method": "GoalEngine.create_user_requested_goal",
+                "ref": "turn:source-turn",
+                "source_turn_id": "source-turn",
+            }],
+        )
+        engine._goals[goal.id] = goal
+
+        with patch(
+            "cognition.goal_semantics.batch_topic_quality_diagnostics",
+            side_effect=AssertionError("reporting must not run semantic inference"),
+        ):
+            reported = engine.get_cached_active_goals_for_reporting(min_activation=0.1)
+
+        self.assertEqual(reported, [])
+        self.assertEqual(goal.status, "active")
 
     def test_duplicate_text_is_embedded_once(self):
         result = goal_semantics.embed(["same", "same"])
