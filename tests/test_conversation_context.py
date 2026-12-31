@@ -2792,6 +2792,37 @@ def test_adjacent_semantic_margin_accepts_measured_followup_but_rejects_weaker_c
     assert weaker["status"] == "no_semantic_match"
 
 
+def test_adjacent_semantic_margin_accepts_observed_affect_event_reference():
+    import math
+
+    class ObservedNomicRelationEmbedder:
+        def encode_interactive_with_metadata(self, values):
+            question_similarity, answer_similarity = 0.6558, 0.7228
+            vector = lambda score: [score, math.sqrt(1.0 - score * score)]
+            return [
+                [1.0, 0.0], vector(question_similarity),
+                vector(answer_similarity),
+                *[vector(answer_similarity) for _ in values[3:]],
+            ], "api:http://127.0.0.1:1234/v1:text-embedding-nomic-embed-text-v1.5"
+
+    result = resolve_semantic_adjacent_user_question(
+        "Quel événement logiciel veux-tu dire ?",
+        "Comment te sens-tu en ce moment ? Quelle cause est effectivement enregistrée ?",
+        prior_answer=(
+            "Les écarts affectifs sont mesurés. Un reçu relie une mise à jour logicielle "
+            "à des deltas historiques. Cela ne prouve pas la cause de l’état global."
+        ),
+        embedder=ObservedNomicRelationEmbedder(),
+    )
+
+    assert result["answer_similarity"] == 0.7228
+    assert result["question_similarity"] == 0.6558
+    assert result["relation_margin"] == 0.067
+    assert result["strong_minimum_relation_margin"] == 0.065
+    assert result["status"] == "selected"
+    assert result["reason_code"] == "semantic_prior_answer_relation_by_strong_margin"
+
+
 def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():
     class FakeEmbedder:
         embedding_space_id = "test-cross-lingual-space"

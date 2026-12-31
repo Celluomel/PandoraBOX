@@ -1121,6 +1121,32 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         },
         affect_evidence_margin=0.032,
     )
+    # Once the independent adjacent-answer relation is verified, an uncertain
+    # follow-up must inspect that answer instead of receiving a fresh snapshot.
+    assert not _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={
+            "status": "uncertain", "kind": "uncertain",
+            "top_kind": "follow_up", "top_similarity": 0.712,
+            "margin": 0.0068,
+        },
+        adjacent_question_relation_status="selected",
+        affect_evidence_margin=0.0398,
+    )
+    # The same turn without a verified adjacent relation may still use the
+    # current evidence route when that route independently clears its margin.
+    assert _select_affect_self_evidence_route(
+        True, peer_name=None, affect_integration_selected=False,
+        explicit_memory_recall=False,
+        semantic_turn_kind={
+            "status": "uncertain", "kind": "uncertain",
+            "top_kind": "follow_up", "top_similarity": 0.712,
+            "margin": 0.0068,
+        },
+        adjacent_question_relation_status="no_semantic_match",
+        affect_evidence_margin=0.0398,
+    )
     assert _uncertain_dialogue_act_leads_over_social_affect({
         "status": "uncertain", "top_kind": "follow_up",
         "top_similarity": 0.7364,

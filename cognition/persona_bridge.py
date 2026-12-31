@@ -1371,6 +1371,7 @@ def _select_affect_self_evidence_route(
     affect_integration_selected: bool,
     explicit_memory_recall: bool,
     semantic_turn_kind: dict[str, Any] | None = None,
+    adjacent_question_relation_status: str = "",
     prior_affect_review_advisory: bool = False,
     affect_evidence_margin: float = 0.0,
     affect_integration_margin: float = 0.0,
@@ -1405,6 +1406,25 @@ def _select_affect_self_evidence_route(
     # reports even when the independent act classifier strongly preferred
     # another meaning.
     if semantic_status == "classified" and semantic_kind != "self_report":
+        return False
+    adjacent_status = str(adjacent_question_relation_status or "").strip().casefold()
+    adjacent_followup = adjacent_status == "selected" and (
+        (semantic_status == "classified" and semantic_kind == "follow_up")
+        or (
+            semantic_status == "uncertain"
+            and semantic_top_kind in {
+                "follow_up", "prior_answer_content_recall", "prior_answer_revision",
+            }
+            and math.isfinite(semantic_top_similarity)
+            and semantic_top_similarity >= 0.62
+        )
+    )
+    if adjacent_followup:
+        # A measured semantic link to the immediately preceding assistant
+        # answer takes precedence over a competing current-state affect route.
+        # This lets the bounded prior-event preflight inspect that answer's
+        # receipt instead of replacing the user's follow-up with today's
+        # affect snapshot.
         return False
     if _uncertain_dialogue_act_leads_over_social_affect(semantic_turn_kind):
         return False
@@ -9182,6 +9202,10 @@ class PersonaBridge:
                 # turn as a selection; passing the raw result here lets an
                 # affect similarity override that resolved conversation act.
                 semantic_turn_kind=_effective_dialogue_turn_kind,
+                adjacent_question_relation_status=(
+                    _adjacent_user_question_relation.get("status")
+                    if isinstance(_adjacent_user_question_relation, dict) else ""
+                ),
                 prior_affect_review_advisory=_prior_affect_review_advisory,
                 affect_evidence_margin=(
                     _prompt_source_provenance_intent.get("affect_self_evidence_margin", 0.0)
