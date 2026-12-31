@@ -15097,3 +15097,12 @@ The explicit broad-history control then asked which filter Fred had previously f
 **Validation locale.** Le test de migration couvre l’invariant, la tension nulle quand l’état courant dépasse la cible et l’écriture corrigée sur disque. Avec les suites planification et WSDM, **104 tests** passent, avec **7 avertissements** existants; py_compile et git diff --check passent.
 
 **Limites live.** PID 18864 est encore chargé avec le commit précédent. La correction est locale et doit être publiée puis rechargée avant vérification live. Les données WSDM disponibles comptent 400 transitions, toutes avec user_trust=0 et skill_depth_gain=0, sans aucune mesure engagement; les 14 étapes du plan epistemic sont terminées au sens d’exécution, mais aucune ne porte effect_measured=true. Cela établit l’absence d’effet mesuré, pas l’absence d’exécution. Le planificateur reste bloqué honnêtement. L’audit global demeure **3/10 (30 %)**.
+
+
+### 2026-12-31 — Preuve live de cohérence après redémarrage
+
+PID 31968 est prêt en mode audit, chargé depuis le commit 3453ade31570e0f395fb5928df3629bb946d73ca avec le code Brain propre au lancement. Le lanceur confirme HEAD égal à la révision chargée, /next/ HTTP 200 et les ports 8080, 8765, 8786 appartenant à l’instance.
+
+Après l’initialisation, une lecture indépendante de data/persona/aspirational_self.json confirme que les six tensions persistées égalent max(0, désiré − courant). Les valeurs corrigées incluent epistemic 0.40, relational 0.50, ethical 0.35 et creative 0.55. Cela valide la migration de persistance après redémarrage, pas la fraîcheur de state_current ni l’effet d’une action sur l’aspiration.
+
+Le plan epistemic reste version 2, blocked, 14/14 étapes exécutées et une étape archivée. Le motif d’archive conservé est celui écrit par PID 13112 avant le dernier commit; la nouvelle version du code a été chargée, mais n’a pas réécrit cet événement historique. Les 14 étapes indiquent une exécution avec reçus, tandis que effect_measured reste false pour chacune. La piste de mesure d’effet reste ouverte, de même que le lien d’identité entre domaines d’aspiration et capacités du SelfModel. Progression globale inchangée à **3/10 (30 %)**.
