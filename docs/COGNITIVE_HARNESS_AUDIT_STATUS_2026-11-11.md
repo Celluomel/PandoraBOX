@@ -15117,3 +15117,10 @@ Le plan epistemic reste version 2, blocked, 14/14 étapes exécutées et une ét
 **Validation locale.** Trois nouveaux tests couvrent création par promotion, renforcement par récurrence et révision insurmontable. Les suites aspiration, planification et WSDM passent **107 tests**, avec **7 avertissements** existants. Compilation et vérification de diff passent.
 
 **Limite.** Ce lot ne rend pas les domaines epistemic/relational/ethical mesurables par SelfModel et ne fournit pas d’effet objectif pour une action de plan. Ces défauts restent le prochain travail. Le correctif n’est pas encore chargé par Lumina et aucune preuve live de cette voie de mutation n’est revendiquée. Progression globale toujours **3/10 (30 %)**.
+
+
+### 2026-12-31 — Invariant d’aspiration chargé et processus audit vérifiés
+
+Après le commit e44d9537af0736cf2232aa232ab29b3aa50a9efc, le lanceur contrôlé confirme PID 20540, audit activé, ready=true, source cognitive propre, révision chargée égale à HEAD et /next/ HTTP 200. Une lecture séparée de la persistance confirme encore six écarts calculés exactement depuis state_current et state_desired. Le plan epistemic reste version 2 et blocked, avec quatorze reçus d’exécution et zéro effet mesuré. Ce résultat valide le chargement et l’invariant persistant, mais n’exerce pas en live la promotion d’une proto-aspiration; celle-ci est couverte par tests locaux.
+
+**Limite restante identifiée.** sync_from_self_model ne rafraîchit un état que lorsque la chaîne Aspiration.domain est exactement une clé du SelfModel. Les domaines actifs epistemic, relational, ethical et cognitive ne correspondent pas aux capacités disponibles. Leurs états courants restent donc sans source de mise à jour attribuable. Le prochain travail doit ajouter une référence de capacité explicite issue du producteur, ou déclarer la mesure indisponible; une correspondance fondée sur le texte du domaine fabriquerait une preuve. Global audit toujours **3/10 (30 %)**.
