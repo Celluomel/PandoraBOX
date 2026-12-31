@@ -19,7 +19,22 @@
 
 Cette carte est un modèle du flux logiciel établi par les appels et reçus audités; elle ne prouve pas que chaque module ou chaque effet fonctionne dans toutes les situations.
 
-**État global :** **3/10 pistes closes (30 %)**, inchangé. Les principales lacunes encore actives sont les tours de suivi classés `uncertain`, la sélection de la bonne profondeur de preuve affective, la distinction cause d’un événement interne et cause du profil courant, la mémoire/profil multi-tour et leurs effets persistants, l’attribution des tâches différées, et la chaîne interne pensée→arbitrage→action→résultat observé. La preuve d’exécution seule ne valide pas la qualité sémantique.
+**État global réconcilié :** **2/10 pistes closes (20 %)**. Le rapport avait continué d’afficher 3/10 sans identifier de façon stable les trois pistes closes. Une lecture chronologique montre que les pistes 3 et 4, auparavant décrites comme closes dans une portée antérieure, ont ensuite été explicitement requalifiées comme partielles. Seules les pistes 2 et 5 ont une clôture identifiée qui n’a pas été réouverte. Le dénominateur reste les dix pistes existantes du questionnaire.
+
+| Piste stable | Périmètre | Statut strict au 31 décembre 2026 | Éléments restant pour fermeture |
+|---|---|---|---|
+| 1 | Rôle et déclenchement des modules | Partielle | Relier la carte des modules aux scénarios et effets attendus; l’inventaire d’exécution seul ne suffit pas. |
+| 2 | Exécution, disponibilité et erreurs | Close dans la portée instrumentée | Les probes et skips de cadence ont été vérifiés dans un processus; cela ne signifie pas que chaque fichier Python a été exécuté. |
+| 3 | Causalité de bout en bout | Partielle | Scénarios génératifs, recherche et étapes différées avec liens causaux et qualité validée. |
+| 4 | Mémoire conversationnelle | Partielle | Rappel multi-tour et témoin absent, portée durable, source exacte et relecture indépendante. |
+| 5 | Profil utilisateur | Close pour le scénario explicite testé | Extraction sourcée → persistance → réinjection → réponse conforme démontrées pour une préférence; les autres catégories ne sont pas incluses. |
+| 6 | Boucle interne et chercheur cognitif synthétique | Partielle | Une hypothèse doit mener à un essai mesurable, résultat indépendant et révision liée par identifiants. |
+| 7 | Planification et action | Partielle | Distinguer plan, dispatch, exécution et effet mesuré dans des scénarios représentatifs. |
+| 8 | Dialogue, qualité et autorité de la réponse | Partielle | Continuité, proportionnalité, fidélité aux sources, réparation et qualité sémantique sur témoins positifs/négatifs. |
+| 9 | Routage recherche, vision et pair | Partielle | Vérifier les sources réellement obtenues, injectées et utilisées, ainsi que les chemins de présence/perception. |
+| 10 | Robustesse et efficacité | À faire | Mesures comparatives de latence/coût, appels auxiliaires, interruptions/reprise et effets sur la qualité. |
+
+Les correctifs récents WorkspaceBias et GoalActionExecutor appartiennent principalement aux pistes 1, 6 et 7; ils ajoutent des preuves et ne ferment aucune piste globale à eux seuls. Les principales lacunes actives incluent les suivis classés `uncertain`, la profondeur des preuves affectives, la causalité des états affectifs, les effets de mémoire/profil multi-tour, les tâches différées et la chaîne pensée→arbitrage→action→résultat observé. Une preuve d’exécution ne valide pas la qualité sémantique.
 
 **Date de mise à jour :** 31 décembre 2026. Le nom `...2026-11-11.md` conserve la date de création.
 
