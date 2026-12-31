@@ -1999,7 +1999,35 @@ class InternalThoughtLoop:
         if not _acquired:
             logger.debug("[InternalLoop] _slow_cycle skipped — already running")
             return
+        provenance_tokens = []
         try:
+            # Provider-call auditing uses ContextVars, while cycle receipts
+            # previously kept their cycle id only in the receipt object. Bind
+            # both to the same cycle for synchronous work and for executors
+            # that copy the current context. Restore every token below so a
+            # later cycle or unrelated task cannot inherit stale provenance.
+            from managers.llm_manager import (
+                current_llm_call_cycle_id,
+                current_llm_call_execution_id,
+                current_llm_call_operation,
+                current_llm_call_origin,
+                current_llm_call_role,
+            )
+
+            cycle_id = int(getattr(self, "_slow_cycle_count", 0)) + 1
+            process_instance_id = str(getattr(
+                self, "_process_instance_id", f"{os.getpid()}:untracked",
+            ))
+            provenance = (
+                (current_llm_call_role, "background"),
+                (current_llm_call_origin, "core.internal_loop.InternalThoughtLoop._slow_cycle"),
+                (current_llm_call_execution_id,
+                 f"internal-cycle:{process_instance_id}:{cycle_id}"),
+                (current_llm_call_cycle_id, str(cycle_id)),
+                (current_llm_call_operation, "internal_slow_cycle"),
+            )
+            for variable, value in provenance:
+                provenance_tokens.append((variable, variable.set(value)))
             self._slow_cycle_impl()
             if getattr(self, "_module_tick_log", None) is not None:
                 # Some modules are created lazily during a cycle. Refresh after
@@ -2016,6 +2044,8 @@ class InternalThoughtLoop:
             )
             raise
         finally:
+            for variable, token in reversed(provenance_tokens):
+                variable.reset(token)
             self._lock.release()
 
     def _slow_cycle_impl(self) -> None:

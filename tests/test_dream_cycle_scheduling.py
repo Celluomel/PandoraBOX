@@ -1,4 +1,6 @@
 import json
+import queue
+import threading
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, patch
 
@@ -123,6 +125,67 @@ def test_background_worker_records_completed_dream_output_count():
     assert sleep_cycle.record_dream_task_status.call_args_list[0].args == ("running",)
     assert sleep_cycle.record_dream_task_status.call_args_list[1].args == ("completed", 2)
     worker._run_evolution.assert_called_once_with()
+
+
+def test_background_worker_preserves_cycle_context_for_provider_calls():
+    from managers.llm_manager import (
+        LLMManager, current_llm_call_cycle_id, current_llm_call_execution_id,
+        current_llm_call_operation, current_llm_call_origin, current_llm_call_role,
+    )
+
+    observed = []
+
+    class Provider:
+        model = "test-model"
+
+        def generate_background_result(self, *_args, **_kwargs):
+            observed.append((
+                current_llm_call_role.get(),
+                current_llm_call_origin.get(),
+                current_llm_call_execution_id.get(),
+                current_llm_call_cycle_id.get(),
+                current_llm_call_operation.get(),
+            ))
+            return {"text": "background result", "status": "ok"}
+
+    worker = BackgroundWorker.__new__(BackgroundWorker)
+    worker.ai_system = SimpleNamespace()
+    worker._queue = queue.Queue()
+    worker._state_lock = threading.Lock()
+    worker._task_sequence = 0
+    worker._stopping = False
+    manager = LLMManager(Provider())
+    worker._execute = lambda task_name: manager.generate_bare_result(task_name)
+    worker._thread = threading.Thread(target=worker._run, daemon=True)
+    worker._thread.start()
+
+    tokens = (
+        (current_llm_call_role, current_llm_call_role.set("background")),
+        (current_llm_call_origin, current_llm_call_origin.set("core.internal_loop")),
+        (current_llm_call_execution_id,
+         current_llm_call_execution_id.set("internal-cycle:test:41")),
+        (current_llm_call_cycle_id, current_llm_call_cycle_id.set("41")),
+        (current_llm_call_operation,
+         current_llm_call_operation.set("internal_slow_cycle")),
+    )
+    try:
+        assert worker.submit("dream_cycle") is True
+    finally:
+        for variable, token in reversed(tokens):
+            variable.reset(token)
+
+    assert worker.submit("standalone_learning") is True
+    assert worker.shutdown(timeout=2.0) is True
+
+    assert observed[0] == (
+        "background", "core.internal_loop", "internal-cycle:test:41", "41",
+        "background_task:dream_cycle",
+    )
+    assert observed[1][0] == "background"
+    assert observed[1][1] == "cognition.ai_system.BackgroundWorker.submit"
+    assert observed[1][2].startswith("background-task:")
+    assert observed[1][3] == ""
+    assert observed[1][4] == "background_task:standalone_learning"
 
 
 def test_dream_cycle_receipt_preserves_internal_failure_as_partial():

@@ -12,6 +12,10 @@ from cognition.global_workspace import GlobalWorkspace
 from cognition.dominant_thought_selector import SelectionResult
 from cognition.thought_thread_engine import ThoughtThread, ThoughtThreadStatus
 from cognition.cognitive_dissonance_engine import DissonanceEvent, DissonanceEventType
+from managers.llm_manager import (
+    LLMManager, current_llm_call_cycle_id, current_llm_call_execution_id,
+    current_llm_call_operation, current_llm_call_origin, current_llm_call_role,
+)
 
 
 def make_loop():
@@ -100,6 +104,57 @@ def test_cycle_receipt_links_outputs_to_actual_consumer_inputs_without_text():
     assert receipt["stages"][1]["inputs"]["competition_output_ref"] == winner_ref
     assert "private user topic" not in repr(receipt)
     assert receipt["stages"][0]["output_summary"] == {"kind": "mapping", "field_count": 1}
+
+
+def test_internal_slow_cycle_attributes_provider_call_and_restores_context():
+    observed = []
+
+    class Provider:
+        model = "test-model"
+
+        def generate_background_result(self, *_args, **_kwargs):
+            observed.append((
+                current_llm_call_role.get(),
+                current_llm_call_origin.get(),
+                current_llm_call_execution_id.get(),
+                current_llm_call_cycle_id.get(),
+                current_llm_call_operation.get(),
+            ))
+            return {"text": "cycle hypothesis", "status": "ok"}
+
+    class ProbeLoop:
+        def __init__(self):
+            self._lock = threading.Lock()
+            self._slow_cycle_count = 7
+            self._process_instance_id = "test-process-instance"
+            self._module_tick_log = None
+            self.manager = LLMManager(Provider())
+            self.finished = []
+
+        def _slow_cycle_impl(self):
+            self._slow_cycle_count += 1
+            result = self.manager.generate_bare_result("private prompt omitted")
+            assert result["status"] == "ok"
+
+        def _finish_cycle_evidence(self, status, *args):
+            self.finished.append(status)
+
+    loop = ProbeLoop()
+    InternalThoughtLoop._slow_cycle(loop)
+
+    assert observed == [(
+        "background",
+        "core.internal_loop.InternalThoughtLoop._slow_cycle",
+        "internal-cycle:test-process-instance:8",
+        "8",
+        "internal_slow_cycle",
+    )]
+    assert loop.finished == ["completed"]
+    assert current_llm_call_role.get() == ""
+    assert current_llm_call_origin.get() == ""
+    assert current_llm_call_execution_id.get() == ""
+    assert current_llm_call_cycle_id.get() == ""
+    assert current_llm_call_operation.get() == ""
 
 
 def test_cycle_receipt_preserves_turn_id_lists_as_json_scalar_metrics():

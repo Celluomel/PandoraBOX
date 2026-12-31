@@ -25,6 +25,8 @@ import math
 import queue
 import threading
 import hashlib
+import os
+from contextvars import Context, copy_context
 from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional, Tuple, Any
 from contextlib import contextmanager
@@ -2851,6 +2853,7 @@ class BackgroundWorker:
         self.ai_system = ai_system
         self._queue    = queue.Queue()
         self._state_lock = threading.Lock()
+        self._task_sequence = 0
         self._stopping = False
         self._thread   = threading.Thread(target=self._run, daemon=True, name="ai-bg")
         self._thread.start()
@@ -2861,7 +2864,35 @@ class BackgroundWorker:
             if self._stopping:
                 return False
             try:
-                self._queue.put_nowait(task)
+                self._task_sequence = int(getattr(self, "_task_sequence", 0)) + 1
+                sequence = self._task_sequence
+                context = copy_context()
+
+                def bind_task_provenance():
+                    from managers.llm_manager import (
+                        current_llm_call_execution_id,
+                        current_llm_call_operation,
+                        current_llm_call_origin,
+                        current_llm_call_role,
+                    )
+
+                    task_name = str(task)[:80]
+                    current_llm_call_role.set("background")
+                    if not current_llm_call_origin.get():
+                        current_llm_call_origin.set(
+                            "cognition.ai_system.BackgroundWorker.submit"
+                        )
+                    if not current_llm_call_execution_id.get():
+                        current_llm_call_execution_id.set(
+                            f"background-task:{os.getpid()}:{sequence}"
+                        )
+                    current_llm_call_operation.set(f"background_task:{task_name}")
+                    # Preserve an inherited parent cycle when this task is
+                    # queued by it. Standalone work deliberately keeps the
+                    # cycle id empty rather than fabricating one.
+
+                context.run(bind_task_provenance)
+                self._queue.put_nowait((task, context))
                 return True
             except queue.Full:
                 logger.warning(f"BG queue full, dropping: {task}")
@@ -2890,7 +2921,16 @@ class BackgroundWorker:
                 if task is self._STOP:
                     self._queue.task_done()
                     return
-                self._execute(task)
+                if (
+                    isinstance(task, tuple) and len(task) == 2
+                    and isinstance(task[1], Context)
+                ):
+                    task_name, context = task
+                    context.run(self._execute, task_name)
+                else:
+                    # Preserve compatibility with tasks placed in the queue by
+                    # older integrations and small test doubles.
+                    self._execute(task)
                 self._queue.task_done()
             except queue.Empty:
                 continue
