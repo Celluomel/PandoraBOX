@@ -47,7 +47,7 @@ import math
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     from cognition.causal_ledger import CausalLedger
@@ -105,12 +105,29 @@ class WorkspaceBias:
     def _resolve_embedder(organism: Any):
         ai = getattr(organism, "ai_system", None)
         if ai is not None:
-            emb = getattr(ai, "embedding_model", None)
-            if emb is not None and hasattr(emb, "encode"):
-                return emb
+            # EnhancedAISystem owns the configured embedding model through its
+            # memory system. The older direct lookup silently returned None,
+            # so every workspace commitment was recorded without a vector.
+            candidates = (
+                getattr(ai, "embedding_model", None),
+                getattr(getattr(ai, "memory_system", None), "embedding_model", None),
+            )
+            for emb in candidates:
+                if emb is not None and callable(getattr(emb, "encode", None)):
+                    return emb
         return None
 
-    def _encode(self, text: str) -> Optional[List[float]]:
+    @staticmethod
+    def _default_embedding_space(emb: Any) -> str:
+        declared = getattr(emb, "embedding_space_id", None)
+        if declared:
+            return str(declared)
+        model_name = getattr(emb, "model_name_or_path", None)
+        if model_name:
+            return f"sentence-transformers:{model_name}"
+        return f"{type(emb).__module__}.{type(emb).__qualname__}"
+
+    def _encode(self, text: str) -> Optional[Tuple[List[float], str]]:
         # lazily (re)resolve the embedder in case it wasn't ready when the
         # singleton was first created
         if self._embedder is None and self._organism is not None:
@@ -119,8 +136,16 @@ class WorkspaceBias:
         if emb is None or not text:
             return None
         try:
-            v = emb.encode(text)
-            return [float(x) for x in v]
+            encode_with_metadata = getattr(emb, "encode_with_metadata", None)
+            if callable(encode_with_metadata):
+                v, space_id = encode_with_metadata(text)
+            else:
+                v = emb.encode(text)
+                space_id = self._default_embedding_space(emb)
+            vector = [float(x) for x in v]
+            if not vector or not all(math.isfinite(x) for x in vector):
+                return None
+            return vector, str(space_id or self._default_embedding_space(emb))
         except Exception:
             return None
 
@@ -137,10 +162,12 @@ class WorkspaceBias:
         if not focus_text:
             return {"committed": False, "reason": "no focus text"}
 
-        vec = self._encode(focus_text)
+        encoded = self._encode(focus_text)
+        vec, space_id = encoded if encoded is not None else (None, None)
         commitment = {
             "focus_text": focus_text,
             "vector": vec,                 # may be None if no embedder (bias degrades to 1.0)
+            "embedding_space_id": space_id,
             "type": winner.get("type", ""),
             "name": winner.get("name", ""),
             "label": winner.get("label", ""),
@@ -151,6 +178,14 @@ class WorkspaceBias:
         with self._lock:
             self._active = commitment
             self._state["commitments_total"] = self._state.get("commitments_total", 0) + 1
+            if vec is None:
+                self._state["unembedded_attempts_total"] = self._state.get(
+                    "unembedded_attempts_total", 0
+                ) + 1
+            else:
+                self._state["effective_commitments_total"] = self._state.get(
+                    "effective_commitments_total", 0
+                ) + 1
             self._persist()
 
         if self.ledger:
@@ -160,11 +195,18 @@ class WorkspaceBias:
                 source="workspace_bias",
                 cycle_id=cycle_id,
                 output_state={"focus_text": focus_text, "type": commitment["type"],
-                              "score": commitment["score"], "has_vector": vec is not None},
+                              "score": commitment["score"], "has_vector": vec is not None,
+                              "embedding_space_id": space_id},
                 confidence=commitment["score"],
                 refs={"focus_text": focus_text, "type": commitment["type"]},
             )
-        return {"committed": True, "focus_text": focus_text, "has_vector": vec is not None}
+        return {
+            "committed": True,
+            "focus_text": focus_text,
+            "has_vector": vec is not None,
+            "bias_active": vec is not None,
+            "embedding_space_id": space_id,
+        }
 
     @staticmethod
     def _winner_text(winner: Dict[str, Any]) -> str:
@@ -190,8 +232,11 @@ class WorkspaceBias:
         active = self._active
         if not active or active.get("vector") is None:
             return 1.0
-        vec = self._encode(candidate_text)
-        if vec is None:
+        encoded = self._encode(candidate_text)
+        if encoded is None:
+            return 1.0
+        vec, space_id = encoded
+        if space_id != active.get("embedding_space_id"):
             return 1.0
         sim = _cosine(vec, active["vector"])
         if sim <= NEUTRAL_SIM:
@@ -213,9 +258,17 @@ class WorkspaceBias:
         if not active or active.get("vector") is None or not actual_text:
             return {"checked": False, "reason": "no_commitment_or_vector"}
 
-        vec = self._encode(actual_text)
-        if vec is None:
+        encoded = self._encode(actual_text)
+        if encoded is None:
             return {"checked": False, "reason": "encode_failed"}
+        vec, space_id = encoded
+        if space_id != active.get("embedding_space_id"):
+            with self._lock:
+                self._state["embedding_space_mismatch_total"] = self._state.get(
+                    "embedding_space_mismatch_total", 0
+                ) + 1
+                self._persist()
+            return {"checked": False, "reason": "embedding_space_mismatch"}
 
         sim = round(_cosine(vec, active["vector"]), 4)
         overridden = sim < OVERRIDE_THRESHOLD
@@ -265,6 +318,7 @@ class WorkspaceBias:
             "similarity": sim,
             "threshold": OVERRIDE_THRESHOLD,
             "focus_text": active.get("focus_text", ""),
+            "embedding_space_id": space_id,
             "focus_stability": new_stab,
         }
 
@@ -277,6 +331,12 @@ class WorkspaceBias:
         s["mean_similarity"] = round(s.get("similarity_sum", 0.0) / checks, 4) if checks else 0.0
         s["focus_stability"] = s.get("focus_stability", 1.0)
         s["active_focus"] = (self._active or {}).get("focus_text")
+        s["bias_active"] = bool(
+            self.enabled and self._active and self._active.get("vector") is not None
+        )
+        s["active_embedding_space_id"] = (
+            (self._active or {}).get("embedding_space_id")
+        )
         return s
 
     # ── persistence ──────────────────────────────────────────────────────────
@@ -284,11 +344,30 @@ class WorkspaceBias:
         try:
             if self.path.exists():
                 d = json.loads(self.path.read_text(encoding="utf-8"))
-                return d if isinstance(d, dict) else {}
+                if isinstance(d, dict):
+                    # Preserve old aggregate counts, but label them as
+                    # unverified because historical records did not retain
+                    # whether a vector was actually produced.
+                    d.setdefault(
+                        "historical_commitments_unverified",
+                        int(d.get("commitments_total", 0) or 0),
+                    )
+                    d.setdefault("effective_commitments_total", 0)
+                    d.setdefault("unembedded_attempts_total", 0)
+                    d.setdefault("embedding_space_mismatch_total", 0)
+                    d.setdefault("checks_total", 0)
+                    d.setdefault("overrides_total", 0)
+                    d.setdefault("similarity_sum", 0.0)
+                    d.setdefault("focus_stability", 1.0)
+                    return d
         except Exception:
             pass
-        return {"commitments_total": 0, "checks_total": 0, "overrides_total": 0,
-                "similarity_sum": 0.0, "focus_stability": 1.0}
+        return {"commitments_total": 0, "effective_commitments_total": 0,
+                "unembedded_attempts_total": 0, "checks_total": 0,
+                "embedding_space_mismatch_total": 0,
+                "historical_commitments_unverified": 0,
+                "overrides_total": 0, "similarity_sum": 0.0,
+                "focus_stability": 1.0}
 
     def _persist(self):
         try:
