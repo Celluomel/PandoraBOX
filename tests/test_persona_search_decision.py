@@ -10,6 +10,7 @@ from cognition.persona_bridge import (
     PersonaBridge,
     _research_policy_skip_status,
     _research_decision_reason,
+    _verified_adjacent_dialogue_suppresses_search,
     _required_research_preempts_prompt_source_route,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
@@ -641,6 +642,27 @@ def test_search_policy_skip_receipt_keeps_the_structural_reason():
         suppression_receipt="conditional_prior_affect_scope_preflight",
         affect_self_report=True,
     ) == "skipped_linked_prior_affect_scope"
+
+
+def test_verified_adjacent_followup_skips_search_judge_but_explicit_research_remains_eligible():
+    relation = {"status": "selected", "similarity": 0.79}
+    assert _verified_adjacent_dialogue_suppresses_search(
+        relation, {"status": "uncertain", "kind": "follow_up"},
+    ) is True
+    assert _verified_adjacent_dialogue_suppresses_search(
+        relation, {"status": "classified", "kind": "topic"},
+    ) is True
+    assert _verified_adjacent_dialogue_suppresses_search(
+        {"status": "no_semantic_match"},
+        {"status": "uncertain", "kind": "follow_up"},
+    ) is False
+    assert _verified_adjacent_dialogue_suppresses_search(
+        relation,
+        {"status": "classified", "kind": "external_research_required"},
+    ) is False
+    assert _research_policy_skip_status(
+        suppression_receipt="verified_adjacent_dialogue_relation",
+    ) == "skipped_verified_adjacent_dialogue_followup"
 
 
 def test_autobiographical_retrieval_skips_external_search_judge():

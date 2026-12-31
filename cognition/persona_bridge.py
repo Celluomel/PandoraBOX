@@ -805,6 +805,8 @@ def _research_policy_skip_status(
     """Identify the structural policy that prevented external research."""
     if suppression_receipt == "conditional_prior_affect_scope_preflight":
         return "skipped_linked_prior_affect_scope"
+    if suppression_receipt == "verified_adjacent_dialogue_relation":
+        return "skipped_verified_adjacent_dialogue_followup"
     if affect_self_report:
         return "skipped_affect_self_report"
     if historical_affect_followup:
@@ -816,6 +818,29 @@ def _research_policy_skip_status(
     if voice_mode:
         return "skipped_voice_mode"
     return "skipped_by_policy"
+
+
+def _verified_adjacent_dialogue_suppresses_search(
+    adjacent_relation: Any, semantic_turn_kind: Any,
+) -> bool:
+    """Skip the auxiliary search judge for a linked dialogue follow-up.
+
+    A separately classified external-research request remains eligible even
+    when it refers to the previous answer. An uncertain or ordinary dialogue
+    act does not let search mode ``always`` reinterpret a linked follow-up as
+    an independent research task.
+    """
+    if (
+        not isinstance(adjacent_relation, dict)
+        or str(adjacent_relation.get("status") or "").casefold() != "selected"
+    ):
+        return False
+    return not (
+        isinstance(semantic_turn_kind, dict)
+        and str(semantic_turn_kind.get("status") or "").casefold() == "classified"
+        and str(semantic_turn_kind.get("kind") or "").casefold()
+        == "external_research_required"
+    )
 
 
 def _historical_affect_route_admission(
@@ -11013,6 +11038,13 @@ class PersonaBridge:
             # follow-up. Avoid a second LLM inference to judge web relevance.
             _suppress_external_search = True
             _search_suppression_receipt = "conditional_prior_affect_scope_preflight"
+        elif _verified_adjacent_dialogue_suppresses_search(
+            _adjacent_user_question_relation,
+            _memory_profile_intent.get("semantic_turn_kind")
+            if isinstance(_memory_profile_intent, dict) else None,
+        ):
+            _suppress_external_search = True
+            _search_suppression_receipt = "verified_adjacent_dialogue_relation"
         _prompt_worker_scheduled_at = time.perf_counter()
         _prompt_worker_context = contextvars.copy_context()
         self._record_turn_stage(
@@ -20215,6 +20247,12 @@ Memory honesty — two distinct cases:
                             ["conditional_prior_affect_scope_preflight"]
                             if external_search_suppression_receipt
                             == "conditional_prior_affect_scope_preflight"
+                            else []
+                        )
+                        + (
+                            ["adjacent_user_question_relation"]
+                            if external_search_suppression_receipt
+                            == "verified_adjacent_dialogue_relation"
                             else []
                         )
                     ),
