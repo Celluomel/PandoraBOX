@@ -7936,6 +7936,22 @@ def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
     assert ranked_candidate_lookback.func.id == "dialogue_recall_scope_history_limit"
     assert isinstance(ranked_candidate_lookback.args[0], ast.Name)
     assert ranked_candidate_lookback.args[0].id == "_dialogue_recall_scope"
+    scope_stage_calls = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_record_turn_stage"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "dialogue_recall_scope"
+    ]
+    assert len(scope_stage_calls) == 1
+    scope_consumes = next(
+        keyword.value for keyword in scope_stage_calls[0].keywords
+        if keyword.arg == "consumes"
+    )
+    assert isinstance(scope_consumes, ast.Tuple)
+    assert [element.value for element in scope_consumes.elts] == ["turn_input"]
     assert any(
         keyword.arg == "max_candidates"
         and isinstance(keyword.value, ast.Constant)

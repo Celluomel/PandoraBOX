@@ -8186,7 +8186,7 @@ class PersonaBridge:
                 str(_dialogue_recall_scope.get("status") or "unavailable"),
                 "Nomic scope result controls only the bounded source-search window for conversation recall.",
                 output=_dialogue_recall_scope,
-                consumes=("turn_input", "memory_profile_intent"),
+                consumes=("turn_input",),
                 turn_id=_audit_turn_id,
             )
         _affect_historical_followup_query = bool(
