@@ -29,6 +29,7 @@ from cognition.profile_flow import (
     _DURABLE_MEMORY_DEFAULT_EXAMPLES,
     _DURABLE_MEMORY_OPTOUT_EXAMPLES,
     _RESPONSE_FORMAT_REVISION_EXAMPLES,
+    _SEMANTIC_TURN_KIND_EXAMPLES,
     _is_semantic_response_revision_candidate,
     _is_last_user_question_recall_candidate,
     classify_exact_value_recall_targets,
@@ -483,6 +484,9 @@ def test_response_revision_prototypes_mean_rewrite_of_an_existing_answer():
     assert "Answer that same question briefly." not in _RESPONSE_FORMAT_REVISION_EXAMPLES
     assert "Respond briefly to the question I asked in the previous turn." not in (
         _RESPONSE_FORMAT_REVISION_EXAMPLES
+    )
+    assert "Say the same thing more simply, without adding anything." not in (
+        _SEMANTIC_TURN_KIND_EXAMPLES["prior_answer_revision"]
     )
     assert "Restate the answer you just gave in a shorter form." in (
         _RESPONSE_FORMAT_REVISION_EXAMPLES

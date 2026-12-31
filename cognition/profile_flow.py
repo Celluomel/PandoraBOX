@@ -811,7 +811,6 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Rewrite your previous answer in one concise sentence without changing its meaning.",
         "Rephrase your last reply to make it clearer.",
         "Restate the previous answer in simpler language.",
-        "Say the same thing more simply, without adding anything.",
         "Could you make your last reply easier to understand?",
         "Reformule ta dernière phrase avec des mots plus simples.",
         "Réécris ta réponse précédente en une phrase concise sans en changer le sens.",
