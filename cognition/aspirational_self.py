@@ -601,18 +601,28 @@ class AspirationalSelf:
                     (v.get("id") or v.get("domain") or f"asp_{i}"): v
                     for i, v in enumerate(_asp_raw)
                 }
+            normalized_tension = False
             for k, v in _asp_raw.items():
                 if not isinstance(v, dict):
                     continue
+                state_current = float(v.get("state_current", v.get("confidence", 0.0)))
+                state_desired = float(v.get("state_desired", 1.0))
+                tension = max(0.0, state_desired - state_current)
+                try:
+                    stored_tension = float(v.get("tension", tension))
+                except (TypeError, ValueError, OverflowError):
+                    stored_tension = tension
+                normalized_tension = normalized_tension or abs(stored_tension - tension) > 1e-9
                 self.aspirations[k] = Aspiration(
                     domain          = v.get("domain", "unknown"),
                     description     = v.get("description") or v.get("statement", ""),
-                    state_current   = float(v.get("state_current", v.get("confidence", 0.0))),
-                    state_desired   = float(v.get("state_desired", 1.0)),
-                    tension         = float(v.get(
-                        "tension",
-                        v.get("urgency", max(0.0, 1.0 - float(v.get("confidence", 0.0)))),
-                    )),
+                    state_current   = state_current,
+                    state_desired   = state_desired,
+                    # Tension is a derived gap, not an independent persisted
+                    # value. Older snapshots can contain values left over from
+                    # a prior desired/current state and would otherwise report
+                    # a contradictory motivational signal after restart.
+                    tension         = tension,
                     emotional_charge= v.get("emotional_charge") or v.get("direction", "neutral"),
                     origin_story    = v.get("origin_story") or v.get("origin", ""),
                     born_at         = v.get("born_at", v.get("created_at", time.time())),
@@ -633,5 +643,7 @@ class AspirationalSelf:
                     first_seen      = v.get("first_seen", time.time()),
                     last_seen       = v.get("last_seen", time.time()),
                 )
+            if normalized_tension:
+                self._save()
         except Exception as e:
             logger.debug(f"[AspirationalSelf] Load error: {e}")
