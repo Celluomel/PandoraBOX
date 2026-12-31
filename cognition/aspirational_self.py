@@ -630,6 +630,7 @@ class AspirationalSelf:
                     for i, v in enumerate(_asp_raw)
                 }
             normalized_tension = False
+            normalized_basis = False
             for k, v in _asp_raw.items():
                 if not isinstance(v, dict):
                     continue
@@ -641,6 +642,10 @@ class AspirationalSelf:
                 except (TypeError, ValueError, OverflowError):
                     stored_tension = tension
                 normalized_tension = normalized_tension or abs(stored_tension - tension) > 1e-9
+                state_current_basis = v.get("state_current_basis")
+                if not isinstance(state_current_basis, str) or not state_current_basis.strip():
+                    state_current_basis = "legacy_unverified"
+                    normalized_basis = True
                 self.aspirations[k] = Aspiration(
                     domain          = v.get("domain", "unknown"),
                     description     = v.get("description") or v.get("statement", ""),
@@ -658,7 +663,7 @@ class AspirationalSelf:
                     dream_cycles    = v.get("dream_cycles", 0),
                     tension_history = [tuple(x) for x in v.get("tension_history", [])],
                     conscious       = v.get("conscious", False),
-                    state_current_basis = v.get("state_current_basis", "legacy_unverified"),
+                    state_current_basis = state_current_basis,
                 )
 
             for k, v in data.get("proto", {}).items():
@@ -672,7 +677,7 @@ class AspirationalSelf:
                     first_seen      = v.get("first_seen", time.time()),
                     last_seen       = v.get("last_seen", time.time()),
                 )
-            if normalized_tension:
+            if normalized_tension or normalized_basis:
                 self._save()
         except Exception as e:
             logger.debug(f"[AspirationalSelf] Load error: {e}")

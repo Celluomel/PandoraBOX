@@ -49,6 +49,40 @@ def test_load_recomputes_aspiration_tension_from_current_and_desired(tmp_path, m
     persisted = json.loads(state_path.read_text(encoding="utf-8"))
     assert persisted["aspirations"]["epistemic"]["tension"] == 0.4
     assert persisted["aspirations"]["completed"]["tension"] == 0.0
+    assert persisted["aspirations"]["epistemic"]["state_current_basis"] == (
+        "legacy_unverified"
+    )
+
+
+def test_load_persists_unverified_basis_even_when_tension_is_already_consistent(
+    tmp_path, monkeypatch
+):
+    state_path = tmp_path / "aspirational_self.json"
+    state_path.write_text(
+        json.dumps(
+            {
+                "aspirations": {
+                    "epistemic": {
+                        "domain": "epistemic",
+                        "description": "Build grounded knowledge",
+                        "state_current": 0.6,
+                        "state_desired": 1.0,
+                        "tension": 0.4,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AspirationalSelf, "PERSIST_PATH", state_path)
+
+    model = AspirationalSelf(SimpleNamespace())
+
+    assert model.aspirations["epistemic"].state_current_basis == "legacy_unverified"
+    persisted = json.loads(state_path.read_text(encoding="utf-8"))
+    assert persisted["aspirations"]["epistemic"]["state_current_basis"] == (
+        "legacy_unverified"
+    )
 
 
 def test_proto_promotion_creates_tension_as_the_derived_state_gap(tmp_path, monkeypatch):
