@@ -14810,6 +14810,21 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "history_policy_reason": _history_policy["reason_code"],
                             "history_message_limit": _history_message_limit,
                             "antecedent_resolution_status": _history_policy["antecedent_status"],
+                            "adjacent_exchange_relation_status": (
+                                str(_adjacent_user_question_relation.get("status") or "")
+                                if isinstance(_adjacent_user_question_relation, dict)
+                                else "not_checked"
+                            ),
+                            "adjacent_exchange_user_source_ref": (
+                                str(_adjacent_user_question_relation.get("source_ref") or "")[:24]
+                                if isinstance(_adjacent_user_question_relation, dict) else ""
+                            ),
+                            "adjacent_exchange_assistant_source_ref": (
+                                str(
+                                    _adjacent_user_question_relation.get("answer_source_ref") or ""
+                                )[:24]
+                                if isinstance(_adjacent_user_question_relation, dict) else ""
+                            ),
                             "dialogue_selection_source_ref": (
                                 str(_dialogue_option_context.get("source_ref") or "")[:24]
                                 if isinstance(_dialogue_option_context, dict) else ""

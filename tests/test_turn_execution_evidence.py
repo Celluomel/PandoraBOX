@@ -4846,6 +4846,9 @@ def test_provider_history_receipt_exposes_bounded_policy_without_dialogue_text()
         "provider_history_character_count": 1830,
         "history_policy_reason": "linked_prior_affect_uses_immediate_exchange",
         "antecedent_resolution_status": "ambiguous",
+        "adjacent_exchange_relation_status": "selected",
+        "adjacent_exchange_user_source_ref": "a" * 20,
+        "adjacent_exchange_assistant_source_ref": "b" * 20,
         "durable_history_preserved": True,
         "dialogue_text": "private conversation content",
     })
@@ -4853,8 +4856,25 @@ def test_provider_history_receipt_exposes_bounded_policy_without_dialogue_text()
     assert receipt["history_message_limit"] == 2
     assert receipt["history_policy_reason"] == "linked_prior_affect_uses_immediate_exchange"
     assert receipt["antecedent_resolution_status"] == "ambiguous"
+    assert receipt["adjacent_exchange_relation_status"] == "selected"
+    assert receipt["adjacent_exchange_user_source_ref"] == "a" * 20
+    assert receipt["adjacent_exchange_assistant_source_ref"] == "b" * 20
     assert receipt["durable_history_preserved"] is True
     assert "dialogue_text" not in repr(receipt)
+
+
+def test_provider_history_receipt_drops_malformed_adjacent_source_refs():
+    receipt = audit_safe_turn_summary({
+        "type": "provider_history_context_receipt",
+        "provider_history_message_count": 2,
+        "history_message_limit": 2,
+        "adjacent_exchange_relation_status": "selected",
+        "adjacent_exchange_user_source_ref": "private conversation text",
+        "adjacent_exchange_assistant_source_ref": "../unsafe",
+    })
+    assert receipt["adjacent_exchange_relation_status"] == "selected"
+    assert "adjacent_exchange_user_source_ref" not in receipt
+    assert "adjacent_exchange_assistant_source_ref" not in receipt
 
 
 def test_contextual_selection_receipt_exposes_semantic_links_without_dialogue_text():

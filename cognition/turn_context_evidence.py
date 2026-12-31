@@ -1238,7 +1238,7 @@ def audit_safe_turn_summary(
             "unavailable", "embedding_failed", "not_attempted", "",
         }:
             antecedent = "unavailable"
-        return {
+        receipt = {
             "type": "provider_history_context_receipt",
             "quality": "present" if count is not None and limit is not None else "unverified",
             "provider_history_message_count": count,
@@ -1248,6 +1248,17 @@ def audit_safe_turn_summary(
             "antecedent_resolution_status": antecedent or "not_attempted",
             "durable_history_preserved": value.get("durable_history_preserved") is True,
         }
+        relation_status = str(value.get("adjacent_exchange_relation_status") or "")
+        if relation_status in {"selected", "no_semantic_match", "unavailable", "not_checked"}:
+            receipt["adjacent_exchange_relation_status"] = relation_status
+        for key in (
+            "adjacent_exchange_user_source_ref",
+            "adjacent_exchange_assistant_source_ref",
+        ):
+            source_ref = str(value.get(key) or "")
+            if re.fullmatch(r"[a-f0-9]{20}", source_ref):
+                receipt[key] = source_ref
+        return receipt
 
     if value.get("type") == "semantic_intent_preflight_receipt":
         status = str(value.get("status") or "unavailable")
