@@ -101,7 +101,7 @@ def test_dialogue_recall_scope_uses_semantic_evidence_and_preserves_broad_window
         assert local_french["scope"] == "current_exchange"
         assert broad["scope"] == "broader_history"
         assert uncertain["scope"] == "uncertain"
-        assert dialogue_recall_scope_history_limit(local) == 8
+        assert dialogue_recall_scope_history_limit(local) == 4
         assert dialogue_recall_scope_history_limit(broad) == 48
         assert dialogue_recall_scope_history_limit(uncertain) == 48
     finally:
