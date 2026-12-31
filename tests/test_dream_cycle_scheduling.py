@@ -4,7 +4,10 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, patch
 
-from cognition.ai_system import BackgroundWorker, DreamType, EnhancedAISystem, LifeEventDreamSystem
+from cognition.ai_system import (
+    BackgroundWorker, DreamType, EnhancedAISystem, ExternalLLMAdapter,
+    LifeEventDreamSystem,
+)
 from core.sleep_cycle import SleepCycleManager
 
 
@@ -186,6 +189,62 @@ def test_background_worker_preserves_cycle_context_for_provider_calls():
     assert observed[1][2].startswith("background-task:")
     assert observed[1][3] == ""
     assert observed[1][4] == "background_task:standalone_learning"
+
+
+def test_external_llm_adapter_keeps_inherited_provenance_when_defaults_are_empty():
+    from managers.llm_manager import (
+        LLMManager, current_llm_call_cycle_id, current_llm_call_execution_id,
+        current_llm_call_operation, current_llm_call_origin, current_llm_call_role,
+    )
+
+    observed = []
+
+    class Provider:
+        model = "test-model"
+
+        def generate_background_result(self, *_args, **_kwargs):
+            observed.append((
+                current_llm_call_role.get(),
+                current_llm_call_origin.get(),
+                current_llm_call_execution_id.get(),
+                current_llm_call_cycle_id.get(),
+                current_llm_call_operation.get(),
+            ))
+            return {"text": "grounded background answer", "status": "ok"}
+
+    manager = LLMManager(Provider())
+    adapter = ExternalLLMAdapter(manager.generate_bare, "test-model")
+    tokens = (
+        (current_llm_call_role, current_llm_call_role.set("background")),
+        (current_llm_call_origin, current_llm_call_origin.set("core.internal_loop")),
+        (current_llm_call_execution_id,
+         current_llm_call_execution_id.set("internal-cycle:test:52")),
+        (current_llm_call_cycle_id, current_llm_call_cycle_id.set("52")),
+        (current_llm_call_operation,
+         current_llm_call_operation.set("background_task:dream_cycle")),
+    )
+    try:
+        messages = [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "dream"},
+        ]
+        assert adapter.get_response(messages) == "grounded background answer"
+        result = adapter.get_response_result(messages)
+        assert result["text"] == "grounded background answer"
+    finally:
+        for variable, token in reversed(tokens):
+            variable.reset(token)
+
+    assert observed == [
+        (
+            "background", "core.internal_loop", "internal-cycle:test:52", "52",
+            "background_task:dream_cycle",
+        ),
+        (
+            "background", "core.internal_loop", "internal-cycle:test:52", "52",
+            "background_task:dream_cycle",
+        ),
+    ]
 
 
 def test_dream_cycle_receipt_preserves_internal_failure_as_partial():

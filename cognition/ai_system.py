@@ -3086,6 +3086,15 @@ class ExternalLLMAdapter:
         system = next((m["content"] for m in messages if m["role"] == "system"), "")
         user   = next((m["content"] for m in messages if m["role"] == "user"),   "")
         structured_kwargs = {}
+        audit_kwargs = {
+            key: value for key, value in {
+                "_audit_origin": _audit_origin,
+                "_audit_execution_id": _audit_execution_id,
+                "_audit_cycle_id": _audit_cycle_id,
+                "_audit_operation": _audit_operation,
+            }.items()
+            if isinstance(value, str) and value
+        }
         if isinstance(json_schema, dict):
             structured_kwargs["json_schema"] = json_schema
             structured_kwargs["_stream_structured_output"] = bool(
@@ -3103,10 +3112,7 @@ class ExternalLLMAdapter:
                     user, system,
                     temperature=temperature,
                     max_tokens=max_tokens,
-                    _audit_origin=_audit_origin,
-                    _audit_execution_id=_audit_execution_id,
-                    _audit_cycle_id=_audit_cycle_id,
-                    _audit_operation=_audit_operation,
+                    **audit_kwargs,
                     **structured_kwargs,
                 )
             else:
@@ -3151,16 +3157,22 @@ class ExternalLLMAdapter:
         user = next((m["content"] for m in messages if m["role"] == "user"), "")
         manager = getattr(self._fn, "__self__", None)
         generate_result = getattr(manager, "generate_bare_result", None)
+        audit_kwargs = {
+            key: value for key, value in {
+                "_audit_origin": _audit_origin,
+                "_audit_execution_id": _audit_execution_id,
+                "_audit_cycle_id": _audit_cycle_id,
+                "_audit_operation": _audit_operation,
+            }.items()
+            if isinstance(value, str) and value
+        }
         if callable(generate_result):
             try:
                 result = generate_result(
                     user, system,
                     temperature=temperature,
                     max_tokens=max_tokens,
-                    _audit_origin=_audit_origin,
-                    _audit_execution_id=_audit_execution_id,
-                    _audit_cycle_id=_audit_cycle_id,
-                    _audit_operation=_audit_operation,
+                    **audit_kwargs,
                     _background_idle_wait_seconds=_background_idle_wait_seconds,
                 )
             except Exception as e:
@@ -3176,10 +3188,7 @@ class ExternalLLMAdapter:
             messages,
             temperature=temperature,
             max_tokens=max_tokens,
-            _audit_origin=_audit_origin,
-            _audit_execution_id=_audit_execution_id,
-            _audit_cycle_id=_audit_cycle_id,
-            _audit_operation=_audit_operation,
+            **audit_kwargs,
         )
         return {
             "text": text,
