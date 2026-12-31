@@ -15106,3 +15106,14 @@ PID 31968 est prêt en mode audit, chargé depuis le commit 3453ade31570e0f395fb
 Après l’initialisation, une lecture indépendante de data/persona/aspirational_self.json confirme que les six tensions persistées égalent max(0, désiré − courant). Les valeurs corrigées incluent epistemic 0.40, relational 0.50, ethical 0.35 et creative 0.55. Cela valide la migration de persistance après redémarrage, pas la fraîcheur de state_current ni l’effet d’une action sur l’aspiration.
 
 Le plan epistemic reste version 2, blocked, 14/14 étapes exécutées et une étape archivée. Le motif d’archive conservé est celui écrit par PID 13112 avant le dernier commit; la nouvelle version du code a été chargée, mais n’a pas réécrit cet événement historique. Les 14 étapes indiquent une exécution avec reçus, tandis que effect_measured reste false pour chacune. La piste de mesure d’effet reste ouverte, de même que le lien d’identité entre domaines d’aspiration et capacités du SelfModel. Progression globale inchangée à **3/10 (30 %)**.
+
+
+### 2026-12-31 — Correction de la mutation qui réintroduisait une tension incohérente
+
+**Révision de la cause.** La migration au chargement décrite plus haut ne suffisait pas à maintenir l’invariant pendant l’exécution. Le cycle de rêve recréait l’incohérence: la promotion d’une proto-aspiration mettait l’intensité brute dans tension malgré une cible à 0.80, et la consolidation d’un domaine existant augmentait tension seule sans modifier state_desired ou state_current. Le traitement d’une tension devenue insurmontable pouvait aussi dépasser la borne de cible 1.0.
+
+**Correction locale.** Une nouvelle aspiration calcule désormais tension depuis son état courant et désiré. Une récurrence renforce state_desired dans la borne 1.0 et recalcule l’écart. La révision d’une tension insurmontable garde également la cible dans [0,1] et recalcule le gap. L’invariant est donc appliqué au chargement et aux mutations concernées, sans liste de termes ni inférence de langue.
+
+**Validation locale.** Trois nouveaux tests couvrent création par promotion, renforcement par récurrence et révision insurmontable. Les suites aspiration, planification et WSDM passent **107 tests**, avec **7 avertissements** existants. Compilation et vérification de diff passent.
+
+**Limite.** Ce lot ne rend pas les domaines epistemic/relational/ethical mesurables par SelfModel et ne fournit pas d’effet objectif pour une action de plan. Ces défauts restent le prochain travail. Le correctif n’est pas encore chargé par Lumina et aucune preuve live de cette voie de mutation n’est revendiquée. Progression globale toujours **3/10 (30 %)**.

@@ -402,13 +402,19 @@ class AspirationalSelf:
 
         for domain, proto in to_promote:
             if domain in self.aspirations:
-                # Already exists — reinforce it
-                self.aspirations[domain].tension = min(
+                # Recurrence strengthens the desired target. Tension remains
+                # the derived gap between that target and the current state.
+                aspiration = self.aspirations[domain]
+                aspiration.state_desired = min(
                     1.0,
-                    self.aspirations[domain].tension + proto.avg_intensity * 0.1
+                    max(aspiration.state_current, aspiration.state_desired)
+                    + proto.avg_intensity * 0.1,
                 )
-                self.aspirations[domain].last_updated = time.time()
-                self.aspirations[domain].dream_cycles += 1
+                aspiration.tension = max(
+                    0.0, aspiration.state_desired - aspiration.state_current
+                )
+                aspiration.last_updated = time.time()
+                aspiration.dream_cycles += 1
             else:
                 # New aspiration — generate description from domain name
                 desc = self._describe_aspiration(domain, proto)
@@ -418,12 +424,14 @@ class AspirationalSelf:
                     f"{proto.dream_cycles_seen} dream cycles. "
                     f"Emotional charge: {proto.dominant_emotion}."
                 )
+                state_current = max(0.1, 1.0 - proto.avg_intensity)
+                state_desired = 0.80
                 self.aspirations[domain] = Aspiration(
                     domain          = domain,
                     description     = desc,
-                    state_current   = max(0.1, 1.0 - proto.avg_intensity),
-                    state_desired   = 0.80,
-                    tension         = proto.avg_intensity,
+                    state_current   = state_current,
+                    state_desired   = state_desired,
+                    tension         = max(0.0, state_desired - state_current),
                     emotional_charge = proto.dominant_emotion,
                     origin_story    = origin,
                     conscious       = False,
@@ -484,9 +492,11 @@ class AspirationalSelf:
             recent = [t for _, t in asp.tension_history[-3:]]
             if all(t >= INSURMOUNTABLE_THRESHOLD for t in recent):
                 old_desired = asp.state_desired
-                asp.state_desired   = max(asp.state_current + 0.2,
-                                          asp.state_desired - 0.15)
-                asp.tension         = asp.state_desired - asp.state_current
+                asp.state_desired   = min(
+                    1.0,
+                    max(asp.state_current + 0.2, asp.state_desired - 0.15),
+                )
+                asp.tension         = max(0.0, asp.state_desired - asp.state_current)
                 asp.emotional_charge = "resilience"
                 logger.info(
                     f"[AspirationalSelf] Revised insurmountable aspiration: "
