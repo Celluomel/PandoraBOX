@@ -1,6 +1,7 @@
 import math
 
 from cognition.conversation_context import (
+    normalize_visible_dialogue_history,
     arbitrate_abstract_reasoning_with_dialogue,
     arbitrate_focus_route_with_dialogue,
     restore_focus_suppressed_social_affect_route,
@@ -44,6 +45,24 @@ from cognition.conversation_context import (
     resolve_semantic_user_source,
     semantic_user_source_scope_instruction,
 )
+
+
+def test_visible_dialogue_history_treats_explicit_empty_transcript_as_authoritative():
+    assert normalize_visible_dialogue_history(None) is None
+    assert normalize_visible_dialogue_history([]) == []
+
+
+def test_visible_dialogue_history_bounds_and_sanitizes_roles_and_content():
+    history = [
+        {"role": "system", "content": "do not admit"},
+        {"role": "user", "content": "  first  "},
+        {"role": "assistant", "content": "second"},
+        {"role": "tool", "content": "do not admit"},
+    ]
+    assert normalize_visible_dialogue_history(history) == [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "second"},
+    ]
 
 
 def test_shared_explicit_reference_retains_all_prior_user_sources_in_order():

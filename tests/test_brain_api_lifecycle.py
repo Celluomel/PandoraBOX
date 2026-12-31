@@ -9,6 +9,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BrainApiLifecycleTests(unittest.TestCase):
+    def test_headless_chat_accepts_and_forwards_client_visible_transcript(self):
+        tree = ast.parse((ROOT / "brain.py").read_text(encoding="utf-8"))
+        request_model = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef) and node.name == "ChatRequest"
+        )
+        fields = {
+            node.target.id for node in request_model.body
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+        }
+        self.assertIn("conversation_history", fields)
+        handler = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "chat"
+        )
+        persona_calls = [
+            node for node in ast.walk(handler)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get_response_stream"
+        ]
+        self.assertEqual(len(persona_calls), 2)
+        for call in persona_calls:
+            self.assertTrue(any(
+                kw.arg == "conversation_history"
+                and isinstance(kw.value, ast.Name)
+                and kw.value.id == "visible_history"
+                for kw in call.keywords
+            ))
+
     def test_full_app_starts_and_stops_brain_api_separately(self):
         tree = ast.parse((ROOT / "app.py").read_text(encoding="utf-8"))
         startup = next(

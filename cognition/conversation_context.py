@@ -17,6 +17,42 @@ DIALOGUE_CONTEXT_MAX_CHARS = 12_000
 DIALOGUE_ANTECEDENT_MAX_CANDIDATES = 64
 
 
+def normalize_visible_dialogue_history(
+    value: Any, *, max_messages: int = 20, max_chars: int = 24_000,
+) -> list[dict[str, str]] | None:
+    """Normalize a client-visible transcript for a conversational API turn.
+
+    Only user/assistant messages are admitted. ``None`` means the caller did
+    not supply a transcript and lets legacy integrations keep their existing
+    history behavior. An explicit empty list means the visible conversation
+    has no prior messages, so a process-global history must not be substituted.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        return []
+    message_limit = max(0, min(int(max_messages), 100))
+    char_limit = max(0, min(int(max_chars), 200_000))
+    selected: list[dict[str, str]] = []
+    chars = 0
+    for item in reversed(value[-message_limit:] if message_limit else []):
+        if not isinstance(item, dict):
+            continue
+        role = str(item.get("role") or "").strip().casefold()
+        content = item.get("content")
+        if role not in {"user", "assistant"} or not isinstance(content, str):
+            continue
+        content = content.strip()
+        if not content or len(content) > 8_000:
+            continue
+        if chars + len(content) > char_limit:
+            break
+        selected.append({"role": role, "content": content})
+        chars += len(content)
+    selected.reverse()
+    return selected
+
+
 DIALOGUE_CLAIM_MODALITY_CONTRACT = (
     "━━ DIALOGUE CLAIM STATUS ━━\n"
     "For a follow-up, preserve the prior assistant claim's uncertainty and completion status; "

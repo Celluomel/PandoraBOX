@@ -166,7 +166,7 @@ async def _boot() -> bool:
 from fastapi import FastAPI, HTTPException
 from fastapi.requests import Request
 from fastapi.responses import StreamingResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 api = FastAPI(
     title="PandoraBOX Brain API",
@@ -340,6 +340,10 @@ class ChatRequest(BaseModel):
     text:    str
     user_id: str  = "default"
     stream:  bool = False
+    # Optional role-tagged transcript visible to the API client. When supplied,
+    # it is authoritative for this turn and cannot be replaced by the shared
+    # process history. Legacy callers may omit it.
+    conversation_history: list[dict] | None = Field(default=None, max_length=20)
 
 @api.post("/chat")
 async def chat(req: ChatRequest):
@@ -347,6 +351,8 @@ async def chat(req: ChatRequest):
         raise HTTPException(503, "Brain not ready yet — try again in a moment")
     resolved_user_id = user_manager.resolve_interaction_user_id(req.user_id)
     state.notify_user_turn(req.text, resolved_user_id)
+    from cognition.conversation_context import normalize_visible_dialogue_history
+    visible_history = normalize_visible_dialogue_history(req.conversation_history)
 
     if req.stream:
         async def _sse():
@@ -357,7 +363,9 @@ async def chat(req: ChatRequest):
             semantic_validation = False
             semantic_validation_context = ""
             semantic_validation_evidence_scope = ""
-            async for chunk in state.persona.get_response_stream(req.text, resolved_user_id):
+            async for chunk in state.persona.get_response_stream(
+                req.text, resolved_user_id, conversation_history=visible_history,
+            ):
                 if isinstance(chunk, dict) and chunk.get("__meta__"):
                     turn_completed = not bool(chunk.get("error"))
                     completed_turn_id = str(chunk.get("turn_id") or "")
@@ -400,7 +408,9 @@ async def chat(req: ChatRequest):
     semantic_validation = False
     semantic_validation_context = ""
     semantic_validation_evidence_scope = ""
-    async for chunk in state.persona.get_response_stream(req.text, resolved_user_id):
+    async for chunk in state.persona.get_response_stream(
+        req.text, resolved_user_id, conversation_history=visible_history,
+    ):
         if isinstance(chunk, dict):
             if chunk.get("__meta__"):
                 emotion = chunk.get("emotion", "neutral")

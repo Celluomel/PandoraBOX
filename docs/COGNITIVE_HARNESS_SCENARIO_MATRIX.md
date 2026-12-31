@@ -1058,3 +1058,9 @@ The provider-history receipt now carries validated adjacent user/assistant sourc
 |---|---|---|
 | Multi-turn continuity in the migrated UI | Before the fix, `Turn` carried no visible transcript; PersonaBridge fell back to persistent shared `LLMManager.history`. Live turn `lumina-1798725185200111900-3` had a source-bounded recall route, zero provider-history messages, and selected a stale persisted user request. | `/next` now sends the visible role-tagged transcript, bounded to 20 messages. The API removes non-user/assistant roles and passes the result explicitly to PersonaBridge. Current-exchange source recall now uses a 20-message window. Three suites pass **286 tests and 3 subtests**, Python compile and frontend build pass. Live reload/replay remains pending. |
 | Scope of the correction | New-interface transcript is the authority for its context. Old API clients that omit the optional field retain legacy behavior. | Historical recall and topic segmentation inside the visible transcript remain open. No user-visible quality claim or global track closure is made yet. |
+
+### Brain API port 8765 — 2026-12-31
+
+| Scenario | Required path | Evidence and result | Status |
+|---|---|---|---|
+| Brain-only `/chat` receives visible transcript | POST JSON transcript → `ChatRequest` → bounded normalizer → both streaming/non-streaming PersonaBridge calls | Root cause: `/chat` accepted only text/user/stream while the UI route on 8080 had the transcript field. The handler therefore could not pass client-visible context. Local fix adds optional bounded transcript to the Brain request and forwards normalized history through both response modes. Contract and normalization suites pass **297 tests and 3 subtests**. | Local only. Must reload the audit process and verify `/status`, `/openapi.json`, a real `/chat` request, same-turn receipts and user-visible follow-up quality. No global track closed. |

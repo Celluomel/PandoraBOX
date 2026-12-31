@@ -2125,37 +2125,6 @@ class Turn(BaseModel):
     debug_introspection: bool = False
 
 
-def _bounded_visible_conversation_history(value: Any) -> list[dict[str, str]] | None:
-    """Normalize client-visible dialogue without admitting system messages.
-
-    New-interface messages are user/assistant transcript entries. Keep the
-    newest contiguous suffix under the same rough bounds as the LLM manager,
-    preserving role/order and leaving semantic source selection to cognition.
-    """
-    if value is None:
-        return None
-    if not isinstance(value, list):
-        return []
-    selected: list[dict[str, str]] = []
-    chars = 0
-    for item in reversed(value[-20:]):
-        if not isinstance(item, dict):
-            continue
-        role = str(item.get('role') or '').strip().casefold()
-        content = item.get('content')
-        if role not in {'user', 'assistant'} or not isinstance(content, str):
-            continue
-        content = content.strip()
-        if not content or len(content) > 8000:
-            continue
-        if chars + len(content) > 24000:
-            break
-        selected.append({'role': role, 'content': content})
-        chars += len(content)
-    selected.reverse()
-    return selected
-
-
 @router.post('/voice/coqui-recording')
 async def coqui_recording(file: UploadFile = File(...)):
     state = _runtime()
@@ -2300,7 +2269,8 @@ async def chat(payload: Turn, request: Request):
                 'turn_id': turn_id,
                 'debug_introspection': payload.debug_introspection,
             }
-            visible_history = _bounded_visible_conversation_history(
+            from cognition.conversation_context import normalize_visible_dialogue_history
+            visible_history = normalize_visible_dialogue_history(
                 payload.conversation_history,
             )
             if visible_history is not None:

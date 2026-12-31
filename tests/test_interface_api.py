@@ -414,15 +414,23 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         ])
 
     def test_visible_dialogue_history_keeps_newest_contiguous_bounded_suffix(self):
+        from cognition.conversation_context import normalize_visible_dialogue_history
         history = [
             {'role': 'user', 'content': f'message-{index}'}
             for index in range(22)
         ]
-        bounded = api._bounded_visible_conversation_history(history)
+        bounded = normalize_visible_dialogue_history(history)
         self.assertEqual(len(bounded), 20)
         self.assertEqual(bounded[0]['content'], 'message-2')
         self.assertEqual(bounded[-1]['content'], 'message-21')
-        self.assertIsNone(api._bounded_visible_conversation_history(None))
+        self.assertEqual(
+            normalize_visible_dialogue_history([
+                {'role': 'system', 'content': 'excluded'},
+                {'role': 'user', 'content': 'kept'},
+            ]),
+            [{'role': 'user', 'content': 'kept'}],
+        )
+        self.assertIsNone(normalize_visible_dialogue_history(None))
 
     async def test_missing_dialogue_is_expired(self):
         with patch.object(api, '_dialogues', {}):
