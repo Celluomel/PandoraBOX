@@ -274,6 +274,7 @@ from cognition.conversation_context import (
     recent_dialogue_messages,
     current_turn_scope_instruction,
     immediate_dialogue_revision_passage,
+    verified_adjacent_dialogue_passage,
     should_attach_conditional_recent_reply,
     is_dialogue_selection_turn,
     ensure_resolved_antecedent_in_scope,
@@ -14970,6 +14971,25 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _scope_reference_passage = ""
                     _scope_reference_source_ref = ""
                     _scope_reference_policy = "semantic_user_source_selected"
+                _verified_adjacent_passage = verified_adjacent_dialogue_passage(
+                    _response_revision_exchange,
+                    adjacent_relation_status=(
+                        str(_adjacent_user_question_relation.get("status") or "")
+                        if isinstance(_adjacent_user_question_relation, dict) else ""
+                    ),
+                )
+                if (
+                    isinstance(_verified_adjacent_passage, dict)
+                    and not _scope_reference_passage
+                    and not _semantic_user_source_selected
+                ):
+                    _scope_reference_passage = str(
+                        _verified_adjacent_passage.get("answer_text") or ""
+                    )
+                    _scope_reference_source_ref = str(
+                        _verified_adjacent_passage.get("source_ref") or ""
+                    )[:24]
+                    _scope_reference_policy = "verified_adjacent_dialogue_reference"
                 _dialogue_revision_source = immediate_dialogue_revision_passage(
                     _effective_dialogue_turn_kind,
                     _response_revision_exchange,

@@ -2823,6 +2823,27 @@ def test_adjacent_semantic_margin_accepts_observed_affect_event_reference():
     assert result["reason_code"] == "semantic_prior_answer_relation_by_strong_margin"
 
 
+def test_verified_adjacent_dialogue_passage_requires_selected_semantic_relation():
+    from cognition.conversation_context import verified_adjacent_dialogue_passage
+
+    exchange = {
+        "answer_text": "A receipt linked affect_regulation to two channel deltas.",
+        "assistant_source_ref": "turn-source-123",
+    }
+
+    assert verified_adjacent_dialogue_passage(
+        exchange, adjacent_relation_status="no_semantic_match",
+    ) is None
+    passage = verified_adjacent_dialogue_passage(
+        exchange, adjacent_relation_status="selected",
+    )
+    assert passage == {
+        "answer_text": "A receipt linked affect_regulation to two channel deltas.",
+        "source_ref": "turn-source-123",
+        "source_kind": "verified_adjacent_assistant_reply",
+    }
+
+
 def test_uncertain_antecedent_resolution_does_not_jump_to_an_older_topic():
     class FakeEmbedder:
         embedding_space_id = "test-cross-lingual-space"

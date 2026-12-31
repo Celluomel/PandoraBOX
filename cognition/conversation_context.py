@@ -3096,6 +3096,33 @@ def immediate_dialogue_revision_passage(
     }
 
 
+def verified_adjacent_dialogue_passage(
+    exchange: Any,
+    *,
+    adjacent_relation_status: str,
+) -> dict[str, str] | None:
+    """Return the immediately preceding reply only after semantic relation succeeds.
+
+    This is conversational evidence about what the assistant just said, not a
+    verification of the claim itself. It gives an uncertain but semantically
+    linked follow-up an explicit referent even when its act label is not strong
+    enough to select a specialized revision route.
+    """
+    if (
+        str(adjacent_relation_status or "").strip().casefold() != "selected"
+        or not isinstance(exchange, dict)
+    ):
+        return None
+    answer_text = str(exchange.get("answer_text") or "").strip()
+    if not answer_text:
+        return None
+    return {
+        "answer_text": answer_text[:1800],
+        "source_ref": str(exchange.get("assistant_source_ref") or "")[:24],
+        "source_kind": "verified_adjacent_assistant_reply",
+    }
+
+
 def is_dialogue_selection_turn(semantic_turn_kind: Any, *, has_exchange: bool) -> bool:
     """Whether a semantic choice continues an assistant-offered conversation option set."""
     return bool(
