@@ -23,6 +23,7 @@ from cognition.memory_retrieval import (
     recent_dialogue_semantic_recall_candidates,
     prior_user_dialogue_messages,
     semantic_user_recall_candidates,
+    semantic_user_recall_context,
     tokenize,
 )
 from cognition.profile_flow import (
@@ -1505,10 +1506,13 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertTrue(recall_target_supports_extractive_source({
             "status": "classified", "kind": "exact_value",
         }))
-        self.assertTrue(recall_target_supports_extractive_source({
+        self.assertFalse(recall_target_supports_extractive_source({
             "status": "classified", "kind": "general_history",
         }))
-        self.assertTrue(recall_target_allows_verbatim_message_fallback({
+        self.assertFalse(recall_target_allows_verbatim_message_fallback({
+            "status": "classified", "kind": "exact_value",
+        }))
+        self.assertFalse(recall_target_allows_verbatim_message_fallback({
             "status": "classified", "kind": "general_history",
         }))
         self.assertFalse(recall_target_allows_verbatim_message_fallback({
@@ -1521,6 +1525,30 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             "status": "router_unavailable", "kind": "uncertain",
         }))
         self.assertFalse(recall_target_supports_extractive_source(None))
+
+    def test_general_historical_recall_context_is_evidence_not_a_selected_answer(self):
+        sources = [
+            {
+                "id": "nearby-prohibition", "memory_type": "user_message",
+                "relevance": 0.81,
+                "text": "User message: Remember COGNITIVE-QUEUE-ORCHID-731; do not add it to my profile.",
+            },
+            {
+                "id": "actual-instruction", "memory_type": "episodic",
+                "relevance": 0.72,
+                "text": "User message: You must not use a dictionary filter, I repeat.",
+            },
+        ]
+
+        context = semantic_user_recall_context(sources)
+
+        self.assertEqual(len(context), 2)
+        self.assertEqual(context[0]["source_type"], "durable_user_memory_candidate")
+        self.assertEqual(context[0]["content"], sources[0]["text"].removeprefix("User message: "))
+        self.assertIn("retrieval relevance", context[0]["score_semantics"])
+        self.assertNotIn("answer", context[0])
+        self.assertNotIn("status", context[0])
+        self.assertEqual(len({item["source_ref"] for item in context}), 2)
 
     def test_history_route_requires_converging_retrieval_and_history_evidence(self):
         candidate = {

@@ -703,6 +703,54 @@ def semantic_user_recall_candidates(
     return candidates
 
 
+def semantic_user_recall_context(
+    memories: Sequence[dict], *, max_candidates: int = 8,
+) -> List[dict]:
+    """Prepare user-authored memory as evidence for primary generation.
+
+    Retrieval relevance establishes which passages are worth showing, not that
+    any one passage answers the current question. This representation keeps
+    provenance and ranking metadata while deliberately making no support claim.
+    """
+    result: list[dict] = []
+    seen: set[str] = set()
+    ordered = sorted(
+        (item for item in memories if isinstance(item, dict)),
+        key=lambda item: _finite_relevance(item.get("relevance")),
+        reverse=True,
+    )
+    limit = max(1, min(12, int(max_candidates)))
+    for memory in ordered:
+        kind = str(memory.get("memory_type") or "").casefold()
+        if kind not in {"user_message", "episodic"}:
+            continue
+        content = " ".join(extract_user_authored_text(memory).split()).strip()
+        if not content or content in seen:
+            continue
+        seen.add(content)
+        stable_key = str(memory.get("id") or memory.get("faiss_id") or content)
+        result.append({
+            "source_ref": hashlib.sha256(
+                f"durable-user-memory:{stable_key}".encode("utf-8", errors="replace")
+            ).hexdigest()[:20],
+            "source_type": "durable_user_memory_candidate",
+            "semantic_similarity": round(_finite_relevance(memory.get("relevance")), 4),
+            "score_semantics": "retrieval relevance; not a probability or support judgment",
+            "content": content[:800],
+        })
+        if len(result) >= limit:
+            break
+    return result
+
+
+def _finite_relevance(value: object) -> float:
+    try:
+        score = float(value or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return score if math.isfinite(score) else 0.0
+
+
 def filter_recall_lane_for_route(
     memories: Sequence[dict], query: str, *, semantic_recall: bool = False,
 ) -> List[dict]:

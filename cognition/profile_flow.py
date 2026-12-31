@@ -2469,21 +2469,27 @@ def classify_exact_value_recall_targets(user_texts, *, embedder=None) -> list[di
 
 
 def recall_target_supports_extractive_source(target: object) -> bool:
-    """Whether a resolved semantic recall target can authorize extraction."""
+    """Whether the requested answer has a shape that permits exact extraction.
+
+    General-history requests need interpretation of one or more retrieved
+    passages. Retrieval similarity alone cannot prove that a whole passage
+    answers the question, so those requests are routed to primary generation
+    with source-bounded evidence instead.
+    """
     return bool(
         isinstance(target, dict)
         and target.get("status") == "classified"
-        and target.get("kind") in {"exact_value", "general_history"}
+        and target.get("kind") == "exact_value"
     )
 
 
 def recall_target_allows_verbatim_message_fallback(target: object) -> bool:
-    """Allow whole-message fallback only for a semantically broad recall."""
-    return bool(
-        isinstance(target, dict)
-        and target.get("status") == "classified"
-        and target.get("kind") == "general_history"
-    )
+    """No target class may replace answer validation with a whole-message fallback.
+
+    Exact-value extraction has its own literal and provenance checks. Other
+    requests need interpretation of source-bounded evidence by generation.
+    """
+    return False
 
 
 def is_explicit_named_profile_query(
