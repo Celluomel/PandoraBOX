@@ -267,6 +267,91 @@ class IntentionPlanningTests(unittest.TestCase):
             # interaction just because it advances the hypothetical state.
             self.assertEqual(second_context[6], first_context[6])
 
+    def test_aspiration_planner_does_not_score_unmodeled_operators(self):
+        class PartiallyModeledWorldModel(_WorldModel):
+            def predict_from_context(self, action_type, context):
+                self.contexts.append((action_type, list(context)))
+                if action_type in {"philosophical", "deep_reasoning"}:
+                    return None
+                return _Prediction(cost=0.04, gain=0.03, confidence=0.8)
+
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, aspiration = self._planner(folder)
+            model = PartiallyModeledWorldModel()
+            planner._organism._loop._world_self_dynamics = model
+
+            plan = planner._build_plan(aspiration)
+
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan.steps[0].action_type, "analytical")
+        self.assertEqual(plan.steps[0].operation, "memory_recall")
+        self.assertTrue(all(step.action_type == "analytical" for step in plan.steps))
+
+    def test_aspiration_planner_returns_no_plan_without_modeled_consequences(self):
+        class UnmodeledWorldModel(_WorldModel):
+            def predict_from_context(self, action_type, context):
+                self.contexts.append((action_type, list(context)))
+                return None
+
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, aspiration = self._planner(folder)
+            planner._organism._loop._world_self_dynamics = UnmodeledWorldModel()
+
+            self.assertIsNone(planner._build_plan(aspiration))
+
+    def test_stale_aspiration_plan_refresh_preserves_completed_evidence(self):
+        class StateSensitiveWorldModel(_WorldModel):
+            def predict_from_context(self, action_type, context):
+                self.contexts.append((action_type, list(context)))
+                gain = 0.18 if action_type in {"philosophical", "deep_reasoning"} else 0.03
+                if context[5] >= 0.78:
+                    gain = 0.20 if action_type == "analytical" else 0.01
+                return _Prediction(cost=0.04, gain=gain, confidence=0.8)
+
+            @staticmethod
+            def advance_context(context, self_deltas, world_deltas):
+                projected = list(context)
+                projected[0] += self_deltas.get("cognitive_energy", 0.0)
+                projected[5] += world_deltas.get("user_trust", 0.0)
+                return projected
+
+        with tempfile.TemporaryDirectory() as folder:
+            planner, _, aspiration = self._planner(folder)
+            planner._organism._loop._world_self_dynamics = StateSensitiveWorldModel()
+            completed = PlanStep(
+                sequence=0, action_type="philosophical", operation="self_question",
+                expected_cost=0.04, expected_gain=0.18, status="completed",
+                result="prior supported result", execution_id="exec-1",
+                cycle_id=12, output_ref="output-ref-1",
+            )
+            stale = Plan(
+                aspiration_domain="epistemic",
+                steps=[
+                    completed,
+                    PlanStep(sequence=1, action_type="philosophical", operation="self_question",
+                             expected_cost=0.04, expected_gain=0.18),
+                ],
+                resource_reserve=0.22, revision_trigger=0.25, horizon=2,
+                steps_completed=1, planning_model_version=1,
+                last_outcome={"status": "completed", "execution_id": "exec-1"},
+            )
+            planner._plans["epistemic"] = stale
+
+            refreshed = planner._refresh_aspiration_plan_model(aspiration, stale)
+
+            self.assertTrue(refreshed)
+            replacement = planner._plans["epistemic"]
+            self.assertEqual(replacement.planning_model_version, 2)
+            self.assertEqual(replacement.steps_completed, 1)
+            self.assertEqual(replacement.steps[0].output_ref, "output-ref-1")
+            self.assertEqual(replacement.steps[0].execution_id, "exec-1")
+            self.assertEqual(replacement.last_outcome["execution_id"], "exec-1")
+            self.assertEqual(len(replacement.superseded_steps), 1)
+            self.assertEqual(
+                replacement.superseded_steps[0]["superseded_reason"],
+                "planner_model_state_simulation_updated",
+            )
+
     def test_empty_store_bootstraps_and_persists_aspiration_plan(self):
         with tempfile.TemporaryDirectory() as folder:
             planner, _, _ = self._planner(folder)

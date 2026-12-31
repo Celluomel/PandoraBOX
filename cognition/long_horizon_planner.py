@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 PLAN_EVERY_N     = 70     # slow cycles between planning passes
 AUTONOMOUS_ACTION_EVERY_N = 10  # avoid draining resources on successive internal cycles
 HORIZON          = 30     # interactions
+PLANNER_MODEL_VERSION = 2
 RESOURCE_FLOOR   = 0.22   # minimum cognitive_energy before inserting recovery step
 REVISION_TRIGGER = 0.25   # deviation fraction that triggers replanning
 SAVE_PATH        = "data/persona/long_horizon_plans.json"
@@ -109,6 +110,7 @@ class Plan:
     last_outcome:         Dict[str, Any] = field(default_factory=dict)
     unverified_legacy_claims: List[Dict[str, Any]] = field(default_factory=list)
     superseded_steps: List[Dict[str, Any]] = field(default_factory=list)
+    planning_model_version: int = PLANNER_MODEL_VERSION
 
 
 class LongHorizonPlanner:
@@ -276,6 +278,77 @@ class LongHorizonPlanner:
         finally:
             with self._jobs_lock:
                 self._aspiration_plan_pending = False
+
+    def _refresh_aspiration_plan_model(self, aspiration: Any, plan: Plan) -> bool:
+        """Rebuild only a stale plan's pending suffix and retain its evidence."""
+        if (
+            plan.source != "aspiration"
+            or plan.status != "active"
+            or plan.planning_model_version >= PLANNER_MODEL_VERSION
+        ):
+            return False
+
+        replacement = self._build_plan(aspiration)
+        if replacement is None or not replacement.steps:
+            return False
+
+        now = time.time()
+        completed_count = max(0, min(plan.steps_completed, len(plan.steps)))
+        archived_suffix = []
+        for step in plan.steps[completed_count:]:
+            archived = asdict(step)
+            archived["superseded_reason"] = "planner_model_state_simulation_updated"
+            archived["superseded_at"] = now
+            archived_suffix.append(archived)
+
+        remaining_slots = max(1, len(plan.steps) - completed_count)
+        replacement.steps = (
+            list(plan.steps[:completed_count])
+            + list(replacement.steps[:remaining_slots])
+        )
+        for sequence, step in enumerate(replacement.steps):
+            step.sequence = sequence
+        replacement.steps_completed = completed_count
+        replacement.horizon = len(replacement.steps)
+        replacement.created_at = plan.created_at
+        replacement.last_revised = now
+        replacement.decision_revision = plan.decision_revision + 1
+        replacement.decision_updated_at = now
+        replacement.last_outcome = dict(plan.last_outcome or {})
+        replacement.outcome_deviations = list(plan.outcome_deviations or [])
+        replacement.superseded_steps = (
+            list(plan.superseded_steps or []) + archived_suffix
+        )[-120:]
+        replacement.reasoning_episode_id = plan.reasoning_episode_id
+        replacement.planning_cycle_id = plan.planning_cycle_id
+        replacement.goal_source_cycle_id = plan.goal_source_cycle_id
+        replacement.source_turn_id = plan.source_turn_id
+        replacement.current_decision = (
+            "Rebuilt the pending suffix with stateful predicted context; "
+            f"preserved {completed_count} completed step(s) and archived "
+            f"{len(archived_suffix)} superseded step(s)."
+        )
+        with self._lock:
+            # Do not overwrite a plan that advanced while its replacement was
+            # being computed in the background.
+            current = self._plans.get(plan.aspiration_domain)
+            if current is not plan or current.steps_completed != completed_count:
+                return False
+            self._plans[plan.aspiration_domain] = replacement
+            self._save()
+        next_operation = (
+            replacement.steps[completed_count].operation
+            if completed_count < len(replacement.steps) else "none"
+        )
+        self._broadcast(
+            "long_horizon_planner.revision",
+            f"[PlanRevised] domain={plan.aspiration_domain}; "
+            f"reason=planner_model_v{PLANNER_MODEL_VERSION}; "
+            f"preserved={completed_count}; archived={len(archived_suffix)}; "
+            f"next={next_operation}",
+            0.62,
+        )
+        return True
 
     def _execute_autonomous_social_step(
         self, cycle_id: Optional[int] = None,
@@ -2402,9 +2475,19 @@ class LongHorizonPlanner:
                          key=lambda a: getattr(a,'tension',0), reverse=True)[:3]
             for aspiration in top:
                 domain = aspiration.domain
-                # Replan if no plan or plan is exhausted
+                # Refresh plans created before projected-state simulation was
+                # added, preserving their completed prefix and archiving only
+                # the pending suffix. Also build when missing or exhausted.
                 plan = self._plans.get(domain)
-                if not plan or plan.steps_completed >= len(plan.steps):
+                stale_model = bool(
+                    plan
+                    and plan.source == "aspiration"
+                    and plan.status == "active"
+                    and plan.planning_model_version < PLANNER_MODEL_VERSION
+                )
+                if stale_model:
+                    self._refresh_aspiration_plan_model(aspiration, plan)
+                elif not plan or plan.steps_completed >= len(plan.steps):
                     new_plan = self._build_plan(aspiration)
                     if new_plan:
                         with self._lock:
@@ -2455,9 +2538,21 @@ class LongHorizonPlanner:
                     continue
                 # Get predicted costs from WSDM
                 pred = wsdm.predict_from_context(at, ctx)
-                cost = abs(pred.self_deltas.get("cognitive_energy", 0.05)) if pred else 0.05
-                gain = pred.world_deltas.get("user_trust", 0.01) if pred else 0.01
-                conf = pred.confidence if pred else 0.3
+                if pred is None:
+                    # No observations for this action in the dynamics model
+                    # means no modeled consequence. Do not rank it with a
+                    # fabricated cost, gain, or confidence prior.
+                    continue
+                try:
+                    cost = abs(float(pred.self_deltas["cognitive_energy"]))
+                    gain = float(pred.world_deltas["user_trust"])
+                    conf = float(pred.confidence)
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    continue
+                if not all(math.isfinite(value) for value in (cost, gain, conf)):
+                    continue
+                if gain <= 0.0 or conf <= 0.0:
+                    continue
 
                 # Weight by causal relevance if available
                 causal_mult = 1.0
@@ -2532,6 +2627,7 @@ class LongHorizonPlanner:
             objective         = getattr(aspiration, "description", ""),
             source            = "aspiration",
             source_id         = getattr(aspiration, "domain", "unknown"),
+            planning_model_version = PLANNER_MODEL_VERSION,
         )
 
     @staticmethod
@@ -2607,6 +2703,7 @@ class LongHorizonPlanner:
                         last_outcome=p.get("last_outcome", {}),
                         unverified_legacy_claims=p.get("unverified_legacy_claims", []),
                         superseded_steps=p.get("superseded_steps", []),
+                        planning_model_version=p.get("planning_model_version", 1),
                     )
                     plan = self._plans[d]
                     plan_migrated_unverified = False
