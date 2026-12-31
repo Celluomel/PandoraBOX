@@ -917,6 +917,14 @@ class GoalActionExecutor:
         try:
             ai_sys = getattr(self._o, 'ai_system', None)
             emb = getattr(ai_sys, 'embedding_model', None) if ai_sys else None
+            if emb is None and ai_sys is not None:
+                # EnhancedAISystem exposes its configured embedder through
+                # EnhancedMemorySystem. WorkspaceBias resolves this production
+                # shape too. Without this fallback, autonomous goal ranking
+                # silently returned the first eligible goal before applying
+                # the workspace-bias multiplier.
+                memory_system = getattr(ai_sys, 'memory_system', None)
+                emb = getattr(memory_system, 'embedding_model', None)
             if emb is None:
                 return eligible[0]
 

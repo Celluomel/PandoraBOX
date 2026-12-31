@@ -1,7 +1,10 @@
 import json
+import numpy as np
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from cognition.causal_ledger import CausalLedger
+from cognition.goal_action_executor import GoalActionExecutor
 from cognition.workspace_bias import WorkspaceBias
 
 
@@ -16,7 +19,7 @@ class VectorEmbedder:
         }
 
     def encode(self, text):
-        return self.vectors.get(text, [0.0, 0.0, 1.0])
+        return np.asarray(self.vectors.get(text, [0.0, 0.0, 1.0]), dtype=np.float32)
 
 
 def _organism_with_wrapped_embedder(embedder):
@@ -127,3 +130,25 @@ def test_commitment_ledger_references_workspace_winner_evidence(tmp_path):
     assert result["workspace_evidence_ref"] == "workspace-winner-ref-19"
     assert event["cycle_id"] == 19
     assert event["refs"]["workspace_evidence_ref"] == "workspace-winner-ref-19"
+
+
+def test_fallback_goal_selection_uses_wrapped_embedder_for_workspace_bias(tmp_path):
+    embedder = VectorEmbedder()
+    organism = _organism_with_wrapped_embedder(embedder)
+    organism._data_dir = str(tmp_path)
+    workspace_bias = WorkspaceBias(organism=organism, persona_dir=str(tmp_path))
+    workspace_bias.commit({"topic": "focus topic", "score": 0.8}, cycle_id=20)
+    executor = GoalActionExecutor(organism)
+    unrelated = SimpleNamespace(
+        id="unrelated", topic="unrelated topic", origin="", priority=1.0,
+    )
+    aligned = SimpleNamespace(
+        id="aligned", topic="aligned topic", origin="", priority=1.0,
+    )
+
+    # Keep the test isolated from the process singleton while exercising the
+    # same nested EnhancedAISystem -> memory_system -> embedding_model shape.
+    with patch("cognition.workspace_bias.get_workspace_bias", return_value=workspace_bias):
+        selected = executor._select_eligible_goal([unrelated, aligned])
+
+    assert selected is aligned
