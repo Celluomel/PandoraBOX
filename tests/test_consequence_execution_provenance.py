@@ -1,5 +1,7 @@
+import json
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 from cognition.causal_ledger import CausalLedger
@@ -127,6 +129,45 @@ class ConsequenceExecutionProvenanceTests(unittest.TestCase):
             self.assertEqual(tracker._observe(prediction, {
                 "success": True, "hypothesis_generated": True,
             }), 1.0)
+
+    def test_live_bisociative_action_name_uses_hypothesis_probe_and_module(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ledger = CausalLedger(folder)
+            tracker = ConsequenceTracker(persona_dir=folder, ledger=ledger)
+            (Path(folder) / "cognitive_attention.json").write_text(
+                json.dumps({"attention_weights": {
+                    "decision_policy": 0.5,
+                    "creative_divergence": 0.5,
+                }}),
+                encoding="utf-8",
+            )
+            prediction = tracker.predict(
+                "g", "generate hypothesis", "bisociative_hypothesis",
+                cycle_id=21, execution_id="act-bisociative-21",
+            )
+
+            self.assertEqual(prediction["predicted_effect"], "hypothesis_generated")
+            self.assertEqual(prediction["probe"], "hypothesis_generated")
+            self.assertEqual(prediction["attention_module"], "creative_divergence")
+
+            resolved = tracker.resolve(prediction, {
+                "success": True,
+                "hypothesis_generated": True,
+                "result": "hypothesis generated",
+            })
+
+            self.assertEqual(resolved["observed"], 1.0)
+            self.assertFalse(resolved["pcm_resolved"])
+            outcome = next(e for e in ledger.recent(10) if e["kind"] == "outcome")
+            self.assertEqual(
+                outcome["output_state"]["predictive_model_resolution"],
+                "no_measured_state_transition",
+            )
+            attention = next(
+                e for e in ledger.recent(10)
+                if e["kind"] == "update" and e["refs"].get("target") == "attention"
+            )
+            self.assertEqual(attention["refs"]["module"], "creative_divergence")
 
     def test_deferred_prediction_is_closed_without_becoming_a_failure(self):
         with tempfile.TemporaryDirectory() as folder:

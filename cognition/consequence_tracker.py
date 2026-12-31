@@ -71,6 +71,10 @@ ACTION_MODEL: Dict[str, Dict[str, str]] = {
     "web_search":     {"module": "goal_ecology", "effect": "research_item_queued", "probe": "research_item_queued"},
     "self_question":  {"module": "self_model", "effect": "candidate_insight_persisted", "probe": "insight_persisted"},
     "user_question":  {"module": "goal_action_executor", "effect": "question_queued", "probe": "question_queued"},
+    # Current GoalActionExecutor action name. Keep the legacy alias below for
+    # persisted plans/callers, but do not let the live action fall through to
+    # the generic `success` probe and DEFAULT_MODULE.
+    "bisociative_hypothesis": {"module": "creative_divergence", "effect": "hypothesis_generated", "probe": "hypothesis_generated"},
     "bisociative":    {"module": "creative_divergence", "effect": "hypothesis_generated", "probe": "hypothesis_generated"},
 }
 DEFAULT_MODULE = "decision_policy"
