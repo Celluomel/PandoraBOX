@@ -76,12 +76,18 @@ class IdentityGrounding:
 
     # ── 1. GATHER (consume the prior layers) ────────────────────────────────
     def gather_evidence(self) -> Dict[str, Any]:
+        source_timings_ms: Dict[str, float] = {}
+
+        def finish_source(name: str, started_at: float) -> None:
+            source_timings_ms[name] = round(
+                max(0.0, time.perf_counter() - started_at) * 1000.0, 3,
+            )
+
         ev: Dict[str, Any] = {
             "efficacy": {},          # goal|action -> {eff, n}
             "focus": {},             # override_rate, focus_stability, mean_similarity
             "capabilities": {},      # self_model.capabilities (self-report)
             "aspirations": [],       # aspirational_self.aspirations
-            "closure": {},           # consequence tracker closure report
             "planning": {},          # current goals and operational plan
             "corrections": {},       # learned response policies and outcomes
             "restructuring": {},     # multi-causal correction experiment
@@ -90,6 +96,7 @@ class IdentityGrounding:
             "total_interactions": 0,
         }
         # consequence tracker (demonstrated efficacy) — injected ref first
+        source_started = time.perf_counter()
         ct = self._tracker
         if ct is None and get_consequence_tracker is not None:
             try:
@@ -100,10 +107,11 @@ class IdentityGrounding:
         if ct is not None:
             try:
                 ev["efficacy"] = {k: dict(v) for k, v in ct._efficacy.items()}
-                ev["closure"] = ct.closure_report()
             except Exception:
                 pass
+        finish_source("consequence_tracker_efficacy", source_started)
         # workspace bias (focus stability) — injected ref first
+        source_started = time.perf_counter()
         wb = self._wb
         if wb is None and get_workspace_bias is not None:
             try:
@@ -115,21 +123,27 @@ class IdentityGrounding:
                 ev["focus"] = wb.override_rate()
             except Exception:
                 pass
+        finish_source("workspace_bias", source_started)
         # existing self-model capabilities (self-report, for context)
+        source_started = time.perf_counter()
         try:
             sm = json.loads((self.persona_dir / "self_model.json").read_text(encoding="utf-8"))
             ev["capabilities"] = sm.get("capabilities", {})
             ev["total_interactions"] = int(sm.get("total_interactions", 0))
         except Exception:
             pass
+        finish_source("self_model_file", source_started)
         # aspirations
+        source_started = time.perf_counter()
         try:
             asp = json.loads((self.persona_dir / "aspirational_self.json").read_text(encoding="utf-8"))
             ev["aspirations"] = asp.get("aspirations", [])
         except Exception:
             pass
+        finish_source("aspirations_file", source_started)
         # Live agency: this is what the organism is actually pursuing now,
         # separate from aspirations and from whatever the user is discussing.
+        source_started = time.perf_counter()
         try:
             loop = getattr(self._organism, "_loop", None)
             planner = getattr(loop, "_long_horizon_planner", None)
@@ -137,22 +151,28 @@ class IdentityGrounding:
                 ev["planning"] = planner.factual_self_report_snapshot()
         except Exception:
             pass
+        finish_source("planning_snapshot", source_started)
         # Self-correction is only a capability once repeated outcome evidence
         # exists. The raw rule count is not treated as competence.
+        source_started = time.perf_counter()
         try:
             correction = getattr(self._organism, "_self_correction", None)
             if correction is not None and hasattr(correction, "status"):
                 ev["corrections"] = correction.status()
         except Exception:
             pass
+        finish_source("self_correction", source_started)
+        source_started = time.perf_counter()
         try:
             restructuring = getattr(self._organism, "_cognitive_restructuring", None)
             if restructuring is not None and hasattr(restructuring, "status"):
                 ev["restructuring"] = restructuring.status()
         except Exception:
             pass
+        finish_source("cognitive_restructuring", source_started)
         # Read the live calibration engine when available. No synthetic
         # confidence is created when the model has not resolved enough trials.
+        source_started = time.perf_counter()
         try:
             loop = getattr(self._organism, "_loop", None)
             pcm = getattr(loop, "_consequence_model", None)
@@ -167,6 +187,8 @@ class IdentityGrounding:
                 ev["calibration"] = calibration.summary()
         except Exception:
             pass
+        finish_source("calibration", source_started)
+        source_started = time.perf_counter()
         try:
             narrative = getattr(self._organism, "narrative_identity", None)
             chapters = (
@@ -181,6 +203,15 @@ class IdentityGrounding:
             ]
         except Exception:
             pass
+        finish_source("narrative_identity", source_started)
+        self._last_gather_timings_ms = source_timings_ms
+        if source_timings_ms and max(source_timings_ms.values()) >= 500.0:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "[IdentityGrounding] slow evidence source timings_ms=%s",
+                json.dumps(source_timings_ms, sort_keys=True),
+            )
         return ev
 
     # ── 2. GROUND (fuse demonstrated + aspirational into identity) ──────────

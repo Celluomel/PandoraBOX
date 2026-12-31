@@ -36,6 +36,33 @@ def _evidence(**overrides):
 
 
 class EvidentialSelfModelTests(unittest.TestCase):
+    def test_prompt_evidence_does_not_scan_unused_causal_ledger(self):
+        class Tracker:
+            _efficacy = {"goal-a|memory_recall": {"eff": 0.8, "n": 3}}
+
+            def __init__(self):
+                self.closure_calls = 0
+
+            def closure_report(self):
+                self.closure_calls += 1
+                raise AssertionError("prompt identity does not consume closure metrics")
+
+        with tempfile.TemporaryDirectory() as folder:
+            tracker = Tracker()
+            grounding = IdentityGrounding(persona_dir=folder, tracker=tracker)
+
+            evidence = grounding.gather_evidence()
+
+            self.assertEqual(evidence["efficacy"], tracker._efficacy)
+            self.assertNotIn("closure", evidence)
+            self.assertEqual(tracker.closure_calls, 0)
+            self.assertIn("consequence_tracker_efficacy", grounding._last_gather_timings_ms)
+            self.assertIn("planning_snapshot", grounding._last_gather_timings_ms)
+
+            fragment = grounding.identity_block()
+            self.assertIn("Evidence-backed self", fragment)
+            self.assertEqual(tracker.closure_calls, 0)
+
     def test_only_repeated_outcomes_create_verified_capability_claim(self):
         with tempfile.TemporaryDirectory() as folder:
             grounding = IdentityGrounding(persona_dir=folder)
