@@ -1276,7 +1276,10 @@ _DIALOGUE_RECALL_SCOPE_LOCK = threading.Lock()
 _DIALOGUE_RECALL_SCOPE_CENTROIDS: dict[str, tuple[Any, Any]] = {}
 _DIALOGUE_RECALL_SCOPE_MIN_SIMILARITY = 0.66
 _DIALOGUE_RECALL_SCOPE_MIN_MARGIN = 0.03
-_CURRENT_EXCHANGE_RECALL_MAX_MESSAGES = 4
+# The migrated interface supplies its visible conversation transcript, bounded
+# to the same 20-message window as LLMManager. A four-message source window
+# silently dropped the first turns of an otherwise short multi-turn exchange.
+_CURRENT_EXCHANGE_RECALL_MAX_MESSAGES = 20
 _BROAD_HISTORY_RECALL_MAX_MESSAGES = 48
 
 

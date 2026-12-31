@@ -1051,3 +1051,10 @@ The provider-history receipt now carries validated adjacent user/assistant sourc
 | Scenario | Evidence | Status |
 |---|---|---|
 | `bisociative_hypothesis` operational completion | Live cycle 22431 used the exact action name, but `ConsequenceTracker` missed it in `ACTION_MODEL` and fell back to generic `success` / `decision_policy`. It recorded observed 1.0 and nudged the wrong attention module although no state transition was measured. | Commit `c9ba7358` is pushed and loaded by PID 21564. The host control verifies audit mode and all configured ports. Three suites pass **186 tests**. No natural action receipt has occurred after reload, so downstream live verification remains open. |
+
+### Visible transcript as the source for `/next` conversation context — 2026-12-31
+
+| Scenario | Evidence | Status |
+|---|---|---|
+| Multi-turn continuity in the migrated UI | Before the fix, `Turn` carried no visible transcript; PersonaBridge fell back to persistent shared `LLMManager.history`. Live turn `lumina-1798725185200111900-3` had a source-bounded recall route, zero provider-history messages, and selected a stale persisted user request. | `/next` now sends the visible role-tagged transcript, bounded to 20 messages. The API removes non-user/assistant roles and passes the result explicitly to PersonaBridge. Current-exchange source recall now uses a 20-message window. Three suites pass **286 tests and 3 subtests**, Python compile and frontend build pass. Live reload/replay remains pending. |
+| Scope of the correction | New-interface transcript is the authority for its context. Old API clients that omit the optional field retain legacy behavior. | Historical recall and topic segmentation inside the visible transcript remain open. No user-visible quality claim or global track closure is made yet. |
