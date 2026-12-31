@@ -1331,6 +1331,47 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         )
         self.assertIsNone(absent)
 
+    def test_recent_semantic_recall_excludes_uncertain_but_semantically_retrieval_sources(self):
+        query = "In an earlier audit conversation, what kind of filter did I tell you not to use?"
+        history = [
+            {"role": "user", "content": "In an earlier audit conversation, what kind of filter did I tell you not to use?"},
+            {"role": "assistant", "content": "The answer is unknown."},
+            {"role": "user", "content": "I told you not to use a dictionary filter for semantic routing."},
+        ]
+
+        class FilterSourceEmbedder:
+            embedding_space_id = "test-filter-source:text-embedding-nomic-embed-text-v1.5"
+
+            def encode_interactive_with_metadata(self, texts):
+                return [[1.0, 0.0] for _ in texts], self.embedding_space_id
+
+        def classify_sources(texts):
+            return [
+                {
+                    "status": "intent_uncertain",
+                    "intent": "uncertain",
+                    "semantic_turn_kind": {
+                        "status": "classified", "kind": "retrieval",
+                    },
+                }
+                if "what kind of filter" in text.casefold() else
+                {
+                    "status": "intent_uncertain",
+                    "intent": "uncertain",
+                    "semantic_turn_kind": {
+                        "status": "classified", "kind": "instruction",
+                    },
+                }
+                for text in texts
+            ]
+
+        selected = recent_dialogue_semantic_recall_source_result(
+            query, history, max_messages=48, embedder=FilterSourceEmbedder(),
+            profile_intent_classifier=classify_sources,
+        )
+        self.assertIsNotNone(selected)
+        self.assertIn("dictionary filter", selected["answer"])
+
     def test_recent_semantic_exact_value_recall_does_not_return_ambiguous_source_verbatim(self):
         query = "What exact marker did I ask you to remember?"
         history = [{

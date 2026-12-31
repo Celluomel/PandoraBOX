@@ -1278,7 +1278,19 @@ def recent_dialogue_semantic_recall_source_result(
                 continue
             if intent.get("status") == "router_unavailable":
                 continue
-            if intent.get("intent") == "history_recall":
+            semantic_kind = intent.get("semantic_turn_kind")
+            semantic_kind_name = (
+                str(semantic_kind.get("kind") or "").casefold()
+                if isinstance(semantic_kind, dict)
+                else str(semantic_kind or "").casefold()
+            )
+            if (
+                intent.get("intent") == "history_recall"
+                or semantic_kind_name in {
+                    "retrieval", "autobiographical_retrieval",
+                    "prior_answer_content_recall",
+                }
+            ):
                 continue
             eligible.append(source)
         sources = eligible
