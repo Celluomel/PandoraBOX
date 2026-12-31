@@ -150,7 +150,12 @@ class WorkspaceBias:
             return None
 
     # ── 1. COMMIT ────────────────────────────────────────────────────────────
-    def commit(self, winner: Dict[str, Any], cycle_id: Optional[int] = None) -> Dict[str, Any]:
+    def commit(
+        self,
+        winner: Dict[str, Any],
+        cycle_id: Optional[int] = None,
+        workspace_evidence_ref: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Turn a workspace winner into an active, embedded commitment.
         `winner` is the dict from workspace competition: {name, type, score,
@@ -198,7 +203,11 @@ class WorkspaceBias:
                               "score": commitment["score"], "has_vector": vec is not None,
                               "embedding_space_id": space_id},
                 confidence=commitment["score"],
-                refs={"focus_text": focus_text, "type": commitment["type"]},
+                refs={
+                    "focus_text": focus_text,
+                    "type": commitment["type"],
+                    "workspace_evidence_ref": workspace_evidence_ref,
+                },
             )
         return {
             "committed": True,
@@ -206,6 +215,7 @@ class WorkspaceBias:
             "has_vector": vec is not None,
             "bias_active": vec is not None,
             "embedding_space_id": space_id,
+            "workspace_evidence_ref": workspace_evidence_ref,
         }
 
     @staticmethod

@@ -2854,15 +2854,47 @@ class InternalThoughtLoop:
                     if _proposal_focus_admitted:
                         try:
                             from cognition.workspace_bias import get_workspace_bias
-                            get_workspace_bias(o, str(getattr(o, '_data_dir', 'data/persona'))).commit(
-                                _winner, self._slow_cycle_count
+                            _workspace_bias_commit = get_workspace_bias(
+                                o, str(getattr(o, '_data_dir', 'data/persona'))
+                            ).commit(
+                                _winner,
+                                self._slow_cycle_count,
+                                workspace_evidence_ref=_winner_evidence_ref,
+                            )
+                            self._record_cycle_stage(
+                                "workspace_bias_commitment",
+                                "completed" if _workspace_bias_commit.get("committed") else "unavailable",
+                                inputs={
+                                    "winner_published_to_workspace_state_ref": _winner_evidence_ref,
+                                    "proposal_durable_focus_admission_ref": _proposal_focus_ref,
+                                },
+                                output=_workspace_bias_commit,
                             )
                         except Exception as _wb_ce:
                             logger.debug(f"[InternalLoop] workspace-bias commit error (non-fatal): {_wb_ce}")
+                            self._record_cycle_stage(
+                                "workspace_bias_commitment", "error",
+                                inputs={
+                                    "winner_published_to_workspace_state_ref": _winner_evidence_ref,
+                                    "proposal_durable_focus_admission_ref": _proposal_focus_ref,
+                                },
+                                output={
+                                    "committed": False,
+                                    "error": self._exception_summary(_wb_ce),
+                                },
+                            )
                     else:
                         logger.info(
                             "[InternalLoop] Rejected proposal remains a cycle observation; "
                             "durable workspace focus was not updated"
+                        )
+                        self._record_cycle_stage(
+                            "workspace_bias_commitment", "skipped_not_durable",
+                            inputs={
+                                "winner_published_to_workspace_state_ref": _winner_evidence_ref,
+                                "proposal_durable_focus_admission_ref": _proposal_focus_ref,
+                            },
+                            output={"committed": False, "reason": "focus_not_durably_admitted"},
                         )
                     # Phase 4.x: also expose the full structured snapshot.
                     # Existing consumers of _v32_workspace_winner (a single

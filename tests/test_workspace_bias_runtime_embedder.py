@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 
+from cognition.causal_ledger import CausalLedger
 from cognition.workspace_bias import WorkspaceBias
 
 
@@ -106,3 +107,23 @@ def test_legacy_commitment_counts_are_preserved_but_marked_unverified(tmp_path):
     assert metrics["commitments_total"] == 10556
     assert metrics["historical_commitments_unverified"] == 10556
     assert metrics["effective_commitments_total"] == 0
+
+
+def test_commitment_ledger_references_workspace_winner_evidence(tmp_path):
+    ledger = CausalLedger(str(tmp_path))
+    wb = WorkspaceBias(
+        organism=_organism_with_wrapped_embedder(VectorEmbedder()),
+        persona_dir=str(tmp_path),
+        ledger=ledger,
+    )
+
+    result = wb.commit(
+        {"topic": "focus topic", "score": 0.8},
+        cycle_id=19,
+        workspace_evidence_ref="workspace-winner-ref-19",
+    )
+    event = ledger.recent(1)[0]
+
+    assert result["workspace_evidence_ref"] == "workspace-winner-ref-19"
+    assert event["cycle_id"] == 19
+    assert event["refs"]["workspace_evidence_ref"] == "workspace-winner-ref-19"
