@@ -1252,6 +1252,133 @@ _MEMORY_SOURCE_ROLE_MIN_MARGIN = 0.015
 _LAST_USER_QUESTION_MIN_SIMILARITY = 0.70
 _LAST_USER_QUESTION_MIN_MARGIN = 0.015
 
+# Distinguish references whose evidence is expected in the active exchange
+# from requests for broader conversation history. This is a semantic scope
+# classifier, so the recall boundary is independent of the language used.
+_CURRENT_EXCHANGE_RECALL_SCOPE_EXAMPLES = (
+    "What was the first request I made in this exchange? Quote it exactly.",
+    "Which thing did I ask first in the conversation we are having now?",
+    "Dans cet échange en cours, quelle a été ma première demande ? Cite-la exactement.",
+    "Au début de notre échange de tout à l'heure, qu'est-ce que je t'avais demandé ?",
+    "¿Cuál fue mi primera petición en este intercambio actual? Cítala exactamente.",
+    "Was war meine erste Bitte in diesem laufenden Gespräch? Zitiere sie genau.",
+)
+_BROADER_HISTORY_RECALL_SCOPE_EXAMPLES = (
+    "What did I ask in our conversation last week? Retrieve that earlier message.",
+    "Find a message I wrote in an earlier conversation, from the history of our past chats.",
+    "What concern did I raise in a previous conversation about memory?",
+    "Qu'est-ce que je t'ai demandé lors d'une conversation précédente la semaine dernière ?",
+    "Rappelle-moi une préoccupation évoquée dans nos échanges précédents.",
+    "¿Qué te pregunté en una conversación anterior la semana pasada?",
+    "Was habe ich dich in einem früheren Gespräch letzte Woche gefragt?",
+)
+_DIALOGUE_RECALL_SCOPE_LOCK = threading.Lock()
+_DIALOGUE_RECALL_SCOPE_CENTROIDS: dict[str, tuple[Any, Any]] = {}
+_DIALOGUE_RECALL_SCOPE_MIN_SIMILARITY = 0.66
+_DIALOGUE_RECALL_SCOPE_MIN_MARGIN = 0.03
+_CURRENT_EXCHANGE_RECALL_MAX_MESSAGES = 8
+_BROAD_HISTORY_RECALL_MAX_MESSAGES = 48
+
+
+def classify_dialogue_recall_scope(user_text: str, *, embedder=None) -> dict[str, Any]:
+    """Classify whether a recall request points to the active exchange.
+
+    A current-exchange result narrows only the source-search window. A broad,
+    uncertain, or unavailable result retains the existing multi-turn history
+    window. Similarity scores are uncalibrated Nomic cosine values, not
+    probabilities.
+    """
+    text = " ".join(str(user_text or "").split())
+    if not text:
+        return {"status": "empty_input", "scope": "uncertain", "reason_code": "empty_input"}
+    try:
+        if embedder is None:
+            from utils.shared_embedder import get_quality_embedder
+            embedder = get_quality_embedder()
+        encoder = getattr(embedder, "encode_interactive_with_metadata", None)
+        if not callable(encoder):
+            raise RuntimeError("interactive quality embedding unavailable")
+        cache_key = str(
+            getattr(embedder, "embedding_space_id", "")
+            or getattr(embedder, "model_name", "")
+        )
+        if not cache_key:
+            raise RuntimeError("embedding space identity unavailable")
+        with _DIALOGUE_RECALL_SCOPE_LOCK:
+            centroids = _DIALOGUE_RECALL_SCOPE_CENTROIDS.get(cache_key)
+        query = None
+        space_id = ""
+        if centroids is None:
+            examples = [
+                *_CURRENT_EXCHANGE_RECALL_SCOPE_EXAMPLES,
+                *_BROADER_HISTORY_RECALL_SCOPE_EXAMPLES,
+            ]
+            vectors, space_id = encoder([*examples, text])
+            import numpy as np
+            matrix = np.asarray(vectors, dtype="float64")
+            if matrix.ndim != 2 or matrix.shape[0] != len(examples) + 1 or not np.isfinite(matrix).all():
+                raise ValueError("dialogue recall scope received invalid examples")
+            if not str(space_id).endswith(":text-embedding-nomic-embed-text-v1.5"):
+                raise RuntimeError("dialogue recall scope requires Nomic v1.5")
+            matrix /= np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
+            split = len(_CURRENT_EXCHANGE_RECALL_SCOPE_EXAMPLES)
+            local = matrix[:split].mean(axis=0)
+            broad = matrix[split:].mean(axis=0)
+            local /= max(float(np.linalg.norm(local)), 1e-12)
+            broad /= max(float(np.linalg.norm(broad)), 1e-12)
+            centroids = (local, broad)
+            query = matrix[-1]
+            with _DIALOGUE_RECALL_SCOPE_LOCK:
+                _DIALOGUE_RECALL_SCOPE_CENTROIDS[cache_key] = centroids
+        if query is None:
+            vectors, space_id = encoder([text])
+            import numpy as np
+            query_matrix = np.asarray(vectors, dtype="float64")
+            if query_matrix.ndim != 2 or query_matrix.shape[0] != 1 or not np.isfinite(query_matrix).all():
+                raise ValueError("dialogue recall scope received an invalid query")
+            if not str(space_id).endswith(":text-embedding-nomic-embed-text-v1.5"):
+                raise RuntimeError("dialogue recall scope requires Nomic v1.5")
+            query = query_matrix[0]
+        query = query / max(float(np.linalg.norm(query)), 1e-12)
+        local_score = float(query @ centroids[0])
+        broad_score = float(query @ centroids[1])
+        margin = local_score - broad_score
+        classified = bool(
+            max(local_score, broad_score) >= _DIALOGUE_RECALL_SCOPE_MIN_SIMILARITY
+            and abs(margin) >= _DIALOGUE_RECALL_SCOPE_MIN_MARGIN
+        )
+        scope = (
+            "current_exchange" if classified and margin > 0
+            else "broader_history" if classified
+            else "uncertain"
+        )
+        return {
+            "status": "classified" if classified else "uncertain",
+            "scope": scope,
+            "current_exchange_similarity": round(local_score, 4),
+            "broader_history_similarity": round(broad_score, 4),
+            "margin": round(margin, 4),
+            "embedding_space": str(space_id),
+            "reason_code": "cross_lingual_semantic_centroid_margin" if classified else "below_scope_margin",
+        }
+    except Exception as exc:
+        return {
+            "status": "router_unavailable",
+            "scope": "uncertain",
+            "reason_code": type(exc).__name__,
+        }
+
+
+def dialogue_recall_scope_history_limit(scope_result: Any) -> int:
+    """Use a short evidence window only for a confidently local recall request."""
+    if (
+        isinstance(scope_result, dict)
+        and scope_result.get("status") == "classified"
+        and scope_result.get("scope") == "current_exchange"
+    ):
+        return _CURRENT_EXCHANGE_RECALL_MAX_MESSAGES
+    return _BROAD_HISTORY_RECALL_MAX_MESSAGES
+
 
 def _is_last_user_question_recall_candidate(
     similarity: float, margin: float,

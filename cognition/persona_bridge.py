@@ -307,6 +307,8 @@ from cognition.conversation_context import (
 )
 from cognition.profile_flow import (
     classify_memory_profile_intents,
+    classify_dialogue_recall_scope,
+    dialogue_recall_scope_history_limit,
     resolve_durable_memory_scope,
     has_explicit_profile_learning_opt_out,
     is_assistant_self_profile_query,
@@ -8163,6 +8165,30 @@ class PersonaBridge:
             "status": "router_unavailable", "intent": "uncertain",
             "reason_code": "empty_router_result",
         }
+        _dialogue_recall_scope = {
+            "status": "not_applicable", "scope": "not_applicable",
+            "reason_code": "not_history_recall",
+        }
+        if (
+            not peer_name
+            and _memory_profile_intent.get("intent") == "history_recall"
+        ):
+            _dialogue_recall_scope = await _await_foreground_chat_work(
+                self, _audit_turn_id, "dialogue_recall_scope",
+                classify_dialogue_recall_scope, effective_input,
+            )
+            _memory_profile_intent = {
+                **_memory_profile_intent,
+                "dialogue_recall_scope": _dialogue_recall_scope,
+            }
+            self._record_turn_stage(
+                "dialogue_recall_scope",
+                str(_dialogue_recall_scope.get("status") or "unavailable"),
+                "Nomic scope result controls only the bounded source-search window for conversation recall.",
+                output=_dialogue_recall_scope,
+                consumes=("turn_input", "memory_profile_intent"),
+                turn_id=_audit_turn_id,
+            )
         _affect_historical_followup_query = bool(
             _prompt_source_provenance_intent.get(
                 "affect_historical_followup_route"
@@ -8844,6 +8870,7 @@ class PersonaBridge:
                 "profile_subject": _memory_profile_intent.get("profile_subject"),
                 "profile_query_shape": _memory_profile_intent.get("profile_query_shape"),
                 "profile_fact_scope": _memory_profile_intent.get("profile_fact_scope"),
+                "dialogue_recall_scope": _dialogue_recall_scope,
                 "communicative_posture": _memory_profile_intent.get("communicative_posture"),
                 "semantic_turn_kind": _memory_profile_intent.get("semantic_turn_kind"),
                 "antecedent_resolution_status": (
@@ -9919,6 +9946,7 @@ class PersonaBridge:
                     "memory_profile_intent_status": str(
                         _memory_profile_intent.get("status") or "router_unavailable"
                     ),
+                    "dialogue_recall_scope": _dialogue_recall_scope,
                     "memory_profile_intent_profile_similarity": _memory_profile_intent.get(
                         "profile_similarity"
                     ),
@@ -11209,13 +11237,13 @@ class PersonaBridge:
                             _recent_recall_result = recent_dialogue_semantic_recall_source_result(
                                 effective_input,
                                 _history_for_anchor,
-                                # This helper counts role-tagged records, not
-                                # user turns. Eight records cover only four
-                                # exchanges, which drops the source statement
-                                # after a few follow-ups. Search a bounded
-                                # 24-exchange window before delegating recall
-                                # to free generation.
-                                max_messages=48,
+                                # Broad history recall keeps the full bounded
+                                # multi-turn window. A confidently local request
+                                # searches only its current exchange so a stale
+                                # user message cannot win by semantic similarity.
+                                max_messages=dialogue_recall_scope_history_limit(
+                                    _dialogue_recall_scope
+                                ),
                                 embedder=_recall_embedder,
                                 profile_intent_classifier=lambda texts: (
                                     _classify_recent_source_intents(
@@ -11257,7 +11285,9 @@ class PersonaBridge:
                             recent_dialogue_semantic_recall_candidates(
                                 effective_input,
                                 _history_for_anchor,
-                                max_messages=48,
+                                max_messages=dialogue_recall_scope_history_limit(
+                                    _dialogue_recall_scope
+                                ),
                                 max_candidates=8,
                                 embedder=_candidate_source_embedder,
                             )

@@ -7912,12 +7912,14 @@ def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
     ]
     assert len(semantic_source_calls) == 1
     semantic_source_lookback = next(
-        keyword.value.value
-        for keyword in semantic_source_calls[0].keywords
+        keyword.value for keyword in semantic_source_calls[0].keywords
         if keyword.arg == "max_messages"
-        and isinstance(keyword.value, ast.Constant)
     )
-    assert semantic_source_lookback == 48
+    assert isinstance(semantic_source_lookback, ast.Call)
+    assert isinstance(semantic_source_lookback.func, ast.Name)
+    assert semantic_source_lookback.func.id == "dialogue_recall_scope_history_limit"
+    assert isinstance(semantic_source_lookback.args[0], ast.Name)
+    assert semantic_source_lookback.args[0].id == "_dialogue_recall_scope"
     ranked_candidate_calls = [
         node for node in ast.walk(stream)
         if isinstance(node, ast.Call)
@@ -7925,12 +7927,15 @@ def test_streaming_memory_recall_uses_turn_scope_not_prompt_builder_local():
         and node.func.id == "recent_dialogue_semantic_recall_candidates"
     ]
     assert len(ranked_candidate_calls) == 1
-    assert any(
-        keyword.arg == "max_messages"
-        and isinstance(keyword.value, ast.Constant)
-        and keyword.value.value == 48
-        for keyword in ranked_candidate_calls[0].keywords
+    ranked_candidate_lookback = next(
+        keyword.value for keyword in ranked_candidate_calls[0].keywords
+        if keyword.arg == "max_messages"
     )
+    assert isinstance(ranked_candidate_lookback, ast.Call)
+    assert isinstance(ranked_candidate_lookback.func, ast.Name)
+    assert ranked_candidate_lookback.func.id == "dialogue_recall_scope_history_limit"
+    assert isinstance(ranked_candidate_lookback.args[0], ast.Name)
+    assert ranked_candidate_lookback.args[0].id == "_dialogue_recall_scope"
     assert any(
         keyword.arg == "max_candidates"
         and isinstance(keyword.value, ast.Constant)

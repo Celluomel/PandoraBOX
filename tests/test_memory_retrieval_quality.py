@@ -33,6 +33,8 @@ from cognition.profile_flow import (
     _is_semantic_response_revision_candidate,
     _is_last_user_question_recall_candidate,
     classify_exact_value_recall_targets,
+    classify_dialogue_recall_scope,
+    dialogue_recall_scope_history_limit,
     classify_memory_profile_intents,
     resolve_durable_memory_scope,
     classify_memory_source_roles,
@@ -45,6 +47,65 @@ from cognition.profile_flow import (
     update_behavioral_user_profile,
     warm_memory_profile_router,
 )
+
+
+def test_dialogue_recall_scope_uses_semantic_evidence_and_preserves_broad_window():
+    import cognition.profile_flow as profile_flow
+
+    class ScopeEmbedder:
+        embedding_space_id = "test-dialogue-recall-scope:text-embedding-nomic-embed-text-v1.5"
+
+        def encode_interactive_with_metadata(self, texts):
+            vectors = []
+            for text in texts:
+                if text in profile_flow._CURRENT_EXCHANGE_RECALL_SCOPE_EXAMPLES:
+                    vectors.append([1.0, 0.0])
+                elif text in profile_flow._BROADER_HISTORY_RECALL_SCOPE_EXAMPLES:
+                    vectors.append([0.0, 1.0])
+                elif text in {
+                    "What was my first request in this short exchange? Quote it exactly.",
+            "What was the first request I made in this exchange? Quote it exactly.",
+                    "Quelle était ma première demande dans ce bref échange ?",
+                }:
+                    vectors.append([0.98, 0.02])
+                elif text == "What did I ask in our conversation last week?":
+                    vectors.append([0.02, 0.98])
+                elif text == "A question whose retrieval scope is unclear.":
+                    vectors.append([0.0, 0.0])
+                else:
+                    vectors.append([0.7071, 0.7071])
+            return vectors, self.embedding_space_id
+
+    embedder = ScopeEmbedder()
+    scope_key = embedder.embedding_space_id
+    profile_flow._DIALOGUE_RECALL_SCOPE_CENTROIDS.pop(scope_key, None)
+    try:
+        local = classify_dialogue_recall_scope(
+            "What was my first request in this short exchange? Quote it exactly.",
+            embedder=embedder,
+        )
+        local_french = classify_dialogue_recall_scope(
+            "Quelle était ma première demande dans ce bref échange ?",
+            embedder=embedder,
+        )
+        broad = classify_dialogue_recall_scope(
+            "What did I ask in our conversation last week?",
+            embedder=embedder,
+        )
+        uncertain = classify_dialogue_recall_scope(
+            "A question whose retrieval scope is unclear.",
+            embedder=embedder,
+        )
+
+        assert local["scope"] == "current_exchange"
+        assert local_french["scope"] == "current_exchange"
+        assert broad["scope"] == "broader_history"
+        assert uncertain["scope"] == "uncertain"
+        assert dialogue_recall_scope_history_limit(local) == 8
+        assert dialogue_recall_scope_history_limit(broad) == 48
+        assert dialogue_recall_scope_history_limit(uncertain) == 48
+    finally:
+        profile_flow._DIALOGUE_RECALL_SCOPE_CENTROIDS.pop(scope_key, None)
 
 
 def test_memory_profile_router_classifies_ephemeral_scope_semantically_across_languages():
