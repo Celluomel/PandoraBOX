@@ -1293,7 +1293,7 @@ export default function App() {
     const controller = new AbortController(); abort.current = controller;
     let accumulated = ''; let reasoningAccumulated = ''; let complete = false; let spokenCursor = 0; let spokenSentenceCount = 0;
     try {
-      const response = await checked(await fetch('/api/interface/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice_mode: automatic, displayed_cognitive_trace: displayedCognitiveTrace }), signal: controller.signal }));
+      const response = await checked(await fetch('/api/interface/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, assistant_message_id: assistantId, voice_mode: automatic, displayed_cognitive_trace: displayedCognitiveTrace }), signal: controller.signal }));
       if (!response.body) throw new Error('The response stream is unavailable.');
       for await (const event of readEvents(response.body)) {
         if (event.type === 'error') throw new Error(event.message);

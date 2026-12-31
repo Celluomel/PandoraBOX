@@ -22810,11 +22810,25 @@ Memory honesty — two distinct cases:
             logger.warning(f"get_prompt_context failed: {e}")
             return {}
 
-    def receive_feedback(self, positive: bool, user_id: str, last_response: str) -> dict:
+    def receive_feedback(
+        self,
+        positive: bool,
+        user_id: str,
+        last_response: str,
+        *,
+        response_message_id: str = "",
+        response_turn_id: str = "",
+    ) -> dict:
         if not self._ready or self._system is None:
             return {}
         try:
-            return self._system.receive_feedback(positive, user_id, last_response)
+            return self._system.receive_feedback(
+                positive,
+                user_id,
+                last_response,
+                response_message_id=response_message_id,
+                response_turn_id=response_turn_id,
+            )
         except Exception as e:
             logger.warning(f"receive_feedback failed: {e}")
             return {}

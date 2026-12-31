@@ -535,6 +535,13 @@ class EnhancedPersistence:
                     created_at TEXT DEFAULT CURRENT_TIMESTAMP
                 )
             """)
+            feedback_columns = {
+                row[1] for row in c.execute("PRAGMA table_info(feedback_log)").fetchall()
+            }
+            if "response_message_id" not in feedback_columns:
+                c.execute("ALTER TABLE feedback_log ADD COLUMN response_message_id TEXT")
+            if "source_turn_id" not in feedback_columns:
+                c.execute("ALTER TABLE feedback_log ADD COLUMN source_turn_id TEXT")
             c.execute("""
                 CREATE TABLE IF NOT EXISTS conversation_sessions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -778,14 +785,25 @@ class EnhancedPersistence:
         except Exception as e:
             logger.error(f"log_personality_change failed: {e}")
 
-    def log_feedback(self, positive: bool, user_id: str, message_hash: str = "", intensity: float = 1.0):
+    def log_feedback(
+        self,
+        positive: bool,
+        user_id: str,
+        message_hash: str = "",
+        intensity: float = 1.0,
+        response_message_id: str = "",
+        source_turn_id: str = "",
+    ):
         try:
             with self.get_connection() as conn:
                 conn.execute("""
-                    INSERT INTO feedback_log (timestamp, message_hash, positive, intensity, user_id)
-                    VALUES (?,?,?,?,?)
+                    INSERT INTO feedback_log
+                    (timestamp, message_hash, positive, intensity, user_id,
+                     response_message_id, source_turn_id)
+                    VALUES (?,?,?,?,?,?,?)
                 """, (datetime.datetime.now().isoformat(), message_hash,
-                      1 if positive else 0, intensity, user_id))
+                      1 if positive else 0, intensity, user_id,
+                      response_message_id or None, source_turn_id or None))
                 conn.commit()
         except Exception as e:
             logger.error(f"log_feedback failed: {e}")
@@ -4277,6 +4295,8 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
         user_id: str = "default",
         last_response: str = "",
         intensity: float = 1.0,
+        response_message_id: str = "",
+        response_turn_id: str = "",
     ) -> Dict[str, Any]:
         """
         Process explicit user feedback.
@@ -4288,7 +4308,14 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
             self.emotional_state.update_from_feedback(positive)
 
             msg_hash = generate_semantic_hash(last_response) if last_response else ""
-            self.persistence.log_feedback(positive, user_id, msg_hash, intensity)
+            self.persistence.log_feedback(
+                positive,
+                user_id,
+                msg_hash,
+                intensity,
+                response_message_id=response_message_id,
+                source_turn_id=response_turn_id,
+            )
 
             # Only this explicit user rating is evidence about the response.
             # User-message affect and assistant wording are not outcome labels.
@@ -4416,6 +4443,8 @@ Every response must feel genuinely new — avoid repeating phrases, sentences, o
             return {
                 "feedback_received": True,
                 "direction": "positive" if positive else "negative",
+                "response_message_id": response_message_id or None,
+                "response_turn_id": response_turn_id or None,
                 "outcome_learning": feedback_learning,
                 "emotional_impact": self.emotional_state.get_current_values(),
             }

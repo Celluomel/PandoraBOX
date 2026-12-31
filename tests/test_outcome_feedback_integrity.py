@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from cognition.pressure_system import PressureSystem
 from cognition.self_model import SelfModel
+from cognition.ai_system import EnhancedPersistence
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,6 +80,65 @@ def test_only_explicit_outcome_changes_self_model_capability(tmp_path):
     assert model.capabilities["conversation"].failure == 1
     assert model.capabilities["conversation"].score < before
     assert model.total_interactions == 0
+
+
+def test_persisted_response_feedback_keeps_delivered_message_and_turn_ids(tmp_path):
+    persistence = EnhancedPersistence(SimpleNamespace(
+        name=str(tmp_path / "feedback.db"),
+        timeout=30.0,
+        check_same_thread=False,
+    ))
+
+    persistence.log_feedback(
+        True,
+        "fred",
+        "response-hash",
+        1.0,
+        response_message_id="ui-message-9",
+        source_turn_id="turn-9",
+    )
+    with persistence.get_connection() as connection:
+        row = connection.execute(
+            "SELECT response_message_id, source_turn_id FROM feedback_log "
+            "WHERE message_hash=?",
+            ("response-hash",),
+        ).fetchone()
+
+    assert row == ("ui-message-9", "turn-9")
+    persistence.close_thread_connection()
+
+
+def test_feedback_log_migration_adds_causal_columns_to_existing_database(tmp_path):
+    import sqlite3
+
+    db_path = tmp_path / "legacy-feedback.db"
+    connection = sqlite3.connect(db_path)
+    connection.execute("""
+        CREATE TABLE feedback_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT NOT NULL,
+            message_hash TEXT,
+            positive INTEGER NOT NULL,
+            intensity REAL DEFAULT 1.0,
+            user_id TEXT,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    connection.commit()
+    connection.close()
+
+    persistence = EnhancedPersistence(SimpleNamespace(
+        name=str(db_path),
+        timeout=30.0,
+        check_same_thread=False,
+    ))
+    with persistence.get_connection() as connection:
+        columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(feedback_log)")
+        }
+
+    assert {"response_message_id", "source_turn_id"}.issubset(columns)
+    persistence.close_thread_connection()
 
 
 def test_response_processing_does_not_infer_outcome_from_affect_or_response_style():

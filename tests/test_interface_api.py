@@ -23,7 +23,17 @@ class Persona:
 
     def __init__(self):
         self.stream_kwargs = None
+        self.feedback_calls = []
         self._organism = SimpleNamespace(_loop=SimpleNamespace(_slow_cycle_count=9))
+
+    def receive_feedback(self, positive, user_id, last_response, **kwargs):
+        self.feedback_calls.append((positive, user_id, last_response, kwargs))
+        return {
+            'feedback_received': True,
+            'direction': 'positive' if positive else 'negative',
+            'response_message_id': kwargs.get('response_message_id'),
+            'response_turn_id': kwargs.get('response_turn_id'),
+        }
 
     async def get_response_stream(self, text, **kwargs):
         self.stream_kwargs = kwargs
@@ -36,6 +46,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         api._turn_lock = asyncio.Lock()
         api._events.clear()
+        api._delivered_feedback_targets = api.DeliveredResponseLedger()
         self.user_turns = []
         self.deferred_turns = []
         self.runtime = SimpleNamespace(
@@ -582,10 +593,13 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_keeps_api_turn_id_for_deferred_receipts_without_meta_id(self):
         async with self.client() as client:
-            response = await client.post('/api/interface/chat', json={'text': 'Hello'})
+            response = await client.post('/api/interface/chat', json={
+                'text': 'Hello', 'assistant_message_id': 'assistant-ui-1',
+            })
             events = [json.loads(line) for line in response.text.splitlines()]
             self.assertEqual(response.status_code, 200)
             self.assertEqual([e['type'] for e in events], ['start', 'delta', 'delta', 'done'])
+            self.assertTrue(events[-1]['feedback_target_registered'])
             self.assertEqual([e['seq'] for e in events], [1, 2, 3, 4])
             self.assertEqual(len({e['turn_id'] for e in events}), 1)
             self.assertEqual(
@@ -595,6 +609,78 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.deferred_turns[0][1]['turn_id'], events[0]['turn_id'])
             self.assertEqual(self.deferred_turns[0][0][2], 'test-user')
             self.assertFalse(api._turn_lock.locked())
+            feedback = await client.post('/api/interface/feedback', json={
+                'positive': True,
+                'response': 'Bonjour Fred',
+                'message_id': 'assistant-ui-1',
+            })
+            self.assertEqual(feedback.status_code, 200)
+            self.assertEqual(
+                feedback.json()['result']['feedback_target']['turn_id'],
+                events[0]['turn_id'],
+            )
+            self.assertEqual(
+                self.runtime.persona.feedback_calls[0][3]['response_message_id'],
+                'assistant-ui-1',
+            )
+
+    async def test_feedback_endpoint_rejects_text_not_delivered_for_message_id(self):
+        api._delivered_feedback_targets.register(
+            'assistant-ui-2', 'test-user', 'server-turn-2', 'The delivered answer.',
+        )
+        async with self.client() as client:
+            rejected = await client.post('/api/interface/feedback', json={
+                'positive': True,
+                'response': 'A different answer supplied by the client.',
+                'message_id': 'assistant-ui-2',
+            })
+            accepted = await client.post('/api/interface/feedback', json={
+                'positive': True,
+                'response': 'The delivered answer.',
+                'message_id': 'assistant-ui-2',
+            })
+            duplicate = await client.post('/api/interface/feedback', json={
+                'positive': True,
+                'response': 'The delivered answer.',
+                'message_id': 'assistant-ui-2',
+            })
+
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(
+            accepted.json()['result']['feedback_target'],
+            {
+                'message_id': 'assistant-ui-2',
+                'turn_id': 'server-turn-2',
+                'response_verified': True,
+            },
+        )
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(self.runtime.persona.feedback_calls, [
+            (True, 'test-user', 'The delivered answer.', {
+                'response_message_id': 'assistant-ui-2',
+                'response_turn_id': 'server-turn-2',
+            }),
+        ])
+
+    async def test_feedback_requires_a_registered_delivery_target(self):
+        async with self.client() as client:
+            response = await client.post('/api/interface/feedback', json={
+                'positive': False,
+                'response': 'unverified client text',
+                'message_id': 'missing-message',
+            })
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.runtime.persona.feedback_calls, [])
+
+    async def test_synthetic_lumina_action_cannot_inject_response_feedback(self):
+        async with self.client() as client:
+            response = await client.post('/api/interface/lumina/action', json={
+                'action': 'feedback_positive',
+            })
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('verified delivered response', response.json()['detail'])
+        self.assertEqual(self.runtime.persona.feedback_calls, [])
 
     async def test_chat_preserves_complete_affect_review_context_across_sse_handoff(self):
         evidence = json.dumps({

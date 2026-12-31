@@ -22,6 +22,7 @@ from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from core.body_bridge import body_bridge as _body_bridge_handler
 from core.audit_runtime_identity import audit_runtime_identity
+from core.response_feedback_ledger import DeliveredResponseLedger
 
 logger = logging.getLogger(__name__)
 _turn_lock = asyncio.Lock()
@@ -32,6 +33,9 @@ _events = deque(maxlen=40)
 _presence_messages = deque(maxlen=40)
 _timings = {}
 _dialogues = {}
+_delivered_feedback_targets = DeliveredResponseLedger(
+    persistence_path=Path('data/persona/delivered_response_feedback.json'),
+)
 
 
 def _local_request(request: Request):
@@ -889,6 +893,11 @@ async def lumina_action(payload: LuminaAction):
     persona = state.persona
     if not persona:
         raise HTTPException(503, 'PandoraBOX is not ready.')
+    if payload.action in {'feedback_positive', 'feedback_negative'}:
+        raise HTTPException(
+            409,
+            'Feedback must target a verified delivered response through /feedback.',
+        )
     try:
         if payload.action == 'dream':
             result = await asyncio.to_thread(persona.trigger_dream)
@@ -896,8 +905,6 @@ async def lumina_action(payload: LuminaAction):
             result = await asyncio.to_thread(persona.trigger_learning)
         elif payload.action == 'life_event':
             result = await asyncio.to_thread(persona.trigger_life_event, payload.event_type)
-        else:
-            result = await asyncio.to_thread(persona.receive_feedback, payload.action == 'feedback_positive', 'default', '')
         _event(f'PandoraBOX action: {payload.action}')
         return {'ok': True, 'action': payload.action, 'result': _json_safe(result)}
     except Exception as exc:
@@ -907,8 +914,8 @@ async def lumina_action(payload: LuminaAction):
 
 class ResponseFeedback(BaseModel):
     positive: bool
-    response: str = Field(default='', max_length=8000)
-    message_id: str = Field(default='', max_length=120)
+    response: str = Field(min_length=1, max_length=8000)
+    message_id: str = Field(min_length=1, max_length=120)
 
 
 @router.post('/feedback')
@@ -920,18 +927,43 @@ async def response_feedback(payload: ResponseFeedback):
         raise HTTPException(503, 'PandoraBOX is not ready.')
     try:
         from managers.user_manager import user_manager
-        result = await asyncio.to_thread(
-            persona.receive_feedback,
-            payload.positive,
-            user_manager.active_id,
-            payload.response,
+        user_id = user_manager.active_id
+        claimed, claim_status, source_turn_id = _delivered_feedback_targets.claim(
+            payload.message_id, user_id, payload.response,
         )
-        if not result.get('feedback_received', False):
-            raise RuntimeError(result.get('error', 'Feedback was not accepted.'))
-        _event(
-            f"Response feedback: {'positive' if payload.positive else 'negative'}",
-        )
-        return {'ok': True, 'message_id': payload.message_id, 'result': _json_safe(result)}
+        if not claimed:
+            raise HTTPException(409, f'Feedback target could not be verified ({claim_status}).')
+        attempted = False
+        try:
+            attempted = True
+            result = await asyncio.to_thread(
+                persona.receive_feedback,
+                payload.positive,
+                user_id,
+                payload.response,
+                response_message_id=payload.message_id,
+                response_turn_id=source_turn_id,
+            )
+            if not result.get('feedback_received', False):
+                raise RuntimeError(result.get('error', 'Feedback was not accepted.'))
+            result = dict(result)
+            result['feedback_target'] = {
+                'message_id': payload.message_id,
+                'turn_id': source_turn_id,
+                'response_verified': True,
+            }
+            _event(
+                f"Response feedback: {'positive' if payload.positive else 'negative'}",
+                source_turn_id,
+            )
+            return {'ok': True, 'message_id': payload.message_id, 'result': _json_safe(result)}
+        finally:
+            # Feedback may partially update several cognitive modules before
+            # reporting an error. Consume once invoked to prevent retries from
+            # applying the same learning signal twice.
+            _delivered_feedback_targets.finish(
+                payload.message_id, user_id, consumed=attempted,
+            )
     except HTTPException:
         raise
     except Exception as exc:
@@ -2071,6 +2103,9 @@ async def capture_face(payload: FaceCapture):
 
 class Turn(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
+    # Browser-generated assistant message ID lets later feedback prove which
+    # finalized response and server turn it refers to.
+    assistant_message_id: str = Field(default='', max_length=120)
     # Voice turns use a latency-optimized cognitive path. Text chat keeps
     # the full auxiliary reasoning pipeline unchanged.
     voice_mode: bool = False
@@ -2178,6 +2213,7 @@ async def chat(payload: Turn, request: Request):
     queue = asyncio.Queue(maxsize=128)
     stopped = asyncio.Event()
     turn_id = str(uuid.uuid4())
+    assistant_message_id = payload.assistant_message_id.strip()
 
     async def produce():
         started = time.perf_counter()
@@ -2343,12 +2379,30 @@ async def chat(payload: Turn, request: Request):
             telemetry = _cognitive_telemetry_snapshot()
             if telemetry is not None:
                 await emit('telemetry', data=telemetry)
+            turn_completed = not stopped.is_set()
+            feedback_target_registered = False
+            if turn_completed and assistant_message_id:
+                delivered_response = (
+                    final_response_text
+                    if isinstance(final_response_text, str)
+                    else ''.join(assistant_parts)
+                )
+                feedback_target_registered = _delivered_feedback_targets.register(
+                    assistant_message_id, user_id, turn_id, delivered_response,
+                )
+                if not feedback_target_registered:
+                    logger.warning(
+                        'Could not register delivered response for feedback: turn=%s',
+                        turn_id,
+                    )
             _event('Turn interrupted' if stopped.is_set() else 'Turn completed', turn_id)
             if final_response_text is not None:
-                await emit('done', final_text=final_response_text)
+                await emit(
+                    'done', final_text=final_response_text,
+                    feedback_target_registered=feedback_target_registered,
+                )
             else:
-                await emit('done')
-            turn_completed = not stopped.is_set()
+                await emit('done', feedback_target_registered=feedback_target_registered)
         except Exception:
             logger.exception('Interface chat failed')
             _event('Turn failed', turn_id)
