@@ -542,6 +542,7 @@ def provider_history_policy(
     *,
     linked_prior_affect_context: bool = False,
     source_bounded_recall: bool = False,
+    memory_profile_intent_status: Any = "",
 ) -> dict[str, str | bool | int]:
     """Use a semantically resolved capsule instead of replaying every turn.
 
@@ -574,6 +575,7 @@ def provider_history_policy(
         str(semantic_turn_kind.get("kind") or "").casefold()
         if isinstance(semantic_turn_kind, dict) else ""
     )
+    memory_intent_status = str(memory_profile_intent_status or "").casefold()
     adjacent_relation = str(adjacent_question_relation_status or "").casefold()
     if source_bounded_recall:
         return {
@@ -624,6 +626,21 @@ def provider_history_policy(
             ),
             "antecedent_status": status,
             "max_history_messages": 2,
+        }
+    if (
+        semantic_status == "classified"
+        and semantic_kind in {"retrieval", "autobiographical_retrieval"}
+        and memory_intent_status in {"intent_uncertain", "uncertain", "router_unavailable"}
+    ):
+        # A retrieval-shaped utterance with unresolved memory/profile intent may
+        # be asking about the assistant's last answer rather than requesting a
+        # source-only user-memory extraction. Keep bounded role-tagged dialogue
+        # available to primary generation while the semantic routes disagree.
+        return {
+            "include_recent_history": True,
+            "reason_code": "ambiguous_retrieval_keeps_recent_dialogue",
+            "antecedent_status": status or "not_attempted",
+            "max_history_messages": 6,
         }
     if adjacent_relation == "selected" and status in {
         "selected", "ambiguous", "no_semantic_match", "unavailable", "not_attempted", ""

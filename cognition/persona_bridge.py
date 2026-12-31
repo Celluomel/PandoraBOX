@@ -14742,6 +14742,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         source_bounded_recall=bool(
                             _conversation_recall_delegated and _recent_recall_candidates
                         ),
+                        memory_profile_intent_status=str(
+                            _memory_profile_intent.get("status") or ""
+                        ),
                     )
                     # The receipt is emitted for every routing branch. Keep
                     # its limit initialized when semantic scope omits history

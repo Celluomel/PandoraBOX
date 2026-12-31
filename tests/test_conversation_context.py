@@ -1500,6 +1500,45 @@ def test_source_bounded_recall_uses_ranked_user_evidence_without_mixed_history()
     assert policy["max_history_messages"] == 0
 
 
+def test_ambiguous_retrieval_keeps_dialogue_when_memory_intent_is_uncertain():
+    history = [
+        {"role": "user", "content": "An earlier unrelated question."},
+        {"role": "assistant", "content": "An earlier unrelated answer."},
+        {"role": "user", "content": "Choose one concrete topic for us to discuss."},
+        {"role": "assistant", "content": "I suggest semantic memory and how it shapes learning."},
+    ]
+    policy = provider_history_policy(
+        "unavailable",
+        {"status": "classified", "kind": "retrieval"},
+        adjacent_question_relation_status="no_semantic_match",
+        memory_profile_intent_status="intent_uncertain",
+    )
+
+    bounded = recent_dialogue_messages(
+        history,
+        "Why did you choose that topic?",
+        max_messages=int(policy["max_history_messages"]),
+    )
+
+    assert policy["include_recent_history"] is True
+    assert policy["reason_code"] == "ambiguous_retrieval_keeps_recent_dialogue"
+    assert policy["max_history_messages"] == 6
+    assert bounded == history
+
+
+def test_confident_source_bounded_recall_still_excludes_mixed_dialogue():
+    policy = provider_history_policy(
+        "not_attempted",
+        {"status": "classified", "kind": "retrieval"},
+        adjacent_question_relation_status="no_semantic_match",
+        source_bounded_recall=True,
+        memory_profile_intent_status="history_recall",
+    )
+    assert policy["include_recent_history"] is False
+    assert policy["reason_code"] == "source_bounded_recall_uses_user_candidates"
+    assert policy["max_history_messages"] == 0
+
+
 def test_uncertain_speech_act_keeps_bounded_dialogue_when_relation_is_unproven():
     uncertain = {"status": "uncertain", "kind": "uncertain"}
     for antecedent_status in ("selected", "ambiguous", "no_semantic_match", "not_admitted"):
