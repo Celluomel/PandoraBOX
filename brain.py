@@ -364,7 +364,12 @@ async def chat(req: ChatRequest):
             semantic_validation_context = ""
             semantic_validation_evidence_scope = ""
             async for chunk in state.persona.get_response_stream(
-                req.text, resolved_user_id, conversation_history=visible_history,
+                req.text, resolved_user_id,
+                conversation_history=visible_history,
+                # Explicit transcripts are owned by the API caller. Do not
+                # append them to LLMManager's process-global history, which is
+                # shared by callers and can contaminate legacy/UI turns.
+                record_history=visible_history is None,
             ):
                 if isinstance(chunk, dict) and chunk.get("__meta__"):
                     turn_completed = not bool(chunk.get("error"))
@@ -409,7 +414,9 @@ async def chat(req: ChatRequest):
     semantic_validation_context = ""
     semantic_validation_evidence_scope = ""
     async for chunk in state.persona.get_response_stream(
-        req.text, resolved_user_id, conversation_history=visible_history,
+        req.text, resolved_user_id,
+        conversation_history=visible_history,
+        record_history=visible_history is None,
     ):
         if isinstance(chunk, dict):
             if chunk.get("__meta__"):

@@ -38,6 +38,18 @@ class BrainApiLifecycleTests(unittest.TestCase):
                 and kw.value.id == "visible_history"
                 for kw in call.keywords
             ))
+            self.assertTrue(any(
+                kw.arg == "record_history"
+                and isinstance(kw.value, ast.Compare)
+                and isinstance(kw.value.left, ast.Name)
+                and kw.value.left.id == "visible_history"
+                and len(kw.value.ops) == 1
+                and isinstance(kw.value.ops[0], ast.Is)
+                and len(kw.value.comparators) == 1
+                and isinstance(kw.value.comparators[0], ast.Constant)
+                and kw.value.comparators[0].value is None
+                for kw in call.keywords
+            ))
 
     def test_full_app_starts_and_stops_brain_api_separately(self):
         tree = ast.parse((ROOT / "app.py").read_text(encoding="utf-8"))
