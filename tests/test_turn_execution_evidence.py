@@ -3110,6 +3110,7 @@ def test_response_language_instruction_targets_final_provider_prompt_tail():
     assert "Do not repeat" in style
     assert "Honor any response-format or length constraint" in style
     assert "return only that value" in style
+    assert "For a simple factual or numerical question, use one short sentence" in style
     assert style_receipt == {
         "type": "response_style_delivery_receipt",
         "quality": "present",

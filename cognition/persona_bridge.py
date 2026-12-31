@@ -554,7 +554,10 @@ def _final_response_style_instruction(
             "even when it is narrower than this default. If the user asks for only a "
             "number, word, or other value, return only that value and omit commentary "
             "or a follow-up question unless a brief caveat is required for correctness "
-            "or safety.",
+            "or safety. For a simple factual or numerical question, use one short "
+            "sentence unless the user asks for an explanation. Add detail only when "
+            "it helps answer the request; do not append an unrelated reflection or "
+            "follow-up.",
             mode,
             word_limit,
         )
