@@ -7,6 +7,7 @@ from cognition.stream_channels import (
     STREAM_PRIVATE_MARKERS,
     STREAM_PRIVATE_OPEN_PATTERN,
     hold_partial_private_marker_suffix,
+    join_orphaned_private_prefix,
     primary_output_filter_evidence,
     primary_output_filter_source_stage,
     strip_private_reasoning,
@@ -26,6 +27,14 @@ def test_primary_output_filter_evidence_distinguishes_visible_private_and_empty_
     )
     assert partial["reason_code"] == "visible_candidate_partially_filtered"
     assert partial["channel_removed_chars"] == 689
+
+    boundary_trim = primary_output_filter_evidence(
+        873, 0, 268, inline_reasoning_chars=604,
+        pre_filter_candidate_chars=269, channel_visible_raw_chars=269,
+    )
+    assert boundary_trim["reason_code"] == "visible_candidate_retained"
+    assert boundary_trim["channel_removed_chars"] == 0
+    assert boundary_trim["boundary_trimmed_chars"] == 1
 
     filtered = primary_output_filter_evidence(60, 0, 0, inline_reasoning_chars=60)
     assert filtered["reason_code"] == "content_removed_by_channel_filter"
@@ -53,6 +62,7 @@ def test_primary_output_filter_receipt_is_bounded_and_contains_no_text():
         "inline_reasoning_chars": 0,
         "pre_filter_candidate_chars": 12,
         "channel_removed_chars": 0,
+        "boundary_trimmed_chars": 0,
         "channel_visible_chars": 12,
     }
 
@@ -198,6 +208,14 @@ def test_stream_parser_keeps_private_state_across_every_open_and_close_boundary(
 
 def test_strips_orphaned_reasoning_prefix_before_final_answer():
     assert strip_private_reasoning("private internal draft</think>Final answer") == "Final answer"
+
+
+def test_orphaned_close_marker_counts_prior_chunks_reclassified_as_private():
+    accumulated = ["private internal ", "draft"]
+    orphaned_prefix = ""
+    reclassified = join_orphaned_private_prefix(accumulated, orphaned_prefix)
+    assert reclassified == "private internal draft"
+    assert len(reclassified) == len("private internal draft")
 
 
 def test_drops_unclosed_private_reasoning_block():

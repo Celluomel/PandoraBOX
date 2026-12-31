@@ -591,7 +591,8 @@ def audit_safe_turn_summary(
         }
         for key in (
             "provider_content_chars", "reasoning_channel_chars", "inline_reasoning_chars",
-            "pre_filter_candidate_chars", "channel_removed_chars", "channel_visible_chars",
+            "pre_filter_candidate_chars", "channel_removed_chars", "boundary_trimmed_chars",
+            "channel_visible_chars",
         ):
             count = value.get(key)
             if isinstance(count, int) and not isinstance(count, bool):

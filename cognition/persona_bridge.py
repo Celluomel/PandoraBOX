@@ -318,6 +318,7 @@ from cognition.stream_channels import (
     STREAM_PRIVATE_CLOSE_PATTERN,
     hold_partial_private_marker_suffix,
     STREAM_PRIVATE_OPEN_PATTERN,
+    join_orphaned_private_prefix,
     primary_output_filter_evidence,
     primary_output_filter_source_stage,
     strip_private_reasoning,
@@ -16638,8 +16639,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     progressive_gate.blocked = True
 
             if orphaned_prefix:
-                _inline_reasoning_chars += len(orphaned_prefix)
-                _orphaned_reasoning = "".join(accumulated) + orphaned_prefix
+                _orphaned_reasoning = join_orphaned_private_prefix(
+                    accumulated, orphaned_prefix,
+                )
+                _inline_reasoning_chars += len(_orphaned_reasoning)
                 if _orphaned_reasoning.strip():
                     _reasoning_seen.append(_orphaned_reasoning.strip())
                     accumulated.clear()
@@ -16702,6 +16705,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             _channel_visible_chars,
             inline_reasoning_chars=_inline_reasoning_chars,
             pre_filter_candidate_chars=len(_pre_filter_response),
+            channel_visible_raw_chars=len(_channel_visible_response),
             reasoning_only_suppressed=_reasoning_only_suppressed,
         )
         self._record_turn_stage(

@@ -109,6 +109,18 @@ def consume_private_stream_chunk(
     return public_parts, private_blocks, private_open, buffered_private, orphaned_private_prefix
 
 
+def join_orphaned_private_prefix(
+    accumulated_public: list[str], orphaned_prefix: str,
+) -> str:
+    """Return all text reclassified as private by an orphaned close marker.
+
+    A closing reasoning marker may arrive in a later provider chunk than its
+    missing opening marker. In that case earlier public chunks are also
+    discarded and must be included in the private-content receipt.
+    """
+    return "".join(str(part or "") for part in accumulated_public) + str(orphaned_prefix or "")
+
+
 def strip_private_reasoning(text: str) -> str:
     """Return only user-facing text, including for malformed/orphan tags.
 
@@ -133,6 +145,7 @@ def primary_output_filter_evidence(
     *,
     inline_reasoning_chars: int = 0,
     pre_filter_candidate_chars: int | None = None,
+    channel_visible_raw_chars: int | None = None,
     reasoning_only_suppressed: bool = False,
 ) -> dict[str, Any]:
     """Describe why provider output did or did not become a visible candidate.
@@ -157,7 +170,12 @@ def primary_output_filter_evidence(
         channel_visible_chars
         if pre_filter_candidate_chars is None else pre_filter_candidate_chars
     )
-    channel_removed_chars = max(0, pre_filter_chars - visible_chars)
+    raw_visible_chars = bounded_count(
+        visible_chars
+        if channel_visible_raw_chars is None else channel_visible_raw_chars
+    )
+    channel_removed_chars = max(0, pre_filter_chars - raw_visible_chars)
+    boundary_trimmed_chars = max(0, raw_visible_chars - visible_chars)
     if reasoning_only_suppressed:
         reason_code = "reasoning_note_suppressed"
     elif visible_chars and channel_removed_chars:
@@ -179,6 +197,7 @@ def primary_output_filter_evidence(
         "inline_reasoning_chars": inline_chars,
         "pre_filter_candidate_chars": pre_filter_chars,
         "channel_removed_chars": channel_removed_chars,
+        "boundary_trimmed_chars": boundary_trimmed_chars,
         "channel_visible_chars": visible_chars,
         "reasoning_only_suppressed": bool(reasoning_only_suppressed),
     }
