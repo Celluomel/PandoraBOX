@@ -39,6 +39,7 @@ from cognition.persona_bridge import (
     _current_focus_answer_receipt_payload,
     _deterministic_projection_label,
     _prompt_assembly_dependencies,
+    durable_memory_recall_prompt_section,
     _affect_status_report_dependencies,
     _affect_evidence_output_mode,
     _affect_causal_contract_required,
@@ -72,6 +73,7 @@ from cognition.persona_bridge import (
     _response_style_measurement,
 )
 from core.module_tick_log import summarize_output
+from cognition.prompt_context_budget import fit_system_prompt_to_context
 from cognition.stream_channels import primary_output_filter_source_stage
 from cognition.turn_context_evidence import (
     affect_learning_evidence,
@@ -2830,6 +2832,53 @@ def test_self_model_and_personality_contexts_are_prompt_assembly_dependencies():
     assert dependencies == (
         "turn_input", "self_model_context", "personality_attractors_context",
     )
+
+
+def test_durable_memory_recall_context_is_a_prompt_assembly_dependency():
+    dependencies = _prompt_assembly_dependencies({
+        "durable_memory_recall_context": {
+            "status": "selected",
+            "output_fingerprint": "d" * 64,
+            "output_quality": "present",
+        },
+        "memory_prompt_context": {
+            "status": "selected",
+            "output_fingerprint": "e" * 64,
+            "output_quality": "present",
+        },
+    })
+
+    assert dependencies == ("turn_input", "durable_memory_recall_context")
+
+
+def test_durable_memory_recall_prompt_section_is_bounded_by_explicit_markers():
+    start = "━━ SOURCE-BOUNDED DURABLE RECALL ━━"
+    end = "━━ END SOURCE-BOUNDED DURABLE RECALL ━━"
+    block = f"{start}\nsource evidence\n{end}"
+
+    assert durable_memory_recall_prompt_section(
+        f"prefix\n{block}\n\nLater unrelated context"
+    ) == block
+    assert durable_memory_recall_prompt_section(f"prefix\n{start}\ntruncated") == ""
+
+
+def test_durable_memory_recall_evidence_survives_prompt_compaction_when_protected():
+    start = "━━ SOURCE-BOUNDED DURABLE RECALL ━━"
+    end = "━━ END SOURCE-BOUNDED DURABLE RECALL ━━"
+    block = f"{start}\nsource evidence and grounding contract\n{end}"
+    prompt = "Identity and cognitive context. " + ("unrelated context " * 500) + block
+
+    fitted, receipt = fit_system_prompt_to_context(
+        prompt,
+        "what did I tell you?",
+        context_tokens=1200,
+        output_tokens=300,
+        protected_tail=block,
+    )
+
+    assert receipt["status"] == "compacted"
+    assert receipt["protected_tail_preserved"] is True
+    assert fitted.endswith(block)
 
 
 def test_prior_assistant_claim_provenance_is_prompt_assembly_dependency():
