@@ -1050,4 +1050,4 @@ The provider-history receipt now carries validated adjacent user/assistant sourc
 
 | Scenario | Evidence | Status |
 |---|---|---|
-| `bisociative_hypothesis` operational completion | Live cycle 22431 used the exact action name, but `ConsequenceTracker` missed it in `ACTION_MODEL` and fell back to generic `success` / `decision_policy`. It recorded observed 1.0 and nudged the wrong attention module although no state transition was measured. | Exact action mapping and regression test are local; three suites pass **186 tests**. Await controlled reload and a natural action receipt before live closure. |
+| `bisociative_hypothesis` operational completion | Live cycle 22431 used the exact action name, but `ConsequenceTracker` missed it in `ACTION_MODEL` and fell back to generic `success` / `decision_policy`. It recorded observed 1.0 and nudged the wrong attention module although no state transition was measured. | Commit `c9ba7358` is pushed and loaded by PID 21564. The host control verifies audit mode and all configured ports. Three suites pass **186 tests**. No natural action receipt has occurred after reload, so downstream live verification remains open. |
