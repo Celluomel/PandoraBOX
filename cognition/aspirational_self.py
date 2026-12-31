@@ -89,6 +89,10 @@ class Aspiration:
     dream_cycles:     int   = 0      # how many dream cycles have touched this
     tension_history:  List[Tuple[float,float]] = field(default_factory=list)
     conscious:        bool  = False  # explicitly named by PandoraBOX
+    # State values can originate from a signal-derived initialization or an
+    # outcome-backed SelfModel score. Keep the basis visible so a default
+    # score is never presented as a measured capability.
+    state_current_basis: str = "unverified"
 
 
 class AspirationalSelf:
@@ -211,6 +215,7 @@ class AspirationalSelf:
                     emotional_charge = "motivation",
                     origin_story  = "Explicitly formulated during interaction.",
                     conscious     = True,
+                    state_current_basis = "unverified_initial_estimate",
                 )
             self._save()
 
@@ -435,6 +440,7 @@ class AspirationalSelf:
                     emotional_charge = proto.dominant_emotion,
                     origin_story    = origin,
                     conscious       = False,
+                    state_current_basis = "tension_signal_proxy",
                 )
                 logger.info(f"[AspirationalSelf] Aspiration emerged: {domain} "
                             f"tension={proto.avg_intensity:.2f}")
@@ -508,15 +514,26 @@ class AspirationalSelf:
     def sync_from_self_model(self, self_model: Any):
         """
         Update state_current for active aspirations from SelfModel
-        capability scores. Recalculates tension.
+        capability scores backed by at least one recorded outcome.
+        Recalculates tension and persists the evidence basis.
         """
         with self._lock:
+            changed = False
             for domain, asp in self.aspirations.items():
                 cap = self_model.capabilities.get(domain)
-                if cap:
+                # CapabilityRecord starts at a neutral prior (0.65). It is
+                # not an observed outcome and must not overwrite an aspiration
+                # state as if it were measured. Also require exact domain
+                # identity. Cross-domain semantic guesses belong at an
+                # explicitly reviewed producer mapping, not in this sync.
+                if cap and (int(cap.success) + int(cap.failure)) > 0:
                     asp.state_current = cap.score
                     asp.tension       = max(0.0, asp.state_desired - asp.state_current)
                     asp.last_updated  = time.time()
+                    asp.state_current_basis = "self_model_outcome_score"
+                    changed = True
+            if changed:
+                self._save()
 
     # ── Persistence ───────────────────────────────────────────────────────────
 
@@ -554,6 +571,7 @@ class AspirationalSelf:
                         "dream_cycles":     v.dream_cycles,
                         "tension_history":  v.tension_history[-20:],
                         "conscious":        v.conscious,
+                        "state_current_basis": v.state_current_basis,
                     }
                     for k, v in self.aspirations.items()
                 },
@@ -640,6 +658,7 @@ class AspirationalSelf:
                     dream_cycles    = v.get("dream_cycles", 0),
                     tension_history = [tuple(x) for x in v.get("tension_history", [])],
                     conscious       = v.get("conscious", False),
+                    state_current_basis = v.get("state_current_basis", "legacy_unverified"),
                 )
 
             for k, v in data.get("proto", {}).items():
