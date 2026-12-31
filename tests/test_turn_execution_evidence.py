@@ -5763,6 +5763,9 @@ def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp
                     "history_policy_reason": "classified_follow_up_uses_immediate_exchange",
                     "history_message_limit": 2,
                     "antecedent_resolution_status": "selected",
+                    "adjacent_exchange_relation_status": "selected",
+                    "adjacent_exchange_user_source_ref": "a" * 20,
+                    "adjacent_exchange_assistant_source_ref": "b" * 20,
                     "durable_history_preserved": True,
                     "raw_dialogue": "must not be persisted",
                 },
@@ -5784,6 +5787,9 @@ def test_audit_mode_persists_same_turn_dialogue_and_provider_history_receipt(tmp
     assert record["antecedent"]["selected_candidate_count"] == 1
     assert record["provider_history"]["provider_history_message_count"] == 2
     assert record["provider_history"]["history_message_limit"] == 2
+    assert record["provider_history"]["adjacent_exchange_relation_status"] == "selected"
+    assert record["provider_history"]["adjacent_exchange_user_source_ref"] == "a" * 20
+    assert record["provider_history"]["adjacent_exchange_assistant_source_ref"] == "b" * 20
     assert "private_text" not in repr(record)
     assert "raw_dialogue" not in repr(record)
     assert "must not be persisted" not in repr(record)
