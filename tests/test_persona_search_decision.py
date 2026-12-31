@@ -366,6 +366,29 @@ def test_resolved_social_or_history_act_cannot_be_promoted_to_required_sources()
     assert len(calls) == 1
 
 
+def test_resolved_delegated_conversation_choice_skips_search_even_in_always_mode():
+    calls = []
+    details = {}
+    bridge = _bridge(
+        lambda *args, **kwargs: calls.append((args, kwargs)) or "ADVISORY"
+    )
+
+    result = bridge._llm_should_search(
+        "Choose one concrete subject we could discuss together.",
+        always_eligible_topics=True,
+        activity_receipts=[{"query": "older research", "sources": []}],
+        decision_details=details,
+        semantic_turn_kind={"status": "classified", "kind": "delegated_choice"},
+    )
+
+    assert result is False
+    assert details["category"] == "none"
+    assert details["sources_required"] is False
+    assert details["semantic_judge_called"] is False
+    assert details["reason"] == "upstream_semantic_act_no_external_search"
+    assert calls == []
+
+
 def test_resolved_assistant_self_profile_skips_redundant_search_judge():
     calls = []
     bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "REQUIRED")
