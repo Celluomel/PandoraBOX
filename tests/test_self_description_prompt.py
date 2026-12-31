@@ -533,6 +533,24 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertIn("POST /chat", answer)
         self.assertNotIn("/api/v1/chat/lumina-brain", answer)
 
+    def test_api_mentioned_as_transport_does_not_override_conversation_recall(self):
+        questions = (
+            "Remember a value from the current technical conversation and answer a later follow-up; "
+            "mentioning an API is only context, not a request for a registered endpoint or method.",
+            "The API is only how this message arrived. Please remember the exact marker for my next question.",
+            "During a conversation about APIs, retrieve the detail I mentioned in my previous message.",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                decision = classify_runtime_api_route_intent(
+                    question, embedder=self._SemanticIntentEmbedder(),
+                )
+                self.assertFalse(decision["route"])
+        self.assertTrue(classify_runtime_api_route_intent(
+            "What exact local REST path receives Brain chat requests?",
+            embedder=self._SemanticIntentEmbedder(semantic_api=True),
+        )["route"])
+
     def test_general_question_about_route_as_a_verb_is_not_an_api_route_query(self):
         question = (
             "Which instruction have I repeatedly given you about using a dictionary "
