@@ -5150,7 +5150,11 @@ class PersonaBridge:
                     trace["status"] = "completed_with_stage_failures"
         if name == "turn_evidence_routing":
             _persist_safe_turn_route_receipt(turn_id, stage)
-        elif name == "provider_history_context":
+        elif name == "primary_generation_input":
+            # Persist at the final prompt-input boundary, after optional
+            # dialogue-reference passages have been assembled. Persisting at
+            # provider_history_context is too early and silently omits those
+            # later inputs from the durable causal receipt.
             _persist_safe_conversation_context_receipt(turn_id, trace)
 
     def _review_liberty_contradiction(
