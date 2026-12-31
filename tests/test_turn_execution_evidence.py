@@ -1109,9 +1109,9 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
             semantic_turn_kind={"status": "classified", "kind": selection_kind},
             affect_evidence_margin=0.031,
         )
-    # A high-similarity, near-threshold delegated-choice candidate remains
-    # relevant to routing even though the final act label is uncertain.
-    assert not _select_affect_self_evidence_route(
+    # A high absolute act similarity with a weak act margin does not veto an
+    # independently admitted affect route.
+    assert _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
         explicit_memory_recall=False,
         semantic_turn_kind={
@@ -1124,14 +1124,25 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
     assert _uncertain_dialogue_act_leads_over_social_affect({
         "status": "uncertain", "top_kind": "follow_up",
         "top_similarity": 0.7364,
+        "margin": 0.071,
+    })
+    # Absolute similarity cannot authorize a veto when the turn classifier's
+    # own top/runner-up separation is weak. A separately admitted affect route
+    # must remain authoritative in that case.
+    assert not _uncertain_dialogue_act_leads_over_social_affect({
+        "status": "uncertain", "top_kind": "autobiographical_retrieval",
+        "top_similarity": 0.7387,
+        "margin": 0.0107,
     })
     assert not _uncertain_dialogue_act_leads_over_social_affect({
         "status": "uncertain", "top_kind": "self_report",
         "top_similarity": 0.6908,
+        "margin": 0.081,
     })
     assert not _uncertain_dialogue_act_leads_over_social_affect({
         "status": "uncertain", "top_kind": "follow_up",
         "top_similarity": 0.6199,
+        "margin": 0.071,
     })
     assert not _select_affect_self_evidence_route(
         True, peer_name=None, affect_integration_selected=False,
@@ -1156,10 +1167,9 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
         semantic_turn_kind={"status": "classified", "kind": "follow_up"},
         affect_evidence_margin=0.0309,
     )
-    # Strong competing semantic acts still lead when the final classifier is
-    # uncertain. These are the observed failure shape: affect prototype margin
-    # was positive, while Nomic's top dialogue act was topic, instruction, or
-    # retrieval. No route should project the affect snapshot over that act.
+    # A well-separated competing semantic act still leads when the final
+    # classifier is uncertain. Similarity without a measured separation is not
+    # enough to suppress a separately admitted affect route.
     for competing_kind in (
         "topic", "instruction", "retrieval", "prior_answer_revision",
     ):
@@ -1169,6 +1179,7 @@ def test_affect_self_evidence_route_yields_to_history_and_peer_routes():
             semantic_turn_kind={
                 "status": "uncertain", "kind": "uncertain",
                 "top_kind": competing_kind, "top_similarity": 0.68,
+                "margin": 0.05,
             },
             affect_evidence_margin=0.0473,
         )

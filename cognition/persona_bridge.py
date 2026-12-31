@@ -1437,7 +1437,15 @@ def _select_affect_self_evidence_route(
 def _uncertain_dialogue_act_leads_over_social_affect(
     semantic_turn_kind: dict[str, Any] | None,
 ) -> bool:
-    """Keep a strong non-affective dialogue-act candidate from becoming a status report."""
+    """Keep a well-separated dialogue act from being overridden by affect intent.
+
+    ``top_similarity`` alone is not enough here. The turn classifier can report
+    ``uncertain`` with a high absolute similarity but almost no separation from
+    its runner-up. Treating that as an authoritative veto made a separately
+    selected affect-evidence route disappear from the prompt. Require the
+    classifier's own measured margin to clear the same minimum used by route
+    admission before its uncertain candidate can veto the affect route.
+    """
     if not isinstance(semantic_turn_kind, dict):
         return False
     if str(semantic_turn_kind.get("status") or "").strip().casefold() != "uncertain":
@@ -1452,9 +1460,15 @@ def _uncertain_dialogue_act_leads_over_social_affect(
         return False
     try:
         similarity = float(semantic_turn_kind.get("top_similarity", float("nan")))
+        margin = float(semantic_turn_kind.get("margin", float("nan")))
     except (TypeError, ValueError, OverflowError):
         return False
-    return math.isfinite(similarity) and similarity >= 0.62
+    return (
+        math.isfinite(similarity)
+        and similarity >= 0.62
+        and math.isfinite(margin)
+        and margin >= 0.03
+    )
 
 
 def _affect_evidence_output_mode(
