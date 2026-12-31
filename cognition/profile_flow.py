@@ -1068,8 +1068,15 @@ def _semantic_retrieval_supports_history_route(
     intent: str, turn_kind: dict[str, Any],
     history_score: float, general_score: float,
     current_observation_score: float = 0.0,
+    profile_score: float | None = None,
 ) -> bool:
-    """Resolve history intent only when retrieval and history evidence agree."""
+    """Resolve history intent only when retrieval beats competing meanings.
+
+    A classified retrieval act can still be a conversational follow-up about
+    the assistant's immediately preceding answer. When profile and history
+    centroids are effectively tied, that act alone must not grant memory
+    retrieval authority over the turn.
+    """
     if not isinstance(turn_kind, dict) or intent != "uncertain":
         return False
     classified_retrieval = bool(
@@ -1090,6 +1097,11 @@ def _semantic_retrieval_supports_history_route(
         and float(history_score) - float(general_score) >= _HISTORY_RECALL_MIN_RETRIEVAL_MARGIN
         and float(history_score) - float(current_observation_score)
         >= _HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN
+        and (
+            profile_score is None
+            or float(history_score) - float(profile_score)
+            >= _HISTORY_RECALL_MIN_PROFILE_MARGIN
+        )
     )
 
 
@@ -1805,6 +1817,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 intent, semantic_turn_kind,
                 history_score, general_score,
                 current_observation_score,
+                profile_score=profile_score,
             ):
                 status, intent = "history_recall", "history_recall"
                 intent_resolution_reason = (

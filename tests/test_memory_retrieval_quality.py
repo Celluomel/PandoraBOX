@@ -1428,6 +1428,27 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             "classified", candidate, 0.605, 0.492, 0.536,
         ))
 
+    def test_history_route_does_not_override_a_competing_profile_meaning(self):
+        retrieval = {"status": "classified", "kind": "retrieval"}
+        # Live scores for "Why did you choose that topic?" showed history and
+        # profile centroids tied within 0.001. Retrieval alone must not turn
+        # that assistant-directed follow-up into deterministic memory recall.
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", retrieval,
+            history_score=0.7092,
+            general_score=0.6238,
+            current_observation_score=0.5703,
+            profile_score=0.7084,
+        ))
+        # A clearly leading history centroid retains the normal memory route.
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "uncertain", retrieval,
+            history_score=0.71,
+            general_score=0.60,
+            current_observation_score=0.58,
+            profile_score=0.62,
+        ))
+
     def test_autobiographical_event_retrieval_is_a_semantic_history_act(self):
         assert _semantic_retrieval_supports_history_route(
             "uncertain",
