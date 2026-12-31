@@ -1335,6 +1335,46 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(result["status"], "supported_exact_value")
         self.assertEqual(result["answer"], "EMBER-VALE-5821")
 
+    def test_exact_value_prefilter_then_semantic_rank_rejects_nearby_wrong_value(self):
+        query = "What exact marker did I ask you to remember earlier?"
+        expected = {
+            "id": "expected-source",
+            "memory_type": "user_message",
+            "relevance": 0.58,
+            "text": "User message: Please remember the exact marker for this audit: QZ-7P-amber-larch.",
+        }
+        nearby_wrong_value = {
+            "id": "nearby-source",
+            "memory_type": "user_message",
+            "relevance": 0.99,
+            "text": "User message: Please remember the exact marker for the workshop: LM-4R-copper-birch.",
+        }
+
+        class RankedSourceEmbedder:
+            embedding_space_id = "test:exact-recall-nearby-source:text-embedding-nomic-embed-text-v1.5"
+
+            def encode_interactive_with_metadata(self, texts):
+                vectors = [[1.0, 0.0]]
+                vectors.extend(
+                    [[1.0, 0.0] if "QZ-7P-amber-larch" in str(text) else [0.8, 0.6]
+                     for text in texts[1:]]
+                )
+                return vectors, self.embedding_space_id
+
+        candidates = filter_recall_query_records(
+            [nearby_wrong_value, expected], query=query,
+        )
+        self.assertEqual(
+            {item["id"] for item in candidates},
+            {"nearby-source", "expected-source"},
+        )
+        result = explicit_recall_source_result(
+            query, candidates, explicit_intent=True,
+            embedder=RankedSourceEmbedder(),
+        )
+        self.assertEqual(result["status"], "supported_exact_value")
+        self.assertEqual(result["answer"], "QZ-7P-amber-larch")
+
     def test_recent_semantic_recall_selects_relevant_user_turn_and_abstains_without_match(self):
         history = [
             {"role": "user", "content": "Pour le test de rappel immédiat, retiens le marqueur synthétique ambre-loutre-47 pour ma prochaine question."},
