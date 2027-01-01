@@ -15484,3 +15484,17 @@ Le commit `895fe74f` a été poussé sur `origin/main`, puis chargé par le lanc
 **État du lancement audit.** Le script a lancé un processus avec audit actif, mais son contrôle de préparation a attendu indéfiniment parce que le code cognitif était encore modifié localement et `brain_source_dirty_at_launch=true`. L’API et `/next/` répondaient pourtant pendant cette attente. L’interruption du script d’attente a ensuite arrêté l’enfant. Ce point est consigné comme une faiblesse de la procédure de lancement, pas comme une preuve de défaut du harnais. Le changement cognitif doit être testé et publié avant un nouveau lancement contrôlé.
 
 **Progression.** Le rappel multi-tour reste partiel tant que le nouveau routage n’est pas validé en conversation live avec un fait présent et un contrôle de fait absent. Le total de l’audit reste à **2/10 (20 %)**.
+
+### 2027-01-01 — La barrière mémoire faisait échouer la construction du prompt
+
+**Échec live après chargement de `a7501cb5`.** La route du rappel est passée à `history_recall` et la barrière a bien reçu `predecessor_completed`, mais la réponse visible s’est abstenue. Le reçu du même tour montre `prompt_context_build=failed`, `error_type=NameError`, fichier `persona_bridge.py`, fonction `_build_prompt_and_cache`, ligne 19416. `memory_retrieval` n’a aucun reçu et le rappel final consomme une empreinte nulle. Cela prouve que le retriever n’a pas été exécuté dans ce tour.
+
+**Cause racine.** Le correctif précédent utilisait `_memory_learning_barrier_recorded`, variable locale au producteur du tour, depuis `_build_prompt_and_cache`, exécuté dans un worker séparé. Ce nom n’était ni un paramètre ni une variable locale du worker. La construction du prompt a donc levé `NameError` avant l’enregistrement de la récupération et le chemin de secours a rendu une abstention.
+
+**Correction locale.** Le lien causal du reçu `memory_retrieval` s’appuie maintenant sur `_semantic_explicit_memory_recall`, valeur déjà transmise explicitement au worker. Pour les tours de rappel explicite humains, cette condition correspond à l’émission de la barrière; les dialogues pairs restent exclus. Un test structurel ciblé vérifie que le reçu consomme cette dépendance depuis la portée du worker et qu’aucune variable locale externe n’est référencée.
+
+**Validation locale.** `test_conversation_authority_phase1.py`, `test_memory_retrieval_quality.py`, `test_conversation_context.py` et `test_turn_execution_evidence.py` passent **565 tests, 3 sous-tests et 9 avertissements préexistants**. Le nouveau test de portée passe seul. `py_compile` et `git diff --check` passent.
+
+**Sonde live et limite de collecte.** L’API `/api/interface/chat` émet du NDJSON, pas du SSE. Le premier collecteur ignorait ces lignes et a conduit à une seconde sonde `ping` involontaire. Les deux tours ont néanmoins des identifiants et des reçus auditables, et leurs écritures de test restent intactes. Après correction du collecteur, le rappel de `Willow-Pier-852` a reproduit la panne `NameError` avant récupération. Aucune preuve de rappel correct n’est donc revendiquée. Le code correctif doit être publié et chargé avant un nouveau test live.
+
+**Progression.** La piste de mémoire multi-tour reste ouverte. Le score global demeure **2/10 (20 %)**.

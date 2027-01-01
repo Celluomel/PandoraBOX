@@ -19413,7 +19413,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 consumes=(
                     ("turn_input", "conversation_history") + (
                         ("memory_learning_predecessor_barrier",)
-                        if _memory_learning_barrier_recorded else ()
+                        if _semantic_explicit_memory_recall else ()
                     )
                     if not peer_name else ("turn_input",)
                 ),

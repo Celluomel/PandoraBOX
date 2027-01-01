@@ -1,6 +1,9 @@
+import ast
+import inspect
 import json
 import asyncio
 import threading
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -94,6 +97,37 @@ def _bridge_for_review(manager):
 
 
 class ConversationAuthorityPhase1Tests(unittest.TestCase):
+    def test_memory_retrieval_receipt_uses_prompt_worker_scope_for_barrier_link(self):
+        source_path = inspect.getsourcefile(PersonaBridge._build_prompt_and_cache)
+        self.assertIsNotNone(source_path)
+        tree = ast.parse(Path(source_path).read_text(encoding="utf-8"))
+        method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_build_prompt_and_cache"
+        )
+        memory_stage_calls = [
+            node for node in ast.walk(method)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_record_turn_stage"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and node.args[0].value == "memory_retrieval"
+            and "memory_learning_predecessor_barrier" in ast.unparse(node)
+        ]
+        self.assertEqual(len(memory_stage_calls), 1)
+        consumes = next(
+            keyword.value for keyword in memory_stage_calls[0].keywords
+            if keyword.arg == "consumes"
+        )
+        names = {
+            node.id for node in ast.walk(consumes)
+            if isinstance(node, ast.Name)
+        }
+        self.assertIn("_semantic_explicit_memory_recall", names)
+        self.assertNotIn("_memory_learning_barrier_recorded", names)
+
     def test_only_explicit_user_quotes_require_pre_delivery_quote_gate(self):
         self.assertFalse(dialogue_quote_gate_required(None))
         self.assertFalse(dialogue_quote_gate_required({
