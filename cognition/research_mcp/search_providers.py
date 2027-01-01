@@ -597,6 +597,19 @@ def _stealth(query: str, num: int) -> List[dict]:
             )
 
         results = asyncio.run(_query_both())
+        trace = _SEARCH_TRACE.get()
+        if isinstance(trace, dict):
+            trace["stealth_subprovider_result_counts"] = {
+                provider: len(result) if isinstance(result, list) else 0
+                for provider, result in zip(("ddg_stealth", "bing_stealth"), results)
+            }
+            trace["stealth_subprovider_statuses"] = {
+                provider: (
+                    "completed" if isinstance(result, list)
+                    else "failed"
+                )
+                for provider, result in zip(("ddg_stealth", "bing_stealth"), results)
+            }
         merged: list[dict] = []
         seen: set[str] = set()
         for provider_results in results:
@@ -652,6 +665,8 @@ def get_results(query: str, cfg: Optional[SearchConfig] = None, num: int = 5) ->
         "query": str(query)[:240],
         "started_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
         "providers_attempted": [],
+        "provider_result_counts": {},
+        "stealth_subprovider_result_counts": {},
         "feeds_attempted": [],
     }
     _SEARCH_TRACE.set(trace)
@@ -663,55 +678,62 @@ def get_results(query: str, cfg: Optional[SearchConfig] = None, num: int = 5) ->
     seen:        set        = set()
 
     def _add(items):
+        added = 0
         for r in items:
             if r.get("url") and r["url"] not in seen:
                 seen.add(r["url"])
                 all_results.append(r)
+                added += 1
+        return added
+
+    def _record_provider_results(provider: str, items) -> None:
+        trace["provider_result_counts"][provider] = _add(items)
 
     b = cfg.backend
 
     # ── Explicit single backend ───────────────────────────────────────────────
     if b == "claude":
         _attempt("claude")
-        _add(_claude(query, num, cfg.anthropic_key))
+        _record_provider_results("claude", _claude(query, num, cfg.anthropic_key))
     elif b == "brave":
         _attempt("brave")
-        _add(_brave(query, num, cfg.brave_key))
+        _record_provider_results("brave", _brave(query, num, cfg.brave_key))
     elif b == "rss":
         _attempt("rss")
-        _add(_rss(query, num))
+        _record_provider_results("rss", _rss(query, num))
     elif b == "stealth":
         _attempt("stealth")
-        _add(_stealth(query, num))
+        _record_provider_results("stealth", _stealth(query, num))
 
     # ── AUTO: all tiers in priority order ────────────────────────────────────
     else:
         # T1A Brave
         if cfg.brave_key and len(all_results) < num:
             _attempt("brave")
-            _add(_brave(query, num, cfg.brave_key))
+            _record_provider_results("brave", _brave(query, num, cfg.brave_key))
 
         # T1B Claude
         if cfg.anthropic_key and len(all_results) < num:
             _attempt("claude")
-            _add(_claude(query, num, cfg.anthropic_key))
+            _record_provider_results("claude", _claude(query, num, cfg.anthropic_key))
 
         # T1C SerpAPI
         if cfg.serpapi_key and len(all_results) < num:
             _attempt("serpapi")
-            _add(_serpapi(query, num, cfg.serpapi_key))
+            _record_provider_results("serpapi", _serpapi(query, num, cfg.serpapi_key))
 
-        # T2 RSS (great for news, always works)
+        # T2 RSS (broad coverage; endpoint availability and query match vary)
         if cfg.use_rss and len(all_results) < num:
             _attempt("rss")
-            _add(_rss(query, max(num - len(all_results), 3)))
+            _record_provider_results("rss", _rss(query, max(num - len(all_results), 3)))
 
         # T3 Stealth (last resort)
         if cfg.use_stealth and len(all_results) < 2:
             logger.info("All API/RSS tiers exhausted — falling back to stealth browser")
             _attempt("stealth")
-            _add(_stealth(query, num))
+            _record_provider_results("stealth", _stealth(query, num))
 
+    trace["candidate_count_before_relevance"] = len(all_results)
     final = _rank_search_results(query, all_results, num)
     if all_results and not final:
         logger.info(
@@ -721,6 +743,11 @@ def get_results(query: str, cfg: Optional[SearchConfig] = None, num: int = 5) ->
     srcs  = {r["source"] for r in final}
     trace["result_sources"] = sorted(srcs)
     trace["result_count"] = len(final)
+    trace["retrieval_outcome"] = (
+        "ranked_results" if final
+        else "all_candidates_rejected" if all_results
+        else "no_candidates"
+    )
     trace["completed_at"] = _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
     logger.info(f"search_providers: {len(final)} results for {query!r} via {srcs}")
     return final

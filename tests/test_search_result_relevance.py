@@ -84,6 +84,10 @@ def test_auto_stealth_fallback_returns_only_relevant_candidates():
 
     assert [item["url"] for item in ranked] == [relevant["url"]]
     assert ranked[0]["relevance"] > 0
+    trace = search_providers.get_last_search_trace()
+    assert trace["provider_result_counts"] == {"rss": 0, "stealth": 2}
+    assert trace["candidate_count_before_relevance"] == 2
+    assert trace["retrieval_outcome"] == "ranked_results"
 
 
 def test_search_trace_records_an_arxiv_feed_query_even_without_a_matching_result():
@@ -112,6 +116,9 @@ def test_search_trace_records_an_arxiv_feed_query_even_without_a_matching_result
     assert trace["providers_attempted"] == ["rss"]
     assert trace["feeds_attempted"][0]["name"] == "arXiv-Biology"
     assert trace["feeds_attempted"][0]["status"] == "parsed"
+    assert trace["provider_result_counts"] == {"rss": 0}
+    assert trace["candidate_count_before_relevance"] == 0
+    assert trace["retrieval_outcome"] == "no_candidates"
     assert trace["started_at"] <= trace["completed_at"]
 
 
@@ -129,3 +136,12 @@ def test_stealth_fallback_queries_both_engines_and_deduplicates_candidates():
     ddg.assert_awaited_once()
     bing.assert_awaited_once()
     assert results == [ddg_result, bing_unique]
+    trace = search_providers.get_last_search_trace()
+    assert trace["stealth_subprovider_result_counts"] == {
+        "ddg_stealth": 1,
+        "bing_stealth": 2,
+    }
+    assert trace["stealth_subprovider_statuses"] == {
+        "ddg_stealth": "completed",
+        "bing_stealth": "completed",
+    }

@@ -21084,6 +21084,40 @@ Memory honesty — two distinct cases:
                 ).hexdigest()
                 if _turn_web_context_injected else ""
             )
+            _research_trace = _turn_research_trace or {}
+            _feed_status_counts: dict[str, int] = {}
+            for _feed_attempt in _research_trace.get("feeds_attempted", []):
+                if not isinstance(_feed_attempt, dict):
+                    continue
+                _feed_status = str(_feed_attempt.get("status") or "")
+                if _feed_status == "parsed":
+                    _safe_feed_status = "parsed"
+                elif _feed_status in {"http_403", "http_429"}:
+                    _safe_feed_status = _feed_status
+                elif _feed_status.startswith("http_"):
+                    try:
+                        _http_status = int(_feed_status.partition("_")[2])
+                    except (TypeError, ValueError, OverflowError):
+                        _http_status = 0
+                    _safe_feed_status = (
+                        "http_5xx" if 500 <= _http_status <= 599 else "http_other"
+                    )
+                elif _feed_status.startswith("failed:"):
+                    _failure_type = _feed_status.partition(":")[2].casefold()
+                    _safe_feed_status = (
+                        "failed:timeout" if "timeout" in _failure_type
+                        else "failed:network" if _failure_type in {
+                            "connectionerror", "connectionrefusederror", "connecterror",
+                        }
+                        else "failed:parse" if "parse" in _failure_type
+                        or "xml" in _failure_type
+                        else "failed:other"
+                    )
+                else:
+                    continue
+                _feed_status_counts[_safe_feed_status] = (
+                    _feed_status_counts.get(_safe_feed_status, 0) + 1
+                )
             self._record_turn_stage(
                 "external_research", _web_search_status,
                 output={
@@ -21096,7 +21130,23 @@ Memory honesty — two distinct cases:
                     "source_context_characters": len(_turn_web_context_injected),
                     "source_context_sha256": _turn_web_context_sha256,
                     "provider_count": len(
-                        (_turn_research_trace or {}).get("providers_attempted", [])
+                        _research_trace.get("providers_attempted", [])
+                    ),
+                    "provider_result_counts": dict(
+                        _research_trace.get("provider_result_counts") or {}
+                    ),
+                    "stealth_subprovider_result_counts": dict(
+                        _research_trace.get("stealth_subprovider_result_counts") or {}
+                    ),
+                    "stealth_subprovider_statuses": dict(
+                        _research_trace.get("stealth_subprovider_statuses") or {}
+                    ),
+                    "feed_status_counts": _feed_status_counts,
+                    "candidate_count_before_relevance": int(
+                        _research_trace.get("candidate_count_before_relevance") or 0
+                    ),
+                    "retrieval_outcome": str(
+                        _research_trace.get("retrieval_outcome") or "unknown"
                     ),
                 },
                 consumes=("research_decision",),

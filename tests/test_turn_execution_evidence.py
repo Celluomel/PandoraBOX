@@ -4790,6 +4790,48 @@ def test_semantic_route_precedence_receipt_is_safe_and_preserves_outcome():
     assert "private_query" not in repr(receipt)
 
 
+def test_external_research_receipt_preserves_safe_provider_outcomes_only():
+    receipt = audit_safe_turn_summary({
+        "type": "external_research_receipt",
+        "attempted": True,
+        "mode": "auto",
+        "status": "no_results",
+        "source_count": 0,
+        "provider_count": 2,
+        "provider_result_counts": {"rss": 0, "stealth": 0, "secret_api": 9},
+        "stealth_subprovider_result_counts": {
+            "ddg_stealth": 0, "bing_stealth": 0, "unknown": 4,
+        },
+        "stealth_subprovider_statuses": {
+            "ddg_stealth": "completed", "bing_stealth": "failed",
+            "private-provider": "completed",
+        },
+        "feed_status_counts": {
+            "parsed": 8, "http_403": 2, "failed:network": 1,
+            "arbitrary text with url=https://private.invalid": 50,
+        },
+        "candidate_count_before_relevance": 0,
+        "retrieval_outcome": "no_candidates",
+        "query": "private query text",
+        "private_url": "https://private.invalid/secret",
+    })
+
+    assert receipt["provider_result_counts"] == {"rss": 0, "stealth": 0}
+    assert receipt["stealth_subprovider_result_counts"] == {
+        "ddg_stealth": 0, "bing_stealth": 0,
+    }
+    assert receipt["stealth_subprovider_statuses"] == {
+        "ddg_stealth": "completed", "bing_stealth": "failed",
+    }
+    assert receipt["feed_status_counts"] == {
+        "parsed": 8, "http_403": 2, "failed:network": 1,
+    }
+    assert receipt["candidate_count_before_relevance"] == 0
+    assert receipt["retrieval_outcome"] == "no_candidates"
+    assert "private query text" not in repr(receipt)
+    assert "private.invalid" not in repr(receipt)
+
+
 def test_goal_means_receipt_preserves_semantic_decision_corroboration():
     summary = audit_safe_turn_summary({
         "type": "goal_means_semantic_route_receipt",

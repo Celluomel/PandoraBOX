@@ -1981,6 +1981,67 @@ def audit_safe_turn_summary(
             "provider_count": provider_count,
             "source_context_injected": bool(value.get("source_context_injected")),
         }
+        retrieval_outcome = str(value.get("retrieval_outcome") or "unknown")
+        if retrieval_outcome in {
+            "ranked_results", "all_candidates_rejected", "no_candidates", "unknown",
+        }:
+            receipt["retrieval_outcome"] = retrieval_outcome
+
+        def _safe_count_map(raw: Any, allowed_names: set[str]) -> dict[str, int]:
+            if not isinstance(raw, dict):
+                return {}
+            safe: dict[str, int] = {}
+            for name, count in raw.items():
+                key = str(name or "")
+                if key not in allowed_names:
+                    continue
+                if isinstance(count, bool):
+                    continue
+                try:
+                    safe[key] = max(0, min(100, int(count)))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            return safe
+
+        provider_result_counts = _safe_count_map(
+            value.get("provider_result_counts"),
+            {"brave", "claude", "serpapi", "rss", "stealth"},
+        )
+        if provider_result_counts:
+            receipt["provider_result_counts"] = provider_result_counts
+        stealth_counts = _safe_count_map(
+            value.get("stealth_subprovider_result_counts"),
+            {"ddg_stealth", "bing_stealth"},
+        )
+        if stealth_counts:
+            receipt["stealth_subprovider_result_counts"] = stealth_counts
+        provider_statuses = value.get("stealth_subprovider_statuses")
+        if isinstance(provider_statuses, dict):
+            safe_statuses = {
+                str(name): str(status)
+                for name, status in provider_statuses.items()
+                if str(name) in {"ddg_stealth", "bing_stealth"}
+                and str(status) in {"completed", "failed"}
+            }
+            if safe_statuses:
+                receipt["stealth_subprovider_statuses"] = safe_statuses
+        feed_status_counts = value.get("feed_status_counts")
+        allowed_feed_statuses = {
+            "parsed", "http_403", "http_429", "http_5xx", "http_other",
+            "failed:network", "failed:timeout", "failed:parse", "failed:other",
+        }
+        safe_feed_statuses = _safe_count_map(
+            feed_status_counts, allowed_feed_statuses,
+        )
+        if safe_feed_statuses:
+            receipt["feed_status_counts"] = safe_feed_statuses
+        try:
+            candidates_before_rank = max(
+                0, min(1000, int(value.get("candidate_count_before_relevance", 0) or 0))
+            )
+        except (TypeError, ValueError, OverflowError):
+            candidates_before_rank = 0
+        receipt["candidate_count_before_relevance"] = candidates_before_rank
         try:
             context_chars = max(0, min(100000, int(value.get("source_context_characters", 0) or 0)))
         except (TypeError, ValueError, OverflowError):
