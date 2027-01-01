@@ -1196,3 +1196,11 @@ This work improves causal observability and verifies only the tested route. It d
 |---|---|---|
 | Recent offer → contextual choice | Semantic turn classifier → contextual selection resolver → prompt memory scope → primary generation. Verify same `turn_id`, live selected offer refs, memory candidates before/after scope, preserved personal facts, provider calls, and response quality. | Local: contextual-selection result now reaches memory scope, which withholds broad episodic candidates while preserving personal/user-authored sources. Five suites pass 624 tests plus 3 subtests. Live: pending reload/replay. |
 | Explicit memory recall and peer-scoped dialogue controls | Same scope helper with explicit recall or peer turn, plus recent history. | Local: exemptions remain covered. Live: verify explicit recall still retrieves and cites the requested historical source after reload. |
+
+### Uncertain memory-route authority
+
+| Scenario | Required modules / evidence | Result / status |
+|---|---|---|
+| Current request near a history-recall centroid | Memory/profile intent + independent semantic turn-kind classifier + route arbitration + source availability + primary response. | Live turn `e677959f-d9dd-4acc-becf-e52cc7330e25` had history `.7429`, general `.6911`, semantic retrieval uncertain with `.0043` margin, yet produced `explicit_memory_recall=true` and an empty-source refusal. Local fix removes the near-tie authority. Five suites pass 627 tests, 3 subtests. Live replay pending. |
+| Classified memory retrieval control | Same path with a confidently classified retrieval act and a relevant sourced item. | Existing unit controls preserve classified retrieval; live explicit recall with an independently verified source remains required after reload. |
+| Combined-test FAISS native diagnostic | Compare combined suite, isolated memory suite, and standalone import. | Two combined runs printed `Windows fatal exception 0xc0000008` in SWIG import while Pytest returned 0; isolated memory suite passed and three standalone imports succeeded. Cause not established. |

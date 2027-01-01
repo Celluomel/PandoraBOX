@@ -2405,7 +2405,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             "history_recall_requires_classified_retrieval_act",
         )
 
-    def test_near_tied_semantic_retrieval_can_resolve_strong_history_evidence(self):
+    def test_near_tied_semantic_retrieval_does_not_override_current_request(self):
         turn_kind = _semantic_turn_kind_route({
             "independent_topic": 0.631,
             "retrieval": 0.6232,
@@ -2414,14 +2414,14 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
 
         self.assertEqual(turn_kind["status"], "uncertain")
         self.assertEqual(turn_kind["top_kind"], "independent_topic")
-        self.assertTrue(_semantic_retrieval_supports_history_route(
+        self.assertFalse(_semantic_retrieval_supports_history_route(
             "uncertain", turn_kind,
             history_score=0.6458,
             general_score=0.5708,
             current_observation_score=0.50,
             profile_score=0.5749,
         ))
-        self.assertTrue(_semantic_retrieval_supports_history_route(
+        self.assertFalse(_semantic_retrieval_supports_history_route(
             "history_recall", turn_kind,
             history_score=0.6458,
             general_score=0.5708,
@@ -2437,7 +2437,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         })
 
         self.assertEqual(turn_kind["status"], "uncertain")
-        self.assertTrue(_semantic_retrieval_supports_history_route(
+        self.assertFalse(_semantic_retrieval_supports_history_route(
             "uncertain", turn_kind,
             history_score=0.5893,
             general_score=0.5156,
@@ -2484,6 +2484,26 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             general_score=0.61,
             current_observation_score=0.55,
             profile_score=0.60,
+        ))
+
+    def test_live_near_tied_retrieval_evidence_cannot_force_memory_only_answer(self):
+        # Live turn e677959f had a history centroid of .7429 but the semantic
+        # retrieval act was uncertain with only .0043 margin. It was routed as
+        # explicit memory recall and returned an empty-source refusal instead
+        # of answering the current request to offer two topics.
+        uncertain = {
+            "status": "uncertain",
+            "top_kind": "retrieval",
+            "top_similarity": 0.7397,
+            "margin": 0.0043,
+            "scores": {"retrieval": 0.7397, "follow_up": 0.7354},
+        }
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "history_recall", uncertain,
+            history_score=0.7429,
+            general_score=0.6911,
+            current_observation_score=0.0,
+            profile_score=0.6526,
         ))
 
     def test_current_sensor_question_cannot_be_routed_to_historical_quote(self):

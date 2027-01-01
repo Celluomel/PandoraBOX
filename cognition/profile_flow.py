@@ -1028,8 +1028,6 @@ _SEMANTIC_TOPIC_KIND_MIN_MARGIN = 0.02
 _SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN = 0.02
 _SEMANTIC_RETRIEVAL_CANDIDATE_MIN_SIMILARITY = 0.60
 _SEMANTIC_RETRIEVAL_CANDIDATE_MIN_MARGIN = 0.02
-_SEMANTIC_RETRIEVAL_NEAR_TIE_MIN_SIMILARITY = 0.58
-_SEMANTIC_RETRIEVAL_NEAR_TIE_MAX_GAP = 0.025
 
 
 def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "") -> dict[str, Any]:
@@ -1114,9 +1112,10 @@ def _semantic_retrieval_supports_history_route(
     """Resolve history intent only when retrieval beats competing meanings.
 
     A classified retrieval act can still be a conversational follow-up about
-    the assistant's immediately preceding answer. When profile and history
-    centroids are effectively tied, that act alone must not grant memory
-    retrieval authority over the turn.
+    the assistant's immediately preceding answer. An uncertain retrieval
+    candidate may support the route only when retrieval leads with the
+    classifier's required margin. A near tie is not enough to replace the
+    current request with a memory-only response.
     """
     if not isinstance(turn_kind, dict) or intent not in {"uncertain", "history_recall"}:
         return False
@@ -1132,32 +1131,9 @@ def _semantic_retrieval_supports_history_route(
         and float(turn_kind.get("margin", 0.0))
         >= _SEMANTIC_RETRIEVAL_CANDIDATE_MIN_MARGIN
     )
-    semantic_scores = turn_kind.get("scores")
-    retrieval_scores = [
-        float(semantic_scores[kind])
-        for kind in ("retrieval", "autobiographical_retrieval")
-        if isinstance(semantic_scores, dict) and kind in semantic_scores
-    ]
-    non_retrieval_scores = [
-        float(score)
-        for kind, score in semantic_scores.items()
-        if kind not in {"retrieval", "autobiographical_retrieval"}
-    ] if isinstance(semantic_scores, dict) else []
-    retrieval_score = max(retrieval_scores, default=0.0)
-    near_retrieval_tie = bool(
-        turn_kind.get("status") == "uncertain"
-        and retrieval_score >= _SEMANTIC_RETRIEVAL_NEAR_TIE_MIN_SIMILARITY
-        and non_retrieval_scores
-        and max(non_retrieval_scores) - retrieval_score
-        <= _SEMANTIC_RETRIEVAL_NEAR_TIE_MAX_GAP
-    )
-    minimum_history_score = (
-        _SEMANTIC_RETRIEVAL_NEAR_TIE_MIN_SIMILARITY
-        if near_retrieval_tie else 0.60
-    )
     return bool(
-        (classified_retrieval or leading_retrieval_candidate or near_retrieval_tie)
-        and float(history_score) >= minimum_history_score
+        (classified_retrieval or leading_retrieval_candidate)
+        and float(history_score) >= 0.60
         and float(history_score) - float(general_score) >= _HISTORY_RECALL_MIN_RETRIEVAL_MARGIN
         and float(history_score) - float(current_observation_score)
         >= _HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN
@@ -2062,8 +2038,6 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     "retrieval", "autobiographical_retrieval",
                 }:
                     intent_resolution_reason = "semantic_retrieval_candidate_and_history_centroid"
-                else:
-                    intent_resolution_reason = "semantic_retrieval_near_tie_and_history_centroid"
             # Memory/profile similarity is not a complete speech-act decision.
             # A current observation question can sit close to the historical
             # recall centroid. Historical retrieval therefore requires an
@@ -2077,7 +2051,6 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 and not last_user_question_recall
                 and intent_resolution_reason not in {
                     "semantic_retrieval_candidate_and_history_centroid",
-                    "semantic_retrieval_near_tie_and_history_centroid",
                 }
             ):
                 if (
