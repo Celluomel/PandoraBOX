@@ -20724,6 +20724,9 @@ Memory honesty — two distinct cases:
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
+                        resolved_contextual_dialogue_selection=(
+                            _contextual_selection_active
+                        ),
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
                         current_cognitive_focus_query=current_cognitive_focus_query,
@@ -20760,6 +20763,9 @@ Memory honesty — two distinct cases:
                         recent_dialogue=_research_dialogue_context,
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
+                        resolved_contextual_dialogue_selection=(
+                            _contextual_selection_active
+                        ),
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
                         current_cognitive_focus_query=current_cognitive_focus_query,
@@ -25327,6 +25333,7 @@ Memory honesty — two distinct cases:
         current_cognitive_focus_query: bool = False,
         current_cognitive_focus_intent: bool = False,
         focus_dialogue_generation: bool = False,
+        resolved_contextual_dialogue_selection: bool = False,
     ) -> bool:
         """
         Ask the LLM whether research is required, useful, or irrelevant.
@@ -25378,6 +25385,9 @@ Memory honesty — two distinct cases:
                     "current_cognitive_focus_query": bool(current_cognitive_focus_query),
                     "current_cognitive_focus_intent": bool(current_cognitive_focus_intent),
                     "focus_dialogue_generation": bool(focus_dialogue_generation),
+                    "resolved_contextual_dialogue_selection": bool(
+                        resolved_contextual_dialogue_selection
+                    ),
                     "continuing_commitment_candidate": bool(
                         continuing_commitment_candidate
                     ),
@@ -25457,6 +25467,19 @@ Memory honesty — two distinct cases:
                 "_llm_should_search selected required external evidence from semantic route"
             )
             return True
+        if resolved_contextual_dialogue_selection:
+            # The semantic selection resolver has already established that
+            # this turn is asking about an immediately adjacent choice. Keep
+            # the chosen topic and its rationale in the dialogue scope rather
+            # than launching an unrelated web search. An explicitly resolved
+            # external-research act above retains precedence.
+            _record_decision(
+                "NO", reason="contextual_dialogue_selection_no_external_search",
+            )
+            logger.info(
+                "_llm_should_search skipped judge for resolved contextual dialogue selection"
+            )
+            return False
         if current_cognitive_focus_intent:
             _record_decision(
                 "NO", reason="semantic_current_focus_intent_no_external_search",

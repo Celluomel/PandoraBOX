@@ -82,6 +82,15 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
     )
     assert all(
         any(
+            keyword.arg == "resolved_contextual_dialogue_selection"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "_contextual_selection_active"
+            for keyword in call.keywords
+        )
+        for call in calls
+    )
+    assert all(
+        any(
             keyword.arg == "focus_dialogue_generation"
             and isinstance(keyword.value, ast.Name)
             and keyword.value.id == "focus_dialogue_generation"
@@ -386,6 +395,44 @@ def test_resolved_delegated_conversation_choice_skips_search_even_in_always_mode
     assert details["sources_required"] is False
     assert details["semantic_judge_called"] is False
     assert details["reason"] == "upstream_semantic_act_no_external_search"
+    assert calls == []
+
+
+def test_contextually_resolved_followup_skips_search_judge_but_explicit_research_wins():
+    calls = []
+    bridge = _bridge(
+        lambda *args, **kwargs: calls.append((args, kwargs)) or "ADVISORY"
+    )
+    details = {}
+
+    result = bridge._llm_should_search(
+        "Why did you choose that one?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={"status": "uncertain", "kind": "uncertain"},
+        resolved_contextual_dialogue_selection=True,
+    )
+
+    assert result is False
+    assert calls == []
+    assert details["category"] == "none"
+    assert details["sources_required"] is False
+    assert details["semantic_judge_called"] is False
+    assert details["resolved_contextual_dialogue_selection"] is True
+    assert details["reason"] == "contextual_dialogue_selection_no_external_search"
+
+    explicit_research_details = {}
+    assert bridge._llm_should_search(
+        "Find recent papers about that choice.",
+        always_eligible_topics=True,
+        decision_details=explicit_research_details,
+        semantic_turn_kind={
+            "status": "classified", "kind": "external_research_required",
+        },
+        resolved_contextual_dialogue_selection=True,
+    ) is True
+    assert explicit_research_details["reason"] == "semantic_external_evidence_required"
+    assert explicit_research_details["semantic_judge_called"] is False
     assert calls == []
 
 
