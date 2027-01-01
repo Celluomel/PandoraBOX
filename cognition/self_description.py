@@ -2795,6 +2795,50 @@ def classify_prompt_source_provenance_intent(
         }
 
 
+def warm_prompt_source_provenance_intent_router(
+    *, embedder: Any = None,
+) -> dict[str, str]:
+    """Populate the fixed semantic-prototype cache before the first chat turn.
+
+    The normal classifier lazily embeds its large, multilingual prototype set
+    together with the current utterance. Calling it for the first time on a
+    user turn makes that one turn pay the cold-start cost. This startup probe
+    contains no user/history data and its classification result is discarded.
+    """
+    try:
+        if embedder is None:
+            from utils.shared_embedder import get_quality_embedder
+            embedder = get_quality_embedder()
+        cache_hint = str(
+            getattr(embedder, "embedding_space_id", "")
+            or getattr(embedder, "model_name", "")
+        )
+        with _PROMPT_PROVENANCE_CENTROIDS_LOCK:
+            if cache_hint and cache_hint in _PROMPT_PROVENANCE_CENTROIDS:
+                return {"status": "already_warm", "embedding_space": "nomic_v1.5"}
+
+        result = classify_prompt_source_provenance_intent(
+            "Semantic router initialization probe; no user or history content.",
+            embedder=embedder,
+        )
+        actual_space = str(result.get("embedding_space") or "")
+        with _PROMPT_PROVENANCE_CENTROIDS_LOCK:
+            warmed = bool(actual_space and actual_space in _PROMPT_PROVENANCE_CENTROIDS)
+        if not warmed:
+            return {
+                "status": "unavailable",
+                "embedding_space": "unavailable",
+                "reason": str(result.get("reason_code") or "centroid_cache_not_populated")[:64],
+            }
+        return {"status": "warmed", "embedding_space": "nomic_v1.5"}
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "embedding_space": "unavailable",
+            "reason": type(exc).__name__[:64],
+        }
+
+
 def is_closed_world_cognitive_report_query(user_input: str) -> bool:
     """Whether a turn asks for a report answerable only from local records."""
     text = " ".join(str(user_input or "").casefold().split())

@@ -391,6 +391,30 @@ class AppState:
                 type(_e).__name__,
             )
 
+        # Prompt-source routing has a larger independent prototype set. Warm
+        # that cache before declaring the Brain ready so the first user turn
+        # does not synchronously pay the cold Nomic batch-inference cost.
+        try:
+            from cognition.self_description import (
+                warm_prompt_source_provenance_intent_router,
+            )
+            _prompt_router_warmup = await asyncio.to_thread(
+                warm_prompt_source_provenance_intent_router,
+            )
+            logger.info(
+                "Semantic prompt-source router warmup: %s (%s)",
+                _prompt_router_warmup.get("status", "unavailable"),
+                _prompt_router_warmup.get("embedding_space", "unavailable"),
+            )
+        except Exception as _e:
+            # Keep startup fail-open. If Nomic is unavailable, the existing
+            # foreground router still handles the first turn and records its
+            # normal unavailable/fallback evidence.
+            logger.warning(
+                "Semantic prompt-source router warmup unavailable (non-fatal): %s",
+                type(_e).__name__,
+            )
+
         # `ready` gates the Body bridge and must represent the conversational
         # Brain core, not merely successful construction of an LLM wrapper.
         self.ready = bool(

@@ -29,6 +29,7 @@ from cognition.self_description import (
     is_cognitive_audit_status_query,
     is_closed_world_cognitive_report_query,
     classify_prompt_source_provenance_intent,
+    warm_prompt_source_provenance_intent_router,
     _arbitrate_historical_affect_vs_current_focus_progress,
     is_cognitive_trace_query,
     is_internal_cognitive_query,
@@ -757,6 +758,47 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertFalse(is_closed_world_cognitive_report_query(
             "Can you explore the idea of how memory shapes a person's identity?"
         ))
+
+    def test_prompt_provenance_router_warms_prototypes_before_user_input(self):
+        class CountingEmbedder:
+            embedding_space_id = (
+                "unit-test-startup-warmup:text-embedding-nomic-embed-text-v1.5"
+            )
+
+            def __init__(self):
+                self.batch_sizes = []
+
+            def encode_interactive_with_metadata(self, texts):
+                import numpy as np
+                if isinstance(texts, str):
+                    self.batch_sizes.append(1)
+                    rows = [[1.0, 0.0]]
+                else:
+                    self.batch_sizes.append(len(texts))
+                    rows = [[1.0, 0.0] for _ in texts]
+                return np.asarray(rows, dtype="float64"), self.embedding_space_id
+
+        import cognition.self_description as self_description
+        embedder = CountingEmbedder()
+        key = embedder.embedding_space_id
+        with self_description._PROMPT_PROVENANCE_CENTROIDS_LOCK:
+            self_description._PROMPT_PROVENANCE_CENTROIDS.pop(key, None)
+        try:
+            warmed = warm_prompt_source_provenance_intent_router(embedder=embedder)
+            already_warm = warm_prompt_source_provenance_intent_router(embedder=embedder)
+            classified = classify_prompt_source_provenance_intent(
+                "Choose one concrete subject we could discuss.", embedder=embedder,
+            )
+
+            self.assertEqual(warmed["status"], "warmed")
+            self.assertEqual(already_warm["status"], "already_warm")
+            self.assertEqual(classified["embedding_space"], key)
+            self.assertEqual(len(embedder.batch_sizes), 2)
+            self.assertGreater(embedder.batch_sizes[0], 200)
+            self.assertEqual(embedder.batch_sizes[1], 1)
+        finally:
+            with self_description._PROMPT_PROVENANCE_CENTROIDS_LOCK:
+                self_description._PROMPT_PROVENANCE_CENTROIDS.pop(key, None)
 
     def test_prompt_provenance_router_uses_semantic_contrast_and_fails_open(self):
         class FakeEmbedder:
