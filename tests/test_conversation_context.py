@@ -3959,6 +3959,7 @@ def test_delegated_conversation_choice_scope_preserves_the_users_requested_actio
     assert "present the requested alternatives" in scope
     assert "instead of choosing on their behalf" in scope
     assert "Do not turn a request for options into a single choice" in scope
+    assert "Put each alternative on its own numbered line" in scope
     assert "Keep the answer short" in scope
 
 
@@ -3980,6 +3981,31 @@ def test_uncertain_selection_candidate_gets_contextual_scope_without_becoming_a_
     assert "Repeated wording in the same reply does not create another alternative" in scope
     assert "ask one concise clarification" in scope
     assert "If the current message instead makes a self-contained request" in scope
+    assert "do not leave a placeholder" in scope
+
+
+def test_uncertain_selection_gets_structured_options_as_advisory_context():
+    history = [
+        {"role": "user", "content": "Offer two concrete topics."},
+        {"role": "assistant", "content": (
+            "1. Breadmaking techniques\n2. How a car wash recycles water"
+        )},
+    ]
+    option_context = latest_structured_option_set(history, "The second one.")
+
+    assert option_context is not None
+    assert option_context["label_scheme"] == "numeric"
+    assert option_context["option_count"] == 2
+    assert option_context["selected_option_label"] == ""
+    scope = dialogue_selection_scope_instruction(
+        option_context, advisory_candidate=True,
+    )
+
+    assert "POSSIBLE DIALOGUE SELECTION CONTEXT" in scope
+    assert "advisory, not proof" in scope
+    assert "1. Breadmaking techniques" in scope
+    assert "2. How a car wash recycles water" in scope
+    assert "Never invent a placeholder" in scope
 
 
 def test_uncertain_independent_topic_does_not_receive_selection_scope():

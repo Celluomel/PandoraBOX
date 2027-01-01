@@ -1468,8 +1468,16 @@ def audit_safe_turn_summary(
             "raw_dialogue_logged": False,
         }
         status = str(value.get("status") or "unavailable")
-        if status in {"selected", "no_structured_option_set", "unavailable"}:
+        if status in {
+            "selected", "advisory_candidate", "no_structured_option_set", "unavailable",
+        }:
             receipt["status"] = status
+        semantic_status = str(value.get("semantic_status") or "")
+        if semantic_status in {"classified", "uncertain"}:
+            receipt["semantic_status"] = semantic_status
+        semantic_kind = str(value.get("semantic_kind") or "")
+        if semantic_kind in {"selection", "delegated_choice"}:
+            receipt["semantic_kind"] = semantic_kind
         source_kind = str(value.get("source_kind") or "")
         if source_kind in {"active_dialogue_structured_options", "unavailable"}:
             receipt["source_kind"] = source_kind
@@ -1501,8 +1509,12 @@ def audit_safe_turn_summary(
             "delivery_channel": "system_prompt",
         }
         status = str(value.get("status") or "")
-        if status in {"applied", "omitted_prompt_budget"}:
+        if status in {
+            "applied", "advisory_candidate_applied", "omitted_prompt_budget",
+        }:
             receipt["status"] = status
+        if isinstance(value.get("advisory_candidate"), bool):
+            receipt["advisory_candidate"] = value["advisory_candidate"]
         ref = str(value.get("source_ref") or "")
         if re.fullmatch(r"[a-f0-9]{20}", ref):
             receipt["source_ref"] = ref

@@ -3434,9 +3434,21 @@ def test_dialogue_selection_receipts_preserve_source_chain_without_conversation_
         "raw_dialogue_logged": False,
         "passage": "private option text",
     })
+    advisory_source = audit_safe_turn_summary({
+        "type": "dialogue_selection_source_receipt",
+        "status": "advisory_candidate",
+        "semantic_status": "uncertain",
+        "semantic_kind": "selection",
+        "source_kind": "active_dialogue_structured_options",
+        "source_ref": source_ref,
+        "option_count": 2,
+        "raw_dialogue_logged": False,
+        "passage": "private option text",
+    })
     scope = audit_safe_turn_summary({
         "type": "dialogue_selection_scope_receipt",
-        "status": "applied",
+        "status": "advisory_candidate_applied",
+        "advisory_candidate": True,
         "source_ref": source_ref,
         "source_present_after_budgeting": True,
         "requested_action_contract_present": True,
@@ -3456,13 +3468,18 @@ def test_dialogue_selection_receipts_preserve_source_chain_without_conversation_
     assert source["source_question_ref"] == question_ref
     assert source["option_count"] == 3
     assert source["selected_option_label"] == "B"
+    assert advisory_source["status"] == "advisory_candidate"
+    assert advisory_source["semantic_status"] == "uncertain"
+    assert advisory_source["semantic_kind"] == "selection"
     assert scope["source_ref"] == source_ref
+    assert scope["status"] == "advisory_candidate_applied"
+    assert scope["advisory_candidate"] is True
     assert scope["source_present_after_budgeting"] is True
     assert scope["selected_option_label"] == "B"
     assert turn_scope["dialogue_selection_source_ref"] == source_ref
     assert turn_scope["dialogue_selection_option_label"] == "B"
     assert turn_scope["dialogue_selection_source_in_scope"] is True
-    assert "private option text" not in repr((source, scope, turn_scope))
+    assert "private option text" not in repr((source, advisory_source, scope, turn_scope))
 
 
 def test_conversation_scope_receipt_preserves_adjacent_exchange_provenance():

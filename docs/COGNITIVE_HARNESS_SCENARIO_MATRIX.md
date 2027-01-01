@@ -1213,6 +1213,14 @@ This work improves causal observability and verifies only the tested route. It d
 | Independent-topic negative witness | Same stages with a semantically unrelated new topic | Local boundary remains covered by the weak-relation negative. Live test after reload must confirm the new topic does not inherit the offered-option scope. |
 | FAISS combined-import diagnostic | Compare combined suite with isolated import and memory suite | Combined suite printed native SWIG `0xc0000008`, then completed with code 0. Isolated FAISS import and 92 memory tests with 3 subtests passed. Cause remains open; do not mark as a clean full-suite run. |
 
+### Uncertain selection with an adjacent structured offer — 2 January 2027
+
+| Scenario | Required stages and evidence | Result / remaining work |
+|---|---|---|
+| Numbered two-topic offer → “The second one” | Offer generation → structured option source → semantic candidate → advisory option scope → provider delivery → answer naming the option content. | Live on `b24138b0`: history reached provider (2 messages, 386 chars), final scope survived budgeting, but the offer was prose and the response left a placeholder. Local fix requires one numbered line per alternative and admits an immediately adjacent structured list as advisory context for an uncertain `selection` candidate. This is not a forced semantic route. Post-reload proof pending. |
+| Independent request after a numbered offer | Same stages with a semantically independent user message; option context must not override its task. | Local contextual instruction and independent-topic boundary are covered. Live negative control after reload is required. |
+| Audit receipts for advisory context | Redacted source receipt must identify `advisory_candidate`; prompt-scope receipt must prove that source survived final budgeting, with no free text in audit logs. | Sanitizer tests cover the advisory statuses and preserve source references only. Live receipts are pending. |
+
 ### Explicit `/next` transcript with manager persistence disabled — 1 January 2027
 
 | Scenario | Required stages and evidence | Result / remaining work |

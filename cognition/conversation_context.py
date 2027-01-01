@@ -295,7 +295,9 @@ def current_turn_scope_instruction(
             "option you understood and continue with that option. If the alternatives or position "
             "cannot be identified confidently, ask one concise clarification. If the current "
             "message instead makes a self-contained request on a new subject, answer that request "
-            "directly. Treat prior assistant text as conversation context, not verified external fact."
+            "directly. If the preceding offer is a numbered list and identifies the referenced item, "
+            "state that item's actual content; do not leave a placeholder or merely repeat its ordinal. "
+            "Treat prior assistant text as conversation context, not verified external fact."
             + referent
         )
 
@@ -308,7 +310,9 @@ def current_turn_scope_instruction(
             "choice, but the user's actual wording defines the requested action. If the user asks "
             "you to choose one subject, choose one from the available context and begin it directly. "
             "If the user asks you to present several alternatives, present the requested alternatives "
-            "instead of choosing on their behalf. Do not turn a request for options into a single "
+            "instead of choosing on their behalf. Put each alternative on its own numbered line, "
+            "with a short distinct label, so later references can be resolved from the visible exchange. "
+            "Do not turn a request for options into a single "
             "choice, or a delegated choice into another menu. Do not let an older assistant reply, "
             "retrieved archive, active goal, or internal workspace topic replace the current request. "
             "When the request is to start a discussion, use an external referent and a factual "
@@ -3315,9 +3319,10 @@ def latest_structured_option_set(
 ) -> dict[str, Any] | None:
     """Recover the newest structurally formatted assistant option set.
 
-    This runs only after the semantic turn classifier has identified a
-    selection. It recognizes generic list structure (lettered, numbered, or
-    bulleted), not words or language-specific phrases. An older option set is
+    This runs after a classified selection or as advisory context for an
+    uncertain selection candidate. It recognizes generic list structure
+    (lettered, numbered, or bulleted), not words or language-specific phrases.
+    An older option set is
     admitted only when the current message explicitly identifies one of its
     labels or the semantic antecedent resolver independently selected that
     exact assistant passage. Without either relation, only an option set in
@@ -3454,8 +3459,10 @@ def latest_structured_option_set(
     return None
 
 
-def dialogue_selection_scope_instruction(option_context: Any) -> str:
-    """Bind a classified selection to the newest recoverable option set."""
+def dialogue_selection_scope_instruction(
+    option_context: Any, *, advisory_candidate: bool = False,
+) -> str:
+    """Bind a selection or uncertain selection candidate to a recent option set."""
     if not isinstance(option_context, dict):
         return ""
     passage = str(option_context.get("passage") or "").strip()[:4000]
@@ -3469,10 +3476,25 @@ def dialogue_selection_scope_instruction(option_context: Any) -> str:
         "Use that row as the selected alternative, then carry out the user's current task.\n"
         if selected_label and selected_text else ""
     )
+    if advisory_candidate:
+        scope_header = "━━ POSSIBLE DIALOGUE SELECTION CONTEXT ━━\n"
+        scope_intro = (
+            "The turn classifier only suggests that this may refer to a prior option. "
+            "This source is advisory, not proof that the current message selects it. If the "
+            "message refers to one of these alternatives, resolve the label or relative order "
+            "against the actual option content. If it is a self-contained request on a new topic, "
+            "answer that request directly. If a valid mapping cannot be made, ask one concise "
+            "clarification. Never invent a placeholder for an option.\n"
+        )
+    else:
+        scope_header = "━━ CURRENT DIALOGUE SELECTION SOURCE ━━\n"
+        scope_intro = (
+            "The newest structurally formatted assistant option set in the active dialogue is "
+            "quoted below. Resolve the user's selection against these actual alternatives. "
+        )
     return (
-        "━━ CURRENT DIALOGUE SELECTION SOURCE ━━\n"
-        "The newest structurally formatted assistant option set in the active dialogue is "
-        "quoted below. Resolve the user's selection against these actual alternatives. "
+        scope_header
+        + scope_intro
         + structural_match
         + "Use the intervening role-tagged exchanges only to determine whether a newer "
         "offer superseded it. The current user message remains the task. If it asks you "

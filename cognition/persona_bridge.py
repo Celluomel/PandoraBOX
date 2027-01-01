@@ -15139,6 +15139,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 }
                 _dialogue_option_context = None
                 _selection_turn = False
+                _uncertain_selection_candidate = False
                 if _factual_self_report:
                     _manager = getattr(self._llm_stream_fn, "__self__", None)
                     _history_source = (
@@ -15190,6 +15191,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         and str(_selection_semantic_kind.get("kind") or "").casefold()
                         == "selection"
                     )
+                    _uncertain_selection_candidate = bool(
+                        isinstance(_selection_semantic_kind, dict)
+                        and _selection_semantic_kind.get("status") == "uncertain"
+                        and str(_selection_semantic_kind.get("top_kind") or "").casefold()
+                        == "selection"
+                        and bool(_recent_anchor)
+                    )
                     _dialogue_option_context = (
                         latest_structured_option_set(
                             _history_for_anchor,
@@ -15201,15 +15209,27 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 else ""
                             ),
                         )
-                        if _selection_turn else None
+                        if _selection_turn or _uncertain_selection_candidate else None
                     )
-                    if _selection_turn:
+                    if _selection_turn or _uncertain_selection_candidate:
+                        _dialogue_option_context_status = (
+                            "selected" if _selection_turn and _dialogue_option_context
+                            else "advisory_candidate" if _dialogue_option_context
+                            else "no_structured_option_set"
+                        )
                         self._record_turn_stage(
                             "dialogue_selection_source",
-                            "selected" if _dialogue_option_context else "no_structured_option_set",
+                            _dialogue_option_context_status,
                             output={
                                 "type": "dialogue_selection_source_receipt",
-                                "status": "selected" if _dialogue_option_context else "no_structured_option_set",
+                                "status": _dialogue_option_context_status,
+                                "semantic_status": str(
+                                    _selection_semantic_kind.get("status") or ""
+                                ) if isinstance(_selection_semantic_kind, dict) else "unavailable",
+                                "semantic_kind": str(
+                                    _selection_semantic_kind.get("kind")
+                                    or _selection_semantic_kind.get("top_kind") or ""
+                                ) if isinstance(_selection_semantic_kind, dict) else "unavailable",
                                 "source_kind": (
                                     str(_dialogue_option_context.get("source_kind") or "")
                                     if isinstance(_dialogue_option_context, dict) else "unavailable"
@@ -15249,7 +15269,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                                 ) if isinstance(_dialogue_option_context, dict) else 0,
                                 "raw_dialogue_logged": False,
                             },
-                            consumes=("conversation_history", "memory_profile_intent") + (
+                            consumes=("conversation_history", "semantic_turn_classification") + (
+                                ("memory_profile_intent",)
+                                if _selection_turn else ()
+                            ) + (
                                 ("contextual_dialogue_selection",)
                                 if _contextual_selection_active else ()
                             ),
@@ -15685,9 +15708,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         ) else None
                     ),
                 )
-                if _is_dialogue_selection and isinstance(_dialogue_option_context, dict):
+                if (
+                    (_is_dialogue_selection or _uncertain_selection_candidate)
+                    and isinstance(_dialogue_option_context, dict)
+                ):
                     _selection_scope_instruction = dialogue_selection_scope_instruction(
-                        _dialogue_option_context
+                        _dialogue_option_context,
+                        advisory_candidate=_uncertain_selection_candidate,
                     )
                     if _selection_scope_instruction:
                         _turn_scope_note += (
@@ -16195,7 +16222,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             == len(_shared_user_reference_sources)
                         ),
                     )
-                    if _is_dialogue_selection and isinstance(_dialogue_option_context, dict):
+                    if (
+                        (_is_dialogue_selection or _uncertain_selection_candidate)
+                        and isinstance(_dialogue_option_context, dict)
+                    ):
                         _selection_source_ref = str(
                             _dialogue_option_context.get("source_ref") or ""
                         )[:24]
@@ -16208,11 +16238,18 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             "applied" if _selection_scope_present else "omitted_prompt_budget",
                             output={
                                 "type": "dialogue_selection_scope_receipt",
-                                "status": "applied" if _selection_scope_present else "omitted_prompt_budget",
+                                "status": (
+                                    "omitted_prompt_budget" if not _selection_scope_present
+                                    else "advisory_candidate_applied"
+                                    if _uncertain_selection_candidate else "applied"
+                                ),
+                                "advisory_candidate": _uncertain_selection_candidate,
                                 "source_ref": _selection_source_ref,
                                 "delivery_channel": "system_prompt",
                                 "source_present_after_budgeting": _selection_scope_present,
                                 "requested_action_contract_present": bool(
+                                    not _uncertain_selection_candidate
+                                    and
                                     "include the substantive result" in _turn_scope_note
                                 ),
                                 "selected_option_label": (
