@@ -1871,6 +1871,7 @@ def audit_safe_turn_summary(
             "semantic_continuing_commitment_no_external_search",
             "semantic_current_focus_no_external_search",
             "contextual_dialogue_selection_no_external_search",
+            "semantic_external_evidence_required",
         }:
             reason = "unknown"
         semantic_turn_kind_status = str(
