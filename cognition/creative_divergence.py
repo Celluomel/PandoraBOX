@@ -45,11 +45,17 @@ import logging
 import random
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+MAX_TOPIC_EXPLORATIONS = 4096
+_CREATIVE_SAVE_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="creative-divergence-persist",
+)
 
 
 # ── Divergence lenses ────────────────────────────────────────────────────────
@@ -130,6 +136,7 @@ class CreativeDivergenceEngine:
         self._lock   = threading.RLock()
         self._state  = CreativeDivergenceState()
         self._pending_angles: List[DivergenceAngle] = []
+        self._save_future: Optional[Future] = None
         self._load()
         logger.info(
             f"[CreativeDivergenceEngine] Initialised — "
@@ -186,10 +193,13 @@ class CreativeDivergenceEngine:
 
         with self._lock:
             self._pending_angles = angles
-            self._state.explorations[topic_hash] = asdict(exploration)
+            if (
+                topic_hash in self._state.explorations
+                or len(self._state.explorations) < MAX_TOPIC_EXPLORATIONS
+            ):
+                self._state.explorations[topic_hash] = asdict(exploration)
             self._state.total_angles_seeded += len(angles)
-
-        self._save()
+            self._queue_save_locked()
         return angles
 
     def prompt_fragment(self) -> str:
@@ -212,8 +222,12 @@ class CreativeDivergenceEngine:
         with self._lock:
             exp = self._get_exploration(topic_hash)
             exp.lens_counts[lens_used] = exp.lens_counts.get(lens_used, 0) + 1
-            self._state.explorations[topic_hash] = asdict(exp)
-        self._save()
+            if (
+                topic_hash in self._state.explorations
+                or len(self._state.explorations) < MAX_TOPIC_EXPLORATIONS
+            ):
+                self._state.explorations[topic_hash] = asdict(exp)
+            self._queue_save_locked()
 
     def inject_to_threads(self, organism: Any, topic: str) -> Optional[str]:
         """
@@ -403,11 +417,28 @@ class CreativeDivergenceEngine:
         except Exception as e:
             logger.warning(f"[CreativeDivergenceEngine] Load failed: {e}")
 
-    def _save(self) -> None:
+    def _queue_save_locked(self) -> Future:
+        """Queue an ordered state snapshot without blocking response assembly.
+
+        The caller holds ``self._lock`` so snapshot creation and submission
+        follow the same order as in-memory mutations. A single process writer
+        serializes the full JSON writes and keeps the existing file contract.
+        """
+        snapshot = asdict(self._state)
+        self._save_future = _CREATIVE_SAVE_EXECUTOR.submit(
+            self._persist_snapshot, snapshot, self._path,
+        )
+        return self._save_future
+
+    @staticmethod
+    def _persist_snapshot(snapshot: Dict[str, Any], path: Path) -> bool:
         try:
-            with self._lock:
-                self._path.parent.mkdir(parents=True, exist_ok=True)
-                with open(self._path, "w") as f:
-                    json.dump(asdict(self._state), f, indent=2)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path = path.with_name(path.name + ".tmp")
+            with open(temp_path, "w", encoding="utf-8") as f:
+                json.dump(snapshot, f, indent=2)
+            temp_path.replace(path)
+            return True
         except Exception as e:
             logger.warning(f"[CreativeDivergenceEngine] Save failed: {e}")
+            return False
