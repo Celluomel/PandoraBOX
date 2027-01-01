@@ -1286,16 +1286,17 @@ def resolve_contextual_dialogue_selection(
     minimum_candidate_similarity: float = 0.62,
     minimum_question_similarity: float = 0.72,
     minimum_question_lead: float = 0.05,
-    minimum_answer_segments: int = 2,
+    minimum_answer_segments: int = 1,
 ) -> dict[str, Any]:
     """Resolve a choice act from converging semantic dialogue evidence.
 
     The cross-lingual act classifier scores the current utterance on its own.
     A strong semantic link to the immediately preceding user request can show
     that a low-margin selection candidate, or a classified delegated choice,
-    actually selects from the active dialogue. Requiring both the prior request
-    match and multiple answer segments prevents generic topic similarity from
-    promoting an unrelated turn. This does not admit an archived source.
+    actually selects from the active dialogue. Requiring a strong prior-request
+    lead over the prior answer prevents generic topic similarity from promoting
+    an unrelated turn. A one-sentence answer remains valid when those semantic
+    margins are strong. This does not admit an archived source.
     """
     result: dict[str, Any] = {
         "status": "not_resolved",

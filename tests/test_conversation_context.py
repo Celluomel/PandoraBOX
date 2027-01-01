@@ -1939,11 +1939,25 @@ def test_uncertain_choice_context_route_requires_converging_semantic_evidence():
         {**relation, "answer_similarity": 0.72},
         has_exchange=True,
     )["reason_code"] == "prior_request_not_stronger_than_answer_relation"
-    assert resolve_contextual_dialogue_selection(
+    one_segment = resolve_contextual_dialogue_selection(
         semantic,
         {**relation, "answer_segment_count": 1},
         has_exchange=True,
-    )["reason_code"] == "prior_assistant_reply_has_no_multiple_segments"
+    )
+    assert one_segment["status"] == "contextual_selection"
+    assert one_segment["reason_code"] == "uncertain_choice_candidate_linked_to_active_request"
+    weak_single_segment = resolve_contextual_dialogue_selection(
+        semantic,
+        {
+            **relation,
+            "question_similarity": 0.7433,
+            "answer_similarity": 0.72,
+            "answer_segment_count": 1,
+        },
+        has_exchange=True,
+    )
+    assert weak_single_segment["status"] == "not_resolved"
+    assert weak_single_segment["reason_code"] == "prior_request_not_stronger_than_answer_relation"
 
 
 def test_classified_delegated_choice_uses_open_dialogue_when_semantic_link_is_strong():
