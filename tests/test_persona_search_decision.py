@@ -12,6 +12,7 @@ from cognition.persona_bridge import (
     _research_decision_reason,
     _verified_adjacent_dialogue_suppresses_search,
     _required_research_preempts_prompt_source_route,
+    _arbitrate_external_research_against_affect_routes,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
 from cognition.profile_flow import (
@@ -25,6 +26,90 @@ def _bridge(classifier):
     bridge._external_llm_fn = classifier
     bridge._system = None
     return bridge
+
+
+def test_external_research_semantic_act_preempts_generic_affect_routes():
+    decision = _arbitrate_external_research_against_affect_routes(
+        {"status": "classified", "kind": "external_research_required"},
+        social_affect_status_query=True,
+        historical_affect_followup_query=True,
+    )
+
+    assert decision["external_research_selected"] is True
+    assert decision["generic_affect_routes_preempted"] is True
+    assert decision["social_affect_status_query"] is False
+    assert decision["historical_affect_followup_query"] is False
+    assert decision["reason_code"] == "external_research_precedence"
+
+
+def test_non_research_semantic_act_preserves_social_affect_route():
+    decision = _arbitrate_external_research_against_affect_routes(
+        {"status": "classified", "kind": "social"},
+        social_affect_status_query=True,
+        historical_affect_followup_query=True,
+    )
+
+    assert decision["external_research_selected"] is False
+    assert decision["generic_affect_routes_preempted"] is False
+    assert decision["social_affect_status_query"] is True
+    assert decision["historical_affect_followup_query"] is True
+    assert decision["reason_code"] == "no_external_research_conflict"
+
+
+def test_specific_affect_evidence_route_survives_research_conflict():
+    decision = _arbitrate_external_research_against_affect_routes(
+        {"status": "classified", "kind": "external_research_required"},
+        social_affect_status_query=True,
+        affect_self_evidence_query=True,
+    )
+
+    assert decision["external_research_selected"] is True
+    assert decision["specific_affect_route_preserved"] is True
+    assert decision["generic_affect_routes_preempted"] is False
+    assert decision["social_affect_status_query"] is True
+    assert decision["reason_code"] == "specific_affect_route_preserved"
+
+
+def test_stream_resolves_semantic_research_precedence_before_prompt_routes():
+    source = Path(inspect.getsourcefile(PersonaBridge)).read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    persona_bridge = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "PersonaBridge"
+    )
+    stream_impl = next(
+        node for node in persona_bridge.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    precedence_calls = [
+        node for node in ast.walk(stream_impl)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_arbitrate_external_research_against_affect_routes"
+    ]
+    assert len(precedence_calls) == 1
+    call = precedence_calls[0]
+    assert any(
+        keyword.arg == "social_affect_status_query"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "_social_affect_status_query"
+        for keyword in call.keywords
+    )
+    assert any(
+        keyword.arg == "affect_self_evidence_query"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "_affect_self_evidence_query"
+        for keyword in call.keywords
+    )
+    later_route_consumers = [
+        node for node in ast.walk(stream_impl)
+        if isinstance(node, ast.Name)
+        and node.id in {"_social_affect_status_query", "_affect_historical_followup_query"}
+        and isinstance(node.ctx, ast.Load)
+        and node.lineno > call.lineno
+    ]
+    assert later_route_consumers
 
 
 def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():

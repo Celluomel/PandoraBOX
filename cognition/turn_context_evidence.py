@@ -647,7 +647,7 @@ def audit_safe_turn_summary(
             "follow_up", "selection", "topic", "independent_topic", "profile_lookup",
             "history_recall", "social", "other", "uncertain", "unavailable",
             "delegated_choice", "decision", "prior_answer_content_recall",
-            "prior_answer_revision",
+            "prior_answer_revision", "external_research_required",
         }
         kind = str(value.get("kind") or "unavailable")
         if kind not in allowed_kinds:
@@ -669,6 +669,35 @@ def audit_safe_turn_summary(
                 if math.isfinite(numeric):
                     receipt[key] = round(max(-2.0, min(2.0, numeric)), 4)
         return receipt
+
+    if value.get("type") == "semantic_route_precedence_receipt":
+        reason = str(value.get("reason_code") or "no_external_research_conflict")
+        if reason not in {
+            "external_research_precedence",
+            "specific_affect_route_preserved",
+            "no_external_research_conflict",
+        }:
+            reason = "no_external_research_conflict"
+        return {
+            "type": "semantic_route_precedence_receipt",
+            "quality": "present",
+            "external_research_selected": bool(
+                value.get("external_research_selected")
+            ),
+            "specific_affect_route_preserved": bool(
+                value.get("specific_affect_route_preserved")
+            ),
+            "generic_affect_routes_preempted": bool(
+                value.get("generic_affect_routes_preempted")
+            ),
+            "social_affect_status_query": bool(
+                value.get("social_affect_status_query")
+            ),
+            "historical_affect_followup_query": bool(
+                value.get("historical_affect_followup_query")
+            ),
+            "reason_code": reason,
+        }
 
     if value.get("type") == "empathy_read_receipt":
         allowed_scopes = {"self", "other", "unassessed"}

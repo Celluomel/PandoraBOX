@@ -1667,6 +1667,54 @@ def _uncertain_dialogue_act_leads_over_social_affect(
     )
 
 
+def _arbitrate_external_research_against_affect_routes(
+    semantic_turn_kind: dict[str, Any] | None,
+    *,
+    social_affect_status_query: bool = False,
+    historical_affect_followup_query: bool = False,
+    affect_self_evidence_query: bool = False,
+    affect_self_integration_query: bool = False,
+) -> dict[str, Any]:
+    """Let an explicit external-evidence act preempt broad affect projections.
+
+    Independent semantic routers can both select a route for one utterance.
+    In particular, French ``nouvelles`` can resemble a social-status query.
+    A classified external-research act must not be turned into an affect
+    check-in unless a more specific current affect evidence/integration route
+    was independently selected.
+    """
+    kind = semantic_turn_kind if isinstance(semantic_turn_kind, dict) else {}
+    external_research = (
+        str(kind.get("status") or "").strip().casefold() == "classified"
+        and str(kind.get("kind") or "").strip().casefold()
+        == "external_research_required"
+    )
+    specific_affect = bool(
+        affect_self_evidence_query or affect_self_integration_query
+    )
+    preempt = external_research and not specific_affect
+    return {
+        "external_research_selected": external_research,
+        "specific_affect_route_preserved": specific_affect,
+        "generic_affect_routes_preempted": bool(
+            preempt and (social_affect_status_query or historical_affect_followup_query)
+        ),
+        "social_affect_status_query": bool(
+            social_affect_status_query and not preempt
+        ),
+        "historical_affect_followup_query": bool(
+            historical_affect_followup_query and not preempt
+        ),
+        "reason_code": (
+            "external_research_precedence"
+            if preempt and (social_affect_status_query or historical_affect_followup_query)
+            else "specific_affect_route_preserved"
+            if external_research and specific_affect
+            else "no_external_research_conflict"
+        ),
+    }
+
+
 def _affect_evidence_output_mode(
     current_mode: str,
     *,
@@ -9765,6 +9813,60 @@ class PersonaBridge:
             _current_cognitive_focus_query = _selected_semantic_routes[
                 "current_cognitive_focus_query"
             ]
+            _affect_route_precedence = _arbitrate_external_research_against_affect_routes(
+                _memory_profile_intent.get("semantic_turn_kind"),
+                social_affect_status_query=_social_affect_status_query,
+                historical_affect_followup_query=_affect_historical_followup_query,
+                affect_self_evidence_query=_affect_self_evidence_query,
+                affect_self_integration_query=_affect_self_integration_query,
+            )
+            _social_affect_status_query = _affect_route_precedence[
+                "social_affect_status_query"
+            ]
+            _affect_historical_followup_query = _affect_route_precedence[
+                "historical_affect_followup_query"
+            ]
+            if _affect_route_precedence["generic_affect_routes_preempted"]:
+                _prompt_source_provenance_intent[
+                    "social_affect_status_route"
+                ] = False
+                _prompt_source_provenance_intent[
+                    "social_affect_status_status"
+                ] = "preempted_by_external_research"
+                _prompt_source_provenance_intent[
+                    "social_affect_status_reason_code"
+                ] = "external_research_precedence"
+                _prompt_source_provenance_intent[
+                    "affect_historical_followup_route"
+                ] = False
+                _prompt_source_provenance_intent[
+                    "affect_historical_followup_status"
+                ] = "preempted_by_external_research"
+                _prompt_source_provenance_intent[
+                    "affect_historical_followup_reason_code"
+                ] = "external_research_precedence"
+            self._record_turn_stage(
+                "semantic_route_precedence",
+                (
+                    "external_research_preempted_generic_affect"
+                    if _affect_route_precedence["generic_affect_routes_preempted"]
+                    else "specific_affect_route_preserved"
+                    if _affect_route_precedence["specific_affect_route_preserved"]
+                    and _affect_route_precedence["external_research_selected"]
+                    else "no_conflict"
+                ),
+                "Resolve cross-router competition before prompt assembly while preserving specific affect evidence routes.",
+                output={
+                    "type": "semantic_route_precedence_receipt",
+                    **_affect_route_precedence,
+                },
+                consumes=(
+                    "semantic_intent_preflight",
+                    "semantic_turn_classification",
+                    "dialogue_route_arbitration",
+                ),
+                turn_id=_audit_turn_id,
+            )
             _closed_world_cognitive_report_query = (
                 is_closed_world_cognitive_report_query(effective_input)
                 or _factual_plan_query

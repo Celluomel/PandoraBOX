@@ -1086,6 +1086,14 @@ The provider-history receipt now carries validated adjacent user/assistant sourc
 
 These live checks validate the exact named-value subcase only. Broader memory continuity, durable write/read across restart, profile learning, and isolation between visible UI exchanges remain open. No global audit track is closed; progress remains **2/10**.
 
+### Semantic external-research versus affect-route arbitration — 1 January 2027
+
+| Scenario | Required path | Evidence and result | Status |
+|---|---|---|---|
+| French current-news request | Nomic semantic act → cross-router arbitration → external search → sourced answer or honest abstention | Nomic classified `Quelles sont les nouvelles en France aujourd’hui ?` as `external_research_required` (`.7776`, margin `.0403`; uncalibrated). Live turn `b3de1ce6-4893-4130-963e-bc76a477de22` instead selected `social_affect_status` and `affect_historical_followup`; search was skipped as `skipped_affect_self_report`, and the visible generic current-events response had no sources. The redacted classification receipt also converted the recognized kind to `unavailable`. | Pre-fix failure reproduced and causally attributed to route arbitration plus an incomplete sanitizer allowlist. |
+| Specific affect question as negative witness | Semantic act → affect evidence route → current-state answer | Local route unit test confirms a non-research social act retains social and historical-affect routes. A specific affect-evidence route remains selected even when a research act competes. | Local only; live negative witness pending. |
+| Research/affect conflict correction | Classified external research → preempt broad social/historical affect routes → record same-turn precedence receipt → search | Local helper now makes that choice; typed receipt records the outcome. Sanitizer preserves `external_research_required` and the safe precedence fields. Five suites pass **538 tests, 9 pre-existing warnings**; `py_compile` and diff check pass. | Local only. Must commit/push, guarded reload, then replay French news and affect negative witness. Provider retrieval can still return no relevant source and remains independently open. No global track closed. |
+
 ### `/next` transcript must not write shared provider history — 1 January 2027
 
 | Scenario | Evidence | Result / remaining work |

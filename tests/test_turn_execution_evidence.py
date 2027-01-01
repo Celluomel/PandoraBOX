@@ -4749,6 +4749,47 @@ def test_semantic_turn_classification_receipt_preserves_decision_act():
     assert summary["kind"] == "decision"
 
 
+def test_semantic_turn_classification_receipt_preserves_external_research_act():
+    summary = audit_safe_turn_summary({
+        "type": "semantic_turn_classification_receipt",
+        "status": "classified",
+        "kind": "external_research_required",
+        "source": "cross_lingual_semantic_centroid",
+        "similarity": 0.7776,
+        "margin": 0.0403,
+    })
+
+    assert summary["status"] == "classified"
+    assert summary["kind"] == "external_research_required"
+    assert summary["similarity"] == 0.7776
+    assert summary["margin"] == 0.0403
+
+
+def test_semantic_route_precedence_receipt_is_safe_and_preserves_outcome():
+    receipt = audit_safe_turn_summary({
+        "type": "semantic_route_precedence_receipt",
+        "external_research_selected": True,
+        "specific_affect_route_preserved": False,
+        "generic_affect_routes_preempted": True,
+        "social_affect_status_query": False,
+        "historical_affect_followup_query": False,
+        "reason_code": "external_research_precedence",
+        "private_query": "must not be persisted",
+    })
+
+    assert receipt == {
+        "type": "semantic_route_precedence_receipt",
+        "quality": "present",
+        "external_research_selected": True,
+        "specific_affect_route_preserved": False,
+        "generic_affect_routes_preempted": True,
+        "social_affect_status_query": False,
+        "historical_affect_followup_query": False,
+        "reason_code": "external_research_precedence",
+    }
+    assert "private_query" not in repr(receipt)
+
+
 def test_goal_means_receipt_preserves_semantic_decision_corroboration():
     summary = audit_safe_turn_summary({
         "type": "goal_means_semantic_route_receipt",
