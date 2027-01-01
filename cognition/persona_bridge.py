@@ -8236,6 +8236,13 @@ class PersonaBridge:
           Phase B (streaming): token-by-token via Robot's LLM
           Phase C (after last token, in thread): full post-turn lifecycle
         """
+        _history_audit_manager = getattr(self._llm_stream_fn, "__self__", None)
+        _history_audit_initial = getattr(_history_audit_manager, "history", None)
+        _history_audit_before_items = (
+            tuple(_history_audit_initial)
+            if isinstance(_history_audit_initial, list) else ()
+        )
+        _history_audit_before = _conversation_history_snapshot(_history_audit_initial)
         # These values are consumed both by the nested provider worker and by
         # the outer lifecycle when it records provider/style receipts. Keep
         # one shared closure value so a valid provider completion cannot be
@@ -13669,15 +13676,6 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         self._chat_stage = 'waiting for inference worker'
 
         def _stream():
-            _history_audit_manager = getattr(self._llm_stream_fn, "__self__", None)
-            _history_audit_initial = getattr(_history_audit_manager, "history", None)
-            _history_audit_before_items = (
-                tuple(_history_audit_initial)
-                if isinstance(_history_audit_initial, list) else ()
-            )
-            _history_audit_before = _conversation_history_snapshot(
-                _history_audit_initial
-            )
             # This worker may replace the precomputed answer after validating
             # it against the turn trace. Declare the closure assignment
             # explicitly; otherwise Python treats the name as local and the

@@ -1100,6 +1100,8 @@ No live claim is made for this correction yet. Global memory continuity remains 
 
 **Instrumentation regression found during first live replay.** Turn `c2744635-a41e-441d-8171-fe25394270b9` failed with `streaming_lifecycle=failed`, `response` missing, and `NameError: _history_audit_manager is not defined`. The pre-turn snapshot lived outside the nested provider worker that reads it at finalization. Snapshot initialization was moved into that worker. The five local suites pass **616 tests and 3 subtests** again. The corrected receipt has not yet been loaded live.
 
+**Second replay exposed the same scope mismatch.** Turn `af8a06fb-2762-4897-adf9-b432c444e312` again failed with `streaming_lifecycle=failed` and the same `NameError`. The common finalizer is outside the nested `_stream`, in `_stream_with_full_lifecycle`. Snapshot initialization now lives in that outer lifecycle scope. The peer error string in the user-reported conversation is emitted when a scoped peer stream fails and `record_history=false`; it is consistent with this defect but still needs a direct live peer-dialogue replay after reload. Local suites remain **616 passed, 3 subtests passed**.
+
 ### Generated-turn history isolation receipt — 1 January 2027
 
 | Scenario | Evidence | Result / remaining work |
