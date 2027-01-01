@@ -11420,6 +11420,7 @@ class PersonaBridge:
                 historical_affect_followup_query=_affect_historical_followup_query,
                 external_search_suppression_receipt=_search_suppression_receipt,
                 semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                resolved_contextual_dialogue_selection=_contextual_selection_active,
                 current_cognitive_focus_query=_current_cognitive_focus_query,
                 current_cognitive_focus_intent=(
                     _prompt_source_provenance_intent.get("current_cognitive_focus_route") is True
@@ -18402,6 +18403,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         historical_affect_followup_query: bool = False,
         external_search_suppression_receipt: str = "",
         semantic_turn_kind: dict[str, Any] | None = None,
+        resolved_contextual_dialogue_selection: bool = False,
         current_cognitive_focus_query: bool = False,
         current_cognitive_focus_intent: bool = False,
         focus_dialogue_generation: bool = False,
@@ -20725,7 +20727,7 @@ Memory honesty — two distinct cases:
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
                         resolved_contextual_dialogue_selection=(
-                            _contextual_selection_active
+                            resolved_contextual_dialogue_selection
                         ),
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
@@ -20764,7 +20766,7 @@ Memory honesty — two distinct cases:
                         decision_details=_research_decision_details,
                         semantic_turn_kind=semantic_turn_kind,
                         resolved_contextual_dialogue_selection=(
-                            _contextual_selection_active
+                            resolved_contextual_dialogue_selection
                         ),
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,

@@ -84,10 +84,23 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         any(
             keyword.arg == "resolved_contextual_dialogue_selection"
             and isinstance(keyword.value, ast.Name)
-            and keyword.value.id == "_contextual_selection_active"
+            and keyword.value.id == "resolved_contextual_dialogue_selection"
             for keyword in call.keywords
         )
         for call in calls
+    )
+    stream_impl = next(
+        node for node in persona_bridge.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_stream_with_full_lifecycle"
+    )
+    assert any(
+        keyword.arg == "resolved_contextual_dialogue_selection"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "_contextual_selection_active"
+        for node in ast.walk(stream_impl)
+        if isinstance(node, ast.Call)
+        for keyword in node.keywords
     )
     assert all(
         any(
