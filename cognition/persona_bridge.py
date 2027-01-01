@@ -10593,6 +10593,9 @@ class PersonaBridge:
                     isinstance(_adjacent_user_question_relation, dict)
                     and _adjacent_user_question_relation.get("status") == "selected"
                 ),
+                dialogue_selection_turn=bool(
+                    _dialogue_selection_turn or _contextual_selection_active
+                ),
                 continuing_commitment_candidate=_user_commitment_candidate,
             )
             # Nomic routes by semantic similarity, not a token/phrase list.

@@ -67,6 +67,7 @@ def goal_means_scope_skip_status(
     semantic_turn_kind: dict | None = None,
     has_recent_dialogue: bool = False,
     adjacent_dialogue_relation_selected: bool = False,
+    dialogue_selection_turn: bool = False,
     continuing_commitment_candidate: bool = False,
 ) -> str:
     """Keep source-backed state reports out of action-planning analysis.
@@ -83,6 +84,11 @@ def goal_means_scope_skip_status(
         return "skipped_workspace_state_report_scope"
     if active_goal_plan_state:
         return "skipped_active_goal_plan_report_scope"
+    # A contextual selection is already resolved against an offered dialogue
+    # choice. It must not be reinterpreted as a real-world action decision just
+    # because the separate adjacent-relation classifier did not select a link.
+    if dialogue_selection_turn:
+        return "skipped_dialogue_selection_scope"
     # A semantically identified commitment to continue an existing task is a
     # conversational turn. It does not become a real-world action choice just
     # because the broader turn classifier is uncertain. Keep the practical

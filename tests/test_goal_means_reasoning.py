@@ -114,6 +114,25 @@ class GoalMeansReasoningTests(unittest.TestCase):
             has_recent_dialogue=True,
         ) == "skipped_delegated_conversational_choice_scope"
 
+    def test_contextually_resolved_dialogue_selection_skips_action_analysis_without_adjacent_relation(self):
+        # A previous offer was resolved through contextual selection, although
+        # the separate adjacent-relation classifier did not select a relation.
+        # Goal-Means must not reinterpret that dialogue act as a physical plan.
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind={"status": "classified", "kind": "selection"},
+            has_recent_dialogue=True,
+            adjacent_dialogue_relation_selected=False,
+            dialogue_selection_turn=True,
+        ) == "skipped_dialogue_selection_scope"
+
+        # The same semantic label without a contextual dialogue receipt remains
+        # eligible for the real-world decision analyzer.
+        assert goal_means_scope_skip_status(
+            semantic_turn_kind={"status": "classified", "kind": "selection"},
+            has_recent_dialogue=True,
+            adjacent_dialogue_relation_selected=False,
+        ) == ""
+
     def test_prior_answer_operations_do_not_enter_real_world_goal_means(self):
         for semantic_kind in (
             {"status": "classified", "kind": "prior_answer_revision"},
@@ -550,6 +569,8 @@ class GoalMeansReasoningTests(unittest.TestCase):
         self.assertIn("focus_progress=_current_focus_progress_evidence_query", source)
         self.assertIn("workspace_state=_global_workspace_state_query", source)
         self.assertIn("has_recent_dialogue=bool(_history_messages)", source)
+        self.assertIn("dialogue_selection_turn=bool(", source)
+        self.assertIn("_dialogue_selection_turn or _contextual_selection_active", source)
         self.assertIn("continuing_commitment_candidate=_user_commitment_candidate", source)
         self.assertIn("_goal_means_scope_skip_status", source)
         self.assertIn('"skipped_source_backed_report_scope"', source)
