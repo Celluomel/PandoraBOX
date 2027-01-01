@@ -1753,6 +1753,48 @@ def should_defer_explicit_recall_to_archive(
     return str(recall_result.get("status") or "").startswith("abstained_")
 
 
+def delegate_abstained_recall_when_durable_context_was_delivered(
+    recall_result: dict | None,
+    durable_context_stage: dict | None,
+    prompt_context_stage: dict | None,
+) -> dict | None:
+    """Let primary generation assess durable sources that are proven in its prompt.
+
+    A source-search abstention is final only when the corresponding candidate
+    context was not assembled into the prompt. If the context stage is selected
+    and prompt assembly consumes that exact stage fingerprint, the LLM must
+    evaluate the bounded evidence contract before any abstention is enforced.
+    """
+    if not isinstance(recall_result, dict):
+        return recall_result
+    if not str(recall_result.get("status") or "").startswith("abstained_"):
+        return recall_result
+    if not isinstance(durable_context_stage, dict) or not isinstance(prompt_context_stage, dict):
+        return recall_result
+    if durable_context_stage.get("status") != "selected":
+        return recall_result
+    context_fingerprint = str(durable_context_stage.get("output_fingerprint") or "")
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", context_fingerprint):
+        return recall_result
+    dependencies = prompt_context_stage.get("consumes")
+    delivered = isinstance(dependencies, (list, tuple)) and any(
+        isinstance(item, dict)
+        and item.get("stage") == "durable_memory_recall_context"
+        and item.get("fingerprint") == context_fingerprint
+        for item in dependencies
+    )
+    if not delivered:
+        return recall_result
+    return {
+        "answer": "",
+        "status": "delegated_to_primary_generation",
+        "source_ref": f"durable-context:{context_fingerprint[:20]}",
+        "source_type": "durable_user_memory_candidates",
+        "relevance": None,
+        "selection_method": "delivered_context_pending_primary_support",
+    }
+
+
 def is_exact_value_recall_query(query: str) -> bool:
     """Whether explicit historical recall asks for an exact value or token."""
     return bool(

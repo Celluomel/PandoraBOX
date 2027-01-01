@@ -231,6 +231,7 @@ from cognition.memory_retrieval import (
     is_visual_memory_query,
     merge_user_authored_memories,
     should_defer_explicit_recall_to_archive,
+    delegate_abstained_recall_when_durable_context_was_delivered,
 )
 from managers.session_manager import (
     archived_context_for_explicit_recall,
@@ -11375,6 +11376,42 @@ class PersonaBridge:
             ),
         )
         if _explicit_memory_recall and not peer_name:
+            _trace_stages = (
+                self._last_turn_trace.get("stages", {})
+                if isinstance(self._last_turn_trace, dict) else {}
+            )
+            _durable_stage = _trace_stages.get("durable_memory_recall_context")
+            _prompt_build_stage = _trace_stages.get("prompt_context_build")
+            _prior_recall_status = (
+                str(_memory_recall_result.get("status") or "")
+                if isinstance(_memory_recall_result, dict) else ""
+            )
+            _memory_recall_result = delegate_abstained_recall_when_durable_context_was_delivered(
+                _memory_recall_result,
+                _durable_stage if isinstance(_durable_stage, dict) else None,
+                _prompt_build_stage if isinstance(_prompt_build_stage, dict) else None,
+            )
+            if (
+                isinstance(_memory_recall_result, dict)
+                and _memory_recall_result.get("status") == "delegated_to_primary_generation"
+                and _prior_recall_status.startswith("abstained_")
+            ):
+                self._record_turn_stage(
+                    "durable_memory_recall_delivery_arbitration", "delegated",
+                    "Prompt assembly consumed the selected durable-memory context, so a pre-generation empty-source abstention cannot override those delivered candidates. Primary generation still must verify support and may abstain.",
+                    output={
+                        "type": "durable_memory_recall_delivery_arbitration_receipt",
+                        "prior_status": _prior_recall_status,
+                        "selected_status": "delegated_to_primary_generation",
+                        "context_fingerprint": str(
+                            (_durable_stage or {}).get("output_fingerprint") or ""
+                        ),
+                        "support_status": "pending_primary_generation",
+                    },
+                    consumes=("durable_memory_recall_context", "prompt_context_build", "turn_input"),
+                    turn_id=_audit_turn_id,
+                )
+        if _explicit_memory_recall and not peer_name:
             _last_user_question_recall = bool(
                 _memory_profile_intent.get("last_user_question_recall")
             )
@@ -12227,17 +12264,26 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     _consumes = ("memory_retrieval", "session_archive_retrieval", "turn_input")
             else:
                 _deterministic_response = str(_memory_recall_result.get("answer") or "")
-                _detail = (
-                    "Exact recall is supported by the selected recent user-authored dialogue source."
-                    if _memory_recall_result.get("source_type") == "recent_user_dialogue"
-                    else "Historical recall response is source-backed, or abstains when no relevant "
-                    "user-authored source survived retrieval filtering."
-                )
-                _consumes = (
-                    ("immediate_dialogue_recall_source", "turn_input")
-                    if _memory_recall_result.get("source_type") == "recent_user_dialogue"
-                    else ("memory_retrieval", "turn_input")
-                )
+                if _memory_recall_result.get("status") == "delegated_to_primary_generation":
+                    _detail = (
+                        "A source-bounded durable-memory context is present in the prompt; primary generation "
+                        "must verify the requested detail against those passages and may abstain if they do not support it."
+                    )
+                    _consumes = (
+                        "durable_memory_recall_context", "prompt_context_build", "turn_input",
+                    )
+                else:
+                    _detail = (
+                        "Exact recall is supported by the selected recent user-authored dialogue source."
+                        if _memory_recall_result.get("source_type") == "recent_user_dialogue"
+                        else "Historical recall response is source-backed, or abstains when no relevant "
+                        "user-authored source survived retrieval filtering."
+                    )
+                    _consumes = (
+                        ("immediate_dialogue_recall_source", "turn_input")
+                        if _memory_recall_result.get("source_type") == "recent_user_dialogue"
+                        else ("memory_retrieval", "turn_input")
+                    )
             if _recall_target_receipt_recorded:
                 _consumes = (*_consumes, "memory_recall_target_shape")
             self._record_turn_stage(

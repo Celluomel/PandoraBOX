@@ -25,6 +25,7 @@ from cognition.memory_retrieval import (
     prior_user_dialogue_messages,
     semantic_user_recall_candidates,
     semantic_user_recall_context,
+    delegate_abstained_recall_when_durable_context_was_delivered,
     tokenize,
 )
 from cognition.profile_flow import (
@@ -50,6 +51,45 @@ from cognition.profile_flow import (
     update_behavioral_user_profile,
     warm_memory_profile_router,
 )
+
+
+def test_durable_candidates_delivered_to_prompt_override_pre_generation_abstention():
+    fingerprint = "a" * 64
+    result = delegate_abstained_recall_when_durable_context_was_delivered(
+        {"status": "abstained_no_relevant_source", "answer": "I could not find a source."},
+        {"status": "selected", "output_fingerprint": fingerprint},
+        {"status": "completed", "consumes": [{
+            "stage": "durable_memory_recall_context",
+            "fingerprint": fingerprint,
+        }]},
+    )
+
+    assert result == {
+        "answer": "",
+        "status": "delegated_to_primary_generation",
+        "source_ref": f"durable-context:{fingerprint[:20]}",
+        "source_type": "durable_user_memory_candidates",
+        "relevance": None,
+        "selection_method": "delivered_context_pending_primary_support",
+    }
+
+
+def test_durable_recall_abstention_stays_closed_without_causal_prompt_delivery():
+    abstention = {"status": "abstained_no_relevant_source", "answer": "No source."}
+    fingerprint = "b" * 64
+
+    assert delegate_abstained_recall_when_durable_context_was_delivered(
+        abstention,
+        {"status": "selected", "output_fingerprint": fingerprint},
+        {"status": "completed", "consumes": []},
+    ) is abstention
+    assert delegate_abstained_recall_when_durable_context_was_delivered(
+        abstention,
+        {"status": "selected", "output_fingerprint": "invalid"},
+        {"status": "completed", "consumes": [{
+            "stage": "durable_memory_recall_context", "fingerprint": fingerprint,
+        }]},
+    ) is abstention
 
 
 def test_dialogue_recall_scope_uses_semantic_evidence_and_preserves_broad_window():
