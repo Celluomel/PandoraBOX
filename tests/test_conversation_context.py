@@ -315,6 +315,39 @@ def test_current_focus_route_defers_classified_follow_up_but_keeps_fresh_query()
     )["route"] is False
 
 
+def test_choice_rationale_follow_up_yields_focus_route_and_keeps_adjacent_exchange():
+    # Scores are the live Nomic v1.5 result for "Why did you choose that
+    # subject?" after its cross-lingual rationale prototypes classify it as a
+    # follow-up. This is the path that previously let current-focus telemetry
+    # replace the answer to the user's question.
+    follow_up = {
+        "status": "classified",
+        "kind": "follow_up",
+        "top_kind": "follow_up",
+        "top_similarity": 0.7416,
+        "margin": 0.0573,
+        "scores": {
+            "follow_up": 0.7416,
+            "delegated_choice": 0.6843,
+            "retrieval": 0.6660,
+        },
+    }
+    focus = arbitrate_focus_route_with_dialogue(
+        True, follow_up, has_preceding_exchange=True,
+        prior_question_relation={"status": "no_semantic_match"},
+    )
+    history = provider_history_policy(
+        "unavailable", follow_up,
+        adjacent_question_relation_status="no_semantic_match",
+    )
+
+    assert focus["route"] is False
+    assert focus["reason_code"] == "classified_non_self_report_act"
+    assert history["include_recent_history"] is True
+    assert history["reason_code"] == "classified_follow_up_uses_immediate_exchange"
+    assert history["max_history_messages"] == 2
+
+
 def test_current_focus_route_defers_generic_topic_when_adjacent_relation_is_selected():
     result = arbitrate_focus_route_with_dialogue(
         True,

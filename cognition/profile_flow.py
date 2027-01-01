@@ -788,6 +788,19 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "And then what happened?",
         "Tell me more about the idea you just explained.",
         "How does that connect to what you said before?",
+        # Rationale questions about the immediately preceding assistant choice
+        # are follow-ups. Without these examples, Nomic can rank "choose" as
+        # a new delegated-choice request and let a current-focus report take
+        # over even though the user is asking why Lumina selected the prior
+        # option. These are multilingual semantic prototypes, not phrase gates.
+        "Why did you choose that subject rather than the other one?",
+        "What made you choose this topic?",
+        "What was the reason behind your choice?",
+        "Pour quelle raison as-tu choisi ce sujet plutôt que l’autre ?",
+        "Qu’est-ce qui a motivé ton choix de ce sujet ?",
+        "Warum hast du dieses Thema ausgewählt?",
+        "¿Por qué elegiste ese tema?",
+        "O que motivou sua escolha desse tema?",
         "Pourquoi ?",
         "Pourquoi cela ?",
         "Qu'est-ce que tu veux dire par là ?",

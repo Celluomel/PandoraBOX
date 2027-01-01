@@ -660,6 +660,26 @@ def test_prior_answer_revision_act_is_separate_from_content_recall():
     )
 
 
+def test_choice_rationale_is_classified_as_cross_lingual_follow_up():
+    examples = _SEMANTIC_TURN_KIND_EXAMPLES["follow_up"]
+    assert "Why did you choose that subject rather than the other one?" in examples
+    assert "Qu’est-ce qui a motivé ton choix de ce sujet ?" in examples
+    assert "Warum hast du dieses Thema ausgewählt?" in examples
+
+    # Current Nomic v1.5 scores for "Why did you choose that subject?"
+    # after adding the multilingual rationale prototypes. These scores cross
+    # the production similarity and margin gates and were previously an
+    # uncertain delegated-choice result (0.6843 vs follow-up 0.6788).
+    route = _semantic_turn_kind_route({
+        "follow_up": 0.7416,
+        "delegated_choice": 0.6843,
+        "retrieval": 0.6660,
+    }, embedding_space="nomic_v1.5")
+    assert route["status"] == "classified"
+    assert route["kind"] == "follow_up"
+    assert route["margin"] == 0.0573
+
+
 class _SemanticSourceMatchEmbedder:
     embedding_space_id = "test-source-match:text-embedding-nomic-embed-text-v1.5"
 
