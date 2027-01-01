@@ -19309,6 +19309,11 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             # evidence boundary once, after every lane has been merged and
             # before any memory is serialized into the prompt.
             _recall_candidate_count_before_filter = len(memories)
+            _recall_candidates_before_filter = (
+                tuple(memories)
+                if not peer_name and not _explicit_named_profile_query and _is_recall_request
+                else None
+            )
             if not peer_name and not _explicit_named_profile_query and _is_recall_request:
                 memories = (
                     semantic_user_recall_candidates(memories, user_input)
@@ -19409,6 +19414,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     retrieval_receipt=_primary_memory_retrieval,
                     explicit_recall=_is_recall_request,
                     candidate_count_before_recall_filter=_recall_candidate_count_before_filter,
+                    candidate_memories_before_recall_filter=_recall_candidates_before_filter,
                 ),
                 consumes=(
                     ("turn_input", "conversation_history") + (

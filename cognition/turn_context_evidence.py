@@ -229,6 +229,7 @@ def memory_retrieval_evidence(
     retrieval_receipt: Mapping[str, Any] | None = None,
     explicit_recall: bool = False,
     candidate_count_before_recall_filter: int | None = None,
+    candidate_memories_before_recall_filter: Iterable[Mapping[str, Any]] | None = None,
 ) -> dict:
     """Describe recalled candidates without copying their private text to traces."""
     candidates = []
@@ -272,6 +273,24 @@ def memory_retrieval_evidence(
             )
         except (TypeError, ValueError, OverflowError):
             evidence["candidate_count_before_recall_filter"] = len(candidates)
+    if candidate_memories_before_recall_filter is not None:
+        before_filter = []
+        seen_refs = set()
+        for memory in candidate_memories_before_recall_filter:
+            if not isinstance(memory, Mapping):
+                continue
+            stable_key = str(memory.get("id") or memory.get("faiss_id") or memory.get("text") or "")
+            ref = _sha256(stable_key)[:20]
+            if not stable_key or ref in seen_refs:
+                continue
+            seen_refs.add(ref)
+            before_filter.append({
+                "ref": ref,
+                "memory_type": str(memory.get("memory_type") or "unknown")[:40],
+            })
+            if len(before_filter) >= 24:
+                break
+        evidence["candidates_before_recall_filter"] = before_filter
     if isinstance(retrieval_receipt, Mapping):
         try:
             elapsed_ms = max(0.0, min(600000.0, float(retrieval_receipt.get("elapsed_ms", 0))))

@@ -79,6 +79,7 @@ from cognition.turn_context_evidence import (
     affect_learning_evidence,
     audit_safe_turn_summary,
     deterministic_reasoning_dependencies,
+    memory_retrieval_evidence,
     response_learning_evidence,
 )
 from core.turn_execution_context import current_turn_id
@@ -2849,6 +2850,31 @@ def test_durable_memory_recall_context_is_a_prompt_assembly_dependency():
     })
 
     assert dependencies == ("turn_input", "durable_memory_recall_context")
+
+
+def test_memory_retrieval_receipt_exposes_hashed_prefilter_candidates_without_text():
+    import hashlib
+
+    source = {
+        "id": 14521,
+        "memory_type": "user_message",
+        "text": "Private source content must not enter the audit receipt.",
+    }
+    evidence = memory_retrieval_evidence(
+        "private query",
+        [],
+        explicit_recall=True,
+        candidate_count_before_recall_filter=1,
+        candidate_memories_before_recall_filter=[source],
+    )
+
+    assert evidence["candidate_count"] == 0
+    assert evidence["candidates_before_recall_filter"] == [{
+        "ref": hashlib.sha256(b"14521").hexdigest()[:20],
+        "memory_type": "user_message",
+    }]
+    assert "text" not in evidence["candidates_before_recall_filter"][0]
+    assert "Private source content" not in repr(evidence)
 
 
 def test_durable_memory_recall_prompt_section_is_bounded_by_explicit_markers():
