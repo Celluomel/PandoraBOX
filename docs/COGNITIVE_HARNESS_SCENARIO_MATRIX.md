@@ -1098,6 +1098,8 @@ These live checks validate the exact named-value subcase only. Broader memory co
 
 No live claim is made for this correction yet. Global memory continuity remains open and audit progress remains **2/10**.
 
+**Instrumentation regression found during first live replay.** Turn `c2744635-a41e-441d-8171-fe25394270b9` failed with `streaming_lifecycle=failed`, `response` missing, and `NameError: _history_audit_manager is not defined`. The pre-turn snapshot lived outside the nested provider worker that reads it at finalization. Snapshot initialization was moved into that worker. The five local suites pass **616 tests and 3 subtests** again. The corrected receipt has not yet been loaded live.
+
 ### Generated-turn history isolation receipt — 1 January 2027
 
 | Scenario | Evidence | Result / remaining work |

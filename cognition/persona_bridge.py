@@ -6592,15 +6592,6 @@ class PersonaBridge:
         audit_turn_id = self._start_turn_trace(
             user_id, peer_name, cognitive_scope_id, turn_id
         )
-        _history_audit_manager = getattr(self._llm_stream_fn, "__self__", None)
-        _history_audit_initial = getattr(_history_audit_manager, "history", None)
-        _history_audit_before_items = (
-            tuple(_history_audit_initial)
-            if isinstance(_history_audit_initial, list) else ()
-        )
-        _history_audit_before = _conversation_history_snapshot(
-            _history_audit_initial
-        )
         self._record_turn_stage(
             "response_turn_lock_wait", "completed",
             output={"type": "response_turn_lock_wait_receipt", "status": "measured"},
@@ -13678,6 +13669,15 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         self._chat_stage = 'waiting for inference worker'
 
         def _stream():
+            _history_audit_manager = getattr(self._llm_stream_fn, "__self__", None)
+            _history_audit_initial = getattr(_history_audit_manager, "history", None)
+            _history_audit_before_items = (
+                tuple(_history_audit_initial)
+                if isinstance(_history_audit_initial, list) else ()
+            )
+            _history_audit_before = _conversation_history_snapshot(
+                _history_audit_initial
+            )
             # This worker may replace the precomputed answer after validating
             # it against the turn trace. Declare the closure assignment
             # explicitly; otherwise Python treats the name as local and the
