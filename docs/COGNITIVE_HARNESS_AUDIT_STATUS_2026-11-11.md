@@ -15418,3 +15418,21 @@ Le commit `895fe74f` a été poussé sur `origin/main`, puis chargé par le lanc
 **Cause suivante dans IdentityGrounding.** Le même reçu montre `identity_grounding=884,249 ms`. Le log par source attribue **867,363 ms** à `consequence_tracker_efficacy`, avec `workspace_bias=0,016 ms`. L’inspection montre que `IdentityGrounding` résout encore paresseusement le singleton `get_consequence_tracker()` pendant la collecte du prompt; son constructeur charge `causal_efficacy.json`. Une injection de ce singleton dans `IdentityGrounding` lors de l’initialisation de `CognitiveOrganism` est maintenant ajoutée localement, avec un test qui interdit les deux getters paresseux dans la collecte. Les tests affectés repassent **288 tests**, 9 avertissements préexistants. Ce changement n’est pas encore chargé live.
 
 **État.** Cette correction poursuit le même traitement causal des dépendances singleton initialisées au premier usage. Elle attend son commit et un rejeu live. La qualité conversationnelle reste séparée et ouverte: dans le scénario de choix libre, Lumina présume encore qu’une tasse est présente et répond de façon assez abstraite. Progression globale inchangée à **2/10 (20 %)**.
+
+### 2027-01-01 — Le rejeu live découvre un snapshot d’identité cassé
+
+**Processus chargé.** Le redémarrage contrôlé a lancé PID `33904` en mode audit, prêt, `/next/` HTTP 200, ports 8080/8765/8786 sur la même instance et révision chargée `72d44dcf`, identique au HEAD. Le script avait trouvé et arrêté proprement PID `23248` avant de lancer celui-ci.
+
+**Rejeu conversationnel.** Un tour sans historique fourni a demandé un sujet quotidien concret. Lumina a répondu en 5,16 s, avec une seule réponse visible, mais a encore supposé une tasse de café et posé une question abstraite sur sa fonction émotionnelle. Le reçu associe `turn_input`, contexte prompt, finalisation et apprentissage post-tour au même tour `lumina-1798811173853721000-1`; l’intégrité structurelle est `consistent`. L’apprentissage a écrit deux enregistrements sous l’utilisateur actif `fred`. Ils n’ont pas été supprimés. Ce résultat confirme le chemin d’exécution, mais échoue toujours au critère de choix concret et de réponse conversationnellement ancrée.
+
+**Limite de mesure du correctif précédent.** Le reçu de ce tour expose `cognitive_prompt_context=1 382,827 ms`, mais pas la sous-durée `consequence_tracker_efficacy`. L’absence de log lent ne suffit pas à prouver que le coût est faible. La mesure précise reste donc non concluante.
+
+**Défaut live constaté.** La lecture de `/api/interface/self-awareness/evidence` a renvoyé HTTP 500. La trace établit la cause dans `IdentityGrounding._agency_snapshot`: le fichier réel `aspirational_self.json` contient un dictionnaire de six aspirations indexées par ID, tandis que le consommateur exécute `aspirations[:4]` comme si la valeur était une liste. Les parcours des écarts et du nombre d’aspirations étaient eux aussi définis autour de la forme liste.
+
+**Correction locale.** `IdentityGrounding` normalise maintenant les valeurs du dictionnaire indexé et les listes historiques vers une séquence canonique avant les consommateurs. Le snapshot expose également ses durées de lecture par source, ce qui permettra de distinguer le coût du tracker, du workspace bias et des autres sources sans s’appuyer sur l’absence d’un avertissement.
+
+**Validation locale.** `tests/test_evidential_self_model.py`, `tests/test_workspace_bias_runtime_embedder.py` et `tests/test_turn_execution_evidence.py`: **288 tests passés**, 9 avertissements préexistants. `py_compile` et `git diff --check` passent.
+
+**Validation live en attente.** Le PID `33904` a chargé le code avant cette correction. Après commit, redémarrage contrôlé et relecture de l’endpoint, il faut vérifier que le snapshot répond 200, que les six aspirations sont préservées et que `source_timings_ms` fournit une mesure réelle de `consequence_tracker_efficacy`. La correction et la régression HTTP 500 ne sont pas déclarées résolues en live avant ce test.
+
+**Progression globale.** Toujours **2/10 (20 %)**. Le snapshot cassé, la mesure de la cause précédente et la qualité de réponse restent ouverts jusqu’à la preuve live et aux scénarios de bout en bout.

@@ -137,7 +137,7 @@ class IdentityGrounding:
         source_started = time.perf_counter()
         try:
             asp = json.loads((self.persona_dir / "aspirational_self.json").read_text(encoding="utf-8"))
-            ev["aspirations"] = asp.get("aspirations", [])
+            ev["aspirations"] = self._normalize_aspirations(asp.get("aspirations", []))
         except Exception:
             pass
         finish_source("aspirations_file", source_started)
@@ -218,7 +218,11 @@ class IdentityGrounding:
     def ground(self, evidence: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if not self.enabled:
             return {"disabled": True}
-        ev = evidence if evidence is not None else self.gather_evidence()
+        # Older and current aspirational-self writers persist the collection as
+        # an ID-keyed mapping, while test/legacy evidence may use a list. Keep
+        # one canonical shape before every consumer indexes or slices it.
+        ev = dict(evidence if evidence is not None else self.gather_evidence())
+        ev["aspirations"] = self._normalize_aspirations(ev.get("aspirations"))
 
         demonstrated: List[Dict[str, Any]] = []
         developing:   List[Dict[str, Any]] = []
@@ -430,6 +434,16 @@ class IdentityGrounding:
             int(item.get("evidence_count", 0)),
         ), reverse=True)
         return claims[:40]
+
+    @staticmethod
+    def _normalize_aspirations(value: Any) -> List[Dict[str, Any]]:
+        if isinstance(value, dict):
+            rows = value.values()
+        elif isinstance(value, (list, tuple)):
+            rows = value
+        else:
+            return []
+        return [dict(row) for row in rows if isinstance(row, dict)]
 
     @staticmethod
     def _agency_snapshot(planning: Dict[str, Any], aspirations: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -673,7 +687,11 @@ class IdentityGrounding:
 
     def snapshot(self) -> Dict[str, Any]:
         """Return the complete inspectable evidential self-state."""
-        return self.ground()
+        identity = self.ground()
+        if self.enabled and self._last_gather_timings_ms:
+            identity = dict(identity)
+            identity["source_timings_ms"] = dict(self._last_gather_timings_ms)
+        return identity
 
     def capability_evidence(self) -> Dict[str, Any]:
         """Structured, citable capability evidence — the input the

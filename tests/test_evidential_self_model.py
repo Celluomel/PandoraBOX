@@ -159,6 +159,44 @@ class EvidentialSelfModelTests(unittest.TestCase):
                 for item in snapshot["claim_ledger"]
             ))
 
+    def test_persisted_id_keyed_aspirations_are_normalized_for_snapshot(self):
+        class Tracker:
+            _efficacy = {}
+
+        class WorkspaceBias:
+            def override_rate(self):
+                return {"checks_total": 0, "override_rate": 0.0, "focus_stability": 1.0}
+
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "aspirational_self.json").write_text(
+                '{"aspirations": {'
+                '"asp_a": {"id": "asp_a", "domain": "reasoning", '
+                '"statement": "reason carefully", "urgency": 0.7}, '
+                '"asp_b": {"id": "asp_b", "domain": "memory", '
+                '"statement": "keep useful context", "urgency": 0.4}'
+                '}}',
+                encoding="utf-8",
+            )
+            grounding = IdentityGrounding(
+                persona_dir=folder,
+                tracker=Tracker(),
+                wb=WorkspaceBias(),
+            )
+
+            snapshot = grounding.snapshot()
+
+            self.assertEqual(snapshot["evidence_base"]["n_aspirations"], 2)
+            self.assertIn("consequence_tracker_efficacy", snapshot["source_timings_ms"])
+            self.assertIn("workspace_bias", snapshot["source_timings_ms"])
+            self.assertEqual(
+                [item["id"] for item in snapshot["agency"]["aspirations"]],
+                ["asp_a", "asp_b"],
+            )
+            self.assertEqual(
+                {item["statement"] for item in snapshot["gaps"]},
+                {"reason carefully", "keep useful context"},
+            )
+
     def test_correction_event_survives_refresh_and_stays_developing(self):
         with tempfile.TemporaryDirectory() as folder:
             grounding = IdentityGrounding(persona_dir=folder)
