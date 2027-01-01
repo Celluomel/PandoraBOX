@@ -2195,6 +2195,64 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             "history_recall_requires_classified_retrieval_act",
         )
 
+    def test_near_tied_semantic_retrieval_can_resolve_strong_history_evidence(self):
+        turn_kind = _semantic_turn_kind_route({
+            "independent_topic": 0.631,
+            "retrieval": 0.6232,
+            "follow_up": 0.601,
+        })
+
+        self.assertEqual(turn_kind["status"], "uncertain")
+        self.assertEqual(turn_kind["top_kind"], "independent_topic")
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "uncertain", turn_kind,
+            history_score=0.6458,
+            general_score=0.5708,
+            current_observation_score=0.50,
+            profile_score=0.5749,
+        ))
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "history_recall", turn_kind,
+            history_score=0.6458,
+            general_score=0.5708,
+            current_observation_score=0.50,
+            profile_score=0.5749,
+        ))
+
+    def test_near_tie_does_not_override_weak_history_or_competing_live_data(self):
+        turn_kind = _semantic_turn_kind_route({
+            "independent_topic": 0.631,
+            "retrieval": 0.6232,
+            "follow_up": 0.601,
+        })
+
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", turn_kind,
+            history_score=0.60,
+            general_score=0.59,
+            current_observation_score=0.58,
+            profile_score=0.55,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", turn_kind,
+            history_score=0.72,
+            general_score=0.61,
+            current_observation_score=0.715,
+            profile_score=0.60,
+        ))
+        too_far = _semantic_turn_kind_route({
+            "independent_topic": 0.68,
+            "retrieval": 0.6232,
+            "follow_up": 0.60,
+        })
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", too_far,
+            history_score=0.72,
+            general_score=0.61,
+            current_observation_score=0.55,
+            profile_score=0.60,
+        ))
+
     def test_current_sensor_question_cannot_be_routed_to_historical_quote(self):
         result = classify_memory_profile_intents(
             ["current-body-data-control"], embedder=_MemoryProfileRouterEmbedder(),
