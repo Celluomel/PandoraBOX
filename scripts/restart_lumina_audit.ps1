@@ -301,7 +301,7 @@ function Compare-AuditRuntimeRevision([string]$LoadedCommit) {
     # the next launcher/test run and do not alter the already loaded Brain.
     $runtimeRelevantPaths = @($changedPaths | Where-Object {
         $normalized = ([string]$_).Replace('\\', '/')
-        $normalized -notmatch '^(docs/COGNITIVE_HARNESS_AUDIT_STATUS_[^/]+\.md|docs/COGNITIVE_HARNESS_SCENARIO_MATRIX\.md|scripts/restart_lumina_audit\.ps1|tests/test_brain_api_lifecycle\.py)$'
+        $normalized -notmatch '^(AGENTS\.md|docs/COGNITIVE_HARNESS_AUDIT_METHOD\.md|docs/COGNITIVE_HARNESS_AUDIT_STATUS_[^/]+\.md|docs/COGNITIVE_HARNESS_SCENARIO_MATRIX\.md|scripts/restart_lumina_audit\.ps1|tests/test_brain_api_lifecycle\.py)$'
     })
     return [pscustomobject]@{
         ExactMatch = $false

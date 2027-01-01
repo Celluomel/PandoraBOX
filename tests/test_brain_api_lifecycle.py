@@ -197,6 +197,8 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIn("function Compare-AuditRuntimeRevision", source)
         self.assertIn("RuntimeCodeMatchesRepository", source)
         self.assertIn("docs/COGNITIVE_HARNESS_AUDIT_STATUS_", source)
+        self.assertIn("AGENTS\\.md", source)
+        self.assertIn("docs/COGNITIVE_HARNESS_AUDIT_METHOD\\.md", source)
         self.assertIn("docs/COGNITIVE_HARNESS_SCENARIO_MATRIX\\.md", source)
         self.assertIn("runtimeRelevantPaths.Count -eq 0", source)
         self.assertIn("brain_source_dirty_at_launch", source)
@@ -210,6 +212,8 @@ class BrainApiLifecycleTests(unittest.TestCase):
         self.assertIsNotNone(pattern_source)
         ignored_path_pattern = re.compile(pattern_source.group(1))
         for path in (
+            "AGENTS.md",
+            "docs/COGNITIVE_HARNESS_AUDIT_METHOD.md",
             "docs/COGNITIVE_HARNESS_AUDIT_STATUS_2026-11-11.md",
             "docs/COGNITIVE_HARNESS_SCENARIO_MATRIX.md",
             "scripts/restart_lumina_audit.ps1",
