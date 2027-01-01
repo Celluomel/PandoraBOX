@@ -1707,6 +1707,7 @@ class CognitiveOrganism:
                 budget.add("meta_systems", "ethical", ethical_frag)
         except Exception:
             pass
+        _finish_prompt_component("ethical_context")
 
         # ── v35: Active empathy — genuine care orientation ──────────────────
         try:
@@ -1723,6 +1724,7 @@ class CognitiveOrganism:
                 budget.add("meta_systems", "aspiration_emotion", ae_frag)
         except Exception:
             pass
+        _finish_prompt_component("active_empathy_context")
 
         # ── v35: Creative divergence — non-obvious angles ───────────────────
         try:
@@ -1734,6 +1736,7 @@ class CognitiveOrganism:
                 budget.add("meta_systems", "creative", creative_frag)
         except Exception:
             pass
+        _finish_prompt_component("creative_divergence_context")
 
         # ── v35: Communication calibration — clarity / concision directive ──
         _comm_candidate: dict[str, Any] = {
@@ -1779,7 +1782,7 @@ class CognitiveOrganism:
             _comm_candidate["source_status"] = "failed"
         if _track_profile_receipts:
             _profile_context_candidates.append(_comm_candidate)
-        _finish_prompt_component("memory_ethics_empathy_creativity_communication")
+        _finish_prompt_component("communication_calibrator_context")
 
         # ── v35: Experiential learning — relevant prior schema ───────────────
         try:

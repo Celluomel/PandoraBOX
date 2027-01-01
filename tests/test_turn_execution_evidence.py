@@ -7324,6 +7324,12 @@ def test_prompt_context_component_timing_receipt_is_attached_to_the_turn():
     assert "phenomenal_binding" in measured_segments
     assert "global_workspace_context" in measured_segments
     assert "behavioral_user_model_context" in measured_segments
+    assert {
+        "ethical_context",
+        "active_empathy_context",
+        "creative_divergence_context",
+        "communication_calibrator_context",
+    } <= measured_segments
 
     bridge_tree = ast.parse(
         (root / "cognition" / "persona_bridge.py").read_text(encoding="utf-8")
