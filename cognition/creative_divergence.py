@@ -133,6 +133,7 @@ class CreativeDivergenceEngine:
 
     def __init__(self, path: str = "data/persona/creative_divergence.json"):
         self._path   = Path(path)
+        self._delta_path = self._path.with_suffix(".jsonl")
         self._lock   = threading.RLock()
         self._state  = CreativeDivergenceState()
         self._pending_angles: List[DivergenceAngle] = []
@@ -193,13 +194,15 @@ class CreativeDivergenceEngine:
 
         with self._lock:
             self._pending_angles = angles
+            stored_exploration = None
             if (
                 topic_hash in self._state.explorations
                 or len(self._state.explorations) < MAX_TOPIC_EXPLORATIONS
             ):
                 self._state.explorations[topic_hash] = asdict(exploration)
+                stored_exploration = self._state.explorations[topic_hash]
             self._state.total_angles_seeded += len(angles)
-            self._queue_save_locked()
+            self._queue_save_locked(topic_hash, stored_exploration)
         return angles
 
     def prompt_fragment(self) -> str:
@@ -222,12 +225,15 @@ class CreativeDivergenceEngine:
         with self._lock:
             exp = self._get_exploration(topic_hash)
             exp.lens_counts[lens_used] = exp.lens_counts.get(lens_used, 0) + 1
+            stored_exploration = None
             if (
                 topic_hash in self._state.explorations
                 or len(self._state.explorations) < MAX_TOPIC_EXPLORATIONS
             ):
                 self._state.explorations[topic_hash] = asdict(exp)
-            self._queue_save_locked()
+                stored_exploration = self._state.explorations[topic_hash]
+            if stored_exploration is not None:
+                self._queue_save_locked(topic_hash, stored_exploration)
 
     def inject_to_threads(self, organism: Any, topic: str) -> Optional[str]:
         """
@@ -416,29 +422,54 @@ class CreativeDivergenceEngine:
                 )
         except Exception as e:
             logger.warning(f"[CreativeDivergenceEngine] Load failed: {e}")
+        if self._delta_path.exists():
+            try:
+                with self._delta_path.open(encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            delta = json.loads(line)
+                        except Exception:
+                            continue  # tolerate a truncated final append
+                        topic_hash = delta.get("topic_hash")
+                        exploration = delta.get("exploration")
+                        if topic_hash and isinstance(exploration, dict):
+                            self._state.explorations[str(topic_hash)] = exploration
+                        total = delta.get("total_angles_seeded")
+                        if isinstance(total, int) and not isinstance(total, bool):
+                            self._state.total_angles_seeded = max(
+                                self._state.total_angles_seeded, total,
+                            )
+            except Exception as e:
+                logger.warning(f"[CreativeDivergenceEngine] Delta load failed: {e}")
 
-    def _queue_save_locked(self) -> Future:
-        """Queue an ordered state snapshot without blocking response assembly.
+    def _queue_save_locked(
+        self, topic_hash: str, exploration: Optional[Dict[str, Any]],
+    ) -> Future:
+        """Queue one ordered topic delta without copying the complete state.
 
-        The caller holds ``self._lock`` so snapshot creation and submission
-        follow the same order as in-memory mutations. A single process writer
-        serializes the full JSON writes and keeps the existing file contract.
+        The caller holds ``self._lock`` so the topic update and submission
+        follow mutation order. The legacy JSON remains as the base state. New
+        updates append to a sibling JSONL journal and are replayed at startup.
         """
-        snapshot = asdict(self._state)
+        delta = {
+            "topic_hash": topic_hash,
+            "exploration": exploration,
+            "total_angles_seeded": self._state.total_angles_seeded,
+        }
         self._save_future = _CREATIVE_SAVE_EXECUTOR.submit(
-            self._persist_snapshot, snapshot, self._path,
+            self._persist_delta, delta, self._delta_path,
         )
         return self._save_future
 
     @staticmethod
-    def _persist_snapshot(snapshot: Dict[str, Any], path: Path) -> bool:
+    def _persist_delta(delta: Dict[str, Any], path: Path) -> bool:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            temp_path = path.with_name(path.name + ".tmp")
-            with open(temp_path, "w", encoding="utf-8") as f:
-                json.dump(snapshot, f, indent=2)
-            temp_path.replace(path)
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(delta, ensure_ascii=False, separators=(",", ":")))
+                f.write("\n")
+                f.flush()
             return True
         except Exception as e:
-            logger.warning(f"[CreativeDivergenceEngine] Save failed: {e}")
+            logger.warning(f"[CreativeDivergenceEngine] Delta save failed: {e}")
             return False

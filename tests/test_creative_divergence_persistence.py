@@ -22,7 +22,7 @@ def test_seed_angles_does_not_wait_for_slow_persistence(tmp_path):
         return True
 
     started = time.perf_counter()
-    with patch.object(engine, "_persist_snapshot", side_effect=blocked_persist):
+    with patch.object(engine, "_persist_delta", side_effect=blocked_persist):
         angles = engine.seed_angles("a concrete household object", curiosity_level=0.8)
         elapsed = time.perf_counter() - started
         assert worker_started.wait(1.0)
@@ -40,12 +40,13 @@ def test_seed_angles_persists_snapshot_and_reloads_existing_contract(tmp_path):
     assert angles
     assert engine._save_future.result(timeout=2.0)
 
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    assert payload["total_angles_seeded"] == len(angles)
-    assert len(payload["explorations"]) == 1
+    delta_path = path.with_suffix(".jsonl")
+    deltas = [json.loads(line) for line in delta_path.read_text(encoding="utf-8").splitlines()]
+    assert deltas[-1]["total_angles_seeded"] == len(angles)
+    assert len(deltas[-1]["exploration"]["lens_counts"]) <= 3
     reloaded = CreativeDivergenceEngine(str(path))
     assert reloaded._state.total_angles_seeded == len(angles)
-    assert reloaded._state.explorations == payload["explorations"]
+    assert len(reloaded._state.explorations) == 1
 
 
 def test_topic_admission_cap_preserves_existing_explorations(tmp_path):
@@ -62,5 +63,42 @@ def test_topic_admission_cap_preserves_existing_explorations(tmp_path):
 
     assert len(engine._state.explorations) == 1
     assert engine._state.explorations[first_key] == first_value
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    assert payload["explorations"] == {first_key: first_value}
+    delta_path = path.with_suffix(".jsonl")
+    deltas = [json.loads(line) for line in delta_path.read_text(encoding="utf-8").splitlines()]
+    assert len(deltas) == 2
+    assert deltas[0]["topic_hash"] == first_key
+    assert deltas[0]["exploration"] == first_value
+    assert deltas[1]["exploration"] is None
+    reloaded = CreativeDivergenceEngine(str(path))
+    assert reloaded._state.explorations == {first_key: first_value}
+
+
+def test_delta_journal_preserves_and_extends_legacy_json_base(tmp_path):
+    path = tmp_path / "creative.json"
+    topic_hash = CreativeDivergenceEngine._hash("existing topic")
+    legacy = {
+        "explorations": {
+            topic_hash: {
+                "topic_hash": topic_hash,
+                "lens_counts": {"analogy": 2},
+                "last_explored": 123.0,
+            },
+        },
+        "total_angles_seeded": 12,
+        "serendipity_pool": ["preserve this legacy value"],
+    }
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+    original_bytes = path.read_bytes()
+
+    engine = CreativeDivergenceEngine(str(path))
+    engine.record_expression("existing topic", "inversion")
+    assert engine._save_future.result(timeout=2.0)
+
+    assert path.read_bytes() == original_bytes
+    reloaded = CreativeDivergenceEngine(str(path))
+    assert reloaded._state.explorations[topic_hash]["lens_counts"] == {
+        "analogy": 2,
+        "inversion": 1,
+    }
+    assert reloaded._state.total_angles_seeded == 12
+    assert reloaded._state.serendipity_pool == ["preserve this legacy value"]
