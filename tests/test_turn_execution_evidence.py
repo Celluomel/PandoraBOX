@@ -9404,3 +9404,45 @@ def test_contextual_selection_receipt_is_consumed_by_downstream_routing():
     assert found == required_consumers - {"provider_history_context"}
     assert provider_history_uses_contextual_receipt
 
+
+def test_nonrecording_explicit_transcript_still_uses_semantic_history_policy():
+    source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    stream = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_stream"
+    )
+
+    def contains_nonrecording_history_override(node):
+        return any(
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "update"
+            and any(keyword.arg == "history_override" for keyword in call.keywords)
+            and any(
+                keyword.arg == "record_history"
+                and isinstance(keyword.value, ast.Constant)
+                and keyword.value.value is False
+                for keyword in call.keywords
+            )
+            for call in ast.walk(node)
+        )
+
+    nonrecording_override_branches = [
+        node for node in ast.walk(stream)
+        if isinstance(node, ast.If) and contains_nonrecording_history_override(node)
+    ]
+    assert nonrecording_override_branches
+    assert any(
+        isinstance(condition, ast.Compare)
+        and isinstance(condition.left, ast.Name)
+        and condition.left.id == "conversation_history"
+        and len(condition.ops) == 1
+        and isinstance(condition.ops[0], ast.Is)
+        and len(condition.comparators) == 1
+        and isinstance(condition.comparators[0], ast.Constant)
+        and condition.comparators[0].value is None
+        for branch in nonrecording_override_branches
+        for condition in ast.walk(branch.test)
+    )
+

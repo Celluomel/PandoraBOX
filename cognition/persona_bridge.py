@@ -15177,7 +15177,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         )
                     if not record_history:
                         _stream_kwargs["record_history"] = False
-                elif not record_history:
+                elif not record_history and conversation_history is None:
                     _stream_kwargs.update(
                         history_override=conversation_history or [],
                         record_history=False,
@@ -15347,6 +15347,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         if _contextual_selection_active else ()
                     )
                     _stream_kwargs["history_override"] = _bounded_history
+                    if not record_history:
+                        # The UI supplies an explicit role-tagged transcript
+                        # while disabling manager-side history mutation. That
+                        # must still pass through semantic scoping above; the
+                        # flag controls persistence, not contextual reasoning.
+                        _stream_kwargs["record_history"] = False
                     self._record_turn_stage(
                         "provider_history_context",
                         _history_stage_status,

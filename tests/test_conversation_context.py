@@ -3943,19 +3943,59 @@ def test_turn_scope_is_appended_to_system_prompt_and_empty_scope_is_noop():
     assert append_system_scope("system", "") == "system"
 
 
-def test_delegated_conversation_choice_scope_requires_one_topic_and_an_opening():
+def test_delegated_conversation_choice_scope_preserves_the_users_requested_action():
     scope = current_turn_scope_instruction(
         {"status": "classified", "kind": "delegated_choice"},
         has_recent_dialogue=False,
     )
-    assert "Start with an external referent and a factual observation about it" in scope
+    assert "use an external referent and a factual observation" in scope
     assert "do not preface the answer with your feelings, curiosity, focus" in scope
     assert "discussable independently of your internal state" in scope
     assert "make an observable real-world object, event, place, or activity the main subject" in scope
     assert "rather than a broad concept or a side example" in scope
     assert "if your previous answer missed it, correct course directly" in scope
     assert "do not defend or grade that answer" in scope
-    assert "Give a short substantive opening without a menu or a question" in scope
+    assert "the user's actual wording defines the requested action" in scope
+    assert "present the requested alternatives" in scope
+    assert "instead of choosing on their behalf" in scope
+    assert "Do not turn a request for options into a single choice" in scope
+    assert "Keep the answer short" in scope
+
+
+def test_uncertain_selection_candidate_gets_contextual_scope_without_becoming_a_route():
+    scope = current_turn_scope_instruction(
+        {
+            "status": "uncertain",
+            "kind": "uncertain",
+            "top_kind": "selection",
+            "scores": {"selection": 0.5713, "follow_up": 0.5518},
+        },
+        has_recent_dialogue=True,
+        antecedent_resolution_status="no_semantic_match",
+    )
+
+    assert "leading candidate suggests a conversation selection" in scope
+    assert "but it is uncertain and is not proof by itself" in scope
+    assert "distinct alternatives in the order they were first offered" in scope
+    assert "Repeated wording in the same reply does not create another alternative" in scope
+    assert "ask one concise clarification" in scope
+    assert "If the current message instead makes a self-contained request" in scope
+
+
+def test_uncertain_independent_topic_does_not_receive_selection_scope():
+    scope = current_turn_scope_instruction(
+        {
+            "status": "uncertain",
+            "kind": "uncertain",
+            "top_kind": "independent_topic",
+            "scores": {"independent_topic": 0.5713, "selection": 0.5518},
+        },
+        has_recent_dialogue=True,
+        antecedent_resolution_status="no_semantic_match",
+    )
+
+    assert "found no supported relation" in scope
+    assert "leading candidate suggests a conversation selection" not in scope
 
 
 def test_final_dialogue_scope_is_budgeted_and_preserved_after_late_assembly():

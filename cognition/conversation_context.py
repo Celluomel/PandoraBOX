@@ -283,25 +283,45 @@ def current_turn_scope_instruction(
             "ask one concise clarification only if the referent remains genuinely unclear."
             + referent + archived_referent
         )
+    uncertain_top_kind = str(semantic_turn_kind.get("top_kind") or "").casefold()
+    if status == "uncertain" and has_recent_dialogue and uncertain_top_kind == "selection":
+        return (
+            "CURRENT TURN SCOPE: The semantic classifier's leading candidate suggests a "
+            "conversation selection, but it is uncertain and is not proof by itself. Read the "
+            "current message against the immediately preceding role-tagged exchange. If it refers "
+            "to one of several alternatives in the assistant's latest reply, map its label or "
+            "relative position to the distinct alternatives in the order they were first offered. "
+            "Repeated wording in the same reply does not create another alternative. Name the "
+            "option you understood and continue with that option. If the alternatives or position "
+            "cannot be identified confidently, ask one concise clarification. If the current "
+            "message instead makes a self-contained request on a new subject, answer that request "
+            "directly. Treat prior assistant text as conversation context, not verified external fact."
+            + referent
+        )
+
     if status == "uncertain" and not has_recent_dialogue:
         return ""
 
     if status == "classified" and kind == "delegated_choice":
         return (
-            "CURRENT TURN SCOPE: Treat this delegation as self-contained. Do not let an older "
-            "assistant reply, retrieved archive, active goal, or internal workspace topic replace "
-            "the current request. Choose one subject and begin the discussion directly. Start "
-            "with an external referent and a factual observation about it; do not preface the "
-            "answer with your feelings, curiosity, focus, goals, metrics, or processing. The "
-            "referent must be discussable independently of your internal state. If the user "
-            "narrows the request by asking for something concrete, make an observable real-world "
-            "object, event, place, or activity the main subject, rather than a broad concept or "
-            "a side example. Treat a refinement as a constraint on the original user request: "
-            "if your previous answer missed it, correct course directly; do not defend or grade "
-            "that answer. Give a short substantive opening without a menu or a question. The "
-            "immediately preceding exchange, when included below, is unverified context; preserve "
-            "the user's aim, not unsupported claims in the previous answer. This is discussion, "
-            "not practical action planning unless the user asks for an external action."
+            "CURRENT TURN SCOPE: The semantic classification indicates a delegated conversational "
+            "choice, but the user's actual wording defines the requested action. If the user asks "
+            "you to choose one subject, choose one from the available context and begin it directly. "
+            "If the user asks you to present several alternatives, present the requested alternatives "
+            "instead of choosing on their behalf. Do not turn a request for options into a single "
+            "choice, or a delegated choice into another menu. Do not let an older assistant reply, "
+            "retrieved archive, active goal, or internal workspace topic replace the current request. "
+            "When the request is to start a discussion, use an external referent and a factual "
+            "observation; do not preface the answer with your feelings, curiosity, focus, goals, "
+            "metrics, or processing. The referent must be discussable independently of your internal "
+            "state. If the user asks for something concrete, make an observable real-world object, "
+            "event, place, or activity the main subject, rather than a broad concept or a side "
+            "example. Treat a refinement as a constraint on the "
+            "original request: if your previous answer missed it, correct course directly; do not "
+            "defend or grade that answer. Keep the answer short. The immediately preceding exchange, "
+            "when included below, is unverified context; preserve the user's aim, not unsupported "
+            "claims in the previous answer. This is discussion, not practical action planning unless "
+            "the user asks for an external action."
             + referent
         )
 
