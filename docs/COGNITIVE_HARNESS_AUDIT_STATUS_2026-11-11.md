@@ -15470,3 +15470,17 @@ Le commit `895fe74f` a été poussé sur `origin/main`, puis chargé par le lanc
 **Validation live en attente.** Le PID `10948` a chargé `f5cf1389` avant cette correction. Il faut publier puis recharger le nouveau code et répéter le scénario sur une nouvelle identité synthétique. Le critère live exige `predecessor_completed` avant le reçu de récupération, le marqueur exact dans un candidat utilisateur retrouvé, une réponse visible correcte et une relecture SQLite indépendante. Aucun enregistrement de test existant n’a été supprimé.
 
 **Progression.** Le rappel multi-tour n’est pas fermé. La piste reste à **2/10 (20 %)**.
+
+### 2027-01-01 — Le rappel exact reste incertain malgré un score historique exploitable
+
+**Échec reproduit sur l’instance chargée du correctif de barrière.** Après avoir déclaré un fait de test dans une identité synthétique, Lumina a répondu au tour suivant avec un nom inventé au lieu de rappeler le nom déclaré. Le reçu de ce second tour conservait `memory_profile_intent=uncertain`, donc la barrière post-écriture n’était pas engagée. La barrière précédente ne pouvait pas corriger un rappel que le routeur n’avait pas admis.
+
+**Cause mesurée.** Pour « What exact name did I give the fictional lighthouse project? », le routeur d’acte plaçait `retrieval=0.5852` et `follow_up=0.5870`, donc un écart de 0.0018 et un statut incertain. Les similarités Nomic des centroids étaient `history=0.5893`, `general=0.5156`, `current=0.5063`, `profile=0.5483`. Le seuil fixe de 0.60 rejetait le rappel alors que les trois marges de provenance restaient favorables à l’historique.
+
+**Correction locale.** Un candidat retrieval incertain en quasi-égalité peut utiliser un seuil minimal de 0.58 pour l’acte et le score historique, à condition de rester à 0.025 du meilleur acte concurrent et de satisfaire toutes les marges indépendantes histoire/général, histoire/profil et histoire/observation courante. Le seuil général reste 0.60 hors de ce cas. Le contrôle négatif où le profil est trop proche de l’historique reste rejeté. Aucun mot-clé lexical ni dictionnaire de formulations n’a été ajouté.
+
+**Validation locale.** Les suites `test_conversation_authority_phase1.py`, `test_memory_retrieval_quality.py`, `test_conversation_context.py` et `test_turn_execution_evidence.py` passent **564 tests, 3 sous-tests et 9 avertissements préexistants**. Les deux suites directement ciblées passent **121 tests, 3 sous-tests**. Le résultat réel Nomic ci-dessus est conservé comme similarités non calibrées, pas comme probabilités. La validation live de la nouvelle route et du fait exact reste à faire après chargement du commit.
+
+**État du lancement audit.** Le script a lancé un processus avec audit actif, mais son contrôle de préparation a attendu indéfiniment parce que le code cognitif était encore modifié localement et `brain_source_dirty_at_launch=true`. L’API et `/next/` répondaient pourtant pendant cette attente. L’interruption du script d’attente a ensuite arrêté l’enfant. Ce point est consigné comme une faiblesse de la procédure de lancement, pas comme une preuve de défaut du harnais. Le changement cognitif doit être testé et publié avant un nouveau lancement contrôlé.
+
+**Progression.** Le rappel multi-tour reste partiel tant que le nouveau routage n’est pas validé en conversation live avec un fait présent et un contrôle de fait absent. Le total de l’audit reste à **2/10 (20 %)**.

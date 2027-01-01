@@ -2219,6 +2219,29 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             profile_score=0.5749,
         ))
 
+    def test_near_tied_retrieval_at_lower_similarity_still_needs_all_history_margins(self):
+        turn_kind = _semantic_turn_kind_route({
+            "follow_up": 0.587,
+            "retrieval": 0.5852,
+            "topic": 0.5697,
+        })
+
+        self.assertEqual(turn_kind["status"], "uncertain")
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "uncertain", turn_kind,
+            history_score=0.5893,
+            general_score=0.5156,
+            current_observation_score=0.5063,
+            profile_score=0.5483,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", turn_kind,
+            history_score=0.5893,
+            general_score=0.5156,
+            current_observation_score=0.5063,
+            profile_score=0.5683,
+        ))
+
     def test_near_tie_does_not_override_weak_history_or_competing_live_data(self):
         turn_kind = _semantic_turn_kind_route({
             "independent_topic": 0.631,
