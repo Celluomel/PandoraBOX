@@ -5207,6 +5207,29 @@ def test_contextual_selection_receipt_exposes_semantic_links_without_dialogue_te
     assert "dialogue_text" not in repr(receipt)
 
 
+def test_contextual_selection_receipt_preserves_competing_centroid_reason():
+    receipt = audit_safe_turn_summary({
+        "type": "contextual_dialogue_selection_receipt",
+        "status": "contextual_selection",
+        "reason_code": "competitive_selection_candidate_linked_to_active_assistant_offer",
+        "candidate_kind": "selection",
+        "candidate_similarity": 0.7148,
+        "answer_similarity": 0.6364,
+        "answer_segment_count": 3,
+        "source_ref": "a" * 20,
+        "answer_source_ref": "b" * 20,
+        "semantic_classification_preserved": True,
+        "dialogue_text": "private conversation content",
+    })
+
+    assert receipt["status"] == "contextual_selection"
+    assert receipt["reason_code"] == (
+        "competitive_selection_candidate_linked_to_active_assistant_offer"
+    )
+    assert receipt["candidate_kind"] == "selection"
+    assert "private conversation content" not in repr(receipt)
+
+
 def test_explicitly_empty_provider_history_consumes_the_semantic_routing_decision():
     source = Path(__file__).resolve().parents[1] / "cognition" / "persona_bridge.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))

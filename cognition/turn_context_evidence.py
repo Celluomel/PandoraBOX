@@ -3591,6 +3591,9 @@ def audit_safe_turn_summary(
             "prior_request_not_stronger_than_answer_relation",
             "prior_assistant_reply_has_no_multiple_segments",
             "uncertain_choice_candidate_linked_to_active_request",
+            "competitive_selection_candidate_linked_to_active_assistant_offer",
+            "revision_selection_competition_not_corroborated_by_offer",
+            "revision_selection_competition_scores_invalid",
             "contextual_selection_evidence_incomplete",
         }
         if reason not in allowed_reasons:
