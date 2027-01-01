@@ -116,6 +116,23 @@ class PromptContextInfluenceTests(unittest.TestCase):
 
         self.assertEqual(record["turn_id"], "turn-audit-123")
 
+    def test_async_admission_record_keeps_json_contract_and_turn_id(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "contributions.json"
+            budget = PromptContextBudget(str(path), turn_id="turn-async-audit")
+            budget.add("global_workspace_context", "global_workspace", "[workspace]")
+            budget.assemble()
+            future = budget.save_async()
+            self.assertEqual(future.result(timeout=5), "persisted")
+
+            records = json.loads(path.read_text(encoding="utf-8"))
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["turn_id"], "turn-async-audit")
+        self.assertEqual(records[0]["sections"][0]["source"], "global_workspace")
+
     def test_selection_receipt_reports_the_actual_budget_decision_without_text(self):
         with tempfile.TemporaryDirectory() as directory:
             budget = PromptContextBudget(str(Path(directory) / "contributions.json"))

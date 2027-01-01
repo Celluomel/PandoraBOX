@@ -1951,8 +1951,8 @@ class CognitiveOrganism:
         import logging as _log
         _log.getLogger(__name__).debug(budget.budget_report())
         _budget_component_started = time.perf_counter()
-        budget.save()
-        _budget_component_timings["save_ms"] = round(
+        budget.save_async()
+        _budget_component_timings["save_enqueue_ms"] = round(
             (time.perf_counter() - _budget_component_started) * 1000.0, 3,
         )
         _budget_component_started = time.perf_counter()

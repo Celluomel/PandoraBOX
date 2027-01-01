@@ -2572,7 +2572,7 @@ def audit_safe_turn_summary(
         raw_budget_components = value.get("budget_components_ms")
         if isinstance(raw_budget_components, Mapping):
             budget_components: dict[str, float] = {}
-            for name in ("assemble_ms", "save_ms", "receipt_build_ms"):
+            for name in ("assemble_ms", "save_enqueue_ms", "receipt_build_ms"):
                 duration = safe_number(
                     raw_budget_components.get(name), low=0.0, high=600000.0,
                 )

@@ -68,7 +68,11 @@ Usage (in _build_prompt_additions):
 from __future__ import annotations
 
 import json
+import logging
+import os
+import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -121,6 +125,12 @@ CATEGORY_BUDGETS: Dict[str, Tuple[int, int]] = {
 TOTAL_TOKEN_CAP = 900   # hard ceiling across all categories
 
 MAX_CONTRIBUTION_LOG = 200
+
+_CONTRIBUTION_SAVE_LOCK = threading.Lock()
+_CONTRIBUTION_SAVE_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="prompt-contribution-save",
+)
+logger = logging.getLogger(__name__)
 
 
 def fit_system_prompt_to_context(
@@ -306,27 +316,57 @@ class PromptContextBudget:
 
     def save(self) -> None:
         """Append this assembly's record to the rolling contribution log."""
-        try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            existing: List[Dict] = []
-            try:
-                if self._path.exists():
-                    existing = json.loads(self._path.read_text())
-            except Exception:
-                existing = []
+        self._persist_record(self._make_record(), self._path)
 
-            record = ContributionRecord(
-                timestamp    = time.time(),
-                total_tokens = self._total_used,
-                sections     = [asdict(e) for e in self._entries],
-                turn_id      = self._turn_id,
-            )
-            existing.append(asdict(record))
-            if len(existing) > MAX_CONTRIBUTION_LOG:
-                existing = existing[-MAX_CONTRIBUTION_LOG:]
-            self._path.write_text(json.dumps(existing, indent=2))
+    def save_async(self) -> Future[str]:
+        """Queue the same telemetry write without blocking prompt generation.
+
+        A single writer preserves append order and prevents concurrent rolling
+        JSON read/modify/write races. Callers that need a persistence receipt
+        can await the returned Future outside the response-critical path.
+        """
+        return _CONTRIBUTION_SAVE_EXECUTOR.submit(
+            self._persist_record, self._make_record(), self._path,
+        )
+
+    def _make_record(self) -> Dict:
+        return asdict(ContributionRecord(
+            timestamp=time.time(),
+            total_tokens=self._total_used,
+            sections=[asdict(entry) for entry in self._entries],
+            turn_id=self._turn_id,
+        ))
+
+    @staticmethod
+    def _persist_record(record: Dict, path: Path | None = None) -> str:
+        """Serialize concurrent writes and preserve the existing JSON contract."""
+        path = Path(path or "data/persona/prompt_contributions.json")
+        temp_path = path.with_name(path.name + ".tmp")
+        try:
+            with _CONTRIBUTION_SAVE_LOCK:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                existing: List[Dict] = []
+                try:
+                    if path.exists():
+                        existing = json.loads(path.read_text(encoding="utf-8"))
+                except Exception:
+                    existing = []
+
+                existing.append(record)
+                if len(existing) > MAX_CONTRIBUTION_LOG:
+                    existing = existing[-MAX_CONTRIBUTION_LOG:]
+                temp_path.write_text(
+                    json.dumps(existing, indent=2), encoding="utf-8",
+                )
+                os.replace(temp_path, path)
+            return "persisted"
         except Exception:
-            pass
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            logger.warning("Prompt contribution telemetry persistence failed", exc_info=True)
+            return "persistence_failed"
 
     def selection_receipt(self, category: str, source: str) -> Dict[str, object]:
         """Return safe selection facts for one prompt source after assembly.

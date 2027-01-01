@@ -7371,7 +7371,7 @@ def test_prompt_context_component_timing_summary_keeps_only_bounded_numeric_segm
         "budget_finalize_ms": 4.1,
         "budget_components_ms": {
             "assemble_ms": 1.0,
-            "save_ms": 2.0,
+            "save_enqueue_ms": 2.0,
             "receipt_build_ms": 1.1,
             "unapproved": 5000.0,
         },
@@ -7397,7 +7397,7 @@ def test_prompt_context_component_timing_summary_keeps_only_bounded_numeric_segm
     assert summary["budget_finalize_ms"] == 4.1
     assert summary["budget_components_ms"] == {
         "assemble_ms": 1.0,
-        "save_ms": 2.0,
+        "save_enqueue_ms": 2.0,
         "receipt_build_ms": 1.1,
     }
     assert summary["workspace_snapshot"] == {
