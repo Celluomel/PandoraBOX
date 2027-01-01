@@ -1319,11 +1319,11 @@ def resolve_contextual_dialogue_selection(
     """Resolve a choice act from converging semantic dialogue evidence.
 
     The cross-lingual act classifier scores the current utterance on its own.
-    A strong semantic link to the immediately preceding user request can show
-    that a low-margin selection candidate, or a classified delegated choice,
-    actually selects from the active dialogue. Requiring a strong prior-request
-    lead over the prior answer prevents generic topic similarity from promoting
-    an unrelated turn. A one-sentence answer remains valid when those semantic
+    A strong semantic link to the immediately preceding exchange can show that
+    an uncertain selection candidate or a classified selection/delegated choice
+    selects from the active dialogue. Requiring a strong prior-request lead
+    over the prior answer prevents generic topic similarity from promoting an
+    unrelated turn. A one-sentence answer remains valid when those semantic
     margins are strong. This does not admit an archived source.
     """
     result: dict[str, Any] = {
@@ -1350,12 +1350,13 @@ def resolve_contextual_dialogue_selection(
         top_kind = str(semantic_turn_kind.get("top_kind") or "").casefold()
     elif (
         semantic_status == "classified"
-        and str(semantic_turn_kind.get("kind") or "").casefold() == "delegated_choice"
+        and str(semantic_turn_kind.get("kind") or "").casefold()
+        in {"selection", "delegated_choice"}
     ):
-        # A confident standalone-choice label still needs the active dialogue
-        # checked. If the user is responding to a semantically linked assistant
-        # offer, it is a dialogue selection and must retain that offer.
-        top_kind = "delegated_choice"
+        # A confident standalone-choice or selection label still needs the
+        # active dialogue checked. If the user is responding to a semantically
+        # linked assistant offer, retain that offer as the choice context.
+        top_kind = str(semantic_turn_kind.get("kind") or "").casefold()
     elif (
         semantic_status == "classified"
         and str(semantic_turn_kind.get("kind") or "").casefold()
@@ -1466,13 +1467,17 @@ def resolve_contextual_dialogue_selection(
         # proxy for whether the reply contained a choice.
         if (
             semantic_status == "classified"
-            and top_kind == "delegated_choice"
+            and top_kind in {"selection", "delegated_choice"}
             and answer_similarity >= float(0.75)
             and answer_segment_count >= 1
         ):
             result.update(
                 status="contextual_selection",
-                reason_code="classified_delegated_choice_linked_to_active_assistant_reply",
+                reason_code=(
+                    "classified_selection_linked_to_active_assistant_reply"
+                    if top_kind == "selection"
+                    else "classified_delegated_choice_linked_to_active_assistant_reply"
+                ),
             )
             return result
         result["reason_code"] = "selected_reply_relation_not_sufficient_for_choice_context"

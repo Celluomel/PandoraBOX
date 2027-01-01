@@ -2178,6 +2178,65 @@ def test_classified_delegated_choice_accepts_strong_relation_to_prior_assistant_
     assert policy["max_history_messages"] == 2
 
 
+def test_classified_selection_links_to_strongly_related_active_assistant_offer():
+    semantic = {
+        "status": "classified",
+        "kind": "selection",
+        "top_kind": "selection",
+        "scores": {"selection": 0.79, "delegated_choice": 0.72},
+    }
+    relation = {
+        "status": "selected",
+        "question_similarity": 0.61,
+        "answer_similarity": 0.82,
+        "answer_segment_count": 2,
+        "source_ref": "active-question-ref",
+        "answer_source_ref": "active-offer-ref",
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "contextual_selection"
+    assert decision["candidate_kind"] == "selection"
+    assert decision["reason_code"] == (
+        "classified_selection_linked_to_active_assistant_reply"
+    )
+    effective = {**semantic, "contextual_resolution": "adjacent_request_relation"}
+    policy = provider_history_policy(
+        "selected", effective, adjacent_question_relation_status="selected",
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["max_history_messages"] == 2
+
+
+def test_classified_selection_does_not_link_to_weak_active_assistant_relation():
+    semantic = {
+        "status": "classified",
+        "kind": "selection",
+        "top_kind": "selection",
+        "scores": {"selection": 0.79, "delegated_choice": 0.72},
+    }
+    relation = {
+        "status": "selected",
+        "question_similarity": 0.61,
+        "answer_similarity": 0.74,
+        "answer_segment_count": 2,
+        "source_ref": "active-question-ref",
+        "answer_source_ref": "active-offer-ref",
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "not_resolved"
+    assert decision["reason_code"] == (
+        "selected_reply_relation_not_sufficient_for_choice_context"
+    )
+
+
 def test_classified_delegated_choice_accepts_live_moderate_reply_margin():
     semantic = {
         "status": "classified",

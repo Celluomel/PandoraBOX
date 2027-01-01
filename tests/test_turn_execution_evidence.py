@@ -5207,6 +5207,36 @@ def test_contextual_selection_receipt_exposes_semantic_links_without_dialogue_te
     assert "dialogue_text" not in repr(receipt)
 
 
+def test_contextual_selection_receipt_preserves_classified_positive_reason():
+    for reason_code, candidate_kind in (
+        ("classified_selection_linked_to_active_assistant_reply", "selection"),
+        ("classified_delegated_choice_linked_by_reply_margin", "delegated_choice"),
+        (
+            "classified_delegated_choice_linked_to_active_assistant_reply",
+            "delegated_choice",
+        ),
+        ("classified_delegated_choice_linked_to_active_request", "delegated_choice"),
+    ):
+        receipt = audit_safe_turn_summary({
+            "type": "contextual_dialogue_selection_receipt",
+            "status": "contextual_selection",
+            "reason_code": reason_code,
+            "candidate_kind": candidate_kind,
+            "candidate_similarity": 0.79,
+            "question_similarity": 0.61,
+            "answer_similarity": 0.82,
+            "answer_segment_count": 2,
+            "source_ref": "active-question-ref",
+            "answer_source_ref": "active-offer-ref",
+            "semantic_classification_preserved": True,
+        })
+
+        assert receipt["status"] == "contextual_selection"
+        assert receipt["reason_code"] == reason_code
+        assert receipt["candidate_kind"] == candidate_kind
+        assert receipt["answer_segment_count"] == 2
+
+
 def test_contextual_selection_receipt_preserves_competing_centroid_reason():
     receipt = audit_safe_turn_summary({
         "type": "contextual_dialogue_selection_receipt",
