@@ -3322,7 +3322,8 @@ def latest_structured_option_set(
     This runs after a classified selection or as advisory context for an
     uncertain selection candidate. It recognizes generic list structure
     (lettered, numbered, or bulleted), not words or language-specific phrases.
-    An older option set is
+    Exact repeated rows are collapsed; conflicting reuse of a label invalidates
+    that candidate. An older option set is
     admitted only when the current message explicitly identifies one of its
     labels or the semantic antecedent resolver independently selected that
     exact assistant passage. Without either relation, only an option set in
@@ -3362,11 +3363,31 @@ def latest_structured_option_set(
         if item.get("role") != "assistant":
             continue
         content = str(item.get("content") or "")
-        option_rows = [
+        raw_option_rows = [
             (found, line.strip())
             for line in content.splitlines()
             if (found := marker(line))
         ]
+        option_rows: list[tuple[tuple[str, str], str]] = []
+        seen_rows: dict[tuple[str, str], str] = {}
+        repeated_label_conflict = False
+        for found, line in raw_option_rows:
+            kind, label = found
+            canonical_line = re.sub(
+                r"\s+", " ", re.sub(r"[*_`]+", "", line),
+            ).strip().casefold()
+            key = (kind, label) if label else (kind, canonical_line)
+            previous_line = seen_rows.get(key)
+            if previous_line is not None:
+                if previous_line == canonical_line:
+                    continue
+                if label:
+                    repeated_label_conflict = True
+                    break
+            seen_rows[key] = canonical_line
+            option_rows.append((found, line))
+        if repeated_label_conflict:
+            continue
         rows = [found for found, _line in option_rows]
         if len(rows) < 2:
             continue
@@ -3432,6 +3453,7 @@ def latest_structured_option_set(
             "selected_option_label": selected_label,
             "selected_option_text": selected_option[:600],
             "passage": content,
+            "option_lines": [line for _found, line in option_rows],
             "messages": source_history,
             "message_count": len(source_history),
             "character_count": sum(
@@ -3465,7 +3487,18 @@ def dialogue_selection_scope_instruction(
     """Bind a selection or uncertain selection candidate to a recent option set."""
     if not isinstance(option_context, dict):
         return ""
-    passage = str(option_context.get("passage") or "").strip()[:4000]
+    raw_option_lines = option_context.get("option_lines")
+    if isinstance(raw_option_lines, list):
+        distinct_lines = [
+            str(line).strip() for line in raw_option_lines[:100]
+            if isinstance(line, str) and line.strip()
+        ]
+    else:
+        distinct_lines = []
+    passage = (
+        "\n".join(distinct_lines)
+        if distinct_lines else str(option_context.get("passage") or "").strip()
+    )[:4000]
     if not passage:
         return ""
     selected_label = str(option_context.get("selected_option_label") or "")[:2]
@@ -3492,6 +3525,11 @@ def dialogue_selection_scope_instruction(
             "The newest structurally formatted assistant option set in the active dialogue is "
             "quoted below. Resolve the user's selection against these actual alternatives. "
         )
+    source_description = (
+        "Distinct option rows recovered from the assistant's active-dialogue offer:"
+        if distinct_lines else
+        "Source message (assistant conversation, not verified external facts):"
+    )
     return (
         scope_header
         + scope_intro
@@ -3503,7 +3541,9 @@ def dialogue_selection_scope_instruction(
         "If the selection cannot be mapped confidently, ask one concise clarification.\n"
         "Option-set source ref: "
         + str(option_context.get("source_ref") or "")[:24]
-        + "\nSource message (assistant conversation, not verified external facts):\n"
+        + "\n"
+        + source_description
+        + "\n"
         + json.dumps(passage, ensure_ascii=True)
     )
 

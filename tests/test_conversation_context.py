@@ -3462,6 +3462,44 @@ def test_structured_option_source_supports_numbered_lists_and_prefers_newest():
     assert "Old option" not in result["passage"]
 
 
+def test_repeated_option_block_is_counted_once_and_scope_quotes_distinct_rows():
+    repeated_offer = (
+        "Two topics:\n"
+        "1. Breadmaking techniques\n"
+        "2. How a car wash recycles water\n"
+        "Which one?\n\n"
+        "Two topics:\n"
+        "1. Breadmaking techniques\n"
+        "2. How a car wash recycles water\n"
+        "Which one?"
+    )
+    history = [
+        {"role": "user", "content": "Offer two concrete topics."},
+        {"role": "assistant", "content": repeated_offer},
+    ]
+
+    result = latest_structured_option_set(history, "The second one.")
+
+    assert result is not None
+    assert result["option_count"] == 2
+    assert result["option_lines"] == [
+        "1. Breadmaking techniques",
+        "2. How a car wash recycles water",
+    ]
+    scope = dialogue_selection_scope_instruction(result, advisory_candidate=True)
+    assert scope.count("1. Breadmaking techniques") == 1
+    assert scope.count("2. How a car wash recycles water") == 1
+
+
+def test_conflicting_reuse_of_numbered_option_label_is_not_authorized():
+    history = [
+        {"role": "user", "content": "Offer choices."},
+        {"role": "assistant", "content": "1. Breadmaking\n2. Car wash\n2. Astronomy"},
+    ]
+
+    assert latest_structured_option_set(history, "The second one.") is None
+
+
 def test_structured_option_source_does_not_infer_from_unformatted_prose():
     history = [
         {"role": "user", "content": "What do you think?"},

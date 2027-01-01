@@ -1221,6 +1221,14 @@ This work improves causal observability and verifies only the tested route. It d
 | Independent request after a numbered offer | Same stages with a semantically independent user message; option context must not override its task. | Local contextual instruction and independent-topic boundary are covered. Live negative control after reload is required. |
 | Audit receipts for advisory context | Redacted source receipt must identify `advisory_candidate`; prompt-scope receipt must prove that source survived final budgeting, with no free text in audit logs. | Sanitizer tests cover the advisory statuses and preserve source references only. Live receipts are pending. |
 
+### Live advisory selection and repeated numbered offer — 2 January 2027
+
+| Scenario | Live evidence | Result / remaining work |
+|---|---|---|
+| Numbered offer → “The second one” | PID `11728`, loaded SHA `df46a987`. Offer `55ded79a-c5fe-4c7c-8702-3f8f5502a9e8` emitted the same numbered two-option block twice. Selection `fe4c8666-49ea-438c-9618-d01c2c5266e6` recorded an uncertain semantic candidate (`.5713`, margin `.0195`), advisory structured source and scope surviving the final prompt budget. Visible answer named option 2’s actual content, technology of AI. | The missing `/next` selection-source path is now live-proven for this candidate. `latest_structured_option_set` incorrectly counted duplicate numbered rows as four options. Local fix collapses exact repeated rows and invalidates conflicting duplicate labels. Reload/replay pending. |
+| Independent-topic negative control | Turn `2bb531d2-bf80-4244-976f-89b7f43d5876`: “Separately, what is the capital of Japan?” answered Tokyo; no advisory option-source receipt appeared. | Context did not override this tested independent request. More varied and multilingual controls remain open. |
+| Provider repetition | The full offer, including its numbered list, was repeated verbatim in the final visible answer. | Option extraction can collapse the repeated list structurally. The cause of repeated generation at the provider/delta boundary remains open; no generic response de-duplicator is claimed. |
+
 ### Explicit `/next` transcript with manager persistence disabled — 1 January 2027
 
 | Scenario | Required stages and evidence | Result / remaining work |
