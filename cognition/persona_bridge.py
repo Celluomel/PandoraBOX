@@ -364,6 +364,7 @@ from cognition.conversation_context import (
     should_suppress_episodic_memory_for_focus_dialogue,
     should_suppress_unrelated_memory_for_uncertain_dialogue,
     scope_memory_candidates_to_recent_dialogue,
+    dialogue_source_authority_instruction,
     arbitrate_abstract_reasoning_with_dialogue,
     append_and_fit_final_system_scope,
     latest_prior_user_turn,
@@ -18556,7 +18557,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         _semantic_explicit_memory_recall = bool(explicit_memory_recall)
         _recall_target = semantic_recall_target
         _suppress_focus_dialogue_memory = bool(suppress_focus_dialogue_memory)
-        _suppress_unresolved_dialogue_memory = (
+        _suppress_unrelated_dialogue_memory = (
             should_suppress_unrelated_memory_for_uncertain_dialogue(
                 semantic_turn_kind,
                 has_recent_dialogue=bool(
@@ -18567,6 +18568,9 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 ),
                 explicit_memory_recall=_semantic_explicit_memory_recall,
                 peer_dialogue=bool(peer_name),
+                resolved_contextual_dialogue_selection=bool(
+                    resolved_contextual_dialogue_selection
+                ),
             )
         )
         _memory_dialogue_scope_status = (
@@ -18577,7 +18581,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 max_chars=2400, max_messages=2, max_message_chars=1200,
             ) else
             "semantic_classification_unavailable" if not isinstance(semantic_turn_kind, dict) else
-            "unresolved_recent_dialogue" if _suppress_unresolved_dialogue_memory else
+            "resolved_selection_dialogue" if resolved_contextual_dialogue_selection else
+            "unresolved_recent_dialogue" if _suppress_unrelated_dialogue_memory else
             "classified_dialogue"
         )
         self._record_turn_stage(
@@ -19348,7 +19353,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
-                and not _suppress_unresolved_dialogue_memory
+                and not _suppress_unrelated_dialogue_memory
             ):
                 _retrieve_with_receipt = getattr(
                     s.memory_system, "retrieve_memories_with_receipt", None
@@ -19397,7 +19402,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
-                and _suppress_unresolved_dialogue_memory
+                and _suppress_unrelated_dialogue_memory
             ):
                 # Preserve the user's own historical statements as evidence
                 # while excluding assistant-authored episodes and unrelated
@@ -19455,7 +19460,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
-                and not _suppress_unresolved_dialogue_memory
+                and not _suppress_unrelated_dialogue_memory
                 and _is_visual
             ):
                 try:
@@ -19486,7 +19491,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
-                and not _suppress_unresolved_dialogue_memory
+                and not _suppress_unrelated_dialogue_memory
                 and (_is_event or _is_recall_request)
             ):
                 try:
@@ -19542,7 +19547,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 and not _explicit_named_profile_query
                 and not _body_current_observation_turn
                 and not _suppress_focus_dialogue_memory
-                and not _suppress_unresolved_dialogue_memory
+                and not _suppress_unrelated_dialogue_memory
                 and _is_visual
                 and self._session_visuals
             ):
@@ -19644,7 +19649,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
 
             memories = scope_memory_candidates_to_recent_dialogue(
                 memories,
-                unresolved_dialogue=_suppress_unresolved_dialogue_memory,
+                dialogue_is_primary=_suppress_unrelated_dialogue_memory,
             )
 
             self._record_turn_stage(
@@ -19654,7 +19659,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     "skipped_profile_read_turn" if _explicit_named_profile_query else
                     "skipped_current_observation_scope" if _body_current_observation_turn else
                     "skipped_focus_dialogue_scope" if _suppress_focus_dialogue_memory else
-                    "episodic_candidates_suppressed" if _suppress_unresolved_dialogue_memory else
+                    "episodic_candidates_suppressed" if _suppress_unrelated_dialogue_memory else
                     "completed"
                 ),
                 (
@@ -19665,8 +19670,8 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     if _body_current_observation_turn else
                     "This uncertain focus follow-up uses its immediate role-tagged exchange; unrelated episodic records are not competing context."
                     if _suppress_focus_dialogue_memory else
-                    "The semantic act is unresolved and recent role-tagged dialogue is available; broad episodic candidates are withheld while personal facts remain eligible."
-                    if _suppress_unresolved_dialogue_memory else
+                    "The active role-tagged exchange is primary; broad episodic candidates are withheld while personal facts remain eligible."
+                    if _suppress_unrelated_dialogue_memory else
                     f"{len(memories)} recalled items"
                 ),
                 output=memory_retrieval_evidence(
@@ -20314,7 +20319,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                 "memory_prompt_context",
                 "skipped_current_observation_scope" if _body_current_observation_turn else
                 "skipped_focus_dialogue_scope" if _suppress_focus_dialogue_memory else
-                "episodic_candidates_suppressed" if _suppress_unresolved_dialogue_memory else
+                "episodic_candidates_suppressed" if _suppress_unrelated_dialogue_memory else
                 "injected" if top_memories else "injected_archive_only" if _session_archive else "empty",
                 output=memory_prompt_injection_evidence(top_memories),
                 consumes=("memory_retrieval", "session_archive_retrieval") if _session_archive else ("memory_retrieval",),
@@ -20518,8 +20523,12 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
             )
             _dialogue_source_priority_section = (
                 "━━ CURRENT CONVERSATION SOURCE PRIORITY ━━\n"
-                "The act is not semantically resolved, so use the supplied recent role-tagged conversation as the primary source for conversational references. A user message or a retrieved user-authored record is evidence of what the user said; an assistant message or assistant-authored record is evidence only of what Lumina previously said. Do not replace a detail present in the recent user messages with an older memory or a plausible alternative. If the requested detail is absent from the supplied dialogue and admissible user-authored sources, say that it is not present instead of inventing it."
-                if _suppress_unresolved_dialogue_memory else ""
+                + dialogue_source_authority_instruction(
+                    resolved_contextual_dialogue_selection=bool(
+                        resolved_contextual_dialogue_selection
+                    )
+                )
+                if _suppress_unrelated_dialogue_memory else ""
             )
             # Consume as late as possible: post-response review is asynchronous
             # and may complete while this turn's other cognitive contexts are

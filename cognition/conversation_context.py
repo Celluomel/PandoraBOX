@@ -787,43 +787,71 @@ def should_suppress_unrelated_memory_for_uncertain_dialogue(
     has_recent_dialogue: bool,
     explicit_memory_recall: bool,
     peer_dialogue: bool = False,
+    resolved_contextual_dialogue_selection: bool = False,
 ) -> bool:
-    """Keep broad episodic candidates out when recent dialogue is unresolved.
+    """Keep broad episodic candidates out when the active dialogue is primary.
 
-    If semantic routing cannot decide whether a turn continues the current
-    conversation, the role-tagged transcript is the best available source for
-    that conversation. Cross-session FAISS episodes can otherwise compete with
-    it. Explicit recall and peer-scoped dialogue keep their own retrieval
-    contracts, and this policy does not suppress the separate personal-fact
-    tier.
+    An unresolved turn must rely on the role-tagged transcript until routing is
+    clear. A resolved choice must also rely on the active offer, rather than
+    allowing cross-session episodic records to suggest a different option.
+    Explicit recall and peer-scoped dialogue keep their own retrieval
+    contracts. The separate personal-fact tier remains eligible.
     """
     if not has_recent_dialogue or explicit_memory_recall or peer_dialogue:
         return False
+    if resolved_contextual_dialogue_selection:
+        return True
     if not isinstance(semantic_turn_kind, dict):
         return False
-    return str(semantic_turn_kind.get("status") or "").casefold() == "uncertain"
+    status = str(semantic_turn_kind.get("status") or "").casefold()
+    kind = str(semantic_turn_kind.get("kind") or "").casefold()
+    return status == "uncertain" or (status == "classified" and kind == "selection")
 
 
 def scope_memory_candidates_to_recent_dialogue(
-    memories: Any, *, unresolved_dialogue: bool,
+    memories: Any, *, dialogue_is_primary: bool,
 ) -> list[dict[str, Any]]:
     """Retain user-authored sources and personal facts when dialogue is primary.
 
     The normal memory pool can contain cross-session dialogue episodes and
     assistant-generated prose. Those records remain stored and searchable for
-    explicit recall, but should not compete with the current transcript when
-    semantic routing has left the conversational relation unresolved.
+    explicit recall, but should not compete with the current transcript or a
+    selection resolved from its active assistant offer.
     """
     candidates = [item for item in memories if isinstance(item, dict)] if isinstance(
         memories, (list, tuple)
     ) else []
-    if not unresolved_dialogue:
+    if not dialogue_is_primary:
         return candidates
     return [
         item for item in candidates
         if str(item.get("memory_tier") or "").casefold() == "personal"
         or str(item.get("retrieval_lane") or "").casefold() == "user_authored"
     ]
+
+
+def dialogue_source_authority_instruction(
+    *, resolved_contextual_dialogue_selection: bool,
+) -> str:
+    """State which conversation source governs an active dialogue turn."""
+    if resolved_contextual_dialogue_selection:
+        return (
+            "The current turn is a selection resolved from the active, "
+            "role-tagged assistant offer. Choose only among the options in "
+            "that offer. Older episodic memories cannot add or replace an "
+            "offered option."
+        )
+    return (
+        "The semantic act is unresolved, so use the supplied recent "
+        "role-tagged conversation as the primary source for conversational "
+        "references. A user message or a retrieved user-authored record is "
+        "evidence of what the user said; an assistant message or "
+        "assistant-authored record is evidence only of what Lumina previously "
+        "said. Do not replace a detail present in the recent user messages "
+        "with an older memory or a plausible alternative. If the requested "
+        "detail is absent from the supplied dialogue and admissible "
+        "user-authored sources, say that it is not present instead of inventing it."
+    )
 
 
 def quoted_text_source_integrity(

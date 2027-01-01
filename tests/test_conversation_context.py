@@ -41,6 +41,7 @@ from cognition.conversation_context import (
     should_suppress_episodic_memory_for_focus_dialogue,
     should_suppress_unrelated_memory_for_uncertain_dialogue,
     scope_memory_candidates_to_recent_dialogue,
+    dialogue_source_authority_instruction,
     admit_semantic_dialogue_antecedent,
     recent_user_messages_sharing_explicit_reference,
     resolve_semantic_user_source,
@@ -1863,6 +1864,23 @@ def test_unresolved_dialogue_prefers_recent_history_without_disabling_memory_rou
         uncertain, has_recent_dialogue=True, explicit_memory_recall=False,
         peer_dialogue=True,
     )
+    assert should_suppress_unrelated_memory_for_uncertain_dialogue(
+        {"status": "classified", "kind": "selection"},
+        has_recent_dialogue=True,
+        explicit_memory_recall=False,
+    )
+    assert should_suppress_unrelated_memory_for_uncertain_dialogue(
+        {"status": "classified", "kind": "social"},
+        has_recent_dialogue=True,
+        explicit_memory_recall=False,
+        resolved_contextual_dialogue_selection=True,
+    )
+    assert not should_suppress_unrelated_memory_for_uncertain_dialogue(
+        {"status": "classified", "kind": "social"},
+        has_recent_dialogue=True,
+        explicit_memory_recall=True,
+        resolved_contextual_dialogue_selection=True,
+    )
 
 
 def test_unresolved_dialogue_keeps_user_sources_and_personal_facts_only():
@@ -1873,11 +1891,29 @@ def test_unresolved_dialogue_keeps_user_sources_and_personal_facts_only():
     ]
 
     assert scope_memory_candidates_to_recent_dialogue(
-        candidates, unresolved_dialogue=True,
+        candidates, dialogue_is_primary=True,
     ) == [candidates[1], candidates[2]]
     assert scope_memory_candidates_to_recent_dialogue(
-        candidates, unresolved_dialogue=False,
+        candidates, dialogue_is_primary=False,
     ) == candidates
+
+
+def test_contextual_selection_prompt_authorizes_only_options_in_active_offer():
+    instruction = dialogue_source_authority_instruction(
+        resolved_contextual_dialogue_selection=True,
+    )
+    assert "Choose only among the options in that offer." in instruction
+    assert "Older episodic memories cannot add or replace an offered option." in instruction
+    assert "semantic act is unresolved" not in instruction
+
+
+def test_unresolved_dialogue_prompt_keeps_role_specific_source_authority():
+    instruction = dialogue_source_authority_instruction(
+        resolved_contextual_dialogue_selection=False,
+    )
+    assert "semantic act is unresolved" in instruction
+    assert "what the user said" in instruction
+    assert "what Lumina previously said" in instruction
 
 
 def test_prompt_builder_receives_full_semantic_classification_for_memory_scope():
@@ -1887,6 +1923,9 @@ def test_prompt_builder_receives_full_semantic_classification_for_memory_scope()
     source = source_path.read_text(encoding="utf-8")
     assert "semantic_turn_kind=_effective_dialogue_turn_kind," in source
     assert "conversation_history=_history_messages," in source
+    assert "resolved_contextual_dialogue_selection=bool(" in source
+    assert "dialogue_is_primary=_suppress_unrelated_dialogue_memory," in source
+    assert "dialogue_source_authority_instruction(" in source
 
 
 def test_classified_selection_always_resolves_from_role_tagged_dialogue():

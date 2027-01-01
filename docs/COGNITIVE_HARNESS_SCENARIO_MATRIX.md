@@ -1189,3 +1189,10 @@ This work improves causal observability and verifies only the tested route. It d
 |---|---|---|
 | Offer → choose one | Original turn `8805ad59-1f69-4147-a758-0026f24be1b0` was misclassified `prior_answer_revision` `.7656` vs. `selection` `.7148` and chose an unrelated subject. After fix, turn `4cb73ac9-ae77-411a-9117-a2faa94ed75f` selected an offered option and follow-up `553e2253-a814-465b-b8bd-39e460415e74` used `follow_up`. After sanitizer fix `8384182f`, turn `1c774008-1ad7-46ee-9376-1d2a60c77ad5` returned the contextual-selection reason; the live revision witness `68000d35-5a44-44b6-8152-1e758960b7af` stayed `prior_answer_revision` / `not_resolved`. | Route and receipt are live-verified, including negative control. A later offer was malformed and led to an invalid choice, so end-to-end conversational quality is still open. FAISS injected four records on each latest turn; isolate that influence. |
 | Duplicate-text boundary | Same replay after `aaadcd2e` shows provider stream count 154, 643 visible characters, zero repeated paragraphs at provider boundary. | The old exact duplicate was not reproduced in this turn. Instrumentation is live; more than one replay is needed before closing the duplicate-output issue. |
+
+### FAISS source scope during recent dialogue
+
+| Scenario | Required modules / evidence | Result / status |
+|---|---|---|
+| Recent offer → contextual choice | Semantic turn classifier → contextual selection resolver → prompt memory scope → primary generation. Verify same `turn_id`, live selected offer refs, memory candidates before/after scope, preserved personal facts, provider calls, and response quality. | Local: contextual-selection result now reaches memory scope, which withholds broad episodic candidates while preserving personal/user-authored sources. Five suites pass 624 tests plus 3 subtests. Live: pending reload/replay. |
+| Explicit memory recall and peer-scoped dialogue controls | Same scope helper with explicit recall or peer turn, plus recent history. | Local: exemptions remain covered. Live: verify explicit recall still retrieves and cites the requested historical source after reload. |
