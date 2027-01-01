@@ -676,11 +676,12 @@ def semantic_user_recall_candidates(
             role_status = str(role_result.get("status") or "")
             intent = str(intent_result.get("intent") or "uncertain")
             intent_status = str(intent_result.get("status") or "")
-            # A second semantic route prevents a false-positive source-role
-            # centroid from admitting an old request as evidence.
+            # A confident history intent is an independent negative signal.
+            # A source-role centroid alone is not enough to discard a durable
+            # candidate: the live Nomic scores can put a declarative test fact
+            # just across the request boundary while the independent intent
+            # router remains uncertain.
             if intent == "history_recall" and intent_status != "router_unavailable":
-                continue
-            if role == "historical_retrieval_request" and role_status != "router_unavailable":
                 continue
             if role == "user_source_statement" and role_status != "router_unavailable":
                 eligible.append(item)
@@ -697,17 +698,23 @@ def semantic_user_recall_candidates(
             elif (
                 role_status == "router_unavailable"
                 or intent_status == "router_unavailable"
+                or role == "historical_retrieval_request"
             ):
                 # Semantic classifiers refine evidence selection, but an
-                # unavailable auxiliary endpoint cannot erase durable,
-                # owner-scoped user-authored records from the candidate pool.
-                # Keep the uncertainty attached to the candidate so downstream
-                # generation receives it only as unverified evidence. A
-                # confident negative result from either available classifier
-                # was rejected above.
+                # unavailable endpoint or a source-role-only negative cannot
+                # erase durable, owner-scoped user-authored records from the
+                # candidate pool. Keep the uncertainty/disagreement attached
+                # so downstream generation receives it only as unverified
+                # evidence. A confident history-intent result above still
+                # rejects the candidate.
                 candidate = dict(item)
                 candidate["_semantic_recall_admission"] = {
-                    "status": "unverified_router_unavailable",
+                    "status": (
+                        "unverified_router_unavailable"
+                        if role_status == "router_unavailable"
+                        or intent_status == "router_unavailable"
+                        else "unverified_semantic_disagreement"
+                    ),
                     "source_role_status": role_status or "missing",
                     "source_role": role,
                     "profile_intent_status": intent_status or "missing",

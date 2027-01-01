@@ -21212,6 +21212,14 @@ Memory honesty — two distinct cases:
                     + _durable_recall_payload
                     + "\n" + _DURABLE_RECALL_PROMPT_END
                 )
+                _recall_admission_counts = {}
+                for _candidate in _durable_recall_context:
+                    _admission_status = str(
+                        _candidate.get("admission_status") or "semantic_source_candidate"
+                    )
+                    _recall_admission_counts[_admission_status] = (
+                        _recall_admission_counts.get(_admission_status, 0) + 1
+                    )
                 self._record_turn_stage(
                     "durable_memory_recall_context", "selected",
                     "Retrieved user messages were injected as evidence candidates for primary generation; no candidate was projected as the answer.",
@@ -21222,6 +21230,7 @@ Memory honesty — two distinct cases:
                             for item in _durable_recall_context
                         ],
                         "candidate_count": len(_durable_recall_context),
+                        "admission_status_counts": _recall_admission_counts,
                         "prompt_chars": len(_durable_recall_payload),
                         "support_status": "not_established_by_retrieval",
                     },

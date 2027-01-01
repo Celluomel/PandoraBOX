@@ -1307,6 +1307,43 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
 
         self.assertEqual(candidates, [])
 
+    def test_semantic_recall_keeps_source_role_disagreement_as_unverified_candidate(self):
+        query = "What exact name did I give the fictional lighthouse project?"
+        source = {
+            "id": 14521,
+            "memory_type": "user_message",
+            "relevance": 0.88,
+            "text": (
+                "User message: For a synthetic cognitive audit probe only, I am naming "
+                "an imaginary lighthouse project Willow-Pier-852. This is a made-up "
+                "test fact, not a real project."
+            ),
+        }
+
+        candidates = semantic_user_recall_candidates(
+            [source], query,
+            source_role_classifier=lambda texts: [{
+                "status": "classified",
+                "role": "historical_retrieval_request",
+                "source_similarity": 0.7006,
+                "request_similarity": 0.7171,
+                "margin": -0.0165,
+            } for _ in texts],
+            profile_intent_classifier=lambda texts: [{
+                "status": "intent_uncertain",
+                "intent": "uncertain",
+            } for _ in texts],
+        )
+
+        self.assertEqual([item["id"] for item in candidates], [14521])
+        self.assertEqual(
+            candidates[0]["_semantic_recall_admission"]["status"],
+            "unverified_semantic_disagreement",
+        )
+        context = semantic_user_recall_context(candidates)
+        self.assertEqual(context[0]["admission_status"], "unverified_semantic_disagreement")
+        self.assertNotIn("answer", context[0])
+
     def test_semantic_recall_lane_does_not_apply_lexical_prefilter(self):
         query = (
             "Quelles explications ai-je laissées ouvertes dans mon message utilisateur "
