@@ -15540,3 +15540,15 @@ Le commit `895fe74f` a été poussé sur `origin/main`, puis chargé par le lanc
 **Instrumentation ajoutée localement.** Le reçu de récupération conservera désormais jusqu’à 24 références hachées et types de mémoire avant le filtre, sans copier le texte ni l’identité propriétaire. Un test assure que cette preuve permet de comparer l’admission avant/après sans exposer de contenu. Les suites concernées passent **569 tests et 3 sous-tests**, avec les mêmes **9 avertissements préexistants**; compilation et `git diff --check` passent.
 
 **État et prochaine preuve.** Cette instrumentation n’est pas encore commitée, publiée ni chargée. La prochaine reproduction doit comparer la référence hachée de la source 14521 aux huit candidats préfiltre et aux candidats après filtre. Si la source manque avant le filtre, réparer le merge des voies FAISS et user-authored; si elle est présente puis éliminée, capturer le statut exact de chaque routeur sur le lot live. Le résultat visible reste non résolu, et l’audit demeure à **2/10 (20 %)**.
+
+### 2027-01-01 — Le reçu public supprimait les références préfiltre
+
+**Cause supplémentaire démontrée.** Le constructeur du reçu mémoire émettait bien `candidates_before_recall_filter`, mais `audit_safe_turn_summary()` ne recopiait que `candidates` et le compte préfiltre. Le sanitiseur retirait donc précisément les références hachées nécessaires pour savoir si l’enregistrement 14521 arrivait au filtre. L’absence de cette preuve dans `/api/interface/cognitive-turns` venait du contrat de projection audit, pas d’une preuve que FAISS avait perdu la source.
+
+**Correction locale et confidentialité.** Le résumé sûr transmet maintenant au plus 24 couples `{ref, memory_type}` dont `ref` est un hash de 20 caractères hexadécimaux. Aucun texte source, propriétaire ou contenu mémoire n’est copié. Le test existant vérifie désormais le passage dans le sanitiseur réel et confirme que le texte privé n’apparaît pas.
+
+**Validation locale.** Le test ciblé passe. Les quatre suites `test_conversation_authority_phase1.py`, `test_memory_retrieval_quality.py`, `test_conversation_context.py` et `test_turn_execution_evidence.py` passent **569 tests et 3 sous-tests**, avec **9 avertissements préexistants**. `py_compile` et `git diff --check` passent.
+
+**Validation live non acquise.** Dans cette session, les requêtes vers `127.0.0.1:1234`, `192.168.0.28:1234` et `/status` sur `127.0.0.1:8765` ont expiré; l’inventaire des listeners n’a retourné aucun port Lumina ou LM Studio. Je ne peux donc pas encore comparer la référence hashée 14521 au lot réellement filtré ni vérifier le rappel. Cela ne contredit pas l’information de l’utilisateur selon laquelle Nomic est chargé; cela signifie seulement que ce processus d’audit ne peut pas joindre les ports à cet instant.
+
+**Progression.** Le défaut de visibilité est corrigé localement, mais le défaut de rappel reste ouvert. Total inchangé à **2/10 (20 %)**.

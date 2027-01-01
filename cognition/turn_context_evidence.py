@@ -4617,6 +4617,25 @@ def audit_safe_turn_summary(
                 )
             except (TypeError, ValueError, OverflowError):
                 summary["candidate_count_before_recall_filter"] = candidate_count
+        # Keep the pre-filter membership evidence available to live audit readers.
+        # It contains only stable hashed references and memory types, never source text.
+        raw_before_filter = value.get("candidates_before_recall_filter")
+        if isinstance(raw_before_filter, Iterable) and not isinstance(
+            raw_before_filter, (str, bytes, Mapping)
+        ):
+            safe_before_filter = []
+            for candidate in raw_before_filter:
+                if not isinstance(candidate, Mapping):
+                    continue
+                ref = str(candidate.get("ref") or "")[:20]
+                memory_type = re.sub(
+                    r"[^A-Za-z0-9_.:-]", "", str(candidate.get("memory_type") or "unknown")
+                )[:40]
+                if re.fullmatch(r"[a-fA-F0-9]{20}", ref):
+                    safe_before_filter.append({"ref": ref, "memory_type": memory_type or "unknown"})
+                if len(safe_before_filter) >= 24:
+                    break
+            summary["candidates_before_recall_filter"] = safe_before_filter
         retrieval = value.get("retrieval")
         if isinstance(retrieval, Mapping):
             try:

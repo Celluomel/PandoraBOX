@@ -2876,6 +2876,13 @@ def test_memory_retrieval_receipt_exposes_hashed_prefilter_candidates_without_te
     assert "text" not in evidence["candidates_before_recall_filter"][0]
     assert "Private source content" not in repr(evidence)
 
+    safe_receipt = audit_safe_turn_summary(evidence)
+    assert safe_receipt["candidates_before_recall_filter"] == [{
+        "ref": hashlib.sha256(b"14521").hexdigest()[:20],
+        "memory_type": "user_message",
+    }]
+    assert "Private source content" not in repr(safe_receipt)
+
 
 def test_durable_memory_recall_prompt_section_is_bounded_by_explicit_markers():
     start = "━━ SOURCE-BOUNDED DURABLE RECALL ━━"
