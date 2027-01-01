@@ -1310,6 +1310,7 @@ def resolve_contextual_dialogue_selection(
         "source_ref": "",
         "answer_source_ref": "",
     }
+    competitive_revision_selection = False
     if not has_exchange:
         result["reason_code"] = "no_preceding_exchange"
         return result
@@ -1327,6 +1328,23 @@ def resolve_contextual_dialogue_selection(
         # checked. If the user is responding to a semantically linked assistant
         # offer, it is a dialogue selection and must retain that offer.
         top_kind = "delegated_choice"
+    elif (
+        semantic_status == "classified"
+        and str(semantic_turn_kind.get("kind") or "").casefold()
+        == "prior_answer_revision"
+    ):
+        # A request to choose among options in the preceding reply can sit
+        # near the revision centroid because both acts concern that reply.
+        # Keep the second semantic candidate available for contextual
+        # arbitration. It is promoted only below when the Nomic scores are
+        # close and the preceding assistant reply itself has multiple
+        # segments with a strong semantic relation to the current turn.
+        scores = semantic_turn_kind.get("scores")
+        if not isinstance(scores, dict) or "selection" not in scores:
+            result["reason_code"] = "no_selection_like_semantic_candidate"
+            return result
+        top_kind = "selection"
+        competitive_revision_selection = True
     else:
         result["reason_code"] = "semantic_act_not_contextual_choice_candidate"
         return result
@@ -1362,6 +1380,35 @@ def resolve_contextual_dialogue_selection(
         result["reason_code"] = "selection_candidate_below_similarity_floor"
         return result
     relation_status = str(adjacent_relation.get("status") or "").casefold()
+    if competitive_revision_selection:
+        try:
+            revision_similarity = float(scores.get("prior_answer_revision"))
+        except (TypeError, ValueError, OverflowError):
+            result["reason_code"] = "revision_selection_competition_scores_invalid"
+            return result
+        if not math.isfinite(revision_similarity):
+            result["reason_code"] = "revision_selection_competition_scores_invalid"
+            return result
+        active_offer_evidence = bool(
+            str(adjacent_relation.get("source_ref") or "").strip()
+            and str(adjacent_relation.get("answer_source_ref") or "").strip()
+            and relation_status in {"selected", "no_semantic_match", "related_topic_only"}
+        )
+        if (
+            candidate_similarity >= 0.70
+            and revision_similarity - candidate_similarity <= 0.055
+            and answer_similarity >= 0.60
+            and answer_segment_count >= 2
+            and active_offer_evidence
+        ):
+            result.update(
+                status="contextual_selection",
+                candidate_kind="selection",
+                reason_code="competitive_selection_candidate_linked_to_active_assistant_offer",
+            )
+        else:
+            result["reason_code"] = "revision_selection_competition_not_corroborated_by_offer"
+        return result
     if (
         relation_status == "no_semantic_match"
         and semantic_status == "classified"

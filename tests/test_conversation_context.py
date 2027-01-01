@@ -2026,6 +2026,86 @@ def test_classified_delegated_choice_uses_open_dialogue_when_semantic_link_is_st
     assert history_policy["reason_code"] == "selection_uses_role_tagged_dialogue"
 
 
+def test_competing_selection_centroid_links_revision_neartie_to_prior_offer():
+    semantic = {
+        "status": "classified",
+        "kind": "prior_answer_revision",
+        "scores": {
+            "prior_answer_revision": 0.7656,
+            "selection": 0.7148,
+            "follow_up": 0.7038,
+        },
+    }
+    relation = {
+        "status": "no_semantic_match",
+        "question_similarity": 0.672,
+        "answer_similarity": 0.6364,
+        "answer_segment_count": 3,
+        "source_ref": "prior-user-question",
+        "answer_source_ref": "prior-assistant-offer",
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "contextual_selection"
+    assert decision["candidate_kind"] == "selection"
+    assert decision["reason_code"] == (
+        "competitive_selection_candidate_linked_to_active_assistant_offer"
+    )
+
+
+def test_competing_selection_centroid_does_not_override_clear_answer_revision():
+    semantic = {
+        "status": "classified",
+        "kind": "prior_answer_revision",
+        "scores": {
+            "prior_answer_revision": 0.8234,
+            "selection": 0.6517,
+            "prior_answer_content_recall": 0.7498,
+        },
+    }
+    strong_relation = {
+        "status": "selected",
+        "question_similarity": 0.84,
+        "answer_similarity": 0.82,
+        "answer_segment_count": 3,
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, strong_relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "not_resolved"
+    assert decision["reason_code"] == (
+        "revision_selection_competition_not_corroborated_by_offer"
+    )
+
+
+def test_competing_selection_centroid_requires_multiple_offer_segments():
+    semantic = {
+        "status": "classified",
+        "kind": "prior_answer_revision",
+        "scores": {"prior_answer_revision": 0.7656, "selection": 0.7148},
+    }
+    relation = {
+        "status": "no_semantic_match",
+        "question_similarity": 0.672,
+        "answer_similarity": 0.6364,
+        "answer_segment_count": 1,
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "not_resolved"
+    assert decision["reason_code"] == (
+        "revision_selection_competition_not_corroborated_by_offer"
+    )
+
+
 def test_classified_delegated_choice_accepts_strong_relation_to_prior_assistant_offer():
     semantic = {
         "status": "classified",
