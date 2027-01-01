@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 import sys
 from types import ModuleType
+from unittest.mock import patch
 
 # Load the lightweight module without executing cognition/__init__.py, which
 # imports optional numerical runtime dependencies not needed by these tests.
@@ -36,6 +37,28 @@ def _evidence(**overrides):
 
 
 class EvidentialSelfModelTests(unittest.TestCase):
+    def test_prompt_grounding_uses_injected_workspace_bias_without_lazy_lookup(self):
+        class WorkspaceBias:
+            def override_rate(self):
+                return {
+                    "checks_total": 4,
+                    "overrides_total": 1,
+                    "override_rate": 0.25,
+                    "focus_stability": 0.8,
+                }
+
+        with tempfile.TemporaryDirectory() as folder:
+            grounding = IdentityGrounding(persona_dir=folder, wb=WorkspaceBias())
+            with patch(
+                "cognition.identity_grounding.get_workspace_bias",
+                side_effect=AssertionError("prompt path must use startup injection"),
+            ):
+                evidence = grounding.gather_evidence()
+
+            self.assertEqual(evidence["focus"]["checks_total"], 4)
+            self.assertEqual(evidence["focus"]["override_rate"], 0.25)
+            self.assertIn("workspace_bias", grounding._last_gather_timings_ms)
+
     def test_prompt_evidence_does_not_scan_unused_causal_ledger(self):
         class Tracker:
             _efficacy = {"goal-a|memory_recall": {"eff": 0.8, "n": 3}}
@@ -181,7 +204,19 @@ class EvidentialSelfModelTests(unittest.TestCase):
 
     def test_prompt_always_enforces_epistemic_contract(self):
         with tempfile.TemporaryDirectory() as folder:
-            grounding = IdentityGrounding(persona_dir=folder)
+            class EmptyTracker:
+                _efficacy = {}
+
+            class EmptyWorkspaceBias:
+                @staticmethod
+                def override_rate():
+                    return {"checks_total": 0, "overrides_total": 0}
+
+            grounding = IdentityGrounding(
+                persona_dir=folder,
+                tracker=EmptyTracker(),
+                wb=EmptyWorkspaceBias(),
+            )
             fragment = grounding.identity_block()
             self.assertIn("Evidence-backed self", fragment)
             self.assertIn("Never present an unverified inner narrative as fact", fragment)
