@@ -1486,6 +1486,44 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(result["status"], "supported_exact_value")
         self.assertEqual(result["answer"], "EMBER-VALE-5821")
 
+    def test_semantic_exact_name_target_rejects_high_similarity_wrong_project(self):
+        query = "What exact name did I give the fictional underwater archive station project?"
+        semantic_target = {"status": "classified", "kind": "exact_value"}
+
+        class ProjectNameSourceEmbedder:
+            embedding_space_id = "test:semantic-project-name:text-embedding-nomic-embed-text-v1.5"
+
+            def encode_interactive_with_metadata(self, texts):
+                vectors = [[1.0, 0.0]]
+                vectors.extend(
+                    [[0.72, 0.694] if "lighthouse" in str(text).casefold()
+                     else [0.80, 0.60]
+                     for text in texts[1:]]
+                )
+                return vectors, self.embedding_space_id
+
+        wrong_project = {
+            "id": "wrong-project", "memory_type": "user_message", "relevance": 0.99,
+            "text": "User message: I named the fictional lighthouse project Willow-Pier-852.",
+        }
+        matching_project = {
+            "id": "matching-project", "memory_type": "user_message", "relevance": 0.71,
+            "text": "User message: I named the fictional underwater archive station project TIDAL-ARCHIVE-47.",
+        }
+        self.assertIsNone(explicit_recall_source_result(
+            query, [wrong_project], explicit_intent=True,
+            embedder=ProjectNameSourceEmbedder(),
+            semantic_recall_target=semantic_target,
+        ))
+        selected = explicit_recall_source_result(
+            query, [wrong_project, matching_project], explicit_intent=True,
+            embedder=ProjectNameSourceEmbedder(),
+            semantic_recall_target=semantic_target,
+        )
+        self.assertIsNotNone(selected)
+        self.assertEqual(selected["status"], "supported_exact_value")
+        self.assertEqual(selected["answer"], "TIDAL-ARCHIVE-47")
+
     def test_exact_value_prefilter_then_semantic_rank_rejects_nearby_wrong_value(self):
         query = "What exact marker did I ask you to remember earlier?"
         expected = {

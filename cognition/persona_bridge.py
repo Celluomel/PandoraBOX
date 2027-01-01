@@ -19419,6 +19419,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                         user_input, memories,
                         explicit_intent=_semantic_explicit_memory_recall,
                         embedder=_recall_embedder,
+                        semantic_recall_target=_recall_target,
                     )
                 if _memory_recall_result is None:
                     _memory_recall_result = explicit_recall_abstention_result(

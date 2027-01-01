@@ -868,7 +868,7 @@ def exact_filename_recall_result(
 
 def explicit_recall_source_result(
     query: str, memories: Sequence[dict], *, explicit_intent: bool = False,
-    embedder=None,
+    embedder=None, semantic_recall_target: dict | None = None,
 ) -> dict | None:
     """Return retrieved user text verbatim for exact-quote recall questions.
 
@@ -883,7 +883,14 @@ def explicit_recall_source_result(
         # the route at the source-selection boundary. Use the retriever's
         # relevance scores to select a single user-authored source, with a
         # separation margin so adjacent-topic memories cannot be quoted.
-        exact_value_query = is_exact_value_recall_query(value)
+        semantic_exact_value_query = bool(
+            isinstance(semantic_recall_target, dict)
+            and semantic_recall_target.get("status") == "classified"
+            and semantic_recall_target.get("kind") == "exact_value"
+        )
+        exact_value_query = bool(
+            semantic_exact_value_query or is_exact_value_recall_query(value)
+        )
         ranked_sources = []
         normalized_query = " ".join(value.casefold().split())
         for memory in memories:
@@ -912,7 +919,11 @@ def explicit_recall_source_result(
                 (relevance, memory, source_text, score)
                 for (relevance, memory, source_text, _), score
                 in zip(ranked_sources, source_scores)
-                if score >= _EXACT_VALUE_SOURCE_SIMILARITY_MIN
+                if score >= (
+                    _SEMANTIC_EXACT_VALUE_SOURCE_SIMILARITY_MIN
+                    if semantic_exact_value_query
+                    else _EXACT_VALUE_SOURCE_SIMILARITY_MIN
+                )
             ]
             ranked_sources.sort(key=lambda item: (item[3], item[0]), reverse=True)
             # FAISS relevance is a retrieval-order signal, not a second
@@ -1102,6 +1113,7 @@ _DISTINCT_VALUE_LITERAL_RE = re.compile(
     re.IGNORECASE,
 )
 _EXACT_VALUE_SOURCE_SIMILARITY_MIN = 0.58
+_SEMANTIC_EXACT_VALUE_SOURCE_SIMILARITY_MIN = 0.74
 _EXACT_VALUE_SOURCE_SEMANTIC_TIE_MARGIN = 0.04
 _SEMANTIC_RECALL_SOURCE_SIMILARITY_MIN = 0.66
 _SEMANTIC_RECALL_SOURCE_MARGIN = 0.01
