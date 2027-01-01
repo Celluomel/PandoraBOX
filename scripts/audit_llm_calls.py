@@ -365,6 +365,39 @@ def _capture_item(event: dict[str, Any], item: Any) -> None:
             event[f"reported_{key}"] = value
 
 
+def _redacted_stream_content_summary(parts: list[str]) -> dict[str, Any]:
+    """Summarize provider-visible chunks without retaining their text.
+
+    The aggregate character count cannot show whether a repeated passage was
+    already present at the provider boundary or introduced later by response
+    assembly. Keep only chunk counts, exact-repeat counts, and a digest.
+    """
+    content = "".join(parts)
+    paragraphs = [
+        " ".join(paragraph.split())
+        for paragraph in content.split("\n\n")
+        if paragraph.strip()
+    ]
+    paragraph_counts: dict[str, int] = {}
+    for paragraph in paragraphs:
+        digest = hashlib.sha256(paragraph.encode("utf-8", errors="replace")).hexdigest()
+        paragraph_counts[digest] = paragraph_counts.get(digest, 0) + 1
+    return {
+        "visible_chunk_count": len(parts),
+        "visible_nonempty_chunk_count": sum(bool(part) for part in parts),
+        "visible_max_chunk_chars": max((len(part) for part in parts), default=0),
+        "visible_adjacent_identical_chunk_pairs": sum(
+            1 for left, right in zip(parts, parts[1:]) if left and left == right
+        ),
+        "visible_duplicate_paragraph_count": sum(
+            count - 1 for count in paragraph_counts.values() if count > 1
+        ),
+        "visible_stream_sha256": hashlib.sha256(
+            content.encode("utf-8", errors="replace")
+        ).hexdigest(),
+    }
+
+
 def _patch_provider_method(cls: type, method: str) -> None:
     original = cls.__dict__.get(method)
     if not callable(original) or getattr(original, _PATCHED, False):
@@ -373,10 +406,20 @@ def _patch_provider_method(cls: type, method: str) -> None:
         def wrapped(self, *args, **kwargs):
             event = _call_metadata(self, method, args, kwargs)
             started = time.perf_counter()
+            visible_parts: list[str] = []
             event["status"] = "completed"
             try:
                 for item in original(self, *args, **kwargs):
                     _capture_item(event, item)
+                    if isinstance(item, str):
+                        if item:
+                            visible_parts.append(item)
+                    elif (
+                        isinstance(item, dict)
+                        and str(item.get("type") or "") == "content"
+                        and str(item.get("text") or "")
+                    ):
+                        visible_parts.append(str(item.get("text") or ""))
                     yield item
             except BaseException as exc:
                 event["status"] = "failed"
@@ -384,6 +427,7 @@ def _patch_provider_method(cls: type, method: str) -> None:
                 raise
             finally:
                 event["duration_ms"] = round((time.perf_counter() - started) * 1000, 2)
+                event.update(_redacted_stream_content_summary(visible_parts))
                 _write_event(event)
         wrapped.__name__ = original.__name__
         wrapped.__doc__ = original.__doc__

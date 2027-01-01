@@ -85,6 +85,30 @@ def test_vision_audit_uses_requested_model_and_marks_provider_failure(monkeypatc
     assert events[0]["provider_status_code"] == 400
 
 
+def test_stream_audit_detects_repeated_paragraph_without_recording_text(monkeypatch):
+    events = []
+
+    class StreamingProvider:
+        model = "test-model"
+
+        def _generate_messages_stream(self, *_args, **_kwargs):
+            yield "A repeated answer.\n\n"
+            yield "A repeated answer."
+            yield {"type": "finish", "reason": "stop"}
+
+    monkeypatch.setattr(audit, "_write_event", events.append)
+    audit._patch_provider_method(StreamingProvider, "_generate_messages_stream")
+    output = list(StreamingProvider()._generate_messages_stream("private prompt"))
+
+    assert output[:2] == ["A repeated answer.\n\n", "A repeated answer."]
+    assert len(events) == 1
+    assert events[0]["visible_chunk_count"] == 2
+    assert events[0]["visible_duplicate_paragraph_count"] == 1
+    assert events[0]["visible_chars"] == len("A repeated answer.\n\nA repeated answer.")
+    serialized = str(events[0])
+    assert "A repeated answer." not in serialized
+
+
 def test_manager_marks_bare_calls_background_even_with_inherited_turn_id():
     observed = []
 
