@@ -3376,15 +3376,41 @@ def audit_safe_turn_summary(
         return receipt
 
     if value.get("type") == "conversation_history_write_receipt":
+        status = str(value.get("status") or "unknown")[:40]
+        record_history_enabled = value.get("record_history_enabled") is True
+        manager_available = value.get("manager_available") is True
+        tail_matches = value.get("in_memory_tail_matches") is True
+        history_unchanged = value.get("in_memory_history_unchanged")
+        if not isinstance(history_unchanged, bool):
+            history_unchanged = None
+        verified_write = (
+            status == "recorded_in_memory"
+            and record_history_enabled
+            and manager_available
+            and tail_matches
+        )
+        verified_no_write = (
+            status == "not_enabled"
+            and not record_history_enabled
+            and manager_available
+            and history_unchanged is True
+        )
+        quality = (
+            "present" if verified_write or verified_no_write else
+            "failed" if status in {"unexpected_history_change", "failed"} else
+            "unverified"
+        )
         receipt = {
             "type": "conversation_history_write_receipt",
-            "quality": "present" if value.get("status") == "recorded_in_memory" else "unverified",
-            "status": str(value.get("status") or "unknown")[:40],
-            "record_history_enabled": bool(value.get("record_history_enabled")),
-            "manager_available": bool(value.get("manager_available")),
-            "in_memory_tail_matches": bool(value.get("in_memory_tail_matches")),
+            "quality": quality,
+            "status": status,
+            "record_history_enabled": record_history_enabled,
+            "manager_available": manager_available,
+            "in_memory_tail_matches": tail_matches,
             "durable_persistence": str(value.get("durable_persistence") or "unverified")[:24],
         }
+        if history_unchanged is not None:
+            receipt["in_memory_history_unchanged"] = history_unchanged
         for key in ("before_message_count", "after_message_count", "appended_message_count"):
             number = value.get(key)
             if isinstance(number, int) and not isinstance(number, bool):

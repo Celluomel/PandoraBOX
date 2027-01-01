@@ -107,6 +107,44 @@ def test_conversation_history_receipt_proves_explicit_transcript_isolated():
     assert receipt["durable_persistence"] == "not_requested"
 
 
+def test_safe_turn_history_receipt_preserves_verified_no_write_effect():
+    receipt = audit_safe_turn_summary({
+        "type": "conversation_history_write_receipt",
+        "status": "not_enabled",
+        "record_history_enabled": False,
+        "manager_available": True,
+        "in_memory_tail_matches": False,
+        "in_memory_history_unchanged": True,
+        "before_message_count": 20,
+        "after_message_count": 20,
+        "durable_persistence": "not_requested",
+        "private_content": "do not retain transcript text",
+    })
+
+    assert receipt["quality"] == "present"
+    assert receipt["status"] == "not_enabled"
+    assert receipt["in_memory_history_unchanged"] is True
+    assert receipt["before_message_count"] == receipt["after_message_count"] == 20
+    assert "private_content" not in receipt
+    assert "do not retain" not in repr(receipt)
+
+
+def test_safe_turn_history_receipt_does_not_claim_unverified_no_write():
+    receipt = audit_safe_turn_summary({
+        "type": "conversation_history_write_receipt",
+        "status": "not_enabled",
+        "record_history_enabled": False,
+        "manager_available": True,
+        "in_memory_tail_matches": False,
+        "before_message_count": 20,
+        "after_message_count": 20,
+        "durable_persistence": "not_requested",
+    })
+
+    assert receipt["quality"] == "unverified"
+    assert "in_memory_history_unchanged" not in receipt
+
+
 def test_conversation_history_receipt_confirms_only_a_matching_completed_append():
     history = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "reply"}]
     before = _conversation_history_snapshot(history)
