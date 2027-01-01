@@ -1156,6 +1156,28 @@ def test_research_receipt_preserves_current_focus_no_search_reason():
     assert "private_text" not in repr(receipt)
 
 
+def test_research_receipt_preserves_contextual_selection_skip_provenance():
+    receipt = audit_safe_turn_summary({
+        "type": "research_decision_receipt",
+        "mode": "always",
+        "category": "none",
+        "search_recommended": False,
+        "sources_required": False,
+        "semantic_judge_called": False,
+        "semantic_turn_kind_status": "uncertain",
+        "semantic_turn_kind": "uncertain",
+        "resolved_contextual_dialogue_selection": True,
+        "reason": "contextual_dialogue_selection_no_external_search",
+        "private_text": "do not expose the prior exchange",
+    })
+
+    assert receipt["resolved_contextual_dialogue_selection"] is True
+    assert receipt["reason"] == "contextual_dialogue_selection_no_external_search"
+    assert receipt["search_recommended"] is False
+    assert receipt["semantic_judge_called"] is False
+    assert "private_text" not in repr(receipt)
+
+
 def test_workspace_context_receipt_with_its_own_status_cannot_break_prompt_build():
     bridge = _bridge()
     bridge._record_turn_context_source(

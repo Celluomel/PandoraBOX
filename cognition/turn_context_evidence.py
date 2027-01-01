@@ -1870,6 +1870,7 @@ def audit_safe_turn_summary(
             "required_without_semantic_act_corroboration",
             "semantic_continuing_commitment_no_external_search",
             "semantic_current_focus_no_external_search",
+            "contextual_dialogue_selection_no_external_search",
         }:
             reason = "unknown"
         semantic_turn_kind_status = str(
@@ -1907,6 +1908,9 @@ def audit_safe_turn_summary(
             ),
             "current_cognitive_focus_query": bool(
                 value.get("current_cognitive_focus_query")
+            ),
+            "resolved_contextual_dialogue_selection": bool(
+                value.get("resolved_contextual_dialogue_selection")
             ),
             "source_requirement_corroborated": source_requirement_corroborated,
             "mode": mode,
