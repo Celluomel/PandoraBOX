@@ -945,6 +945,16 @@ class CognitiveOrganism:
         # ── Aspirational Self (emergent Superego) ──────────────────
         self.aspirational_self = AspirationalSelf(self)
         self.self_model     = SelfModel(str(self._data_dir / "self_model.json"))
+        # IdentityGrounding reads both singleton-backed sources while building
+        # prompt evidence. Resolve them here so a first-use lock wait or file
+        # load cannot unexpectedly block a user response.
+        try:
+            from cognition.consequence_tracker import get_consequence_tracker
+            _identity_consequence_tracker = get_consequence_tracker(
+                self, persona_dir=str(self._data_dir)
+            )
+        except Exception:
+            _identity_consequence_tracker = None
         # Resolve the shared workspace-bias dependency during organism setup,
         # rather than making the first prompt-context build acquire its lazy
         # singleton lock and possibly construct the component on the response
@@ -957,7 +967,10 @@ class CognitiveOrganism:
         except Exception:
             _identity_workspace_bias = None
         self.identity_grounding = IdentityGrounding(
-            self, persona_dir=str(self._data_dir), wb=_identity_workspace_bias
+            self,
+            persona_dir=str(self._data_dir),
+            tracker=_identity_consequence_tracker,
+            wb=_identity_workspace_bias,
         )
         self.attractors     = CognitiveAttractorSystem(str(self._data_dir / "attractors.json"))
         self.priority_engine = PriorityEngine()

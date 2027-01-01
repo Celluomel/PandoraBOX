@@ -38,6 +38,9 @@ def _evidence(**overrides):
 
 class EvidentialSelfModelTests(unittest.TestCase):
     def test_prompt_grounding_uses_injected_workspace_bias_without_lazy_lookup(self):
+        class ConsequenceTracker:
+            _efficacy = {"goal-a|memory_recall": {"eff": 0.8, "n": 4}}
+
         class WorkspaceBias:
             def override_rate(self):
                 return {
@@ -48,13 +51,21 @@ class EvidentialSelfModelTests(unittest.TestCase):
                 }
 
         with tempfile.TemporaryDirectory() as folder:
-            grounding = IdentityGrounding(persona_dir=folder, wb=WorkspaceBias())
+            grounding = IdentityGrounding(
+                persona_dir=folder,
+                tracker=ConsequenceTracker(),
+                wb=WorkspaceBias(),
+            )
             with patch(
                 "cognition.identity_grounding.get_workspace_bias",
+                side_effect=AssertionError("prompt path must use startup injection"),
+            ), patch(
+                "cognition.identity_grounding.get_consequence_tracker",
                 side_effect=AssertionError("prompt path must use startup injection"),
             ):
                 evidence = grounding.gather_evidence()
 
+            self.assertEqual(evidence["efficacy"]["goal-a|memory_recall"]["n"], 4)
             self.assertEqual(evidence["focus"]["checks_total"], 4)
             self.assertEqual(evidence["focus"]["override_rate"], 0.25)
             self.assertIn("workspace_bias", grounding._last_gather_timings_ms)
