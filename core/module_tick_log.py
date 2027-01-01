@@ -94,6 +94,7 @@ def summarize_output(value: Any) -> dict[str, Any]:
             "event_status",
             "affect_status", "tension_status", "curiosity_status",
             "json_parse_mode",
+            "durable_persistence",
             "progress_status", "assessment_status",
             "goal_outcome_status", "evidence_status",
         }
@@ -101,6 +102,7 @@ def summarize_output(value: Any) -> dict[str, Any]:
             "cycle", "goal_plans_synchronized", "goal_plans_scheduled",
             "source_user_offset",
             "goal_plans_pending", "pending_count", "history_count",
+            "before_message_count", "after_message_count", "appended_message_count",
             "module_count", "observed_count", "tick_count", "error_count",
             "initialized_unobserved_count", "unavailable_count",
             "signal_count", "cluster_count", "concepts_parsed",
@@ -147,6 +149,8 @@ def summarize_output(value: Any) -> dict[str, Any]:
             "aspiration_plan_exists", "arc_changed",
             "topic_decay_pass_ran", "prompt_fragment_invalidated",
             "unique_feasible_option", "patient_must_move_to_execution_location",
+            "record_history_enabled", "manager_available",
+            "in_memory_tail_matches", "in_memory_history_unchanged",
         ):
             if isinstance(value.get(key), bool):
                 receipt_fields[key] = value[key]

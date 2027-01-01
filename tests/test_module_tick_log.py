@@ -2,6 +2,36 @@ import unittest
 from types import SimpleNamespace
 
 from core.module_tick_log import ModuleTickLog, summarize_output
+
+
+def test_history_write_receipt_summary_keeps_only_safe_effect_fields():
+    summary = summarize_output({
+        "type": "conversation_history_write_receipt",
+        "status": "not_enabled",
+        "record_history_enabled": False,
+        "manager_available": True,
+        "in_memory_tail_matches": False,
+        "in_memory_history_unchanged": True,
+        "before_message_count": 4,
+        "after_message_count": 4,
+        "appended_message_count": None,
+        "durable_persistence": "not_requested",
+        "private_content": "do not expose this transcript",
+    })
+
+    assert summary["receipt_fields"] == {
+        "status": "not_enabled",
+        "durable_persistence": "not_requested",
+        "before_message_count": 4,
+        "after_message_count": 4,
+        "record_history_enabled": False,
+        "manager_available": True,
+        "in_memory_tail_matches": False,
+        "in_memory_history_unchanged": True,
+    }
+    # Field names may appear in the redacted key inventory. The private value
+    # itself must never be retained in the public receipt projection.
+    assert "do not expose" not in repr(summary)
 from core.internal_loop import InternalThoughtLoop
 
 
