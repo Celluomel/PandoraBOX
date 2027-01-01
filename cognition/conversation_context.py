@@ -1402,7 +1402,13 @@ def resolve_contextual_dialogue_selection(
             return result
         result["reason_code"] = "selected_reply_relation_not_sufficient_for_choice_context"
         return result
-    if relation_status != "no_semantic_match":
+    # `related_topic_only` means the assistant-answer relation did not win.
+    # It must still be allowed to prove that a delegated choice continues the
+    # immediately preceding user request. The bounded question-similarity and
+    # question-over-answer margin checks below provide that evidence. Without
+    # this path, a strong choice act is discarded before its linked request is
+    # considered, and the offered options never reach the final turn scope.
+    if relation_status not in {"no_semantic_match", "related_topic_only"}:
         result["reason_code"] = "adjacent_relation_already_resolved_or_unavailable"
         return result
     if question_similarity < float(minimum_question_similarity):

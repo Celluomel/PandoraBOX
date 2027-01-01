@@ -2084,6 +2084,68 @@ def test_classified_delegated_choice_rejects_moderate_reply_without_margin():
     assert decision["reason_code"] == "prior_user_request_relation_below_floor"
 
 
+def test_classified_delegated_choice_can_follow_related_topic_only_with_strong_request_link():
+    semantic = {
+        "status": "classified",
+        "kind": "delegated_choice",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.7864, "selection": 0.7264},
+    }
+    relation = {
+        "status": "related_topic_only",
+        "question_similarity": 0.8676,
+        "answer_similarity": 0.5899,
+        "answer_segment_count": 3,
+        "source_ref": "active-user-request",
+        "answer_source_ref": "active-assistant-offer",
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "contextual_selection"
+    assert decision["reason_code"] == "classified_delegated_choice_linked_to_active_request"
+    assert decision["source_ref"] == "active-user-request"
+    assert decision["answer_source_ref"] == "active-assistant-offer"
+    effective = {**semantic, "status": "classified", "kind": "selection"}
+    policy = provider_history_policy(
+        "no_semantic_match",
+        effective,
+        adjacent_question_relation_status="related_topic_only",
+    )
+    assert policy["include_recent_history"] is True
+    assert policy["max_history_messages"] == 2
+    offer = "We could discuss neural networks and artistic perception, or long-term memory."
+    scope = current_turn_scope_instruction(
+        effective, has_recent_dialogue=True, previous_assistant_reply=offer,
+        selection_without_source=True,
+    )
+    assert offer in scope
+
+
+def test_related_topic_only_does_not_resolve_choice_without_strong_request_similarity():
+    semantic = {
+        "status": "classified",
+        "kind": "delegated_choice",
+        "top_kind": "delegated_choice",
+        "scores": {"delegated_choice": 0.7864, "selection": 0.7264},
+    }
+    relation = {
+        "status": "related_topic_only",
+        "question_similarity": 0.70,
+        "answer_similarity": 0.5899,
+        "answer_segment_count": 3,
+    }
+
+    decision = resolve_contextual_dialogue_selection(
+        semantic, relation, has_exchange=True,
+    )
+
+    assert decision["status"] == "not_resolved"
+    assert decision["reason_code"] == "prior_user_request_relation_below_floor"
+
+
 def test_prose_offer_followup_is_not_lost_when_answer_is_one_sentence():
     class FakeEmbedder:
         def encode_interactive_with_metadata(self, values):
