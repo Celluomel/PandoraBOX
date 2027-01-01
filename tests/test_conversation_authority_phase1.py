@@ -5,7 +5,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from cognition.persona_bridge import PersonaBridge
+from cognition.persona_bridge import (
+    PersonaBridge,
+    _await_memory_learning_predecessor_for_recall,
+)
 from cognition.conversation_context import (
     assistant_quote_sources_from_history,
     dialogue_quote_gate_required,
@@ -438,6 +441,36 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         ]
         self.assertEqual(memory_stage["status"], "predecessor_pending")
         self.assertEqual(memory_stage["output_summary"]["predecessor_turn_id"], "turn-profile-1")
+
+    def test_explicit_recall_waits_for_pending_predecessor_memory_write(self):
+        async def exercise():
+            write_started = asyncio.Event()
+            allow_write = asyncio.Event()
+
+            async def memory_write():
+                write_started.set()
+                await allow_write.wait()
+                return {"status": "completed", "persisted": True}
+
+            predecessor = asyncio.create_task(memory_write())
+            barrier_task = asyncio.create_task(
+                _await_memory_learning_predecessor_for_recall(
+                    predecessor,
+                    predecessor_status="predecessor_pending",
+                    predecessor_turn_id="turn-recall-predecessor",
+                )
+            )
+            await write_started.wait()
+            self.assertFalse(barrier_task.done())
+            allow_write.set()
+            barrier = await barrier_task
+            return barrier
+
+        barrier = asyncio.run(exercise())
+        self.assertEqual(barrier["status"], "predecessor_completed")
+        self.assertEqual(barrier["learning_status"], "completed")
+        self.assertTrue(barrier["persisted"])
+        self.assertEqual(barrier["predecessor_turn_id"], "turn-recall-predecessor")
 
     def test_chat_marker_covers_prompt_building_and_is_cleared_after_turn(self):
         class Provider:

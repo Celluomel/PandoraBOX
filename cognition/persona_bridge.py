@@ -473,6 +473,73 @@ def _await_profile_learning_for_lookup(
     return aggregate
 
 
+async def _await_memory_learning_predecessor_for_recall(
+    future: Any,
+    *,
+    predecessor_status: str,
+    predecessor_turn_id: str = "",
+    timeout_seconds: float = 30.0,
+) -> dict[str, Any]:
+    """Settle a prior durable-memory write before an explicit recall query.
+
+    Ordinary turns remain non-blocking. A recall must not query the store while
+    its immediately preceding write is still in flight, since that produces an
+    empty result and can invite unsupported generation despite a successful
+    predecessor write.
+    """
+    base = {
+        "type": "memory_learning_predecessor_barrier_receipt",
+        "predecessor_turn_id": str(predecessor_turn_id or "")[:120],
+    }
+    if predecessor_status != "predecessor_pending":
+        return {**base, "status": predecessor_status, "waited_ms": 0.0}
+    if future is None:
+        return {**base, "status": "predecessor_unverified", "waited_ms": 0.0}
+
+    started = time.perf_counter()
+    try:
+        if callable(getattr(future, "__await__", None)):
+            receipt = await asyncio.wait_for(
+                asyncio.shield(future), timeout=max(0.0, float(timeout_seconds)),
+            )
+        else:
+            result = getattr(future, "result", None)
+            if not callable(result):
+                return {
+                    **base, "status": "predecessor_unverified",
+                    "waited_ms": round((time.perf_counter() - started) * 1000.0, 3),
+                }
+            receipt = await asyncio.wait_for(
+                asyncio.to_thread(result), timeout=max(0.0, float(timeout_seconds)),
+            )
+    except asyncio.TimeoutError:
+        return {
+            **base, "status": "predecessor_pending",
+            "waited_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+    except Exception as exc:
+        return {
+            **base, "status": "predecessor_failed",
+            "error_type": type(exc).__name__[:64],
+            "waited_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+
+    learning_status = str(
+        receipt.get("status") if isinstance(receipt, dict) else "unreported"
+    )
+    return {
+        **base,
+        "status": (
+            "predecessor_failed"
+            if learning_status in {"failed", "persistence_failed", "unreported"}
+            else "predecessor_completed"
+        ),
+        "learning_status": learning_status[:48],
+        "persisted": bool(receipt.get("persisted")) if isinstance(receipt, dict) else False,
+        "waited_ms": round((time.perf_counter() - started) * 1000.0, 3),
+    }
+
+
 def _append_pending_profile_learning(
     registry: dict[str, Any], user_id: str, future: Any, turn_id: str,
 ) -> int:
@@ -4749,6 +4816,12 @@ class PersonaBridge:
                 memory_learning_predecessor = prior_learning_status(
                     "_pending_memory_learning"
                 )
+                memory_registry = getattr(self, "_pending_memory_learning", {})
+                memory_entry = memory_registry.get(str(user_id or "default"))
+                memory_predecessor_future = (
+                    memory_entry.get("future")
+                    if isinstance(memory_entry, dict) else memory_entry
+                )
                 profile_registry = getattr(self, "_pending_profile_learning", {})
                 profile_key = str(user_id or "default")
                 profile_entry = profile_registry.get(profile_key)
@@ -4788,6 +4861,9 @@ class PersonaBridge:
                         None if peer_name else profile_predecessor_future
                     ),
                     memory_learning_predecessor=memory_learning_predecessor,
+                    _memory_learning_predecessor_future=(
+                        None if peer_name else memory_predecessor_future
+                    ),
                     response_lock_wait_ms=response_lock_wait_ms,
                 ).__aiter__()
 
@@ -6438,6 +6514,7 @@ class PersonaBridge:
         profile_learning_predecessor: dict[str, Any] | None = None,
         _profile_learning_predecessor_future: Any = None,
         memory_learning_predecessor: dict[str, Any] | None = None,
+        _memory_learning_predecessor_future: Any = None,
         response_lock_wait_ms: float = 0.0,
     ):
         """
@@ -7066,6 +7143,10 @@ class PersonaBridge:
                     profile_learning_predecessor=profile_learning_predecessor,
                     _profile_learning_predecessor_future=(
                         None if peer_name else _profile_learning_predecessor_future
+                    ),
+                    memory_learning_predecessor=memory_learning_predecessor,
+                    _memory_learning_predecessor_future=(
+                        None if peer_name else _memory_learning_predecessor_future
                     ),
                 ):
                     if isinstance(chunk, dict) and chunk.get("__meta__"):
@@ -8076,6 +8157,8 @@ class PersonaBridge:
         debug_introspection: bool = False,
         profile_learning_predecessor: dict[str, Any] | None = None,
         _profile_learning_predecessor_future: Any = None,
+        memory_learning_predecessor: dict[str, Any] | None = None,
+        _memory_learning_predecessor_future: Any = None,
         body_observation_intent_preflight: dict[str, Any] | None = None,
         prompt_source_provenance_intent: dict[str, Any] | None = None,
     ):
@@ -9029,6 +9112,35 @@ class PersonaBridge:
         _explicit_memory_recall = bool(
             _dialogue_response_route.get("explicit_memory_recall")
         )
+        _memory_learning_barrier_recorded = False
+        if _explicit_memory_recall and not peer_name:
+            _memory_barrier = await _await_memory_learning_predecessor_for_recall(
+                _memory_learning_predecessor_future,
+                predecessor_status=str(
+                    (memory_learning_predecessor or {}).get("status") or "unverified"
+                ),
+                predecessor_turn_id=str(
+                    (memory_learning_predecessor or {}).get("predecessor_turn_id") or ""
+                ),
+            )
+            _memory_barrier_status = str(
+                _memory_barrier.get("status") or "predecessor_unverified"
+            )
+            _memory_barrier_stage_status = (
+                "completed" if _memory_barrier_status in {
+                    "no_predecessor", "not_applicable_peer", "predecessor_completed",
+                }
+                else "failed" if _memory_barrier_status == "predecessor_failed"
+                else _memory_barrier_status
+            )
+            self._record_turn_stage(
+                "memory_learning_predecessor_barrier",
+                _memory_barrier_stage_status,
+                output=_memory_barrier,
+                consumes=("memory_learning_predecessor_status", "turn_input"),
+                turn_id=_audit_turn_id,
+            )
+            _memory_learning_barrier_recorded = True
         self._record_turn_stage(
             "dialogue_route_arbitration",
             "selected" if _dialogue_response_route.get("route") == "dialogue_response_revision" else "not_selected",
@@ -19299,7 +19411,10 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                     candidate_count_before_recall_filter=_recall_candidate_count_before_filter,
                 ),
                 consumes=(
-                    ("turn_input", "conversation_history")
+                    ("turn_input", "conversation_history") + (
+                        ("memory_learning_predecessor_barrier",)
+                        if _memory_learning_barrier_recorded else ()
+                    )
                     if not peer_name else ("turn_input",)
                 ),
                 turn_id=audit_turn_id,
