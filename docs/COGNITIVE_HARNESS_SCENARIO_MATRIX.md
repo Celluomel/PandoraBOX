@@ -1074,3 +1074,14 @@ The provider-history receipt now carries validated adjacent user/assistant sourc
 |---|---|---|
 | First conversational route after process start | PID `32252`, revision `bc51b754`, audit enabled. Startup receipt logs `Semantic prompt-source router warmup: warmed (nomic_v1.5)`. The first measured semantic-intent preflight took 20.216 ms; the second took 10.163 ms. | The prototype batch moved out of the first user turn. This evidence is specific to the prompt-source router and one process start. |
 | Delegated concrete-topic request | Turn `lumina-1798808108323318500-2` classified `delegated_choice` with Nomic similarity 0.7945 and margin 0.0928. Search decision was `search_not_recommended`; no external search occurred. One foreground primary call took 2.426 s; the 1.401 s SemanticExtractor call was background and began after visible response finalization. End-to-end client time was 4.267 s; context assembly measured 924 ms. | Provider-call count and routing are causally attributed. The answer proposed “emergent consciousness in complex systems”, illustrated with bird flocks and neural networks. Its central topic is abstract, so concrete-choice answer quality remains open. No global track closed. |
+
+### Exact named-value recall and negative abstention — 1 January 2027
+
+| Scenario | Live evidence | Result / remaining work |
+|---|---|---|
+| Exact name absent from user sources | PID `18184`, loaded revision `cdb938b1446413c1b6690e5634bb818ce077bac2`, turn `6cf22ada-19d6-45ee-8ad1-aaf6717fe729` | `memory_recall_target_shape=exact_value`, `memory_recall_answer=abstained_no_relevant_source`, `semantic_answer_validation=passed_source_abstention`. The visible answer abstained. |
+| Exact name present in user sources | Same PID/revision, turn `6a5e8651-5cbe-4351-90e6-06d167987b50` | `memory_recall_answer=supported_exact_value`, `semantic_answer_validation=passed_source_grounded`; visible output returned `Willow-Pier-852`. |
+| Provider and embedder readiness | `192.168.0.28:1234/v1/models`; live embeddings request with two inputs | Nomic v1.5 listed and returned two 768-dimensional vectors. |
+| Causal/quality boundary | Expurgated UI receipts from `8080/api/interface/cognitive-turns` | Both answer-validation receipts consume `memory_recall_answer`; the positive and negative outcomes are correct for these fixtures. `conversation_history_write=recorded_in_memory` proves only an in-process history write, not durable cross-session persistence or session isolation. |
+
+These live checks validate the exact named-value subcase only. Broader memory continuity, durable write/read across restart, profile learning, and isolation between visible UI exchanges remain open. No global audit track is closed; progress remains **2/10**.
