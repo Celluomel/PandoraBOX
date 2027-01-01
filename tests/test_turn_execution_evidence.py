@@ -7310,7 +7310,10 @@ def test_prompt_context_component_timing_receipt_is_attached_to_the_turn():
         key.value for key in receipt_dict.keys
         if isinstance(key, ast.Constant) and isinstance(key.value, str)
     }
-    assert {"overall_ms", "budget_finalize_ms", "components_ms"} <= receipt_fields
+    assert {
+        "overall_ms", "budget_finalize_ms", "components_ms",
+        "budget_components_ms", "workspace_snapshot",
+    } <= receipt_fields
     measured_segments = {
         call.args[0].value for call in ast.walk(builder)
         if isinstance(call, ast.Call)
@@ -7366,6 +7369,18 @@ def test_prompt_context_component_timing_summary_keeps_only_bounded_numeric_segm
         "measurement": "sequential elapsed time by named code segment; includes nested calls",
         "overall_ms": 1420.5,
         "budget_finalize_ms": 4.1,
+        "budget_components_ms": {
+            "assemble_ms": 1.0,
+            "save_ms": 2.0,
+            "receipt_build_ms": 1.1,
+            "unapproved": 5000.0,
+        },
+        "workspace_snapshot": {
+            "lock_wait_ms": 12.5,
+            "copy_ms": 3.2,
+            "uncertainty_records_copied": 0,
+            "private_field": "must not appear",
+        },
         "components_ms": {
             "phenomenal_binding": 800.25,
             "global_workspace_context": 250.0,
@@ -7380,6 +7395,16 @@ def test_prompt_context_component_timing_summary_keeps_only_bounded_numeric_segm
     assert summary["measurement"] == "sequential_segment_elapsed_includes_nested_calls"
     assert summary["overall_ms"] == 1420.5
     assert summary["budget_finalize_ms"] == 4.1
+    assert summary["budget_components_ms"] == {
+        "assemble_ms": 1.0,
+        "save_ms": 2.0,
+        "receipt_build_ms": 1.1,
+    }
+    assert summary["workspace_snapshot"] == {
+        "lock_wait_ms": 12.5,
+        "copy_ms": 3.2,
+        "uncertainty_records_copied": 0,
+    }
     assert summary["components_ms"] == {
         "phenomenal_binding": 800.25,
         "global_workspace_context": 250.0,

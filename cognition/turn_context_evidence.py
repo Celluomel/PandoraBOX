@@ -2569,6 +2569,36 @@ def audit_safe_turn_summary(
                     components[name] = duration
             if components:
                 receipt["components_ms"] = components
+        raw_budget_components = value.get("budget_components_ms")
+        if isinstance(raw_budget_components, Mapping):
+            budget_components: dict[str, float] = {}
+            for name in ("assemble_ms", "save_ms", "receipt_build_ms"):
+                duration = safe_number(
+                    raw_budget_components.get(name), low=0.0, high=600000.0,
+                )
+                if duration is not None:
+                    budget_components[name] = duration
+            if budget_components:
+                receipt["budget_components_ms"] = budget_components
+        raw_workspace_snapshot = value.get("workspace_snapshot")
+        if isinstance(raw_workspace_snapshot, Mapping):
+            workspace_snapshot: dict[str, float | int] = {}
+            for name in ("lock_wait_ms", "copy_ms"):
+                duration = safe_number(
+                    raw_workspace_snapshot.get(name), low=0.0, high=600000.0,
+                )
+                if duration is not None:
+                    workspace_snapshot[name] = duration
+            try:
+                records_copied = max(0, min(
+                    1_000_000,
+                    int(raw_workspace_snapshot.get("uncertainty_records_copied", 0)),
+                ))
+            except (TypeError, ValueError, OverflowError):
+                records_copied = 0
+            workspace_snapshot["uncertainty_records_copied"] = records_copied
+            if workspace_snapshot:
+                receipt["workspace_snapshot"] = workspace_snapshot
         return receipt
 
     if value.get("type") == "body_action_gate_receipt":

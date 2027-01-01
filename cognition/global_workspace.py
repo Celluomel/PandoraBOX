@@ -337,6 +337,49 @@ class GlobalWorkspace:
         with self._state_lock:
             return copy.deepcopy(self._state)
 
+    def get_prompt_snapshot(
+        self, *, include_uncertainties: bool = True,
+    ) -> tuple[WorkspaceState, Dict[str, float | int]]:
+        """Return only workspace fields consumed by prompt construction.
+
+        The general ``get_state`` API deliberately returns a complete isolated
+        snapshot for dashboards and broad consumers. Chat needs a smaller view
+        and can usually omit the persistent uncertainty ledger, which may have
+        thousands of independently sourced records. Measure lock wait
+        separately from copy work so a slow prompt can be attributed to actual
+        contention versus snapshot size.
+        """
+        wait_started = time.perf_counter()
+        self._state_lock.acquire()
+        acquired = time.perf_counter()
+        try:
+            state = self._state
+            snapshot = WorkspaceState(
+                focus=state.focus,
+                active_hypotheses=copy.deepcopy(state.active_hypotheses),
+                uncertainty=state.uncertainty,
+                executive_policy=copy.deepcopy(state.executive_policy),
+                context_by_source=copy.deepcopy(state.context_by_source),
+                context_field_provenance_by_source=copy.deepcopy(
+                    state.context_field_provenance_by_source
+                ),
+                field_provenance=copy.deepcopy(state.field_provenance),
+                uncertainty_sources=(
+                    copy.deepcopy(state.uncertainty_sources)
+                    if include_uncertainties else []
+                ),
+            )
+        finally:
+            self._state_lock.release()
+        finished = time.perf_counter()
+        return snapshot, {
+            "lock_wait_ms": round(max(0.0, acquired - wait_started) * 1000.0, 3),
+            "copy_ms": round(max(0.0, finished - acquired) * 1000.0, 3),
+            "uncertainty_records_copied": (
+                len(snapshot.uncertainty_sources) if include_uncertainties else 0
+            ),
+        }
+
     def update_state(self, source: str, **fields) -> WorkspaceState:
         """
         Merge supported fields into the shared WorkspaceState and record

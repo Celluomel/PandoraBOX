@@ -682,9 +682,24 @@ def _workspace_context_contribution_receipt(
     }
 
 
-def _workspace_state_for_prompt(organism: Any) -> Any:
+def _workspace_state_for_prompt(
+    organism: Any, *, include_uncertainties: bool = True,
+    timing: dict[str, float | int] | None = None,
+) -> Any:
     """Prefer the current shared state; the slow-cycle snapshot may lag writers."""
     workspace = getattr(organism, "workspace", None)
+    get_prompt_snapshot = getattr(workspace, "get_prompt_snapshot", None)
+    if callable(get_prompt_snapshot):
+        try:
+            current, snapshot_timing = get_prompt_snapshot(
+                include_uncertainties=include_uncertainties,
+            )
+            if timing is not None and isinstance(snapshot_timing, dict):
+                timing.update(snapshot_timing)
+            if current is not None:
+                return current
+        except Exception:
+            pass
     get_state = getattr(workspace, "get_state", None)
     if callable(get_state):
         try:
@@ -696,7 +711,9 @@ def _workspace_state_for_prompt(organism: Any) -> Any:
     return getattr(organism, "_v32_workspace_state", None)
 
 
-def _workspace_focus_prompt_freshness(organism: Any) -> tuple[bool, str, int | None]:
+def _workspace_focus_prompt_freshness(
+    organism: Any, workspace_state: Any = None,
+) -> tuple[bool, str, int | None]:
     """Require current provenance before a workspace focus can steer chat.
 
     Internal action selection already rejects stale arbitration winners. Keep
@@ -723,7 +740,9 @@ def _workspace_focus_prompt_freshness(organism: Any) -> tuple[bool, str, int | N
             return False, "winner_focus_empty", age_cycles
         return True, "winner_fresh", age_cycles
 
-    state = _workspace_state_for_prompt(organism)
+    state = workspace_state
+    if state is None:
+        state = _workspace_state_for_prompt(organism, include_uncertainties=False)
     if state is None:
         return False, "workspace_unavailable", None
     if not isinstance(state, dict):
@@ -1466,18 +1485,23 @@ class CognitiveOrganism:
         # Do not synchronously recompute the attention/arbitration chain here.
         _workspace_context_by_source: dict[str, dict[str, Any]] = {}
         _workspace_context_suppressed_fields: list[dict[str, Any]] = []
+        _workspace_snapshot_timing: dict[str, float | int] = {}
         _gw_frag = ""
         _published_focus = None
         _workspace_focus_allowed = False
         _workspace_focus_freshness_reason = "workspace_unavailable"
         _workspace_focus_age_cycles = None
         try:
-            _ws_state = _workspace_state_for_prompt(self)
+            _ws_state = _workspace_state_for_prompt(
+                self,
+                include_uncertainties=include_workspace_uncertainties,
+                timing=_workspace_snapshot_timing,
+            )
             (
                 _workspace_focus_allowed,
                 _workspace_focus_freshness_reason,
                 _workspace_focus_age_cycles,
-            ) = _workspace_focus_prompt_freshness(self)
+            ) = _workspace_focus_prompt_freshness(self, _ws_state)
             if _ws_state is not None:
                 (
                     _workspace_context_by_source,
@@ -1918,10 +1942,20 @@ class CognitiveOrganism:
         _finish_prompt_component("autonomy_identity_and_remaining_modules")
 
         _prompt_budget_finalize_started = time.perf_counter()
+        _budget_component_timings: dict[str, float] = {}
+        _budget_component_started = time.perf_counter()
         result = budget.assemble()
+        _budget_component_timings["assemble_ms"] = round(
+            (time.perf_counter() - _budget_component_started) * 1000.0, 3,
+        )
         import logging as _log
         _log.getLogger(__name__).debug(budget.budget_report())
+        _budget_component_started = time.perf_counter()
         budget.save()
+        _budget_component_timings["save_ms"] = round(
+            (time.perf_counter() - _budget_component_started) * 1000.0, 3,
+        )
+        _budget_component_started = time.perf_counter()
         if source_receipts is not None:
             _workspace_selection = budget.selection_receipt(
                 "global_workspace_context", "global_workspace",
@@ -1995,6 +2029,10 @@ class CognitiveOrganism:
                     ).hexdigest() if fragment else ""
                 )
                 source_receipts.append(candidate)
+        _budget_component_timings["receipt_build_ms"] = round(
+            (time.perf_counter() - _budget_component_started) * 1000.0, 3,
+        )
+        if source_receipts is not None:
             source_receipts.append({
                 "stage": "prompt_context_component_timings",
                 "type": "prompt_context_component_timing_receipt",
@@ -2007,6 +2045,8 @@ class CognitiveOrganism:
                     max(0.0, time.perf_counter() - _prompt_budget_finalize_started) * 1000.0, 3,
                 ),
                 "components_ms": dict(_prompt_component_timings),
+                "budget_components_ms": dict(_budget_component_timings),
+                "workspace_snapshot": dict(_workspace_snapshot_timing),
             })
         return result
 

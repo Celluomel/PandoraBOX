@@ -23,6 +23,33 @@ def test_workspace_focus_uses_readable_topic_before_internal_candidate_name():
     }) == "Readable selected thought"
 
 
+def test_prompt_snapshot_copies_prompt_fields_and_skips_unrequested_uncertainty_ledger():
+    workspace = GlobalWorkspace()
+    workspace.merge_context("test_source", {"nested": {"value": ["original"]}})
+    workspace._state.uncertainty_sources = [{
+        "uncertainty_id": "test-uncertainty",
+        "source_type": "test",
+        "source_module": "test_workspace",
+        "question": "test uncertainty",
+        "status": "open",
+        "salience": 0.4,
+    }]
+
+    prompt_state, timing = workspace.get_prompt_snapshot(include_uncertainties=False)
+    assert prompt_state.context_by_source["test_source"]["nested"]["value"] == ["original"]
+    assert prompt_state.uncertainty_sources == []
+    assert timing["uncertainty_records_copied"] == 0
+    assert timing["lock_wait_ms"] >= 0.0
+    assert timing["copy_ms"] >= 0.0
+
+    prompt_state.context_by_source["test_source"]["nested"]["value"].append("local")
+    assert workspace.get_state().context_by_source["test_source"]["nested"]["value"] == ["original"]
+
+    full_prompt_state, full_timing = workspace.get_prompt_snapshot(include_uncertainties=True)
+    assert len(full_prompt_state.uncertainty_sources) == 1
+    assert full_timing["uncertainty_records_copied"] == 1
+
+
 def test_workspace_competition_publishes_topic_not_internal_goal_id_as_focus():
     workspace = GlobalWorkspace()
     competition = WorkspaceCompetition(global_workspace=workspace)
