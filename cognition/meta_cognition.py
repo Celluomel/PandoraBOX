@@ -87,6 +87,7 @@ class MetaCognition:
         self._path = Path(persistence_path)
         self._lock = threading.RLock()
         self._log: List[MetaObservation] = []
+        self._observation_revision = 0
         self._load()
 
     # ── Persistence ──────────────────────────────────────────────────────────
@@ -140,6 +141,8 @@ class MetaCognition:
         Produce a meta-cognitive instruction to prepend to the reasoning task.
         Returns empty string if no special awareness is needed.
         """
+        with self._lock:
+            observation_revision_before = self._observation_revision
         directives = []
         emo = emotional_state or {}
         tv = tensions.as_dict() if tensions and hasattr(tensions, "as_dict") else {}
@@ -195,7 +198,15 @@ class MetaCognition:
                 "emotion", "flag", "pre_response"
             )
 
-        self._save()
+        # A normal pre-response check often adds no observation. Rewriting the
+        # entire rolling log in that case adds synchronous disk I/O to every
+        # prompt build without changing persisted state.
+        with self._lock:
+            observations_changed = (
+                self._observation_revision != observation_revision_before
+            )
+        if observations_changed:
+            self._save()
 
         if not directives:
             return ""
@@ -319,3 +330,4 @@ class MetaCognition:
             ))
             if len(self._log) > MAX_LOG_ENTRIES:
                 self._log = self._log[-MAX_LOG_ENTRIES:]
+            self._observation_revision += 1
