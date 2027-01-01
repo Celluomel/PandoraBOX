@@ -79,6 +79,71 @@ def personality_evidence_section_from_prompt(system_prompt: str) -> str:
     return prompt[start:end if end >= 0 else len(prompt)].strip()
 
 
+def _conversation_history_snapshot(history: Any) -> dict[str, Any] | None:
+    """Return count and a content hash for auditing history mutation without retaining text."""
+    if not isinstance(history, list):
+        return None
+    try:
+        safe_messages = [
+            {
+                "role": str(item.get("role") or "")[:24],
+                "content": str(item.get("content") or ""),
+            }
+            for item in history
+            if isinstance(item, dict)
+        ]
+        digest = hashlib.sha256(
+            json.dumps(safe_messages, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        tail = history[-1] if history and isinstance(history[-1], dict) else {}
+        return {
+            "message_count": len(history),
+            "content_sha256": digest,
+            "assistant_tail_sha256": hashlib.sha256(
+                str(tail.get("content") or "").encode("utf-8", errors="replace")
+            ).hexdigest() if tail.get("role") == "assistant" else "",
+        }
+    except Exception:
+        return None
+
+
+def _conversation_history_write_receipt(
+    *, record_history: bool, before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+    append_verified: bool = False,
+) -> dict[str, Any]:
+    """Describe the observed in-memory history effect, never claiming durable storage."""
+    manager_available = before is not None and after is not None
+    unchanged = (
+        bool(manager_available)
+        and before.get("message_count") == after.get("message_count")
+        and before.get("content_sha256") == after.get("content_sha256")
+    )
+    if not record_history:
+        status = "not_enabled" if unchanged else (
+            "unverified_manager_unavailable" if not manager_available
+            else "unexpected_history_change"
+        )
+        append_verified = False
+    else:
+        append_verified = bool(manager_available and append_verified)
+        status = "recorded_in_memory" if append_verified else (
+            "unavailable" if not manager_available else "record_call_returned_unverified"
+        )
+    return {
+        "type": "conversation_history_write_receipt",
+        "status": status,
+        "record_history_enabled": bool(record_history),
+        "manager_available": bool(manager_available),
+        "in_memory_tail_matches": append_verified,
+        "in_memory_history_unchanged": unchanged if manager_available else None,
+        "before_message_count": before.get("message_count") if before else None,
+        "after_message_count": after.get("message_count") if after else None,
+        "appended_message_count": 2 if append_verified else None,
+        "durable_persistence": "unverified" if record_history else "not_requested",
+    }
+
+
 def should_protect_personality_evidence(
     semantic_turn_kind: object,
     *,
@@ -6526,6 +6591,15 @@ class PersonaBridge:
         """
         audit_turn_id = self._start_turn_trace(
             user_id, peer_name, cognitive_scope_id, turn_id
+        )
+        _history_audit_manager = getattr(self._llm_stream_fn, "__self__", None)
+        _history_audit_initial = getattr(_history_audit_manager, "history", None)
+        _history_audit_before_items = (
+            tuple(_history_audit_initial)
+            if isinstance(_history_audit_initial, list) else ()
+        )
+        _history_audit_before = _conversation_history_snapshot(
+            _history_audit_initial
         )
         self._record_turn_stage(
             "response_turn_lock_wait", "completed",
@@ -17775,6 +17849,31 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         self._record_turn_stage(
             "response_finalization", "completed", output=raw_response,
             consumes=("output_safety",),
+            turn_id=_audit_turn_id,
+        )
+        _history_audit_after_items = getattr(_history_audit_manager, "history", None)
+        _history_audit_after = _conversation_history_snapshot(_history_audit_after_items)
+        _history_audit_append_verified = (
+            verify_history_exchange_append(
+                _history_audit_before_items,
+                _history_audit_after_items,
+                effective_input,
+                raw_response,
+            )
+            if isinstance(_history_audit_after_items, list) else False
+        )
+        _history_audit_receipt = _conversation_history_write_receipt(
+            record_history=record_history,
+            before=_history_audit_before,
+            after=_history_audit_after,
+            append_verified=_history_audit_append_verified,
+        )
+        self._record_turn_stage(
+            "conversation_history_write",
+            str(_history_audit_receipt["status"]),
+            "Observed provider-history effect after response finalization; durable session persistence is not independently verified.",
+            output=_history_audit_receipt,
+            consumes=("conversation_history", "response_finalization"),
             turn_id=_audit_turn_id,
         )
         # Preserve the source-to-visible-answer link for a generated current-

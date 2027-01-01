@@ -1097,3 +1097,14 @@ These live checks validate the exact named-value subcase only. Broader memory co
 | Live criterion | Controlled reload, then read the same-turn route receipt and check the manager history without deleting existing data. | Pending. Verify `not_enabled` and no append for explicit `/next`; test legacy behavior only in an isolated test process. |
 
 No live claim is made for this correction yet. Global memory continuity remains open and audit progress remains **2/10**.
+
+### Generated-turn history isolation receipt — 1 January 2027
+
+| Scenario | Evidence | Result / remaining work |
+|---|---|---|
+| Explicit empty transcript through `/next` | PID `34676`, revision `899a6940`, turn `4d0f9a06-3bff-4bdd-a1eb-3c7f94b618df`; `conversation_history=empty`, `response=completed`, pipeline `consistent`. | The route delivered an explicit empty transcript. Its receipt projection lacked `conversation_history_write`, so the live effect was not yet proven. |
+| Root cause | Only the deterministic response branch emitted a history-write receipt; normal LLM generation did not. | Added a common finalization receipt with pre/post history count and content hash, plus append verification. The receipt contains no transcript text. |
+| Local validation | Five relevant suites plus compile/diff checks. | **616 passed, 3 subtests passed, 9 pre-existing warnings**. |
+| Live criterion | Load the receipt change and repeat an explicit `/next` turn. | Require `not_enabled` and `in_memory_history_unchanged=true`. Durable disk persistence remains a separate claim. |
+
+This work improves causal observability and verifies only the tested route. It does not close the overall memory-continuity track; audit progress remains **2/10**.

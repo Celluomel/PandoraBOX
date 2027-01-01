@@ -71,6 +71,8 @@ from cognition.persona_bridge import (
     _uncertain_dialogue_act_leads_over_social_affect,
     _body_observation_unavailable_response,
     _response_style_measurement,
+    _conversation_history_snapshot,
+    _conversation_history_write_receipt,
 )
 from core.module_tick_log import summarize_output
 from cognition.prompt_context_budget import fit_system_prompt_to_context
@@ -83,6 +85,62 @@ from cognition.turn_context_evidence import (
     response_learning_evidence,
 )
 from core.turn_execution_context import current_turn_id
+
+
+def test_conversation_history_receipt_proves_explicit_transcript_isolated():
+    history = [
+        {"role": "user", "content": "older process history"},
+        {"role": "assistant", "content": "older reply"},
+    ]
+    before = _conversation_history_snapshot(history)
+    after = _conversation_history_snapshot(history)
+
+    receipt = _conversation_history_write_receipt(
+        record_history=False,
+        before=before,
+        after=after,
+    )
+
+    assert receipt["status"] == "not_enabled"
+    assert receipt["record_history_enabled"] is False
+    assert receipt["in_memory_history_unchanged"] is True
+    assert receipt["durable_persistence"] == "not_requested"
+
+
+def test_conversation_history_receipt_confirms_only_a_matching_completed_append():
+    history = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "reply"}]
+    before = _conversation_history_snapshot(history)
+    history.extend([
+        {"role": "user", "content": "new question"},
+        {"role": "assistant", "content": "final approved answer"},
+    ])
+    after = _conversation_history_snapshot(history)
+
+    receipt = _conversation_history_write_receipt(
+        record_history=True,
+        before=before,
+        after=after,
+        append_verified=True,
+    )
+
+    assert receipt["status"] == "recorded_in_memory"
+    assert receipt["in_memory_tail_matches"] is True
+    assert receipt["appended_message_count"] == 2
+    assert receipt["durable_persistence"] == "unverified"
+
+
+def test_conversation_history_receipt_exposes_an_unexpected_write_when_disabled():
+    before = _conversation_history_snapshot([])
+    after = _conversation_history_snapshot([{"role": "user", "content": "unexpected"}])
+
+    receipt = _conversation_history_write_receipt(
+        record_history=False,
+        before=before,
+        after=after,
+    )
+
+    assert receipt["status"] == "unexpected_history_change"
+    assert receipt["in_memory_history_unchanged"] is False
 
 
 def test_semantic_route_receipt_reads_distinct_progress_score_prefix():
