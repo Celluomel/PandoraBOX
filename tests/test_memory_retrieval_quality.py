@@ -1244,6 +1244,69 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(answer["source_type"], "user_message")
         self.assertIn("I worry about whether memory recall works", answer["answer"])
 
+    def test_semantic_recall_keeps_persisted_user_candidate_when_routers_unavailable(self):
+        query = "What exact name did I give the fictional lighthouse project?"
+        source = {
+            "id": 14521,
+            "faiss_id": 14521,
+            "memory_type": "user_message",
+            "relevance": 0.88,
+            "text": (
+                "User message: For a synthetic cognitive audit probe only, I am naming "
+                "an imaginary lighthouse project Willow-Pier-852. This is a made-up "
+                "test fact, not a real project."
+            ),
+        }
+
+        def unavailable(texts):
+            return [{
+                "status": "router_unavailable",
+                "reason_code": "URLError",
+                "role": "uncertain",
+                "intent": "uncertain",
+            } for _ in texts]
+
+        candidates = semantic_user_recall_candidates(
+            [source], query,
+            source_role_classifier=unavailable,
+            profile_intent_classifier=unavailable,
+        )
+
+        self.assertEqual([item["id"] for item in candidates], [14521])
+        self.assertEqual(
+            candidates[0]["_semantic_recall_admission"]["status"],
+            "unverified_router_unavailable",
+        )
+        context = semantic_user_recall_context(candidates)
+        self.assertEqual(len(context), 1)
+        self.assertEqual(context[0]["admission_status"], "unverified_router_unavailable")
+        self.assertEqual(context[0]["source_type"], "durable_user_memory_candidate")
+        self.assertNotIn("answer", context[0])
+
+    def test_semantic_recall_unavailable_router_does_not_override_confident_negative(self):
+        query = "What exact name did I give the fictional lighthouse project?"
+        prior_request = {
+            "id": "prior-request",
+            "memory_type": "user_message",
+            "relevance": 0.99,
+            "text": "User message: What exact name did I give you earlier?",
+        }
+
+        candidates = semantic_user_recall_candidates(
+            [prior_request], query,
+            source_role_classifier=lambda texts: [{
+                "status": "router_unavailable",
+                "reason_code": "URLError",
+                "role": "uncertain",
+            } for _ in texts],
+            profile_intent_classifier=lambda texts: [{
+                "status": "history_recall",
+                "intent": "history_recall",
+            } for _ in texts],
+        )
+
+        self.assertEqual(candidates, [])
+
     def test_semantic_recall_lane_does_not_apply_lexical_prefilter(self):
         query = (
             "Quelles explications ai-je laissées ouvertes dans mon message utilisateur "

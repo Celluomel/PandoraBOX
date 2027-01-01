@@ -676,13 +676,13 @@ def semantic_user_recall_candidates(
             role_status = str(role_result.get("status") or "")
             intent = str(intent_result.get("intent") or "uncertain")
             intent_status = str(intent_result.get("status") or "")
-            if role_status == "router_unavailable":
-                continue
             # A second semantic route prevents a false-positive source-role
             # centroid from admitting an old request as evidence.
             if intent == "history_recall" and intent_status != "router_unavailable":
                 continue
-            if role == "user_source_statement":
+            if role == "historical_retrieval_request" and role_status != "router_unavailable":
+                continue
+            if role == "user_source_statement" and role_status != "router_unavailable":
                 eligible.append(item)
             elif (
                 role == "uncertain"
@@ -694,6 +694,26 @@ def semantic_user_recall_candidates(
                 # downstream verbatim source adjudicator; do not promote it to
                 # a source fact or expose it as general prompt memory.
                 eligible.append(item)
+            elif (
+                role_status == "router_unavailable"
+                or intent_status == "router_unavailable"
+            ):
+                # Semantic classifiers refine evidence selection, but an
+                # unavailable auxiliary endpoint cannot erase durable,
+                # owner-scoped user-authored records from the candidate pool.
+                # Keep the uncertainty attached to the candidate so downstream
+                # generation receives it only as unverified evidence. A
+                # confident negative result from either available classifier
+                # was rejected above.
+                candidate = dict(item)
+                candidate["_semantic_recall_admission"] = {
+                    "status": "unverified_router_unavailable",
+                    "source_role_status": role_status or "missing",
+                    "source_role": role,
+                    "profile_intent_status": intent_status or "missing",
+                    "profile_intent": intent,
+                }
+                eligible.append(candidate)
         candidates = eligible
     except Exception:
         return []
@@ -738,6 +758,10 @@ def semantic_user_recall_context(
                 f"durable-user-memory:{stable_key}".encode("utf-8", errors="replace")
             ).hexdigest()[:20],
             "source_type": "durable_user_memory_candidate",
+            "admission_status": str(
+                (memory.get("_semantic_recall_admission") or {}).get("status")
+                or "semantic_source_candidate"
+            ),
             "semantic_similarity": round(_finite_relevance(memory.get("relevance")), 4),
             "score_semantics": "retrieval relevance; not a probability or support judgment",
             "content": content[:800],
