@@ -60,7 +60,12 @@ _SEED_FEEDS = [
     ("http://export.arxiv.org/rss/physics",                   "arXiv-Physics",    ["science"]),
     ("http://export.arxiv.org/rss/q-bio",                     "arXiv-Biology",    ["science", "health"]),
     ("https://www.nature.com/nature.rss",                     "Nature",           ["science"]),
+    # French-language national news coverage. This feed is added by a
+    # one-time migration to existing registries below, preserving user edits.
+    ("https://www.france24.com/fr/france/rss",                 "France24-France", ["news", "france"]),
 ]
+
+_FRANCE24_FRANCE_MIGRATION = "2027-01-france24-france"
 
 
 @dataclass
@@ -100,6 +105,7 @@ class RSSFeedRegistry:
         self._path = Path(path)
         self._lock = threading.RLock()
         self._feeds: Dict[str, RSSFeed] = {}
+        self._applied_migrations: set[str] = set()
         self._load()
 
     # ── Query-time API (used by search_providers.py) ───────────────────────
@@ -240,6 +246,10 @@ class RSSFeedRegistry:
         try:
             if self._path.exists():
                 data = json.loads(self._path.read_text())
+                self._applied_migrations = {
+                    str(item) for item in data.get("applied_migrations", [])
+                    if str(item).strip()
+                }
                 for fd in data.get("feeds", []):
                     feed = RSSFeed(
                         feed_id=fd["feed_id"], url=fd["url"], name=fd["name"],
@@ -250,6 +260,22 @@ class RSSFeedRegistry:
                         added_at=fd.get("added_at", time.time()),
                     )
                     self._feeds[feed.feed_id] = feed
+                if _FRANCE24_FRANCE_MIGRATION not in self._applied_migrations:
+                    # Preserve existing feed state and user-added entries. Add
+                    # this source only when the registry has no matching id.
+                    # Persisting the migration marker means a later user
+                    # removal stays removed instead of being undone on reboot.
+                    if "france24-france" not in self._feeds:
+                        url, name, tags = next(
+                            feed for feed in _SEED_FEEDS
+                            if feed[1] == "France24-France"
+                        )
+                        self._feeds["france24-france"] = RSSFeed(
+                            feed_id="france24-france", url=url, name=name,
+                            tags=list(tags),
+                        )
+                    self._applied_migrations.add(_FRANCE24_FRANCE_MIGRATION)
+                    self._save()
                 logger.info(f"[RSSFeedRegistry] Loaded {len(self._feeds)} feeds")
                 return
         except Exception as e:
@@ -259,13 +285,17 @@ class RSSFeedRegistry:
         for url, name, tags in _SEED_FEEDS:
             feed_id = self._slug(name)
             self._feeds[feed_id] = RSSFeed(feed_id=feed_id, url=url, name=name, tags=tags)
+        self._applied_migrations.add(_FRANCE24_FRANCE_MIGRATION)
         self._save()
         logger.info(f"[RSSFeedRegistry] Seeded {len(self._feeds)} default feeds")
 
     def _save(self) -> None:
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            data = {"feeds": [asdict(f) for f in self._feeds.values()]}
+            data = {
+                "feeds": [asdict(f) for f in self._feeds.values()],
+                "applied_migrations": sorted(self._applied_migrations),
+            }
             self._path.write_text(json.dumps(data, indent=2))
         except Exception as e:
             logger.error(f"[RSSFeedRegistry] Save failed: {e}")
