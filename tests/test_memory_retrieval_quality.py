@@ -703,7 +703,9 @@ class _RecallTargetIntentEmbedder:
                 vectors.append([1.0, 0.0])
             elif text in _GENERAL_HISTORY_RECALL_TARGET_EXAMPLES:
                 vectors.append([0.0, 1.0])
-            elif "precise token" in text.casefold() or "marqueur exact" in text.casefold():
+            elif any(marker in text.casefold() for marker in (
+                "precise token", "marqueur exact", "fictional-named-value-recall-control",
+            )):
                 vectors.append([0.9, 0.1])
             elif "what concern" in text.casefold() or "quelle préoccupation" in text.casefold():
                 vectors.append([0.1, 0.9])
@@ -953,6 +955,15 @@ class _MemoryProfileRouterEmbedder:
                     row[2] = 1.0
                 else:
                     row[current_observation_axis] = 1.0
+                vectors.append(row)
+            elif "fictional-named-value-recall-control" in text.casefold():
+                # The utterance asks for a user-supplied earlier name.
+                # History and retrieval evidence agree while profile and
+                # current-observation routes remain weak.
+                row = [0.0] * (current_observation_axis + 1)
+                row[1] = 1.0
+                row[2] = 0.15
+                row[semantic_kind_axis["retrieval"]] = 1.0
                 vectors.append(row)
             elif "semantic-topic-control" in text.casefold():
                 row = [0.0] * (semantic_axis_start + len(semantic_kind_axis))
@@ -1707,10 +1718,11 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         values = classify_exact_value_recall_targets([
             "Quel marqueur exact t’ai-je demandé de retenir ?",
             "What concern did I raise about memory recall?",
+            "fictional-named-value-recall-control",
             "Explain this topic.",
         ], embedder=embedder)
         self.assertEqual([item["kind"] for item in values], [
-            "exact_value", "general_history", "uncertain",
+            "exact_value", "general_history", "exact_value", "uncertain",
         ])
         self.assertEqual(values[0]["status"], "classified")
         self.assertIn("uncalibrated Nomic", values[0]["score_semantics"])
@@ -2451,6 +2463,20 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         )[0]
 
         self.assertEqual(result["intent"], "history_recall")
+
+    def test_exact_named_value_recall_uses_semantic_history_and_retrieval_evidence(self):
+        embedder = _MemoryProfileRouterEmbedder()
+        embedder.embedding_space_id = (
+            "test-memory-profile-router:fictional-named-value-recall:"
+            "text-embedding-nomic-embed-text-v1.5"
+        )
+        result = classify_memory_profile_intents(
+            ["fictional-named-value-recall-control"], embedder=embedder,
+        )[0]
+
+        self.assertEqual(result["intent"], "history_recall")
+        self.assertEqual(result["intent_resolution_reason"], "semantic_retrieval_act_and_history_centroid")
+        self.assertEqual(result["semantic_turn_kind"]["kind"], "retrieval")
 
     def test_immediate_previous_question_uses_specific_semantic_target(self):
         embedder = _MemoryProfileRouterEmbedder()
