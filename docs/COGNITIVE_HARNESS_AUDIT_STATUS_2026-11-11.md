@@ -15564,3 +15564,13 @@ Le commit `895fe74f` a été poussé sur `origin/main`, puis chargé par le lanc
 **Validation locale.** Deux tests vérifient la délégation quand le fingerprint est effectivement consommé et le maintien de l’abstention quand le lien manque ou est invalide. Les quatre suites passent **571 tests et 3 sous-tests**, avec **9 avertissements préexistants**; `py_compile` et `git diff --check` passent.
 
 **Validation live restante.** Ce correctif n’est pas encore chargé. Après commit/push et relance contrôlée, rejouer le marqueur existant sans historique client, lire le flux HTTP correctement, vérifier que le même `turn_id` montre `memory_recall_answer=delegated_to_primary_generation`, une génération primaire exécutée, puis contrôler la réponse contre 14521. Le témoin négatif d’un marqueur absent doit toujours s’abstenir. La piste mémoire reste ouverte et le total demeure **2/10 (20 %)**.
+
+### 2027-01-01 — L’abstention est créée après le retour du worker
+
+**Rejeu du premier correctif d’arbitrage.** Le PID `16500`, chargé de `1070a35c`, a rejoué le même rappel. Le flux NDJSON confirme que le texte visible est encore une abstention; le reçu montre encore `memory_recall_answer=abstained_no_relevant_source` et `primary_generation=skipped_deterministic`, malgré le contexte durable sélectionné et consommé. Le reçu d’arbitrage n’a pas été émis.
+
+**Cause du correctif trop tôt.** À la sortie du worker, `_memory_recall_result` est encore `None` dans ce chemin. Le coordinateur construit ensuite l’abstention quand aucun message d’historique immédiat n’est disponible. L’arbitrage précédent s’exécutait avant cette création et n’avait donc rien à déléguer. Le problème est l’ordre de décision entre le contexte durable déjà assemblé et l’abstention de fallback construite ensuite.
+
+**Correction révisée et tests.** L’arbitrage est déplacé après les fallbacks de dialogue et l’éventuelle abstention, juste avant le traitement de réponse. Il compare toujours les fingerprints du contexte durable et de `prompt_context_build`; seul un lien de livraison exact autorise la délégation. Les quatre suites passent encore **571 tests et 3 sous-tests**, avec **9 avertissements préexistants**; compilation et vérification Git passent.
+
+**État.** Cette correction d’ordre n’est pas encore commitée, publiée ou chargée. La prochaine vérification doit exécuter le marqueur réel et montrer le reçu `durable_memory_recall_delivery_arbitration`, `memory_recall_answer=delegated_to_primary_generation`, puis `primary_generation=completed`. L’audit reste à **2/10 (20 %)**.
