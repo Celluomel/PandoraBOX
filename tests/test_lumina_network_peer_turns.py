@@ -562,6 +562,12 @@ class PeerHistoryIsolationTests(unittest.TestCase):
             bridge._last_turn_trace["stages"]["empathy_context"]["status"],
             "injected",
         )
+        for stage_name in (
+            "active_context_prompt", "empathy_context",
+        ):
+            duration_ms = bridge._last_turn_trace["stages"][stage_name].get("duration_ms")
+            self.assertIsInstance(duration_ms, (int, float))
+            self.assertGreaterEqual(duration_ms, 0)
 
     def test_human_prompt_receives_camera_and_body_evidence(self):
         from cognition.persona_bridge import PersonaBridge

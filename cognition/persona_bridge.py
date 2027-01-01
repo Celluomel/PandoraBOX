@@ -21529,6 +21529,7 @@ Memory honesty — two distinct cases:
             self._record_turn_stage("self_model_context", "skipped_unavailable")
             self._record_turn_stage("personality_attractors_context", "skipped_unavailable")
         else:
+            operation_started = time.perf_counter()
             try:
                 sm_frag = org.self_model.prompt_fragment()
                 if sm_frag:
@@ -21536,9 +21537,14 @@ Memory honesty — two distinct cases:
                 self._record_turn_stage(
                     "self_model_context", "injected" if sm_frag else "empty",
                     output=_prompt_fragment_receipt(sm_frag),
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
                 )
             except Exception as exc:
-                self._record_turn_stage("self_model_context", "failed", str(exc))
+                self._record_turn_stage(
+                    "self_model_context", "failed", str(exc),
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
+                )
+            operation_started = time.perf_counter()
             try:
                 at_frag = org.attractors.prompt_fragment()
                 if at_frag:
@@ -21546,9 +21552,13 @@ Memory honesty — two distinct cases:
                 self._record_turn_stage(
                     "personality_attractors_context", "injected" if at_frag else "empty",
                     output=_prompt_fragment_receipt(at_frag),
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
                 )
             except Exception as exc:
-                self._record_turn_stage("personality_attractors_context", "failed", str(exc))
+                self._record_turn_stage(
+                    "personality_attractors_context", "failed", str(exc),
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
+                )
 
         try:
             from core.state import state as _state
@@ -21562,18 +21572,24 @@ Memory honesty — two distinct cases:
                 "global ACC includes human-scoped topics, people and visual summaries",
             )
         elif _state.acc:
+            operation_started = time.perf_counter()
             try:
                 acc_frag = _state.acc.get_prompt_fragment()
                 if acc_frag:
                     system_prompt += f"\n\n{acc_frag}"
                 self._record_turn_stage(
                     "active_context_prompt", "injected" if acc_frag else "empty",
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
                 )
             except Exception as exc:
-                self._record_turn_stage("active_context_prompt", "failed", str(exc))
+                self._record_turn_stage(
+                    "active_context_prompt", "failed", str(exc),
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
+                )
         else:
             self._record_turn_stage("active_context_prompt", "skipped_unavailable")
 
+        operation_started = time.perf_counter()
         try:
             if _state.sce:
                 sce_frag = _state.sce.get_strategic_context_fragment()
@@ -21581,11 +21597,15 @@ Memory honesty — two distinct cases:
                     system_prompt += f"\n{sce_frag}"
                 self._record_turn_stage(
                     "strategic_context", "injected" if sce_frag else "empty",
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
                 )
             else:
                 self._record_turn_stage("strategic_context", "skipped_unavailable")
         except Exception as exc:
-            self._record_turn_stage("strategic_context", "failed", str(exc))
+            self._record_turn_stage(
+                "strategic_context", "failed", str(exc),
+                duration_ms=(time.perf_counter() - operation_started) * 1000.0,
+            )
 
         if peer_name:
             self._record_turn_stage(
@@ -21593,18 +21613,24 @@ Memory honesty — two distinct cases:
                 "human affect read is not part of a peer interlocutor profile",
             )
         elif _state.empathy_engine:
+            operation_started = time.perf_counter()
             try:
                 emp_frag = _state.empathy_engine.get_prompt_fragment(user_id)
                 if emp_frag:
                     system_prompt += f"\n{emp_frag}"
                 self._record_turn_stage(
                     "empathy_context", "injected" if emp_frag else "empty",
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
                 )
             except Exception as exc:
-                self._record_turn_stage("empathy_context", "failed", str(exc))
+                self._record_turn_stage(
+                    "empathy_context", "failed", str(exc),
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
+                )
         else:
             self._record_turn_stage("empathy_context", "skipped_unavailable")
 
+        operation_started = time.perf_counter()
         try:
             # ARE stores its current/continuity fragments by user_id. Peer
             # turns therefore receive only the fragment keyed to that peer,
@@ -21639,6 +21665,7 @@ Memory honesty — two distinct cases:
                         ) else ()
                     ),
                     turn_id=audit_turn_id,
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
                 )
             elif not peer_name:
                 self._record_turn_stage(
@@ -21651,6 +21678,7 @@ Memory honesty — two distinct cases:
                     },
                     consumes=("turn_evidence_routing",),
                     turn_id=audit_turn_id,
+                    duration_ms=(time.perf_counter() - operation_started) * 1000.0,
                 )
             else:
                 self._record_turn_stage(
@@ -21661,6 +21689,7 @@ Memory honesty — two distinct cases:
             self._record_turn_stage(
                 "abstract_reasoning_context", "failed", str(exc),
                 turn_id=audit_turn_id,
+                duration_ms=(time.perf_counter() - operation_started) * 1000.0,
             )
         return system_prompt
 

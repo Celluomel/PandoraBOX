@@ -46,3 +46,9 @@ def test_peer_prompt_receives_only_peer_keyed_abstract_reasoning():
     assert bridge._last_turn_trace["stages"]["abstract_reasoning_context"]["status"] == "injected"
     assert bridge._last_turn_trace["stages"]["active_context_prompt"]["status"] == "skipped_by_scope"
     assert bridge._last_turn_trace["stages"]["empathy_context"]["status"] == "skipped_by_scope"
+    for stage_name in (
+        "self_model_context", "personality_attractors_context",
+        "strategic_context", "abstract_reasoning_context",
+    ):
+        duration_ms = bridge._last_turn_trace["stages"][stage_name].get("duration_ms")
+        assert isinstance(duration_ms, (int, float)) and duration_ms >= 0
