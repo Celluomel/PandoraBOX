@@ -20804,6 +20804,11 @@ Memory honesty — two distinct cases:
                             _research_decision_details.get("sources_required")
                         ),
                         "semantic_judge_called": bool(_search_judged),
+                        "resolved_contextual_dialogue_selection": bool(
+                            _research_decision_details.get(
+                                "resolved_contextual_dialogue_selection"
+                            )
+                        ),
                         "semantic_turn_kind_status": _research_decision_details.get(
                             "semantic_turn_kind_status", "unavailable"
                         ),
@@ -20923,6 +20928,11 @@ Memory honesty — two distinct cases:
                             _research_decision_details.get("sources_required")
                         ),
                         "semantic_judge_called": bool(_search_judged),
+                        "resolved_contextual_dialogue_selection": bool(
+                            _research_decision_details.get(
+                                "resolved_contextual_dialogue_selection"
+                            )
+                        ),
                         "semantic_turn_kind_status": _research_decision_details.get(
                             "semantic_turn_kind_status", "unavailable"
                         ),

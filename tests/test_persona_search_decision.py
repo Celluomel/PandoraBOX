@@ -89,6 +89,29 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         )
         for call in calls
     )
+    research_receipts = [
+        node for node in ast.walk(function)
+        if isinstance(node, ast.Dict)
+        and any(
+            isinstance(key, ast.Constant)
+            and key.value == "type"
+            and isinstance(value, ast.Constant)
+            and value.value == "research_decision_receipt"
+            for key, value in zip(node.keys, node.values)
+        )
+    ]
+    assert len(research_receipts) == 2
+    assert all(
+        any(
+            isinstance(key, ast.Constant)
+            and key.value == "resolved_contextual_dialogue_selection"
+            and isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "bool"
+            for key, value in zip(receipt.keys, receipt.values)
+        )
+        for receipt in research_receipts
+    )
     stream_impl = next(
         node for node in persona_bridge.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
