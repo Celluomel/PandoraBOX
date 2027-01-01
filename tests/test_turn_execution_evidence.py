@@ -7390,6 +7390,10 @@ def test_prompt_context_component_timing_summary_keeps_only_bounded_numeric_segm
         "components_ms": {
             "phenomenal_binding": 800.25,
             "global_workspace_context": 250.0,
+            "ethical_context": 3.5,
+            "active_empathy_context": 4.5,
+            "creative_divergence_context": 5.5,
+            "communication_calibrator_context": 6.5,
             "unapproved_component": 999.0,
             "self_correction_context": "secret prompt fragment",
         },
@@ -7414,6 +7418,10 @@ def test_prompt_context_component_timing_summary_keeps_only_bounded_numeric_segm
     assert summary["components_ms"] == {
         "phenomenal_binding": 800.25,
         "global_workspace_context": 250.0,
+        "ethical_context": 3.5,
+        "active_empathy_context": 4.5,
+        "creative_divergence_context": 5.5,
+        "communication_calibrator_context": 6.5,
     }
     assert "private_prompt" not in summary
     assert "secret prompt fragment" not in repr(summary)

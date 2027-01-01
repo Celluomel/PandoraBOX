@@ -2553,7 +2553,10 @@ def audit_safe_turn_summary(
             "attention_context_and_snapshot", "homeostasis_and_metacognition",
             "self_correction_context", "narrative_identity_context",
             "introspective_observer_context", "behavioral_user_model_context",
-            "pressure_system_context", "memory_ethics_empathy_creativity_communication",
+            "pressure_system_context", "ethical_context",
+            "active_empathy_context", "creative_divergence_context",
+            "communication_calibrator_context",
+            "memory_ethics_empathy_creativity_communication",
             "experiential_learning_context", "social_skill_and_preference_context",
             "autonomy_identity_and_remaining_modules",
         }
