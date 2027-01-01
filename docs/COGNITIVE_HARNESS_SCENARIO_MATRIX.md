@@ -1085,3 +1085,15 @@ The provider-history receipt now carries validated adjacent user/assistant sourc
 | Causal/quality boundary | Expurgated UI receipts from `8080/api/interface/cognitive-turns` | Both answer-validation receipts consume `memory_recall_answer`; the positive and negative outcomes are correct for these fixtures. `conversation_history_write=recorded_in_memory` proves only an in-process history write, not durable cross-session persistence or session isolation. |
 
 These live checks validate the exact named-value subcase only. Broader memory continuity, durable write/read across restart, profile learning, and isolation between visible UI exchanges remain open. No global audit track is closed; progress remains **2/10**.
+
+### `/next` transcript must not write shared provider history — 1 January 2027
+
+| Scenario | Evidence | Result / remaining work |
+|---|---|---|
+| Explicit `/next` transcript | Code-path comparison: `brain.py` already sets `record_history=visible_history is None`; `core/interface_api.py` forwarded the transcript but relied on PersonaBridge’s default `True`. Live receipts showed `conversation_history_write=recorded_in_memory`. | Cause is the omitted authority flag in `/next`, allowing the visible UI exchange to also enter process-global provider history. Local fix now sends `record_history=visible_history is None`. |
+| Explicit empty transcript | Local regression test posts `conversation_history=[]`. | Empty is preserved as an authoritative transcript and shared history writing is disabled. |
+| Legacy caller omitting transcript | Local regression test posts no `conversation_history`. | `record_history=True` remains for backward compatibility. |
+| Local validation | Five suites covering interface API, conversation context/authority, turn receipts and memory retrieval. | **613 passed, 3 subtests passed, 9 pre-existing warnings**. |
+| Live criterion | Controlled reload, then read the same-turn route receipt and check the manager history without deleting existing data. | Pending. Verify `not_enabled` and no append for explicit `/next`; test legacy behavior only in an isolated test process. |
+
+No live claim is made for this correction yet. Global memory continuity remains open and audit progress remains **2/10**.

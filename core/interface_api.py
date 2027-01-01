@@ -2273,6 +2273,12 @@ async def chat(payload: Turn, request: Request):
             visible_history = normalize_visible_dialogue_history(
                 payload.conversation_history,
             )
+            # The /next UI owns the transcript it can actually display. Keep
+            # those turns out of LLMManager's process-global history so other
+            # clients and later turns cannot inherit a second, hidden history.
+            # Legacy clients that omit a transcript retain the previous
+            # manager-history behavior.
+            stream_kwargs['record_history'] = visible_history is None
             if visible_history is not None:
                 stream_kwargs['conversation_history'] = visible_history
             if payload.displayed_cognitive_trace is not None:

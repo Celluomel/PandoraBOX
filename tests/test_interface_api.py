@@ -384,6 +384,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         self.runtime.vision = SimpleNamespace(
             camera_active=False,
+            get_visual_context_for_prompt=lambda: None,
             presence_engine=SimpleNamespace(
                 notify_user_interaction=lambda **kwargs: calls.append(kwargs),
             ),
@@ -393,6 +394,7 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.user_turns, [('Current topic', 'test-user')])
         self.assertEqual(calls, [{'topic': 'Current topic'}])
+        self.assertTrue(self.runtime.persona.stream_kwargs['record_history'])
 
     async def test_chat_passes_only_bounded_visible_dialogue_to_persona(self):
         history = [
@@ -412,6 +414,17 @@ class InterfaceTests(unittest.IsolatedAsyncioTestCase):
             {'role': 'assistant', 'content': 'Visible earlier reply'},
             {'role': 'user', 'content': 'Visible latest request'},
         ])
+        self.assertFalse(self.runtime.persona.stream_kwargs['record_history'])
+
+    async def test_chat_treats_explicit_empty_transcript_as_authoritative_and_isolated(self):
+        async with self.client() as client:
+            response = await client.post('/api/interface/chat', json={
+                'text': 'A fresh visible exchange',
+                'conversation_history': [],
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.runtime.persona.stream_kwargs['conversation_history'], [])
+        self.assertFalse(self.runtime.persona.stream_kwargs['record_history'])
 
     def test_visible_dialogue_history_keeps_newest_contiguous_bounded_suffix(self):
         from cognition.conversation_context import normalize_visible_dialogue_history
