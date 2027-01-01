@@ -15551,7 +15551,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             if _response_format_revision
                             and isinstance(_response_revision_exchange, dict)
                             and not _shared_user_reference_selected
-                            else None
+                            else (
+                                str(_response_revision_exchange.get("answer_text") or "").strip()
+                                if _selection_without_source
+                                and isinstance(_response_revision_exchange, dict)
+                                and not _shared_user_reference_selected
+                                else None
+                            )
                         )
                     ),
                     archived_context_passage=(
@@ -16108,7 +16114,13 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
                             turn_id=_audit_turn_id,
                         )
                     _scope_semantic_kind = _effective_dialogue_turn_kind
-                    _scope_prior_reply = _scope_reference_passage
+                    _scope_prior_reply = _scope_reference_passage or (
+                        str(_response_revision_exchange.get("answer_text") or "").strip()
+                        if _selection_without_source
+                        and isinstance(_response_revision_exchange, dict)
+                        and not _shared_user_reference_selected
+                        else ""
+                    )
                     _scope_prior_user_request = (
                         str(_response_revision_exchange.get("question_text") or "").strip()[:1400]
                         if (

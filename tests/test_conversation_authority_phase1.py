@@ -1253,6 +1253,33 @@ class ConversationAuthorityPhase1Tests(unittest.TestCase):
         self.assertIn("displayed_cognitive_trace is not None", source)
         self.assertNotIn("_displayed_trace", source)
 
+    def test_contextual_selection_scopes_the_adjacent_assistant_reply(self):
+        import ast
+        source_path = inspect.getsourcefile(PersonaBridge)
+        tree = ast.parse(Path(source_path).read_text(encoding="utf-8"))
+        stream_method = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "_stream_with_full_lifecycle"
+        )
+        scope_calls = [
+            node for node in ast.walk(stream_method)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "current_turn_scope_instruction"
+        ]
+        self.assertEqual(len(scope_calls), 1)
+        prior_reply = next(
+            keyword.value for keyword in scope_calls[0].keywords
+            if keyword.arg == "previous_assistant_reply"
+        )
+        prior_reply_source = ast.unparse(prior_reply)
+        self.assertIn("_selection_without_source", prior_reply_source)
+        self.assertIn("_response_revision_exchange", prior_reply_source)
+        method_source = ast.unparse(stream_method)
+        self.assertIn("_scope_prior_reply", method_source)
+        self.assertIn("prior_assistant_reply_included", method_source)
+
     def test_local_camera_wording_stays_on_the_main_conversation_path(self):
         bridge = PersonaBridge.__new__(PersonaBridge)
         bridge._pending_body_plans = {}

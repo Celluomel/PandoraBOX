@@ -29,6 +29,7 @@ from cognition.conversation_context import (
     contextual_memory_query,
     latest_prior_user_turn,
     previous_assistant_exchange_sources,
+    previous_assistant_exchange_context,
     recent_dialogue_anchor,
     recent_dialogue_messages,
     latest_structured_option_set,
@@ -3053,6 +3054,39 @@ def test_selection_without_linked_source_uses_previous_reply_as_dialogue_context
     assert "choose one exact alternative" in instruction
     assert "continue with it" in instruction
     assert "Do not select an older goal, archive topic, internal focus" in instruction
+
+
+def test_why_did_you_choose_that_one_uses_the_adjacent_choice_exchange():
+    history = [
+        {"role": "user", "content": "Give me two concrete subjects we could discuss."},
+        {
+            "role": "assistant",
+            "content": "We could discuss causal systems or the implications of AI consciousness.",
+        },
+        {"role": "user", "content": "Choose one."},
+        {
+            "role": "assistant",
+            "content": "I choose the implications of AI consciousness.",
+        },
+    ]
+    exchange = previous_assistant_exchange_context(
+        history, "Why did you choose that one?",
+    )
+
+    assert exchange is not None
+    assert exchange["question_text"] == "Choose one."
+    assert exchange["answer_text"] == "I choose the implications of AI consciousness."
+    scope = current_turn_scope_instruction(
+        {"status": "classified", "kind": "selection"},
+        has_recent_dialogue=True,
+        selection_without_source=True,
+        previous_user_request=exchange["question_text"],
+        previous_assistant_reply=exchange["answer_text"],
+    )
+
+    assert exchange["answer_text"] in scope
+    assert exchange["question_text"] in scope
+    assert "choose one exact alternative" in scope
 
 
 def test_unlinked_selection_can_complete_prior_user_request_after_bad_reply():

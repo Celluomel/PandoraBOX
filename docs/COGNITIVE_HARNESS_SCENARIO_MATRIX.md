@@ -1112,3 +1112,9 @@ No live claim is made for this correction yet. Global memory continuity remains 
 | Live criterion | Load the receipt change and repeat an explicit `/next` turn. | Require `not_enabled` and `in_memory_history_unchanged=true`. Durable disk persistence remains a separate claim. |
 
 This work improves causal observability and verifies only the tested route. It does not close the overall memory-continuity track; audit progress remains **2/10**.
+
+### E2E-12 contextual choice and next-turn rationale — 1 January 2027
+
+| Scenario | Evidence | Result / remaining work |
+|---|---|---|
+| Offer two subjects → “Choose one.” → “Why did you choose that one?” | Before the local fix, turn `0280e49d-5c18-48ee-b2fe-d1fede48d2b5` classified semantic act `uncertain` (margin `0.0047`) but resolved contextual selection. Four role-tagged messages were available; scope receipt said `selection_without_linked_source=true` and `prior_assistant_reply_included=false`. The visible rationale falsely claimed no options had been specified. | Cause traced to the `/next` no-shared-history-write branch: contextual selection is recognized after structured option extraction is skipped, but the adjacent assistant reply was not passed into the selection-without-source scope. Local fix projects the adjacent user/assistant exchange into that scope as unverified dialogue context and fingerprints the actual included assistant reply. **650 tests, 3 subtests, 9 pre-existing warnings** pass across six conversation/interface/evidence/memory suites; compile and diff check pass. | Still local. After commit and guarded host reload, replay the three-turn sequence. Require `prior_assistant_reply_included=true`, matching fingerprint/source reference and a rationale grounded in the actual choice; verify no irrelevant web search and no request to repeat the options. Add independent-new-topic negative witness. E2E-12 remains open; overall audit stays **2/10**. |
