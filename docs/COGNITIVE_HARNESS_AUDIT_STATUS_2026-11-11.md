@@ -19,7 +19,7 @@
 
 Cette carte est un modèle du flux logiciel établi par les appels et reçus audités; elle ne prouve pas que chaque module ou chaque effet fonctionne dans toutes les situations.
 
-**État global réconcilié :** **2/10 pistes closes (20 %)**. Le rapport avait continué d’afficher 3/10 sans identifier de façon stable les trois pistes closes. Une lecture chronologique montre que les pistes 3 et 4, auparavant décrites comme closes dans une portée antérieure, ont ensuite été explicitement requalifiées comme partielles. Seules les pistes 2 et 5 ont une clôture identifiée qui n’a pas été réouverte. Le dénominateur reste les dix pistes existantes du questionnaire.
+**État global réconcilié :** **2/10 pistes closes (20 %)**. Les anciens `3/10` ont été répétés sans rattacher de façon stable les trois clôtures aux dix pistes et à leurs critères actuels. L’historique disponible ne permet pas de prouver que trois pistes avaient été closes selon le même barème, puis réellement perdues. La réconciliation ne confirme que les pistes 2 et 5 comme closes; les pistes 3 et 4 restent partielles faute de preuves causales et de rappel mémoire exigées. Il s’agit d’une correction d’un score historique non étayé, pas d’une baisse mesurée du travail accompli. Le dénominateur reste les dix pistes du plan stable.
 
 | Piste stable | Périmètre | Statut strict au 31 décembre 2026 | Éléments restant pour fermeture |
 |---|---|---|---|
@@ -16007,3 +16007,11 @@ Le niveau global reste **2/10 pistes closes (20 %)**. La connexion et l’instru
 **Coût observé, conservé comme piste d’audit.** Pour chacun des deux tours live, le journal fournisseur montre un appel auxiliaire `_llm_should_search` (63 ms puis 130 ms) avant l’appel primaire de génération (2,34 s puis 1,12 s). Une extraction sémantique post-réponse s’est exécutée en arrière-plan (1,45 s puis 1,29 s); elle n’a pas bloqué la réponse visible. La continuité est corrigée et démontrée pour ces scénarios, mais le détour auxiliaire de recherche reste inutilement possible et sera évalué dans la piste d’efficacité; il n’est pas masqué par le succès de la réponse.
 
 **État global.** Le défaut local et les deux scénarios de continuité sont validés, mais ils ne suffisent pas à fermer la piste complète de mémoire et de suivi multi-tour. Progression conservée à **2/10 (20 %)**. La correction est publiée dans le commit `98a17040`; cette entrée complète la preuve live et n’exige aucun autre redémarrage.
+
+### 2027-01-02 — Explication de l’écart historique du pourcentage
+
+**Constat vérifié dans Git.** Les notes de scénario plus anciennes répètent `3/10`, tandis que le tableau stable des dix pistes n’a été ajouté qu’au commit `49554894`. Ce commit a documenté deux clôtures justifiées: la piste 2, dans la portée instrumentée, et la piste 5, pour un scénario explicite de profil. Il classe la piste 3 (causalité de bout en bout) et la piste 4 (mémoire conversationnelle) comme partielles. Les entrées précédentes n’identifient pas de façon stable quelles trois pistes formaient le numérateur ni ne démontrent que la piste 3 ou 4 avait satisfait ces critères complets.
+
+**Correction de communication.** Les mots « réouverture » ou « piste close puis perdue » exagéraient ce que l’historique Git prouve. Le passage de `3/10` à `2/10` est une réconciliation conservatrice d’un chiffre antérieur non rattaché au barème stable. Aucun travail logiciel n’a été annulé sur la base de cette vérification. La valeur actuelle reste **2/10 (20 %)**, mais elle ne doit pas être présentée comme une régression réelle du projet. Les anciens pourcentages restent visibles comme notes historiques, clairement distingués du décompte réconcilié.
+
+**Critère de progression maintenu.** Une piste ne sera comptée close qu’après satisfaction de son critère complet dans le plan stable et preuve suffisante locale et live. La validation récente de rappel elliptique améliore la piste 4 sans la fermer: il manque encore le témoin absent, la portée durable et la relecture indépendante. La progression reste **2/10 (20 %)**.

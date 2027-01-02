@@ -4,7 +4,7 @@ Le protocole de rejeu humain, les prompts naturels et les critères de fermeture
 
 This matrix is the working coverage map for the audit. It describes the modules required by a scenario, not every Python file that may exist in the repository. Conditional/background modules are expected only when their trigger applies. A test pass proves the tested contract, not general semantic quality.
 
-**Current global reconciliation — 2026-12-31:** **2/10 tracks closed (20%)**, as listed in the status report. `3/10` values in older dated scenario notes are historical snapshots and were superseded when tracks 3 and 4 were re-opened for missing causal and memory-recall evidence. They are not current totals. Do not infer completion from an old row without checking its dated evidence against the current closure criteria.
+**Current global reconciliation — 2026-12-31:** **2/10 tracks closed (20%)**, as listed in the status report. Older notes repeatedly reported `3/10`, but the repository did not maintain a stable track-to-closure mapping for that count. The later reconciliation could substantiate only tracks 2 and 5 against the stable criteria. Tracks 3 and 4 remain partial because their causal-chain and memory-recall criteria lack required evidence. This is a correction of an unsupported historical score, not a measured loss of completed work. Do not treat older percentages as comparable until their closed tracks are mapped to the same criteria.
 
 ## Evidence labels
 
