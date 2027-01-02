@@ -1221,6 +1221,14 @@ This work improves causal observability and verifies only the tested route. It d
 | Independent request after a numbered offer | Same stages with a semantically independent user message; option context must not override its task. | Local contextual instruction and independent-topic boundary are covered. Live negative control after reload is required. |
 | Audit receipts for advisory context | Redacted source receipt must identify `advisory_candidate`; prompt-scope receipt must prove that source survived final budgeting, with no free text in audit logs. | Sanitizer tests cover the advisory statuses and preserve source references only. Live receipts are pending. |
 
+### Durable user source against conflicting memory classifiers — 2 January 2027
+
+| Scenario | Required stages and evidence | Result / remaining work |
+|---|---|---|
+| Persisted declarative source → unrelated turns → explicit recall | User-message write → FAISS/user-source retrieval → independent source-role and memory-intent classification → strict query/source adjudication → durable context injection → primary response. Tie all evidence to the same turn and source reference. | Live before fix: the source was independently found in SQLite, but the recall turn `7adb2cb9-f74e-45c1-8c0b-f27c0ec4ff01` had 8 candidates before filtering, 0 afterward, archive-only prompt context, and a correct answer. The route was explicit recall and profile intent was `history_recall`. Receipt did not retain per-candidate classifier results, so exact deletion cause remains unproven for that one candidate. Local: conflicting classifiers now preserve the candidate as unverified, while corroborated historical-request classifications still reject. Four targeted suites pass 341 tests and 16 subtests. Live reload/replay is required. |
+| Source/request collision control | Same path with an earlier recall question ranked above a declarative answer; strict source adjudication must select the answer-bearing source. | Local: the earlier request remains an unverified candidate but cannot pass exact-value/source adjudication; the correct distinct value is returned. Live control after reload pending. |
+| Missing-source negative control | Explicit recall with only unrelated user-authored material. | Local strict adjudication remains abstaining. Live response and receipt after reload pending. |
+
 ### Live advisory selection and repeated numbered offer — 2 January 2027
 
 | Scenario | Live evidence | Result / remaining work |

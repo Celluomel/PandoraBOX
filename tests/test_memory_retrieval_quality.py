@@ -1415,6 +1415,46 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         self.assertEqual(context[0]["admission_status"], "unverified_semantic_disagreement")
         self.assertNotIn("answer", context[0])
 
+    def test_conflicting_history_intent_cannot_veto_uncertain_user_source(self):
+        query = "What exact name did I give the fictional lighthouse project?"
+        source = {
+            "id": 14522,
+            "memory_type": "user_message",
+            "relevance": 0.88,
+            "text": (
+                "User message: For this synthetic audit, I named the imaginary "
+                "lighthouse project Willow-Pier-852."
+            ),
+        }
+
+        candidates = semantic_user_recall_candidates(
+            [source], query,
+            source_role_classifier=lambda texts: [{
+                "status": "uncertain",
+                "role": "uncertain",
+                "source_similarity": 0.701,
+                "request_similarity": 0.717,
+                "margin": -0.016,
+            } for _ in texts],
+            profile_intent_classifier=lambda texts: [{
+                "status": "history_recall",
+                "intent": "history_recall",
+            } for _ in texts],
+        )
+
+        self.assertEqual([item["id"] for item in candidates], [14522])
+        self.assertEqual(
+            candidates[0]["_semantic_recall_admission"]["status"],
+            "unverified_semantic_disagreement",
+        )
+        result = explicit_recall_source_result(
+            query, candidates, explicit_intent=True,
+            semantic_recall_target={"status": "classified", "kind": "exact_value"},
+            embedder=_SemanticSourceMatchEmbedder(),
+        )
+        self.assertEqual(result["status"], "supported_exact_value")
+        self.assertEqual(result["answer"], "Willow-Pier-852")
+
     def test_semantic_recall_lane_does_not_apply_lexical_prefilter(self):
         query = (
             "Quelles explications ai-je laissées ouvertes dans mon message utilisateur "
@@ -1968,7 +2008,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             current_observation_score=0.55,
         )
 
-    def test_semantic_recall_keeps_ambiguous_fact_but_vetoes_history_request(self):
+    def test_semantic_recall_retains_conflict_for_strict_source_adjudication(self):
         query = "What exact audit token did I give you for the short-term recall test?"
         source = {
             "id": "source-fact",
@@ -2005,7 +2045,14 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             source_role_classifier=classify_roles,
             profile_intent_classifier=classify_intents,
         )
-        self.assertEqual([item["id"] for item in candidates], ["source-fact"])
+        self.assertEqual(
+            [item["id"] for item in candidates],
+            ["prior-request", "source-fact"],
+        )
+        self.assertEqual(
+            candidates[0]["_semantic_recall_admission"]["status"],
+            "unverified_semantic_disagreement",
+        )
         result = explicit_recall_source_result(
             query, candidates, explicit_intent=True,
             embedder=_ExactRecallEmbedder(),

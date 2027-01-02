@@ -639,7 +639,6 @@ def semantic_user_recall_candidates(
     """
     normalized_query = " ".join(str(query or "").casefold().split())
     candidates = []
-    seen = set()
     for memory in memories:
         if not isinstance(memory, dict):
             continue
@@ -648,9 +647,8 @@ def semantic_user_recall_candidates(
             continue
         source_text = " ".join(extract_user_authored_text(memory).split()).strip()
         normalized_source = " ".join(source_text.casefold().split())
-        if not source_text or normalized_source == normalized_query or normalized_source in seen:
+        if not source_text or normalized_source == normalized_query:
             continue
-        seen.add(normalized_source)
         candidates.append(memory)
     if not candidates:
         return []
@@ -676,25 +674,50 @@ def semantic_user_recall_candidates(
             role_status = str(role_result.get("status") or "")
             intent = str(intent_result.get("intent") or "uncertain")
             intent_status = str(intent_result.get("status") or "")
-            # A confident history intent is an independent negative signal.
-            # A source-role centroid alone is not enough to discard a durable
-            # candidate: the live Nomic scores can put a declarative test fact
-            # just across the request boundary while the independent intent
-            # router remains uncertain.
-            if intent == "history_recall" and intent_status != "router_unavailable":
+            # A profile-intent result describes the *kind of question* the
+            # user message represents. It does not by itself establish that a
+            # stored user message is only a request and cannot be evidence for
+            # a later turn. Require the independent source-role classifier to
+            # agree before this candidate-stage veto. Otherwise retain the
+            # disagreement as unverified evidence for the stricter
+            # query/source adjudicator below.
+            if intent == "history_recall" and intent_status != "router_unavailable" and (
+                role == "historical_retrieval_request"
+                or role_status == "router_unavailable"
+            ):
                 continue
             if role == "user_source_statement" and role_status != "router_unavailable":
-                eligible.append(item)
+                candidate = dict(item)
+                if intent == "history_recall" and intent_status != "router_unavailable":
+                    candidate["_semantic_recall_admission"] = {
+                        "status": "unverified_semantic_disagreement",
+                        "source_role_status": role_status or "missing",
+                        "source_role": role,
+                        "profile_intent_status": intent_status or "missing",
+                        "profile_intent": intent,
+                    }
+                eligible.append(candidate)
             elif (
                 role == "uncertain"
                 and role_status == "uncertain"
-                and intent == "uncertain"
-                and intent_status == "intent_uncertain"
+                and (
+                    (intent == "uncertain" and intent_status == "intent_uncertain")
+                    or (intent == "history_recall" and intent_status == "history_recall")
+                )
             ):
-                # Preserve an ambiguous user-authored candidate for the strict
-                # downstream verbatim source adjudicator; do not promote it to
-                # a source fact or expose it as general prompt memory.
-                eligible.append(item)
+                # Preserve disagreement/ambiguity for the strict downstream
+                # source adjudicator; do not promote it to a source fact or
+                # expose it as general prompt memory.
+                candidate = dict(item)
+                if intent == "history_recall":
+                    candidate["_semantic_recall_admission"] = {
+                        "status": "unverified_semantic_disagreement",
+                        "source_role_status": role_status or "missing",
+                        "source_role": role,
+                        "profile_intent_status": intent_status or "missing",
+                        "profile_intent": intent,
+                    }
+                eligible.append(candidate)
             elif (
                 role_status == "router_unavailable"
                 or intent_status == "router_unavailable"
@@ -721,7 +744,30 @@ def semantic_user_recall_candidates(
                     "profile_intent": intent,
                 }
                 eligible.append(candidate)
-        candidates = eligible
+        # A dedicated user_message and its episodic exchange can hold the
+        # same user-authored sentence but receive different semantic
+        # classifications because the surrounding representation differs.
+        # Deduplicating before this point let a rejected user_message shadow
+        # an admissible episodic copy. First retain admitted sources, then
+        # prefer the dedicated row only among duplicates that both survived.
+        deduplicated: dict[str, dict] = {}
+        for item in eligible:
+            source_key = " ".join(
+                extract_user_authored_text(item).casefold().split()
+            )
+            current = deduplicated.get(source_key)
+            if current is None:
+                deduplicated[source_key] = item
+                continue
+            item_is_dedicated = (
+                str(item.get("memory_type") or "").casefold() == "user_message"
+            )
+            current_is_dedicated = (
+                str(current.get("memory_type") or "").casefold() == "user_message"
+            )
+            if item_is_dedicated and not current_is_dedicated:
+                deduplicated[source_key] = item
+        candidates = list(deduplicated.values())
     except Exception:
         return []
     def relevance(item: dict) -> float:
