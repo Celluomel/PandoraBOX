@@ -753,6 +753,14 @@ _SOCIAL_AFFECT_STATUS_NEGATIVE = (
     "Where did I say I put the object I mentioned earlier?",
     "Où ai-je mis l’objet dont je viens de parler ?",
     "J’ai rangé un objet sur une étagère. Où l’ai-je mis ?",
+    # A user reporting their own state is not asking Lumina for a social
+    # check-in. Keep speaker ownership distinct in the semantic route.
+    "I feel a little tired today.",
+    "Je suis un peu fatigué aujourd’hui.",
+    "I had a difficult morning.",
+    "J’ai passé une mauvaise nuit.",
+    "Me siento un poco cansado hoy.",
+    "Heute bin ich etwas müde.",
 )
 _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "Tell me more about the emotions and feelings modeled in you, using the state and source records currently available.",
@@ -859,7 +867,7 @@ _AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES = (
     "En tu mensaje anterior dijiste que sentías alivio. ¿Qué datos o eventos registrados apoyaban esa afirmación en ese momento?",
     "Tu as dit dans ta réponse précédente que tu étais soulagée. Quels indices soutenaient cette impression ?",
 )
-_AFFECT_SELF_EVIDENCE_NEGATIVE = (
+_AFFECT_SELF_EVIDENCE_CURRENT_NEGATIVE = (
     "What emotions do people commonly experience, and how are they defined in psychology?",
     "How are emotions represented in the software architecture and source code?",
     "How are you using the camera right now?",
@@ -890,9 +898,31 @@ _AFFECT_SELF_EVIDENCE_NEGATIVE = (
     "Como você se sente agora?",
     "How do your different feelings combine over time to shape your identity?",
     "Based on my own messages, what emotions am I experiencing?",
-    # Historical follow-ups are negative examples for the current snapshot
-    # route; they are also scored separately to decide whether that snapshot
-    # must be withheld even when no reviewer advisory has been queued yet.
+    # Ordinary user facts and user-authored affect are not requests for
+    # Lumina's current affect snapshot. These cross-lingual examples preserve
+    # the distinction between reporting one's own state and asking about hers.
+    "I put my blue mug on the shelf above the desk.",
+    "J'ai rangé mon mug bleu sur l'étagère au-dessus du bureau.",
+    "Dejé mi taza azul en la estantería encima del escritorio.",
+    "Ich habe meine blaue Tasse auf das Regal über dem Schreibtisch gestellt.",
+    "Je viens de poser ma tasse sur la table près de l'ordinateur.",
+    "Je viens de déposer mon livre sur le bureau.",
+    "I put my cup beside the computer a moment ago.",
+    "J'ai laissé mes clés près de la porte d'entrée.",
+    "Je suis rentré du travail il y a quelques minutes.",
+    "I just got back from work a few minutes ago.",
+    "I feel tired after the long drive.",
+    "Je me sens fatigué après ce long trajet.",
+    "Me siento cansado después del viaje largo.",
+    "Ich bin nach der langen Fahrt müde.",
+    "My appointment is at three this afternoon.",
+    "J'ai rendez-vous à trois heures cet après-midi.",
+)
+# Historical follow-ups have a separate, explicit tail in the combined batch.
+# Keeping this boundary named prevents future current-state negatives from
+# silently being removed from the current-state classifier as historical data.
+_AFFECT_SELF_EVIDENCE_NEGATIVE = (
+    *_AFFECT_SELF_EVIDENCE_CURRENT_NEGATIVE,
     *_AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES,
 )
 
@@ -1773,8 +1803,13 @@ def classify_prompt_source_provenance_intent(
             affect_evidence_positive_end = (
                 current_focus_negative_end + len(_AFFECT_SELF_EVIDENCE_POSITIVE)
             )
+            affect_evidence_current_negative_end = (
+                affect_evidence_positive_end
+                + len(_AFFECT_SELF_EVIDENCE_CURRENT_NEGATIVE)
+            )
             affect_evidence_negative_end = (
-                affect_evidence_positive_end + len(_AFFECT_SELF_EVIDENCE_NEGATIVE)
+                affect_evidence_current_negative_end
+                + len(_AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES)
             )
             focus_progress_positive_end = (
                 affect_evidence_negative_end + len(_CURRENT_FOCUS_PROGRESS_POSITIVE)
@@ -1875,7 +1910,10 @@ def classify_prompt_source_provenance_intent(
                 current_focus_negative_end:affect_evidence_positive_end
             ]
             affect_evidence_negative = normalized[
-                affect_evidence_positive_end:affect_evidence_negative_end
+                affect_evidence_positive_end:affect_evidence_current_negative_end
+            ]
+            historical_affect_examples = normalized[
+                affect_evidence_current_negative_end:affect_evidence_negative_end
             ]
             focus_progress_positive = normalized[
                 affect_evidence_negative_end:focus_progress_positive_end
@@ -1931,6 +1969,7 @@ def classify_prompt_source_provenance_intent(
                     social_affect_positive, social_affect_negative,
                     current_focus_positive, current_focus_negative,
                     affect_evidence_positive, affect_evidence_negative,
+                    historical_affect_examples,
                     focus_progress_positive, focus_progress_negative,
                     active_goal_plan_positive, active_goal_plan_negative,
                     active_goal_execution_positive, active_goal_execution_negative,
@@ -1951,6 +1990,7 @@ def classify_prompt_source_provenance_intent(
                 social_affect_positive, social_affect_negative,
                 current_focus_positive, current_focus_negative,
                 affect_evidence_positive, affect_evidence_negative,
+                historical_affect_examples,
                 focus_progress_positive, focus_progress_negative,
                 active_goal_plan_positive, active_goal_plan_negative,
                 active_goal_execution_positive, active_goal_execution_negative,
@@ -2356,8 +2396,6 @@ def classify_prompt_source_provenance_intent(
         affect_evidence_positive_score = max(
             float(query @ example) for example in affect_evidence_positive
         )
-        historical_example_count = len(_AFFECT_HISTORICAL_FOLLOWUP_PROTOTYPES)
-        historical_affect_examples = affect_evidence_negative[-historical_example_count:]
         # Historical follow-up prototypes have their own route and score
         # below. Reusing them as negatives for a current evidence request
         # makes one bank veto the other: a present-tense request for exact
@@ -2365,15 +2403,9 @@ def classify_prompt_source_provenance_intent(
         # because it resembles a question about a feeling mentioned earlier.
         # Keep each route's negative bank independent while retaining all
         # non-historical counterexamples for the current snapshot route.
-        affect_evidence_nonhistorical_negative = (
-            affect_evidence_negative[:-historical_example_count]
-            if historical_example_count
-            and len(affect_evidence_negative) > historical_example_count
-            else affect_evidence_negative
-        )
         affect_evidence_negative_score = max(
             float(query @ example)
-            for example in affect_evidence_nonhistorical_negative
+            for example in affect_evidence_negative
         )
         affect_evidence_margin = affect_evidence_positive_score - affect_evidence_negative_score
         affect_historical_positive_score = max(

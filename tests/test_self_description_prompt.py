@@ -1848,6 +1848,47 @@ class SelfDescriptionPromptTests(unittest.TestCase):
                 self.assertIn(checkin, sd._AFFECT_SELF_EVIDENCE_NEGATIVE)
                 self.assertIn(checkin, sd._SOCIAL_AFFECT_STATUS_POSITIVE)
 
+    def test_user_authored_affect_is_not_a_lumina_social_checkin(self):
+        import numpy as np
+        from cognition import self_description as sd
+
+        user_report = "I feel a little tired today."
+        lumina_checkin = "How are you doing today?"
+
+        class SpeakerOwnershipEmbedder:
+            embedding_space_id = (
+                "unit-test:speaker-ownership:text-embedding-nomic-embed-text-v1.5"
+            )
+
+            def __init__(self, query_kind):
+                self.query_kind = query_kind
+
+            def encode_interactive_with_metadata(self, texts):
+                if isinstance(texts, str) or len(texts) == 1:
+                    vector = [0.0, 1.0, 0.0] if self.query_kind == "user" else [1.0, 0.0, 0.0]
+                    return np.asarray([vector], dtype="float64"), self.embedding_space_id
+                vectors = []
+                for value in texts[:-1]:
+                    if value in sd._SOCIAL_AFFECT_STATUS_POSITIVE:
+                        vectors.append([1.0, 0.0, 0.0])
+                    elif value in sd._SOCIAL_AFFECT_STATUS_NEGATIVE:
+                        vectors.append([0.0, 1.0, 0.0])
+                    else:
+                        vectors.append([0.0, 0.0, 1.0])
+                query = [0.0, 1.0, 0.0] if self.query_kind == "user" else [1.0, 0.0, 0.0]
+                vectors.append(query)
+                return np.asarray(vectors, dtype="float64"), self.embedding_space_id
+
+        user_route = classify_prompt_source_provenance_intent(
+            user_report, embedder=SpeakerOwnershipEmbedder("user"),
+        )
+        lumina_route = classify_prompt_source_provenance_intent(
+            lumina_checkin, embedder=SpeakerOwnershipEmbedder("lumina"),
+        )
+        self.assertIn(user_report, sd._SOCIAL_AFFECT_STATUS_NEGATIVE)
+        self.assertFalse(user_route["social_affect_status_route"], repr(user_route))
+        self.assertTrue(lumina_route["social_affect_status_route"], repr(lumina_route))
+
     def test_historical_affect_followup_overrides_current_focus_progress_handler(self):
         self.assertEqual(
             _arbitrate_historical_affect_vs_current_focus_progress(
@@ -1896,6 +1937,8 @@ class SelfDescriptionPromptTests(unittest.TestCase):
             def query_vector(self):
                 if self.query_kind == "current":
                     return [0.95, 0.0, (1.0 - 0.95**2) ** 0.5]
+                if self.query_kind == "ordinary_fact":
+                    return [0.0, 1.0, 0.0]
                 return [(1.0 - 0.74**2) ** 0.5, 0.0, 0.74]
 
             def encode_interactive_with_metadata(self, texts):
@@ -1922,6 +1965,13 @@ class SelfDescriptionPromptTests(unittest.TestCase):
         self.assertEqual(
             current["affect_self_evidence_status"], "affect_self_evidence_intent",
         )
+        ordinary_fact = classify_prompt_source_provenance_intent(
+            "J'ai rangé mon mug bleu sur l'étagère au-dessus du bureau.",
+            embedder=AffectScopeEmbedder("ordinary_fact"),
+        )
+        self.assertIn("affect_self_evidence_route", ordinary_fact, repr(ordinary_fact))
+        self.assertFalse(ordinary_fact["affect_self_evidence_route"])
+        self.assertFalse(ordinary_fact["affect_historical_followup_route"])
         for historical_query in historical_queries:
             with self.subTest(query=historical_query):
                 historical = classify_prompt_source_provenance_intent(
