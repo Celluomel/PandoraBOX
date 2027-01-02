@@ -505,6 +505,31 @@ _HISTORY_RECALL_EXAMPLES = (
     "¿Dónde dejé el objeto que te comenté antes?",
     "Wo hatte ich den Gegenstand abgelegt, von dem ich zuvor gesprochen habe?",
 )
+
+# Contrast user-authored assertions with requests to retrieve an earlier fact.
+# This bank is deliberately separate from the retrieval centroid: a declarative
+# statement about an object's location must be admitted for learning rather
+# than intercepted as a lookup merely because its subject resembles a memory
+# query. The same examples also cover preferences and ordinary personal facts.
+_MEMORY_USER_STATEMENT_EXAMPLES = (
+    "I put my green notebook in the lower drawer of the hall table.",
+    "I recently moved the blue mug onto the shelf above the desk.",
+    "I placed my keys on the small table near the door.",
+    "My appointment is Thursday at three in the afternoon.",
+    "I prefer brief answers in French.",
+    "J’ai rangé mon carnet vert dans le tiroir inférieur de la console de l’entrée.",
+    "J’ai déplacé le mug bleu sur l’étagère au-dessus du bureau.",
+    "J’ai posé mes clés sur la petite table près de la porte.",
+    "Mon rendez-vous est jeudi à quinze heures.",
+    "Je préfère des réponses courtes en français.",
+    "Puse mi cuaderno verde en el cajón inferior de la mesa de la entrada.",
+    "Coloqué mis llaves en la mesita junto a la puerta.",
+    "Mein Termin ist am Donnerstag um drei Uhr nachmittags.",
+    "Ich bevorzuge kurze Antworten auf Französisch.",
+)
+_MEMORY_USER_STATEMENT_MIN_SIMILARITY = 0.70
+_MEMORY_USER_STATEMENT_MIN_RETRIEVAL_LEAD = 0.03
+
 _LAST_USER_QUESTION_EXAMPLES = (
     "What was the last question I asked you? Quote it exactly from our conversation.",
     "Which question did I ask most recently in this chat?",
@@ -1154,6 +1179,7 @@ def _semantic_retrieval_supports_history_route(
     history_score: float, general_score: float,
     current_observation_score: float = 0.0,
     profile_score: float | None = None,
+    user_statement_score: float = 0.0,
 ) -> bool:
     """Resolve history intent only when retrieval beats competing meanings.
 
@@ -1164,6 +1190,21 @@ def _semantic_retrieval_supports_history_route(
     current request with a memory-only response.
     """
     if not isinstance(turn_kind, dict) or intent not in {"uncertain", "history_recall"}:
+        return False
+    retrieval_scores = turn_kind.get("scores")
+    if not isinstance(retrieval_scores, dict):
+        retrieval_scores = {}
+    retrieval_similarity = float(turn_kind.get(
+        "top_similarity", retrieval_scores.get("retrieval", 0.0),
+    ))
+    # A declarative fact can be semantically close to a question that asks to
+    # retrieve that same fact. When the separate user-statement evidence is a
+    # clear winner, do not treat the statement as a lookup request.
+    if (
+        float(user_statement_score) >= _MEMORY_USER_STATEMENT_MIN_SIMILARITY
+        and float(user_statement_score) - retrieval_similarity
+        >= _MEMORY_USER_STATEMENT_MIN_RETRIEVAL_LEAD
+    ):
         return False
     classified_retrieval = bool(
         turn_kind.get("status") == "classified"
@@ -1684,6 +1725,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     *_PROFILE_BROAD_QUERY_EXAMPLES,
                     *_PROFILE_SPECIFIC_QUERY_EXAMPLES,
                     *_CURRENT_OBSERVATION_QUERY_EXAMPLES,
+                    *_MEMORY_USER_STATEMENT_EXAMPLES,
                     *_DURABLE_MEMORY_OPTOUT_EXAMPLES,
                     *_DURABLE_MEMORY_DEFAULT_EXAMPLES,
                     *_DURABLE_MEMORY_DISCUSSION_EXAMPLES,
@@ -1721,6 +1763,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             profile_broad_query_count = len(_PROFILE_BROAD_QUERY_EXAMPLES)
             profile_specific_query_count = len(_PROFILE_SPECIFIC_QUERY_EXAMPLES)
             current_observation_query_count = len(_CURRENT_OBSERVATION_QUERY_EXAMPLES)
+            memory_user_statement_count = len(_MEMORY_USER_STATEMENT_EXAMPLES)
             expected_rows = (
                 prototype_count + category_example_count + uncertainty_positive_count
                 + uncertainty_negative_count + commitment_positive_count
@@ -1729,7 +1772,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + future_response_style_count + semantic_turn_kind_count
                 + profile_subject_user_count + profile_subject_assistant_count
                 + profile_broad_query_count + profile_specific_query_count
-                + current_observation_query_count
+                + current_observation_query_count + memory_user_statement_count
                 + _DURABLE_MEMORY_OPTOUT_COUNT + _DURABLE_MEMORY_DEFAULT_COUNT
                 + _DURABLE_MEMORY_DISCUSSION_COUNT
                 + len(active_indices)
@@ -1843,7 +1886,16 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             current_observation_query /= max(
                 float(np.linalg.norm(current_observation_query)), 1e-12
             )
-            durable_memory_optout_start = current_observation_end
+            memory_user_statement_end = (
+                current_observation_end + memory_user_statement_count
+            )
+            memory_user_statement = normalized[
+                current_observation_end:memory_user_statement_end
+            ].mean(axis=0)
+            memory_user_statement /= max(
+                float(np.linalg.norm(memory_user_statement)), 1e-12
+            )
+            durable_memory_optout_start = memory_user_statement_end
             durable_memory_optout_end = (
                 durable_memory_optout_start + _DURABLE_MEMORY_OPTOUT_COUNT
             )
@@ -1873,6 +1925,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     profile_subject_user, profile_subject_assistant,
                     profile_broad_query, profile_specific_query,
                     current_observation_query,
+                    memory_user_statement,
                     durable_memory_optout, durable_memory_default,
                     durable_memory_discussion,
                 )
@@ -1885,6 +1938,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 + semantic_turn_kind_count + profile_subject_user_count
                 + profile_subject_assistant_count + profile_broad_query_count
                 + profile_specific_query_count + current_observation_query_count
+                + memory_user_statement_count
                 + _DURABLE_MEMORY_OPTOUT_COUNT + _DURABLE_MEMORY_DEFAULT_COUNT
                 + _DURABLE_MEMORY_DISCUSSION_COUNT
             )
@@ -1909,6 +1963,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
              semantic_turn_kind_centroids, profile_subject_user,
              profile_subject_assistant, profile_broad_query,
               profile_specific_query, current_observation_query,
+              memory_user_statement,
               durable_memory_optout, durable_memory_default,
               durable_memory_discussion) = cached
             with observe_interactive_embedding_work() as work:
@@ -1938,6 +1993,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
             history_score = float(query @ history)
             general_score = float(query @ general)
             current_observation_score = float(query @ current_observation_query)
+            memory_user_statement_score = float(query @ memory_user_statement)
             last_question_score = float(query @ last_user_question)
             other_history_target_score = float(query @ other_history_target)
             last_question_margin = last_question_score - other_history_target_score
@@ -2076,6 +2132,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 history_score, general_score,
                 current_observation_score,
                 profile_score=profile_score,
+                user_statement_score=memory_user_statement_score,
             ):
                 status, intent = "history_recall", "history_recall"
                 if semantic_turn_kind.get("status") == "classified":
@@ -2084,6 +2141,15 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                     "retrieval", "autobiographical_retrieval",
                 }:
                     intent_resolution_reason = "semantic_retrieval_candidate_and_history_centroid"
+            if (
+                intent == "history_recall"
+                and memory_user_statement_score >= _MEMORY_USER_STATEMENT_MIN_SIMILARITY
+                and memory_user_statement_score - float(semantic_turn_kind.get(
+                    "top_similarity", 0.0,
+                )) >= _MEMORY_USER_STATEMENT_MIN_RETRIEVAL_LEAD
+            ):
+                status, intent = "intent_uncertain", "uncertain"
+                intent_resolution_reason = "user_statement_semantics_outweigh_retrieval"
             # Memory/profile similarity is not a complete speech-act decision.
             # A current observation question can sit close to the historical
             # recall centroid. Historical retrieval therefore requires an
@@ -2179,6 +2245,7 @@ def classify_memory_profile_intents(user_texts, *, embedder=None) -> list[dict[s
                 "history_similarity": round(history_score, 4),
                 "general_similarity": round(general_score, 4),
                 "current_observation_similarity": round(current_observation_score, 4),
+                "user_statement_similarity": round(memory_user_statement_score, 4),
                 "history_vs_current_observation_margin": round(
                     history_score - current_observation_score, 4
                 ),

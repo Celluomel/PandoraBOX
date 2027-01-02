@@ -1892,6 +1892,39 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             profile_score=0.65,
         ))
 
+    def test_user_fact_statement_does_not_enter_history_recall_route(self):
+        candidate = {
+            "status": "uncertain", "top_kind": "retrieval",
+            "top_similarity": 0.6974, "margin": 0.0109,
+        }
+        common = dict(
+            history_score=0.6974,
+            general_score=0.55,
+            current_observation_score=0.52,
+            profile_score=0.54,
+        )
+        # Live Nomic v1.5 scored the declarative source sentence at 0.7495
+        # against user-statement evidence, versus 0.6974 for retrieval.
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate,
+            user_statement_score=0.7495,
+            **common,
+        ))
+        # A question asking where the item was placed remains recall-eligible
+        # when retrieval evidence leads the user-statement centroid.
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate,
+            user_statement_score=0.6824,
+            **common,
+        ))
+        # A weak statement resemblance cannot veto an independently supported
+        # recall candidate.
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate,
+            user_statement_score=0.69,
+            **common,
+        ))
+
     def test_history_route_does_not_override_a_competing_profile_meaning(self):
         retrieval = {"status": "classified", "kind": "retrieval"}
         # Live scores for "Why did you choose that topic?" showed history and
