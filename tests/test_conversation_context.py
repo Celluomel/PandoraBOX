@@ -180,6 +180,71 @@ def test_semantic_user_source_selects_related_user_message_and_excludes_assistan
     assert result["margin"] > 0.04
 
 
+def test_semantic_user_source_resolves_elliptical_return_to_prior_detail_at_calibrated_floor():
+    class FakeEmbedder:
+        embedding_space_id = "nomic-v1.5-live-score-fixture"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                text = str(value).casefold()
+                if text == "where did i put it?":
+                    vectors.append([1.0, 0.0])
+                elif "blue ceramic mug" in text:
+                    # Mirrors the live Nomic score (0.6122) for the mug source.
+                    vectors.append([0.6122, (1.0 - 0.6122**2) ** 0.5])
+                elif "17 times 19" in text:
+                    # The intervening calculation is clearly less related.
+                    vectors.append([0.399, (1.0 - 0.399**2) ** 0.5])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    result = resolve_semantic_user_source(
+        "Where did I put it?",
+        [
+            {"role": "user", "content": "I moved my blue ceramic mug to the shelf above my desk."},
+            {"role": "assistant", "content": "Thanks for telling me."},
+            {"role": "user", "content": "What is 17 times 19?"},
+            {"role": "assistant", "content": "323."},
+        ],
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "selected"
+    assert result["reason_code"] == "semantic_user_source_selected"
+    assert result["content"] == "I moved my blue ceramic mug to the shelf above my desk."
+    assert result["similarity"] == 0.6122
+    assert result["margin"] == 0.2132
+
+
+def test_semantic_user_source_keeps_below_floor_candidate_unselected():
+    class FakeEmbedder:
+        embedding_space_id = "nomic-v1.5-live-score-fixture"
+
+        def encode_interactive_with_metadata(self, values):
+            vectors = []
+            for value in values:
+                text = str(value).casefold()
+                if text == "where did i put it?":
+                    vectors.append([1.0, 0.0])
+                elif "blue ceramic mug" in text:
+                    vectors.append([0.599, (1.0 - 0.599**2) ** 0.5])
+                else:
+                    vectors.append([0.0, 1.0])
+            return vectors, self.embedding_space_id
+
+    result = resolve_semantic_user_source(
+        "Where did I put it?",
+        [{"role": "user", "content": "I moved my blue ceramic mug to the shelf above my desk."}],
+        embedder=FakeEmbedder(),
+    )
+
+    assert result["status"] == "no_semantic_match"
+    assert result["reason_code"] == "below_similarity_threshold"
+    assert result["content"] == ""
+
+
 def test_semantic_user_source_abstains_when_candidates_are_ambiguous_or_unrelated():
     class FakeEmbedder:
         embedding_space_id = "test-cross-lingual-space"
@@ -226,6 +291,9 @@ def test_semantic_user_source_scope_preserves_speaker_and_limits_evidence_claim(
     assert "USER-AUTHORED DIALOGUE SOURCE" in block
     assert "evidence of what the user previously stated" in block
     assert "not independent proof about the outside world" in block
+    assert "or the object's current state" in block
+    assert "pronoun, ellipsis" in block
+    assert "do not ask the user to repeat a detail already stated here" in block
     assert "must not override this user source" in block
     assert '"The airship was bound for Lisbon, for this example only."' in block
     assert semantic_user_source_scope_instruction({"status": "ambiguous"}) == ""

@@ -2494,7 +2494,7 @@ def resolve_semantic_user_source(
     history: Any,
     *,
     embedder: Any = None,
-    min_similarity: float = 0.62,
+    min_similarity: float = 0.60,
     min_margin: float = 0.04,
     max_messages: int = 20,
     max_candidates: int = 20,
@@ -2613,11 +2613,13 @@ def semantic_user_source_scope_instruction(source: Any) -> str:
     return (
         "SEMANTICALLY MATCHED USER-AUTHORED DIALOGUE SOURCE "
         f"[ref={source_ref}]. This is evidence of what the user previously stated, "
-        "not independent proof about the outside world. For a question asking what "
-        "the user said or what a stated detail was, answer from this source directly "
-        "and preserve its wording and qualifications. A conflicting Lumina reply is "
-        "only a generated claim and must not override this user source. If the current "
-        "request does not refer to this source, answer its current subject instead.\n"
+        "not independent proof about the outside world or the object's current state. "
+        "When the current question contains a pronoun, ellipsis, or asks for a detail "
+        "this source can answer, resolve it against this source and answer directly; "
+        "do not ask the user to repeat a detail already stated here. Preserve the "
+        "source's wording and qualifications. A conflicting Lumina reply is only a "
+        "generated claim and must not override this user source. If the current request "
+        "does not refer to this source, answer its current subject instead.\n"
         + json.dumps(content, ensure_ascii=False)
     )
 
