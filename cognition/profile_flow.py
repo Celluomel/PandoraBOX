@@ -767,6 +767,29 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "Que signifie le harnais cognitif ?",
         "Was bedeutet der kognitive Lernrahmen?",
     ),
+    # Closed-world calculations are a distinct act from conversational
+    # retrieval. Without this centroid, simple arithmetic can sit just below
+    # the retrieval threshold and trigger a second LLM call to decide whether
+    # web search is useful. These multilingual examples form a semantic
+    # prototype, not a token or phrase gate.
+    "computation": (
+        "Calculate 17 times 19.",
+        "What is the result of multiplying 17 by 19?",
+        "Compute 37 plus 25.",
+        "Work out this arithmetic expression from the values I gave.",
+        "Solve 125 x 72.",
+        "Combien font 17 multiplié par 19 ?",
+        "Calcule 37 plus 25.",
+        "Quel est le résultat de 17 multiplié par 19 ?",
+        "Effectue ce calcul : 125 fois 72.",
+        "¿Cuánto es 17 multiplicado por 19?",
+        "Calcula 125 multiplicado por 72.",
+        "¿Cuánto es 37 más 25?",
+        "Was ist 17 mal 19?",
+        "Berechne 125 multipliziert mit 72.",
+        "Wie viel ist siebzehn mal neunzehn?",
+        "Was ergibt 17 mal 19?",
+    ),
     # A distinct semantic act for turns whose answer must be supported by
     # external evidence. This route is language-independent and intentionally
     # separate from broad topic classification.

@@ -397,6 +397,87 @@ def test_semantic_external_evidence_route_requires_sources_without_second_llm_ca
     assert calls == []
 
 
+def test_computation_semantic_prototypes_are_cross_lingual_and_not_a_phrase_gate():
+    examples = _SEMANTIC_TURN_KIND_EXAMPLES["computation"]
+    assert len(examples) >= 12
+    assert any("Calculate" in example for example in examples)
+    assert any("Combien" in example for example in examples)
+    assert any("Cuánto" in example for example in examples)
+    assert any("Berechne" in example for example in examples)
+
+    routed = _semantic_turn_kind_route({
+        "computation": 0.77,
+        "retrieval": 0.59,
+        "topic": 0.58,
+    }, embedding_space="nomic_v1.5")
+    assert routed["status"] == "classified"
+    assert routed["kind"] == "computation"
+    assert routed["source"] == "cross_lingual_semantic_centroid"
+
+    ambiguous = _semantic_turn_kind_route({
+        "computation": 0.66,
+        "retrieval": 0.65,
+        "topic": 0.60,
+    }, embedding_space="nomic_v1.5")
+    assert ambiguous["status"] == "uncertain"
+
+
+def test_resolved_computation_skips_search_judge_but_external_research_keeps_priority():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "NO")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "What is 17 times 19?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={
+            "status": "classified", "kind": "computation",
+            "source": "cross_lingual_semantic_centroid",
+            "top_similarity": 0.77, "margin": 0.18,
+        },
+    ) is False
+    assert details["semantic_judge_called"] is False
+    assert details["reason"] == "semantic_computation_no_external_search"
+    assert calls == []
+
+    details = {}
+    assert bridge._llm_should_search(
+        "What are today's headlines in France?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={
+            "status": "classified", "kind": "external_research_required",
+            "source": "cross_lingual_semantic_centroid",
+            "top_similarity": 0.80, "margin": 0.12,
+        },
+    ) is True
+    assert details["sources_required"] is True
+    assert details["semantic_judge_called"] is False
+    assert details["reason"] == "semantic_external_evidence_required"
+    assert calls == []
+
+
+def test_uncertain_computation_candidate_still_uses_semantic_research_judge():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "NO")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "Was ist 125 mal 72?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={
+            "status": "uncertain", "kind": "uncertain",
+            "top_kind": "computation", "top_similarity": 0.65,
+            "margin": 0.01, "source": "cross_lingual_semantic_centroid",
+        },
+    ) is False
+    assert len(calls) == 1
+    assert details["semantic_judge_called"] is True
+    assert details["reason"] == "semantic_judge"
+
+
 def test_semantic_continuing_commitment_skips_research_judge_for_uncertain_instruction():
     calls = []
     bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "ADVISORY")

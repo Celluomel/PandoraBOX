@@ -647,7 +647,7 @@ def audit_safe_turn_summary(
             "follow_up", "selection", "topic", "independent_topic", "profile_lookup",
             "history_recall", "social", "other", "uncertain", "unavailable",
             "delegated_choice", "decision", "prior_answer_content_recall",
-            "prior_answer_revision", "external_research_required",
+            "prior_answer_revision", "external_research_required", "computation",
         }
         kind = str(value.get("kind") or "unavailable")
         if kind not in allowed_kinds:
@@ -1909,6 +1909,7 @@ def audit_safe_turn_summary(
             "skipped_explicit_memory_recall", "skipped_peer_scope",
             "skipped_voice_mode",
             "required_without_semantic_act_corroboration",
+            "semantic_computation_no_external_search",
             "semantic_continuing_commitment_no_external_search",
             "semantic_current_focus_no_external_search",
             "contextual_dialogue_selection_no_external_search",
@@ -1926,7 +1927,7 @@ def audit_safe_turn_summary(
             "retrieval", "self_report", "selection", "independent_topic",
             "delegated_choice", "prior_answer_content_recall",
             "prior_answer_revision",
-            "external_research_required", "uncertain",
+            "external_research_required", "computation", "uncertain",
         }:
             semantic_turn_kind = "uncertain"
         source_requirement_corroborated = bool(
@@ -3769,7 +3770,7 @@ def audit_safe_turn_summary(
             "decision", "self_report", "selection", "independent_topic",
             "delegated_choice", "prior_answer_content_recall",
             "prior_answer_revision",
-            "external_research_required", "uncertain", "unavailable",
+            "external_research_required", "computation", "uncertain", "unavailable",
         }:
             receipt["semantic_turn_kind"] = semantic_turn_kind
         semantic_turn_kind_top_kind = str(
@@ -3780,7 +3781,7 @@ def audit_safe_turn_summary(
             "decision", "self_report", "selection", "independent_topic",
             "delegated_choice", "prior_answer_content_recall",
             "prior_answer_revision",
-            "autobiographical_retrieval", "uncertain", "unavailable",
+            "autobiographical_retrieval", "computation", "uncertain", "unavailable",
         }:
             receipt["semantic_turn_kind_top_kind"] = semantic_turn_kind_top_kind
         if value.get("semantic_turn_kind_source") == "cross_lingual_semantic_centroid":
@@ -4495,7 +4496,7 @@ def audit_safe_turn_summary(
                 "decision", "self_report", "selection", "independent_topic",
                 "delegated_choice", "prior_answer_content_recall",
                 "prior_answer_revision",
-                "external_research_required", "uncertain",
+                "external_research_required", "computation", "uncertain",
             }:
                 receipt["semantic_turn_kind"] = act_kind
             for source_key, target_key in (

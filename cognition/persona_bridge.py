@@ -25686,6 +25686,21 @@ Memory honesty — two distinct cases:
                 "_llm_should_search selected required external evidence from semantic route"
             )
             return True
+        if (
+            str(semantic_kind.get("status") or "").casefold() == "classified"
+            and str(semantic_kind.get("kind") or "").casefold() == "computation"
+        ):
+            # A resolved closed-world calculation does not need external
+            # evidence, even when research mode is `always`. Keep the
+            # evidence-required route above this branch so current-source
+            # requests are never suppressed by a computation-like phrasing.
+            _record_decision(
+                "NO", reason="semantic_computation_no_external_search",
+            )
+            logger.info(
+                "_llm_should_search skipped judge for resolved computation act"
+            )
+            return False
         if resolved_contextual_dialogue_selection:
             # The semantic selection resolver has already established that
             # this turn is asking about an immediately adjacent choice. Keep

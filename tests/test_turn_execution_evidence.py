@@ -1201,6 +1201,27 @@ def test_research_receipt_preserves_semantic_external_evidence_reason():
     assert "private_text" not in repr(receipt)
 
 
+def test_research_receipt_preserves_resolved_computation_route_without_private_text():
+    receipt = audit_safe_turn_summary({
+        "type": "research_decision_receipt",
+        "mode": "always",
+        "category": "none",
+        "search_recommended": False,
+        "sources_required": False,
+        "semantic_judge_called": False,
+        "semantic_turn_kind_status": "classified",
+        "semantic_turn_kind": "computation",
+        "reason": "semantic_computation_no_external_search",
+        "private_text": "do not retain this arithmetic question",
+    })
+
+    assert receipt["semantic_turn_kind_status"] == "classified"
+    assert receipt["semantic_turn_kind"] == "computation"
+    assert receipt["reason"] == "semantic_computation_no_external_search"
+    assert receipt["semantic_judge_called"] is False
+    assert "private_text" not in repr(receipt)
+
+
 def test_workspace_context_receipt_with_its_own_status_cannot_break_prompt_build():
     bridge = _bridge()
     bridge._record_turn_context_source(
