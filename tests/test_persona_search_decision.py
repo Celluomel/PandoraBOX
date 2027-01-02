@@ -1005,6 +1005,65 @@ def test_autobiographical_retrieval_skips_external_search_judge():
     assert details["semantic_turn_kind"] == "autobiographical_retrieval"
 
 
+def test_selected_semantic_user_source_skips_search_judge_for_uncertain_retrieval():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "YES")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "Where did I put it?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={"status": "uncertain", "top_kind": "retrieval"},
+        semantic_user_source_selected=True,
+    ) is False
+
+    assert calls == []
+    assert details["semantic_judge_called"] is False
+    assert details["semantic_user_source_selected"] is True
+    assert details["reason"] == "selected_semantic_user_source_no_external_search"
+
+
+def test_selected_semantic_user_source_does_not_suppress_explicit_external_research():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "NO")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "Find the latest research on that condition.",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={
+            "status": "classified", "kind": "external_research_required",
+        },
+        semantic_user_source_selected=True,
+    ) is True
+
+    assert calls == []
+    assert details["semantic_judge_called"] is False
+    assert details["reason"] == "semantic_external_evidence_required"
+
+
+def test_uncertain_external_research_candidate_keeps_judge_despite_user_source_match():
+    calls = []
+    bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "YES")
+    details = {}
+
+    assert bridge._llm_should_search(
+        "What is the latest update about it?",
+        always_eligible_topics=True,
+        decision_details=details,
+        semantic_turn_kind={
+            "status": "uncertain", "top_kind": "external_research_required",
+        },
+        semantic_user_source_selected=True,
+    ) is True
+
+    assert len(calls) == 1
+    assert details["semantic_judge_called"] is True
+    assert details["semantic_user_source_selected"] is True
+
+
 def test_always_mode_does_not_override_an_explicit_semantic_no_from_the_judge():
     bridge = _bridge(lambda *args, **kwargs: "NO")
     details = {}

@@ -20886,6 +20886,7 @@ Memory honesty — two distinct cases:
                         resolved_contextual_dialogue_selection=(
                             resolved_contextual_dialogue_selection
                         ),
+                        semantic_user_source_selected=_semantic_user_source_selected,
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
                         current_cognitive_focus_query=current_cognitive_focus_query,
@@ -20925,6 +20926,7 @@ Memory honesty — two distinct cases:
                         resolved_contextual_dialogue_selection=(
                             resolved_contextual_dialogue_selection
                         ),
+                        semantic_user_source_selected=_semantic_user_source_selected,
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
                         current_cognitive_focus_query=current_cognitive_focus_query,
@@ -25553,6 +25555,7 @@ Memory honesty — two distinct cases:
         current_cognitive_focus_intent: bool = False,
         focus_dialogue_generation: bool = False,
         resolved_contextual_dialogue_selection: bool = False,
+        semantic_user_source_selected: bool = False,
     ) -> bool:
         """
         Ask the LLM whether research is required, useful, or irrelevant.
@@ -25563,6 +25566,10 @@ Memory honesty — two distinct cases:
         """
         activity_receipts = activity_receipts or []
         semantic_judge_invoked = False
+        if decision_details is not None:
+            decision_details["semantic_user_source_selected"] = bool(
+                semantic_user_source_selected
+            )
 
         def _record_decision(raw: Any, *, reason: str) -> str:
             token = str(raw or "").strip().upper().split(maxsplit=1)[0].strip(" .,:;!\"'`") if str(raw or "").strip() else ""
@@ -25606,6 +25613,9 @@ Memory honesty — two distinct cases:
                     "focus_dialogue_generation": bool(focus_dialogue_generation),
                     "resolved_contextual_dialogue_selection": bool(
                         resolved_contextual_dialogue_selection
+                    ),
+                    "semantic_user_source_selected": bool(
+                        semantic_user_source_selected
                     ),
                     "continuing_commitment_candidate": bool(
                         continuing_commitment_candidate
@@ -25686,6 +25696,31 @@ Memory honesty — two distinct cases:
                 "_llm_should_search selected required external evidence from semantic route"
             )
             return True
+        semantic_status = str(semantic_kind.get("status") or "").casefold()
+        semantic_route = str(
+            semantic_kind.get("kind") if semantic_status == "classified"
+            else semantic_kind.get("top_kind") if semantic_status == "uncertain"
+            else ""
+        ).casefold()
+        if (
+            semantic_user_source_selected
+            and semantic_route in {
+                "retrieval", "autobiographical_retrieval",
+                "prior_answer_content_recall", "follow_up",
+            }
+        ):
+            # The independent cross-lingual source resolver has selected a
+            # prior user-authored passage for a retrieval/follow-up act. That
+            # passage is the turn's evidence source, so a second LLM search
+            # judge cannot add evidence. The explicit external-research route
+            # above retains precedence.
+            _record_decision(
+                "NO", reason="selected_semantic_user_source_no_external_search",
+            )
+            logger.info(
+                "_llm_should_search skipped judge for selected user-history source"
+            )
+            return False
         if (
             str(semantic_kind.get("status") or "").casefold() == "classified"
             and str(semantic_kind.get("kind") or "").casefold() == "computation"
