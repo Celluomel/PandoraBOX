@@ -750,6 +750,9 @@ _SOCIAL_AFFECT_STATUS_NEGATIVE = (
     "How does this character feel in the story?",
     "Based on what I told you earlier, how did I say I was feeling?",
     "Explain the current affective state and its recorded causes in detail.",
+    "Where did I say I put the object I mentioned earlier?",
+    "Où ai-je mis l’objet dont je viens de parler ?",
+    "J’ai rangé un objet sur une étagère. Où l’ai-je mis ?",
 )
 _AFFECT_SELF_EVIDENCE_POSITIVE = (
     "Tell me more about the emotions and feelings modeled in you, using the state and source records currently available.",
