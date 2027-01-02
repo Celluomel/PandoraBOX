@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import hashlib
 import time
 from typing import Any
 
@@ -212,6 +213,28 @@ def primary_output_filter_source_stage(
     if deterministic_response:
         return "deterministic_reasoning"
     return "primary_generation_input"
+
+
+def response_repetition_summary(text: str) -> dict[str, Any]:
+    """Measure exact repeated paragraphs without storing response content."""
+    value = str(text or "")
+    paragraphs = [
+        " ".join(paragraph.split())
+        for paragraph in re.split(r"\n\s*\n", value)
+        if paragraph.strip()
+    ]
+    counts: dict[str, int] = {}
+    for paragraph in paragraphs:
+        digest = hashlib.sha256(paragraph.encode("utf-8", errors="replace")).hexdigest()
+        counts[digest] = counts.get(digest, 0) + 1
+    return {
+        "type": "response_repetition_receipt",
+        "response_chars": min(len(value), 1_000_000),
+        "paragraph_count": min(len(paragraphs), 10_000),
+        "exact_duplicate_paragraph_count": min(
+            sum(count - 1 for count in counts.values() if count > 1), 10_000,
+        ),
+    }
 
 
 class ProgressiveOutputGate:

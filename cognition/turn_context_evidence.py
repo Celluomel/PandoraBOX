@@ -618,6 +618,25 @@ def audit_safe_turn_summary(
                 receipt[key] = max(0, min(count, 1_000_000))
         return receipt
 
+    if value.get("type") == "response_repetition_receipt":
+        def bounded_count(raw: Any) -> int:
+            if isinstance(raw, bool):
+                return 0
+            try:
+                return max(0, min(int(raw), 1_000_000))
+            except (TypeError, ValueError, OverflowError):
+                return 0
+
+        return {
+            "type": "response_repetition_receipt",
+            "quality": "present",
+            "response_chars": bounded_count(value.get("response_chars")),
+            "paragraph_count": bounded_count(value.get("paragraph_count")),
+            "exact_duplicate_paragraph_count": bounded_count(
+                value.get("exact_duplicate_paragraph_count")
+            ),
+        }
+
     if value.get("type") == "progressive_output_receipt":
         released = value.get("characters_released_before_finalization")
         if not isinstance(released, int) or isinstance(released, bool):

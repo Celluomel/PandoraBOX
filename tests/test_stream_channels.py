@@ -10,6 +10,7 @@ from cognition.stream_channels import (
     join_orphaned_private_prefix,
     primary_output_filter_evidence,
     primary_output_filter_source_stage,
+    response_repetition_summary,
     strip_private_reasoning,
 )
 from cognition.turn_context_evidence import audit_safe_turn_summary
@@ -65,6 +66,22 @@ def test_primary_output_filter_receipt_is_bounded_and_contains_no_text():
         "boundary_trimmed_chars": 0,
         "channel_visible_chars": 12,
     }
+
+
+def test_response_repetition_summary_detects_exact_duplicate_paragraphs_without_text():
+    text = "Repeated response.\n\nRepeated response.\n\nAnother paragraph."
+    safe = audit_safe_turn_summary(
+        response_repetition_summary(text), current_turn_id="turn-1",
+    )
+
+    assert safe == {
+        "type": "response_repetition_receipt",
+        "quality": "present",
+        "response_chars": len(text),
+        "paragraph_count": 3,
+        "exact_duplicate_paragraph_count": 1,
+    }
+    assert "Repeated response." not in str(safe)
 
 
 def test_progressive_output_receipt_exposes_only_bounded_delivery_metrics():

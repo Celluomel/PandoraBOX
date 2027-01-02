@@ -392,6 +392,7 @@ from cognition.stream_channels import (
     join_orphaned_private_prefix,
     primary_output_filter_evidence,
     primary_output_filter_source_stage,
+    response_repetition_summary,
     strip_private_reasoning,
 )
 from core.turn_execution_context import (
@@ -23027,7 +23028,9 @@ Memory honesty — two distinct cases:
             if len(s._last_responses) > 10:
                 s._last_responses.pop(0)
             self._record_turn_stage(
-                "response_repetition_tracking", "completed", turn_id=audit_turn_id,
+                "response_repetition_tracking", "completed",
+                output=response_repetition_summary(response),
+                turn_id=audit_turn_id,
             )
 
             # 11: stuck check
