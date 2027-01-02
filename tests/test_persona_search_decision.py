@@ -127,6 +127,9 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
     assert "semantic_turn_kind" in {
         argument.arg for argument in function.args.args
     }
+    assert "semantic_user_source_selected" in {
+        argument.arg for argument in function.args.args
+    }
     assert not any(
         isinstance(node, ast.Name) and node.id == "_memory_profile_intent"
         for node in ast.walk(function)
@@ -138,6 +141,15 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         and node.func.attr == "_llm_should_search"
     ]
     assert len(calls) == 2
+    assert all(
+        any(
+            keyword.arg == "semantic_user_source_selected"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "semantic_user_source_selected"
+            for keyword in call.keywords
+        )
+        for call in calls
+    )
     assert all(
         any(
             keyword.arg == "semantic_turn_kind"
@@ -255,6 +267,12 @@ def test_prompt_builder_uses_passed_semantic_turn_kind_without_caller_local():
         keyword.arg == "voice_mode"
         and isinstance(keyword.value, ast.Name)
         and keyword.value.id == "voice_mode"
+        for keyword in prompt_worker_partial.keywords
+    )
+    assert any(
+        keyword.arg == "semantic_user_source_selected"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "_semantic_user_source_selected"
         for keyword in prompt_worker_partial.keywords
     )
     timing_markers = [

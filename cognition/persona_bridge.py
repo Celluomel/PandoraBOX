@@ -11526,6 +11526,7 @@ class PersonaBridge:
                 historical_affect_followup_query=_affect_historical_followup_query,
                 external_search_suppression_receipt=_search_suppression_receipt,
                 semantic_turn_kind=_memory_profile_intent.get("semantic_turn_kind"),
+                semantic_user_source_selected=_semantic_user_source_selected,
                 resolved_contextual_dialogue_selection=_contextual_selection_active,
                 current_cognitive_focus_query=_current_cognitive_focus_query,
                 current_cognitive_focus_intent=(
@@ -18552,6 +18553,7 @@ The telemetry's "next pending" operation is queued, not executing. Do not claim 
         historical_affect_followup_query: bool = False,
         external_search_suppression_receipt: str = "",
         semantic_turn_kind: dict[str, Any] | None = None,
+        semantic_user_source_selected: bool = False,
         resolved_contextual_dialogue_selection: bool = False,
         current_cognitive_focus_query: bool = False,
         current_cognitive_focus_intent: bool = False,
@@ -20886,7 +20888,7 @@ Memory honesty — two distinct cases:
                         resolved_contextual_dialogue_selection=(
                             resolved_contextual_dialogue_selection
                         ),
-                        semantic_user_source_selected=_semantic_user_source_selected,
+                        semantic_user_source_selected=semantic_user_source_selected,
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
                         current_cognitive_focus_query=current_cognitive_focus_query,
@@ -20926,7 +20928,7 @@ Memory honesty — two distinct cases:
                         resolved_contextual_dialogue_selection=(
                             resolved_contextual_dialogue_selection
                         ),
-                        semantic_user_source_selected=_semantic_user_source_selected,
+                        semantic_user_source_selected=semantic_user_source_selected,
                         continuing_commitment_candidate=continuing_commitment_candidate,
                         assistant_self_profile_query=assistant_self_profile_query,
                         current_cognitive_focus_query=current_cognitive_focus_query,
