@@ -422,6 +422,44 @@ def test_computation_semantic_prototypes_are_cross_lingual_and_not_a_phrase_gate
     assert ambiguous["status"] == "uncertain"
 
 
+def test_named_detail_recall_is_semantically_distinct_from_asking_for_a_new_name():
+    examples = _SEMANTIC_TURN_KIND_EXAMPLES["retrieval"]
+    assert "What name did I give my plant?" in examples
+    assert "Quel nom ai-je donné à ma plante ?" in examples
+
+    # Scores are the observed Nomic v1.5 centroid outputs after adding the two
+    # prototypes. The route still uses the shared semantic margin contract.
+    english_recall = _semantic_turn_kind_route({
+        "retrieval": 0.6596,
+        "follow_up": 0.6323,
+        "topic": 0.5963,
+    }, embedding_space="nomic_v1.5")
+    assert english_recall["status"] == "classified"
+    assert english_recall["kind"] == "retrieval"
+
+    english_suggestion = _semantic_turn_kind_route({
+        "retrieval": 0.6177,
+        "follow_up": 0.6104,
+        "delegated_choice": 0.6105,
+    }, embedding_space="nomic_v1.5")
+    assert english_suggestion["status"] == "uncertain"
+
+    french_recall = _semantic_turn_kind_route({
+        "retrieval": 0.7147,
+        "follow_up": 0.6927,
+        "topic": 0.6400,
+    }, embedding_space="nomic_v1.5")
+    assert french_recall["status"] == "classified"
+    assert french_recall["kind"] == "retrieval"
+
+    french_suggestion = _semantic_turn_kind_route({
+        "follow_up": 0.7065,
+        "retrieval": 0.7033,
+        "delegated_choice": 0.6610,
+    }, embedding_space="nomic_v1.5")
+    assert french_suggestion["status"] == "uncertain"
+
+
 def test_resolved_computation_skips_search_judge_but_external_research_keeps_priority():
     calls = []
     bridge = _bridge(lambda *args, **kwargs: calls.append((args, kwargs)) or "NO")

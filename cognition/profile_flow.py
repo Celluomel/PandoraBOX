@@ -976,6 +976,12 @@ _SEMANTIC_TURN_KIND_EXAMPLES = {
         "What exact name did I give you for the fictional project earlier?",
         "Which name did I previously give to the imaginary observatory?",
         "Retrieve the precise name I supplied in an earlier message.",
+        # A question can retrieve a fact from dialogue without explicitly
+        # saying "earlier" or "remember". Keep these as semantic centroid
+        # examples so a request for a previously supplied name is separated
+        # from a request to invent or recommend a new name.
+        "What name did I give my plant?",
+        "Quel nom ai-je donné à ma plante ?",
         "Quel nom exact t’ai-je donné auparavant pour le projet fictif ?",
         "Quel nom avais-je indiqué dans un message précédent pour cet observatoire imaginaire ?",
         "Wie lautete der genaue Name, den ich dir zuvor für das erfundene Projekt genannt habe?",
