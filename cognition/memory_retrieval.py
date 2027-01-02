@@ -1674,7 +1674,7 @@ def is_supported_user_recall_result(result: object) -> bool:
 
 
 def explicit_recall_archive_source_result(
-    query: str, archived_context: str,
+    query: str, archived_context: str, *, embedder=None,
 ) -> dict | None:
     """Extract an exact-recall answer only from provenance-labelled archive excerpts.
 
@@ -1686,9 +1686,6 @@ def explicit_recall_archive_source_result(
         return None
     query_text = str(query or "")
     if not is_exact_value_recall_query(query_text):
-        return None
-    focus = set(tokenize(_explicit_recall_focus(query_text)))
-    if len(focus) < 2:
         return None
     requested_types = set(tokenize(" ".join(_EXACT_VALUE_TYPE_RE.findall(query_text))))
     if not requested_types:
@@ -1702,10 +1699,6 @@ def explicit_recall_archive_source_result(
         excerpt_tokens = set(tokenize(excerpt))
         if not (requested_types & excerpt_tokens):
             continue
-        overlap = len(focus & excerpt_tokens)
-        required_overlap = min(len(focus), max(2, math.ceil(len(focus) * 0.5)))
-        if overlap < required_overlap:
-            continue
         source_key = hashlib.sha256(excerpt.encode("utf-8", errors="replace")).hexdigest()
         recalled = {
             "answer": f'Compressed session archive records this excerpt as user-authored verbatim: “{excerpt}”',
@@ -1714,13 +1707,49 @@ def explicit_recall_archive_source_result(
                 f"compressed-session-archive:{source_key}".encode("utf-8")
             ).hexdigest()[:20],
             "source_type": "compressed_session_archive_user_excerpt",
-            "relevance": round(overlap / max(1, len(focus)), 4),
+            "relevance": None,
         }
-        candidates.append((overlap, recalled))
+        candidates.append((excerpt, recalled))
 
     if not candidates:
         return None
-    return max(candidates, key=lambda item: item[0])[1]
+    source_scores = _semantic_query_source_scores(
+        query_text, [item[0] for item in candidates], embedder=embedder,
+    )
+    if source_scores is None or len(source_scores) != len(candidates):
+        return None
+    ranked = [
+        (score, excerpt, recalled)
+        for (excerpt, recalled), score in zip(candidates, source_scores)
+        if score >= _SEMANTIC_EXACT_VALUE_SOURCE_SIMILARITY_MIN
+    ]
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    if not ranked:
+        return None
+    if (
+        len(ranked) > 1
+        and ranked[0][0] - ranked[1][0] < _EXACT_VALUE_SOURCE_SEMANTIC_TIE_MARGIN
+    ):
+        # A near-tie is only resolved when the query contains a uniquely
+        # identifying phrase from one source. Otherwise the archive cannot
+        # establish which same-type value the user meant.
+        span_ranked = sorted(
+            ranked,
+            key=lambda item: _longest_shared_token_span(query_text, item[1]),
+            reverse=True,
+        )
+        winner, runner_up = span_ranked[:2]
+        winner_span = _longest_shared_token_span(query_text, winner[1])
+        if (
+            winner_span < 3
+            or winner_span == _longest_shared_token_span(query_text, runner_up[1])
+            or ranked[0][0] - winner[0] >= _EXACT_VALUE_SOURCE_SEMANTIC_TIE_MARGIN
+        ):
+            return None
+        ranked = [winner]
+    score, _excerpt, recalled = ranked[0]
+    recalled["relevance"] = round(score, 4)
+    return recalled
 
 
 def explicit_recall_abstention_result(

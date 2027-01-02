@@ -398,9 +398,13 @@ class SessionContinuityCheckpointTests(unittest.TestCase):
                 llm = SimpleNamespace(history=[])
                 receipt = reader.load_on_boot(llm)
                 query = "What exact marker did I give you for the next turn in this audit?"
-                result = explicit_recall_archive_source_result(
-                    query, archived_context_for_explicit_recall(llm, True),
-                )
+                with patch(
+                    "cognition.memory_retrieval._semantic_query_source_scores",
+                    return_value=[0.90],
+                ):
+                    result = explicit_recall_archive_source_result(
+                        query, archived_context_for_explicit_recall(llm, True),
+                    )
 
         self.assertTrue(receipt["has_summary"])
         self.assertIsNotNone(result)

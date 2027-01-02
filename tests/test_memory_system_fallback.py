@@ -160,6 +160,33 @@ class _ExactRecallEmbedder:
         return np.asarray(vectors, dtype="float32"), "test:text-embedding-nomic-embed-text-v1.5"
 
 
+class _ArchiveExactRecallEmbedder:
+    """Deterministic semantic fixture for archive-source relevance checks."""
+
+    def encode_interactive_with_metadata(self, texts):
+        vectors = []
+        for text in texts:
+            value = str(text).casefold()
+            if "fictional observatory" in value:
+                vectors.append([1.0, 0.0])
+            elif "cognitive harness audit" in value or "fictional notebook" in value:
+                vectors.append([0.0, 1.0])
+            else:
+                vectors.append([0.0, 1.0])
+        return np.asarray(vectors, dtype="float32"), "test:text-embedding-nomic-embed-text-v1.5"
+
+
+class _NextTurnRecallEmbedder:
+    def encode_interactive_with_metadata(self, texts):
+        vectors = [
+            [1.0, 0.0]
+            if "next turn" in str(text).casefold() or "next question" in str(text).casefold()
+            else [0.0, 1.0]
+            for text in texts
+        ]
+        return np.asarray(vectors, dtype="float32"), "test:text-embedding-nomic-embed-text-v1.5"
+
+
 class MemorySystemFallbackTests(unittest.TestCase):
     def setUp(self):
         now = datetime.now().isoformat()
@@ -830,13 +857,39 @@ class MemorySystemFallbackTests(unittest.TestCase):
             "for my next question: cobalt fern 8421.\u201d"
         )
 
-        result = explicit_recall_archive_source_result(query, archive)
+        result = explicit_recall_archive_source_result(
+            query, archive, embedder=_ArchiveExactRecallEmbedder(),
+        )
 
         self.assertIsNotNone(result)
         self.assertEqual(result["status"], "supported_compressed_archive_source")
         self.assertIn("cobalt fern 8421", result["answer"])
         self.assertIn("Compressed session archive", result["answer"])
         self.assertEqual(result["source_type"], "compressed_session_archive_user_excerpt")
+
+    def test_exact_archive_recall_rejects_same_type_value_from_unrelated_subject(self):
+        query = "What exact audit marker did I give for the fictional observatory?"
+        archive = (
+            'Retrieved user-authored source (verbatim): '
+            '“For the fictional notebook in the cognitive harness audit, '
+            'the exact marker was COGNITIVE-QUEUE-ORCHID-731.”'
+        )
+
+        result = explicit_recall_archive_source_result(
+            query, archive, embedder=_ArchiveExactRecallEmbedder(),
+        )
+
+        self.assertIsNone(result)
+
+    def test_exact_archive_recall_fails_closed_when_semantic_embedder_is_unavailable(self):
+        query = "What was the test marker I gave you for the next turn in the cognitive harness audit?"
+        archive = (
+            'Retrieved user-authored source (verbatim): '
+            '“For this cognitive harness audit, remember this exact temporary marker '
+            'for my next question: cobalt fern 8421.”'
+        )
+
+        self.assertIsNone(explicit_recall_archive_source_result(query, archive))
 
     def test_archive_recall_ignores_unlabelled_assistant_claims(self):
         query = "What exact test marker did I give you for the cognitive harness audit?"
@@ -1258,7 +1311,7 @@ class MemorySystemFallbackTests(unittest.TestCase):
         self.assertIn("cobalt fox 8421", result["answer"])
         self.assertNotIn("web_search", result["answer"])
 
-    def test_exact_marker_recall_rejects_a_recent_source_missing_distinguishing_context(self):
+    def test_exact_marker_candidate_without_distinguishing_context_is_rejected_at_source_selection(self):
         query = "What was the test marker I gave you for the next turn in the cognitive harness audit?"
         near_match = {
             "memory_type": "user_message",
@@ -1271,10 +1324,12 @@ class MemorySystemFallbackTests(unittest.TestCase):
 
         eligible = filter_recall_query_records([near_match], query=query)
 
-        self.assertEqual(eligible, [])
-        abstention = explicit_recall_abstention_result(query, eligible)
-        self.assertEqual(abstention["status"], "abstained_insufficient_source_match")
-        self.assertNotIn("LUMINA-MEMORY-8B2R", abstention["answer"])
+        self.assertEqual(len(eligible), 1)
+        result = explicit_recall_source_result(
+            query, eligible, explicit_intent=True,
+            embedder=_NextTurnRecallEmbedder(),
+        )
+        self.assertIsNone(result)
 
     def test_immediate_exact_value_recall_uses_unique_recent_user_source(self):
         query = "Quel code témoin ai-je demandé de retenir pour cette question ?"
