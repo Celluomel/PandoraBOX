@@ -2564,6 +2564,43 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             profile_score=0.5683,
         ))
 
+    def test_corroborated_retrieval_candidate_clears_near_profile_margin(self):
+        # Live recall turn c9727701: retrieval .6472 (uncertain, margin .0112),
+        # history .6576, general .5959, and profile .6199. The old .04
+        # profile/history threshold rejected this corroborated candidate by
+        # .0023 even though retrieval led the act centroid and history led
+        # general. Preserve the independent current-observation and
+        # declarative-user-statement controls.
+        turn_kind = {
+            "status": "uncertain",
+            "kind": "uncertain",
+            "top_kind": "retrieval",
+            "top_similarity": 0.6472,
+            "margin": 0.0112,
+        }
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "uncertain", turn_kind,
+            history_score=0.6576,
+            general_score=0.5959,
+            current_observation_score=0.61,
+            profile_score=0.6199,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", turn_kind,
+            history_score=0.6576,
+            general_score=0.5959,
+            current_observation_score=0.65,
+            profile_score=0.6199,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", turn_kind,
+            history_score=0.6576,
+            general_score=0.5959,
+            current_observation_score=0.61,
+            profile_score=0.6199,
+            user_statement_score=0.70,
+        ))
+
     def test_near_tie_does_not_override_weak_history_or_competing_live_data(self):
         turn_kind = _semantic_turn_kind_route({
             "independent_topic": 0.631,

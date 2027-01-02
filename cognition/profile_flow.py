@@ -687,6 +687,10 @@ _COMMITMENT_MIN_MARGIN = 0.02
 _HISTORY_RECALL_MIN_PROFILE_MARGIN = 0.04
 _HISTORY_RECALL_MIN_GENERAL_MARGIN = 0.05
 _HISTORY_RECALL_MIN_RETRIEVAL_MARGIN = 0.02
+# Used only for an uncertain retrieval-act candidate that independently clears
+# the history/general/current-observation margins. This narrowly admits the
+# live .0377 profile/history lead without weakening the .04 standalone route.
+_CORROBORATED_RETRIEVAL_MIN_PROFILE_MARGIN = 0.037
 _COMMUNICATIVE_POSTURE_EXAMPLES = {
     "exploring": (
         "I am thinking aloud and exploring several possibilities without asking for a final answer yet.",
@@ -1218,6 +1222,19 @@ def _semantic_retrieval_supports_history_route(
         and float(turn_kind.get("margin", 0.0))
         >= _SEMANTIC_RETRIEVAL_CANDIDATE_MIN_MARGIN
     )
+    # A narrowly leading retrieval act is intentionally admitted only when
+    # independent history/general/current-observation evidence also agrees.
+    # Its profile-vs-history margin can therefore be slightly smaller than
+    # the threshold used for a standalone profile classification. Requiring
+    # the full profile threshold here made an otherwise corroborated retrieval
+    # miss by a few thousandths (observed live: .0377 vs .04) and fall through
+    # to ordinary memory injection. Keep the stricter threshold for a merely
+    # classified history intent without the retrieval-candidate evidence.
+    profile_margin_floor = (
+        _CORROBORATED_RETRIEVAL_MIN_PROFILE_MARGIN
+        if leading_retrieval_candidate
+        else _HISTORY_RECALL_MIN_PROFILE_MARGIN
+    )
     return bool(
         (classified_retrieval or leading_retrieval_candidate)
         and float(history_score) >= 0.60
@@ -1226,8 +1243,7 @@ def _semantic_retrieval_supports_history_route(
         >= _HISTORY_VS_CURRENT_OBSERVATION_MIN_MARGIN
         and (
             profile_score is None
-            or float(history_score) - float(profile_score)
-            >= _HISTORY_RECALL_MIN_PROFILE_MARGIN
+            or float(history_score) - float(profile_score) >= profile_margin_floor
         )
     )
 
