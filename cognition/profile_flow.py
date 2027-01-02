@@ -492,6 +492,18 @@ _HISTORY_RECALL_EXAMPLES = (
     "Quelle valeur exacte ai-je donnée dans mon message précédent ?",
     "¿Qué valor o detalle mencioné antes en nuestra conversación?",
     "Was habe ich in meiner vorherigen Nachricht über dieses Feld gesagt?",
+    # Natural autobiographical facts are often retrieved as an object/location
+    # question, without saying "memory", "previous conversation" or "remember".
+    # Keep these as semantic examples so a stored user statement can be found
+    # after it has left the bounded provider transcript.
+    "Where did I put the item I told you about earlier?",
+    "Where had I left the object I mentioned before?",
+    "Which shelf did I say I put my blue mug on?",
+    "Où avais-je posé l’objet dont je t’ai parlé ?",
+    "Où ai-je rangé le carnet vert dont je t’avais parlé ?",
+    "Sur quelle étagère avais-je dit avoir laissé la tasse bleue ?",
+    "¿Dónde dejé el objeto que te comenté antes?",
+    "Wo hatte ich den Gegenstand abgelegt, von dem ich zuvor gesprochen habe?",
 )
 _LAST_USER_QUESTION_EXAMPLES = (
     "What was the last question I asked you? Quote it exactly from our conversation.",
@@ -1056,7 +1068,12 @@ _SEMANTIC_TOPIC_KIND_MIN_MARGIN = 0.02
 # without weakening instruction, decision, social, or topic thresholds.
 _SEMANTIC_RETRIEVAL_KIND_MIN_MARGIN = 0.02
 _SEMANTIC_RETRIEVAL_CANDIDATE_MIN_SIMILARITY = 0.60
-_SEMANTIC_RETRIEVAL_CANDIDATE_MIN_MARGIN = 0.02
+# A near-tied retrieval speech-act candidate may proceed only when the
+# independent history centroid also leads general/profile/current-observation
+# evidence by its own margins in _semantic_retrieval_supports_history_route.
+# This narrower candidate margin admits measured object/location recalls
+# (0.0106–0.0155) without letting retrieval alone capture a turn.
+_SEMANTIC_RETRIEVAL_CANDIDATE_MIN_MARGIN = 0.01
 
 
 def _semantic_turn_kind_route(scores: dict[str, float], embedding_space: str = "") -> dict[str, Any]:

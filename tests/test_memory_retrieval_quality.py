@@ -1845,7 +1845,7 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
             "uncertain", {**candidate, "top_similarity": 0.59}, 0.605, 0.492, 0.536,
         ))
         self.assertFalse(_semantic_retrieval_supports_history_route(
-            "uncertain", {**candidate, "margin": 0.019}, 0.605, 0.492, 0.536,
+            "uncertain", {**candidate, "margin": 0.0099}, 0.605, 0.492, 0.536,
         ))
         self.assertFalse(_semantic_retrieval_supports_history_route(
             "uncertain", {**candidate, "top_kind": "instruction"}, 0.605, 0.492, 0.536,
@@ -1858,6 +1858,38 @@ class MemoryRetrievalQualityTests(unittest.TestCase):
         ))
         self.assertFalse(_semantic_retrieval_supports_history_route(
             "classified", candidate, 0.605, 0.492, 0.536,
+        ))
+
+    def test_near_tied_location_retrieval_needs_independent_history_lead(self):
+        # Live Nomic scores for "Où ai-je posé mon mug bleu ?" had a retrieval
+        # act margin of 0.0155. The history, general, profile and current-
+        # observation centroids independently corroborated historical recall.
+        candidate = {
+            "status": "uncertain", "top_kind": "retrieval",
+            "top_similarity": 0.6938, "margin": 0.0155,
+        }
+        self.assertTrue(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate,
+            history_score=0.6852,
+            general_score=0.6166,
+            current_observation_score=0.6441,
+            profile_score=0.6178,
+        ))
+        # The speech-act candidate alone is insufficient if any independent
+        # semantic interpretation has a competing lead.
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate,
+            history_score=0.6852,
+            general_score=0.6166,
+            current_observation_score=0.68,
+            profile_score=0.6178,
+        ))
+        self.assertFalse(_semantic_retrieval_supports_history_route(
+            "uncertain", candidate,
+            history_score=0.6852,
+            general_score=0.6166,
+            current_observation_score=0.6441,
+            profile_score=0.65,
         ))
 
     def test_history_route_does_not_override_a_competing_profile_meaning(self):
